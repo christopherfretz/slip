@@ -20,6 +20,7 @@ pub mod formats;
 pub mod hash;
 pub mod json;
 pub mod keys;
+pub mod migrate;
 pub mod names;
 pub mod overlay;
 mod plan;
@@ -36,6 +37,7 @@ pub use agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
 pub use digest::Digest;
 pub use edits::{Claim, Edits, Piece, Place};
 pub use editset::EditSet;
+pub use migrate::{BasisRoot, Consulted, Facts};
 pub use overlay::Overlay;
 pub use plan::{
     Command, Configuration, EnvVar, Excluded, FileRef, Language, Observer, Origin, Plan, Reason,

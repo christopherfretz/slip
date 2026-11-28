@@ -6,6 +6,7 @@
 use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
 use crate::digests::Digests;
 use crate::edits::Edits;
+use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::spellings::Spellings;
 use crate::verdict::Verdict;
@@ -101,6 +102,14 @@ pub struct Shard {
     /// (`spec/verify.md` §9.1, work package WP-144); only for phase
     /// `Verify` and status `Ok`, and absent when it would be empty.
     pub existing_use: Option<ExistingUse>,
+    /// Section 40: namespace-migration raw fact blob references and
+    /// preprocessing completeness (`spec/migrate.md` §3, work package
+    /// WP-175); only for phase `Map` and status `Ok` or `Diagnosed`.
+    pub facts: Option<Facts>,
+    /// Section 41: basis entry digests consulted while planning under a
+    /// migration basis (`spec/migrate.md` §6, work package WP-175); only
+    /// for phase `Map` and status `Ok`.
+    pub consulted: Option<Consulted>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

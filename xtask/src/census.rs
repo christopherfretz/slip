@@ -920,6 +920,8 @@ mod tests {
             found: None,
             rebuilt_use: None,
             existing_use: None,
+            facts: None,
+            consulted: None,
         };
         Loaded {
             path: RunPath {

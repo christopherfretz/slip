@@ -34,6 +34,8 @@ fn map_shard(found: Option<Found>) -> Shard {
         found,
         rebuilt_use: None,
         existing_use: None,
+        facts: None,
+        consulted: None,
     }
 }
 

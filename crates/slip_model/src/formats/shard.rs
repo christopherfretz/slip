@@ -13,9 +13,9 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, names, negatives, open, read_container, rebuilt_use, render_container, seal, spellings,
-    verdict,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, consulted, digests, edits,
+    existing_use, facts, found, names, negatives, open, read_container, rebuilt_use,
+    render_container, seal, spellings, verdict,
 };
 
 const HEADER: u64 = 1;
@@ -33,6 +33,8 @@ const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
+const FACTS: u64 = facts::ID;
+const CONSULTED: u64 = consulted::ID;
 
 use super::MESSAGE_MAX;
 
@@ -58,6 +60,8 @@ enum Loc {
     Found(found::Loc),
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
+    Facts(facts::Loc),
+    Consulted(consulted::Loc),
 }
 
 impl Loc {
@@ -79,6 +83,8 @@ impl Loc {
             Loc::Found(l) => l.path(),
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
+            Loc::Facts(l) => l.path(),
+            Loc::Consulted(l) => l.path(),
         }
     }
 }
@@ -92,6 +98,7 @@ pub(super) fn is_counter_name(name: &str) -> bool {
 }
 
 /// The first violation of the shard's invariants, in section order.
+#[allow(clippy::too_many_lines, reason = "one invariant check per section of spec/model.md §8")]
 fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     let failed = s.outcome.status == Status::Failed;
     if s.outcome.status == Status::Ok && !s.outcome.message.is_empty() {
@@ -191,11 +198,22 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Found(l), what));
     }
-    // `edits`, id 32 since WP-139: last.
+    // `edits`, id 32 since WP-139.
     if let Some(e) = &s.edits
         && let Some((l, what)) = edits::violation(e, edits::Context { phase, status })
     {
         return Some((Loc::Edits(l), what));
+    }
+    // WP-175: sections 40 (`facts`) and 41 (`consulted`).
+    if let Some(f) = &s.facts
+        && let Some((l, what)) = facts::violation(f, phase, status)
+    {
+        return Some((Loc::Facts(l), what));
+    }
+    if let Some(c) = &s.consulted
+        && let Some((l, what)) = consulted::violation(c, phase, status)
+    {
+        return Some((Loc::Consulted(l), what));
     }
     None
 }
@@ -257,6 +275,8 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
+        (FACTS, section(s.facts.as_ref(), facts::encode)),
+        (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -298,6 +318,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             EDITS,
             REBUILT_USE,
             EXISTING_USE,
+            FACTS,
+            CONSULTED,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -320,6 +342,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         edits,
         rebuilt_use,
         existing_use,
+        facts,
+        consulted,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -443,6 +467,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (facts, facts_at) = match facts {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = facts::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (consulted, consulted_at) = match consulted {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = consulted::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -462,6 +502,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         found,
         rebuilt_use,
         existing_use,
+        facts,
+        consulted,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -508,6 +550,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an existing_use violation without existing_use"),
                 |o| o.of(l),
             ),
+            Loc::Facts(l) => facts_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a facts violation without facts"), |o| o.of(l)),
+            Loc::Consulted(l) => consulted_at.as_ref().map_or_else(
+                || unreachable!("a consulted violation without consulted"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -517,7 +566,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 15] = [
+const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -533,6 +582,8 @@ const SECTION_NAMES: [SectionName; 15] = [
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
+    SectionName { id: FACTS, name: "facts", required: false },
+    SectionName { id: CONSULTED, name: "consulted", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -597,6 +648,12 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.existing_use {
         sections.push(("existing_use", existing_use::render(x)));
     }
+    if let Some(x) = &s.facts {
+        sections.push(("facts", facts::render(x)));
+    }
+    if let Some(x) = &s.consulted {
+        sections.push(("consulted", consulted::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
@@ -622,6 +679,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         edits,
         rebuilt_use,
         existing_use,
+        facts,
+        consulted,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -672,6 +731,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use.map(|v| rebuilt_use::read(v, &sections.key("rebuilt_use"))).transpose()?;
     let existing_use =
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
+    let facts = facts.map(|v| facts::read(v, &sections.key("facts"))).transpose()?;
+    let consulted =
+        consulted.map(|v| consulted::read(v, &sections.key("consulted"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -691,6 +753,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         found,
         rebuilt_use,
         existing_use,
+        facts,
+        consulted,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

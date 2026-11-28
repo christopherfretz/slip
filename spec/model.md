@@ -125,6 +125,13 @@ Two ways of using it:
 | `slip.rules.v1` | `list<Rule>` | `verify.md` §2 |
 | `slip.basis.v1` | `list<Basis>`: the shards an edit set was reduced from | `edits.md` §6 |
 | `slip.transform.v0` | a transform's identity: API level, command line, target, files read | `api.md` §2.2 |
+| `slip.migrate.basis.v1` | migration basis root: `(rule, policy, observers, stay_set, residents, pins, files)` | `migrate.md` §5.1 |
+| `slip.migrate.consult.stay.v1` | consulted stay-set key | `migrate.md` §6.2 |
+| `slip.migrate.consult.resident.v1` | consulted program-wide resident key | `migrate.md` §6.2 |
+| `slip.migrate.consult.resident_local.v1` | consulted file-local resident `(key, file)` | `migrate.md` §6.2 |
+| `slip.migrate.consult.pin.v1` | consulted pin key | `migrate.md` §6.2 |
+| `slip.migrate.consult.block.v1` | consulted block decision `(file, open_offset)` | `migrate.md` §6.2 |
+| `slip.migrate.consult.file_ext.v1` | consulted per-file extension `(file, kind)` | `migrate.md` §6.2 |
 
 `slip_model` implements BLAKE3 itself, in safe Rust, with an incremental
 interface (`new`, `update(&[u8])`, `finalize() -> Digest`) and a one-shot
@@ -282,6 +289,7 @@ its final name.
 | `RSLT` | The result of one run of a transform | yes | `edits.md` §8.5 |
 | `RUNT` | A transform run record | no | `edits.md` §10.6 |
 | `JRNL` | The journal of a write of the working tree; never leaves the store | yes | `edits.md` §7.3 |
+| `BASI` | A namespace-migration basis root | yes | `migrate.md` §5.1 |
 
 ### 5.2 Interface
 
@@ -577,6 +585,8 @@ the same bytes.
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
 | 34 | existing_use | no | `ExistingUse` (`verify.md` §9.1): indices into `Declared.existing` and `Declared.existing_local` that some entity matched (WP-144); phase `verify`, status `ok`, non-empty |
+| 40 | facts | no | `Facts` (`migrate.md` §3): migration rule, preprocessing completeness and content-addressed `FactBlob` digests (WP-175); phase `map`, status `ok` or `diagnosed` |
+| 41 | consulted | no | `Consulted` (`migrate.md` §6.2): basis root digest and consulted entry digests (WP-175); phase `map`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -606,10 +616,10 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 22, 23 and 30 are
+reader knows: a file with one is `UnknownSection`. Ids 22, 23, 30 and 35–39 are
 not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
-package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118
-and 34 by WP-144, without a change of the
+package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
+34 by WP-144, and 40–41 by WP-175, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,

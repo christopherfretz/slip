@@ -254,7 +254,7 @@ mod tests;
 pub use names::display_name;
 pub use ns_refs::NamespacePart;
 pub use own_lists::{Fixed, FixedAs, Made};
-pub use owned::{Class, ReadOnly, ReadOnlyFiles};
+pub use owned::{Class, ReadOnly, ReadOnlyFiles, is_program_wide};
 pub use rule_use::{Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 

@@ -140,6 +140,8 @@ fn check_valid(v: &Verdict) {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        facts: None,
+        consulted: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");

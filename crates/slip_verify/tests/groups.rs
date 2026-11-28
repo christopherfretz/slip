@@ -336,6 +336,8 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        facts: None,
+        consulted: None,
     };
     shard.validate()?;
     cov.used += u64::from(!full.used.is_empty());

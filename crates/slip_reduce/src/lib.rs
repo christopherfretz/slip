@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod declared;
+pub mod fold;
 mod geometry;
 mod groups;
 mod meter;

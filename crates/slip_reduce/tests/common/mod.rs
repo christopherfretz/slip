@@ -600,6 +600,8 @@ impl ShardB {
             found: None,
             rebuilt_use: None,
             existing_use: None,
+            facts: None,
+            consulted: None,
         }
     }
 }

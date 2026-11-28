@@ -1212,6 +1212,8 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        facts: None,
+        consulted: None,
     }
 }
 

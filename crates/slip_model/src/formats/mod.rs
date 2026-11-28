@@ -27,6 +27,7 @@ use crate::container::{FIRST_IGNORABLE, Reader, TRAILER_LEN, Writer};
 use crate::declared::Declared;
 use crate::editset::EditSet;
 use crate::json::{self, Value};
+use crate::migrate::BasisRoot;
 use crate::overlay::Overlay;
 use crate::result::TransformResult;
 use crate::transform::Transform;
@@ -35,12 +36,15 @@ use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 use crate::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
 mod agreement;
+mod basis;
 mod common;
+mod consulted;
 mod declared;
 mod digests;
 mod edits;
 mod editset;
 mod existing_use;
+mod facts;
 mod found;
 mod names;
 mod negatives;
@@ -380,9 +384,10 @@ format_impl!(EditSet, editset, b"EDTS", 3);
 format_impl!(Overlay, overlay, b"OVLY", 1);
 format_impl!(TransformResult, result, b"RSLT", 2);
 format_impl!(TransformRun, transform_run, b"RUNT", 1);
+format_impl!(BasisRoot, basis, b"BASI", 1);
 
 /// The kinds [`dump`], [`undump`] and [`content_id`] know.
-const KINDS: [[u8; 4]; 9] = [
+const KINDS: [[u8; 4]; 10] = [
     Plan::KIND,
     Shard::KIND,
     RunRecord::KIND,
@@ -392,6 +397,7 @@ const KINDS: [[u8; 4]; 9] = [
     Overlay::KIND,
     TransformResult::KIND,
     TransformRun::KIND,
+    BasisRoot::KIND,
 ];
 
 /// The kind of a file, if its header names one of the nine formats.
@@ -437,7 +443,11 @@ pub fn dump(bytes: &[u8]) -> std::result::Result<String, Error> {
             let (x, extras, _) = transform_run::decode(bytes)?;
             transform_run::render(&x, &extras)
         }
-        // A plan, or a file that is not one of the nine: opening it as a
+        Some(k) if k == BasisRoot::KIND => {
+            let (x, extras, _) = basis::decode(bytes)?;
+            basis::render(&x, &extras)
+        }
+        // A plan, or a file that is not one of the known kinds: opening it as a
         // plan reports `BadMagic` (or `Truncated`) for the latter.
         _ => {
             let (p, extras, _) = plan::decode(bytes)?;
@@ -490,14 +500,18 @@ pub fn undump(value: &Value) -> std::result::Result<Vec<u8>, JsonFormError> {
             let (x, extras) = transform_run::read(value)?;
             Ok(transform_run::encode(&x, &extras_ref(&extras)))
         }
+        "BASI" => {
+            let (x, extras) = basis::read(value)?;
+            Ok(basis::encode(&x, &extras_ref(&extras)))
+        }
         _ => Err(root.key("kind").error(
             "expected one of \"PLAN\", \"SHRD\", \"RUNR\", \"DECL\", \"TRFM\", \"EDTS\", \
-             \"OVLY\", \"RSLT\", \"RUNT\"",
+             \"OVLY\", \"RSLT\", \"RUNT\", \"BASI\"",
         )),
     }
 }
 
-/// The content id (§5) of a file of one of the nine kinds: its trailer digest,
+/// The content id (§5) of a file of one of the known kinds: its trailer digest,
 /// returned only once the whole file has been validated as by `from_bytes`.
 pub fn content_id(bytes: &[u8]) -> std::result::Result<Digest, Error> {
     Ok(match kind_of(bytes) {
@@ -509,6 +523,7 @@ pub fn content_id(bytes: &[u8]) -> std::result::Result<Digest, Error> {
         Some(k) if k == Overlay::KIND => overlay::decode(bytes)?.2,
         Some(k) if k == TransformResult::KIND => result::decode(bytes)?.2,
         Some(k) if k == TransformRun::KIND => transform_run::decode(bytes)?.2,
+        Some(k) if k == BasisRoot::KIND => basis::decode(bytes)?.2,
         _ => plan::decode(bytes)?.2,
     })
 }

@@ -357,6 +357,21 @@ pub(crate) struct ExistingState {
     pub(crate) used_local: BTreeSet<usize>,
 }
 
+/// Whether non-namespace entity `decl` (its representative declaration) of key
+/// kind `kind` is program-wide (WP-144 amendment 1, shared with `own_lists.rs`
+/// `candidate` less its deduction-guide clause): not a namespace, not
+/// repeatable, not a part (`resolved`/`default_argument`), not internal
+/// linkage, not in or under an unnamed namespace.
+pub fn is_program_wide(ast: &slip_kiln::kiln::ast::Ast, decl: DeclId, kind: KeyKind) -> bool {
+    if kind == KeyKind::Namespace
+        || crate::units::repeatable(kind)
+        || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument)
+    {
+        return false;
+    }
+    ast.linkage(decl) != Linkage::Internal && !ast.in_anonymous_namespace(decl)
+}
+
 impl Walk<'_> {
     /// Whether either `existing` list is non-empty.
     pub(crate) fn has_existing(&self) -> bool {
@@ -369,14 +384,7 @@ impl Walk<'_> {
     /// part (`resolved`/`default_argument`), not internal linkage, not in
     /// or under an unnamed namespace.
     pub(crate) fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
-        if kind == KeyKind::Namespace
-            || crate::units::repeatable(kind)
-            || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument)
-        {
-            return false;
-        }
-        let rep = self.representative(e);
-        self.ast.linkage(rep) != Linkage::Internal && !self.ast.in_anonymous_namespace(rep)
+        is_program_wide(self.ast, self.representative(e), kind)
     }
 
     /// The `KeyKind` entity `e` has, structurally without forming its key.

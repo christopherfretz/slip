@@ -127,6 +127,8 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        facts: None,
+        consulted: None,
     }
 }
 
