@@ -1159,6 +1159,7 @@ impl Coordinator<'_> {
             found: None,
             rebuilt_use: None,
             existing_use: None,
+            ownership: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,
