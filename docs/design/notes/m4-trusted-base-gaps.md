@@ -158,7 +158,7 @@ A set candidate (§1.1) is a **set site** when all hold:
 
 Outside the payload every byte of the node is strict: its tag, the ADL bit, the name or the operator, that no qualifier is there, the explicit arguments, the operands, the presence bit of an operator's set. A closed set (`N::f(t)`, `(f)(t)`) that no token declares, a member lookup, a node Kiln did not join, a set inside a key, a type digest, a candidate stream or a constant are never sites.
 
-`elems` of a site: its elements' references as the walk writes them, each with `scoped`, from the namespace `N` the entity is a member of (through classes and inline namespaces) and the rules of `Relax.rules` **used in this observer** (the step-1 walk decides when it ends, by its own use counts; the step-4 walk is given the used rules): `2` when `N` is a namespace a used rule matches or produces, or is nested in one; else `1` when `N` encloses one (the global namespace always does); else `0`. `hider` of a site: at the end of this image's translation unit, a namespace a used rule matches or produces, or one nested in it, has a member with the site's name (the identifier, or the operator's name).
+`elems` of a site: its elements' references as the walk writes them, each with `scoped`, from the namespace `N` the entity is a member of (through classes and inline namespaces) and the rules of `Relax.rules` **used in this observer** (the step-1 walk decides when it ends, by its own use counts; the step-4 walk is given the used rules): `2` when `N` is a namespace a used rule matches or produces, or is nested in one; else `1` when `N` encloses one (the global namespace always does); else `0`. `hider` of a site: at the end of this image's translation unit, a namespace a used rule matches or produces, or one nested in it, has a member with the site's name (the identifier, or the operator's name), **and that namespace is on the site's lexical chain**: it encloses the site, and the member is declared before the site in this image (coordinator's ruling on revision 2). A using-directive or using-declaration on the chain between the site and that namespace makes `hider` false (fail closed), and so does a site whose chain the walk cannot name.
 
 ### 3.2 The selections: `sel`
 
@@ -198,7 +198,7 @@ pattern differences accepted <n> in <n> observers, sites <n>, unwitnessed <n>
 - **A selection in an instantiation no observer has** is not shown; with no row at all the site is residue.
 - **Rows keyed by a template** (a concept, an alias template: one row per distinct resolution): `sel` compares the set of resolutions; the outcome each use got is in the unit that asked.
 - **Assumed of Kiln**, as 154's A0 to A2: a row's entity is what the instantiation selected; rows are a function of the program, not of instantiation order (§18.9.1); a row exists exactly when the instantiation reached the token (§18.13.6). Where the last is known not to hold, the place is not a site (§3.1).
-- **An enclosing namespace's function that an edited include newly shows**: `scoped` 1, and the image that lacks it declares no such name in a rule's namespace: `changed`. A global `swap` that the destination's `swap` hides after the move: `hider` is true in the post-image, accepted, and `sel` compares every observed selection. **Limit of condition 2**: an existing function *of the destination* newly shown has `scoped` 2 and is accepted with a witness for the others; `hider` reads the whole translation unit, not the chain at the site, so it can pass a non-hiding case when the name is declared in a rule's namespace anyway.
+- **An enclosing namespace's function that an edited include newly shows**: `scoped` 1, and the image that lacks it declares no such name in a rule's namespace: `changed`. A global `swap` that the destination's `swap` hides after the move: `hider` is true in the post-image, accepted, and `sel` compares every observed selection. **Limit of condition 2**: an existing function *of the destination* newly shown has `scoped` 2 and is accepted with a witness for the others; `hider` reads the site's lexical chain, not the whole translation unit (coordinator's ruling), so a name declared in a rule's namespace that is not on the chain does not make the case a hiding one: `name-in-destination-off-chain` is a test (`changed`), and a mutation reads `hider` over the whole translation unit.
 
 ## 4. G-str: an edited argument that is also stringised
 
@@ -331,6 +331,7 @@ Mutations to kill: 2 (b) dropped; 2 (c) accepting a type level; 2 (d) accepting 
 | `used-rule-created-helper`; `used-rule-unrelated-namespace` | finding `changed` (condition 2) |
 | `edited-include-shows-global` (a used rule; an added include shows an existing `::helper(Base)`; no `helper` in a rule's namespace), and the same in an enclosing `outer::` | finding `changed` |
 | `global-hidden-by-destination` (`::swap` in the set before; `acme::swap` hides it after) | accepted (`hider`) |
+| `name-in-destination-off-chain` (`acme::f` exists, but the site's chain does not pass through `acme`; `::f` newly in the set) | `changed` |
 | `closed-set-differs` (`N::f(t)`), `name-becomes-variable`, `other-byte-differs` | finding `changed` |
 | `two-units-one-key`; `no-namespace-rule` | finding |
 | `lambda-requires` and `generic-lambda-unevaluated` (S6) | not a site: finding `changed`; pinned so a Kiln row turns it |
@@ -432,4 +433,4 @@ None blocks: each interim costs findings or residue, never a verdict.
 | O7 insertions in a stringised argument | refused | §4.4 |
 | O8 `partial` | dissolved: the witness is per changed site | §3.3 |
 
-Nothing is open for the coordinator. One limit is stated for the implementer and the reviewer of M4-V2a: `hider` is a test over the translation unit, not over the lookup chain at the site (§3.4).
+Nothing is open for the coordinator. `hider` is a test over the site's lexical chain, not the translation unit (§3.1, §3.4; coordinator's ruling on revision 2). Using-directives on the chain fail closed.
