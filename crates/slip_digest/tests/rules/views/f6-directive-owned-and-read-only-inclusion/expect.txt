@@ -1,0 +1,7 @@
+# WP-143 F6 shape 1: own.h's using namespace acme; is entered once via read-only ro_inc.h
+# (one reading, no alternate) and once directly from main.cpp (offers alternate). Both write
+# the same unit in (Declared, own.h). Because NOT EVERY declaration writing that unit offers
+# the alternate, the unit has NO alternate (kills F6 mutant "any declaration offers it").
+added <using_directive acme>
+removed <using_directive legacy>
+use 1 via 1 direct 0
