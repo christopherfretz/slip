@@ -338,7 +338,7 @@ header's parts as file ranges.
 | M1 | **No stayer in `B` in any observer** (the fold of the members fact): the root's name token is renamed. For `namespace legacy {` and for `namespace legacy::a::b {` that is the token `legacy`. An opening of a nested namespace written inside a renamed block (`namespace a {` inside `namespace legacy {`) needs no edit. | `replace` of the name token by `identifier("acme")` | the token is not tier 0 or agreed tier 2 (§9): `macro_body` or `crossing`, pin set = every mover in `B` |
 | M2 | **Every unit in `B` is a stayer in every observer, and `B` has no uncovered range at member level:** nothing. | none | never |
 | M3 | **Mixed:** M1's rename, and each **run** of stayers is wrapped. A run is a maximal sequence of stayers with nothing but white space and comments between them *in the file's bytes* (so every observer that sees one sees all of it); a directive, an `#include` included, ends a run. The wrap closes **every opening** from the member's innermost one up to the root's, one `}` per opening as written (`namespace legacy::a::b {` is one opening and one brace; `namespace legacy { namespace a {` is two), and reopens each by a copy of its header with the root's token replaced; then the reverse after the run. | two `insert` claims, one group, `indivisible` | below |
-| M4 | **No empty root block.** Applies only to a run whose innermost opening **is the root's opening** (a member directly in `namespace legacy {` or in a nested-form opening). First thing after the opening brace: the opening keeps its name and only the trailing half is inserted (`} namespace acme {`). Last thing before the closing brace: only the leading half. An opening that is one run: M2. For a run deeper than the root's opening the full wrap is always written; it can leave an empty inner block (`namespace acme { namespace a { } }`), which declares nothing (`spec/verify.md` §2.1: an empty opening is no view). | one `insert` | as M3 |
+| M4 | **No empty root block.** Applies only to a run whose innermost opening **is the root's opening** (a member directly in `namespace legacy {` or in a nested-form opening). First thing after the opening brace: the opening keeps its name and only the trailing half is inserted (`} namespace acme {`). Last thing before the closing brace: only the leading half. "First" and "last" are read **on the file's bytes**, as runs are: nothing but white space and comments between the brace and the run. A directive between them (a skipped group's `#if … #endif` included) means that side is not first or last, and gets its half as M3 writes it (coordinator's ruling, WP-177). An opening that is one run: M2. For a run deeper than the root's opening the full wrap is always written; it can leave an empty inner block (`namespace acme { namespace a { } }`), which declares nothing (`spec/verify.md` §2.1: an empty opening is no view). | one `insert` | as M3 |
 | M5 | **An out-of-line definition or redeclaration at another scope** (`void legacy::C::f() {}` at global scope; `struct legacy::C::Inner {};`): the qualifier of the declarator is a written reference and is respelled by R3. Nothing is wrapped. | by R3 | by R3 |
 | M6 | **A using-directive, a using-declaration or a namespace alias that is itself a member of `B`** moves with the block as bytes, and its *target* is treated by U1–U3. It is never a stayer by itself. | by U1–U3 | by U1–U3 |
 
@@ -384,7 +384,7 @@ its attribute would be a finding.
 | `crossing` | the member's extent is not a file range (it starts in one expansion and ends outside it) | the movers of the block |
 | `mixed_expansion` | one macro invocation declares a stayer and a mover (`DEFINE_BOTH(Dep, Mine)`) | the movers it declares |
 | `mixed_declaration` | one declaration with several declarators declares a stayer and a mover | the movers it declares |
-| `conditional_split` | the two insertion points of a wrap are in different conditional groups, or a `#if`, `#else` or `#endif` lies between a run's members and the brace M4 would rely on | the movers of the block |
+| `conditional_split` | the two insertion points of a wrap are in different conditional groups, or a `#if`, `#else` or `#endif` lies between a run's members and the brace M4 would rely on (under M4's byte reading that brace is never relied on across a directive; the clause is the guard that an implementation which decides M4 otherwise must refuse rather than write a half-wrap) | the movers of the block |
 | `inline_reopening` | the block reopens an inline namespace without the keyword, and the first opening of that namespace in some observer is in a read-only file: the movers' view would not be inline | the movers of the block |
 | `inline_mismatch` | the moved namespace is inline and the destination's namespace of that name is declared non-inline in some observer, or the reverse (the post-image is ill-formed: "cannot be reopened as inline") | the movers of that namespace |
 | `include_split` | an owned or rebuilt file included at member level declares a stayer and a mover there | the movers it declares |
@@ -1365,9 +1365,9 @@ path**; shared #3)
   `macro_body` and `crossing` for block names; pin sets.
 - Needs: M4-F2.
 - Tests: `move-block-renamed`, `move-nested-form`,
-  `move-all-stayers-untouched`, `move-all-stayers-with-skipped-group`,
+  `move-all-stayers-untouched`,
   `move-out-of-line-qualifier`, `move-unnamed-inside`,
-  `move-extern-c-inside`, `move-two-observers-agree`,
+  `move-extern-c-inside`,
   `move-braces-from-macro-refused`; each ending in `slip verify`.
 - Mutations: the header of a mixed block left unrenamed; an all-stayer
   block renamed; a nested opening inside a renamed block renamed.
@@ -1381,7 +1381,10 @@ path**; shared #3)
   `#include` at member level, macro-invocation members, the refusals
   of §5.3; one routine with the signature 08's `reopen` needs.
 - Needs: M4-F1, M4-F2, M4-M1a.
-- Tests: `move-stayer-middle`, `move-stayer-first-no-empty-block`,
+- Tests: `move-all-stayers-with-skipped-group-before`,
+  `move-all-stayers-with-skipped-group-after`, `move-two-observers-agree`
+  (all three write wraps; moved from M4-M1a by the WP-177 ruling),
+  `move-stayer-middle`, `move-stayer-first-no-empty-block`,
   `move-stayer-last`, `move-run-of-two`, `move-run-broken-by-if`,
   `move-run-broken-by-include`, `move-nested-chain-wrap`,
   `move-nested-form-one-brace`, `move-deep-first-full-wrap`,
