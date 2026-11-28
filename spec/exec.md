@@ -1689,7 +1689,8 @@ as a `DECL` container to `--out`.
   text has a `relocate` with a parent, the post-image is parsed with no
   rules (a `created` line is resolved only in the records under the
   rules, `spec/verify.md` §2.3); if it has a `created` or `kept` line, the
-  post-image is parsed again with the rules the `relocate` lines gave and
+  post-image is parsed again with the rules (and any `existing` lists) the
+  file gave and
   the run's files, each buffer decided by the subject path of its real
   path as the verify job decides it (`spec/verify.md` §2.1). Every
   post-image parse of `declare` and `units --post-image` with an image
@@ -1721,16 +1722,17 @@ as a `DECL` container to `--out`.
   never wrongly `verified`.
   An image of an observer that does not parse `ok` contributes no record
   and is a warning: `slip: warning: declare: <main file>: the <pre|post>-image is <status>`.
-- With a `relocate` line, the pre-image's walk also gives its `Facts`
-  under the run's files (`spec/verify.md` §2.3: `DependencyEntity`, the
-  rules of undefined friends), each buffer decided by the subject path
-  of its real path. An `--owned` entry that covers no file a selected
-  pre-image read (WP-053 review F2: `--owned <post tree>`) is a warning,
-  the status unchanged: `slip: warning: declare: --owned <real path>
-  covers no file the selected observers' pre-images read`.
+- With a `relocate` or `existing` line, the pre-image's walk also gives
+  its `Facts` under the run's files (`spec/verify.md` §2.3:
+  `DependencyEntity`, the rules of undefined friends), each buffer decided
+  by the subject path of its real path. An `--owned` entry that covers no
+  file a selected pre-image read (WP-053 review F2: `--owned <post tree>`)
+  is a warning, the status unchanged: `slip: warning: declare: --owned
+  <real path> covers no file the selected observers' pre-images read`.
 - The records of all selected observers together are the sets of
   `spec/verify.md` §2.3. Records of one `KeyId` from several observers
-  are one record.
+  are one record (except that local units retain the files their
+  declarations lie in, merged across all matching records of that key).
 
 Standard output:
 
@@ -1741,6 +1743,8 @@ changed <n>
 created <n>
 removed <n>
 kept <n>
+existing <n>           when either `existing` list is not empty (WP-144)
+existing_local <n>     when either `existing` list is not empty (WP-144)
 ```
 
 A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
