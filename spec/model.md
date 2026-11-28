@@ -1285,9 +1285,14 @@ silently read as "no entries" when it had some.
 wire-encoded blob published via `Store::publish_blob` under
 `blobs/<BLAKE3(bytes)>` (no `SLIP` container: the blob address already
 authenticates every byte). One blob is written per `(file, through)` group
-that has at least one entry. A worker remembers the blob ids it has already
-published to the store to skip redundant `publish_blob` calls across
-observers.
+that has at least one entry. Blobs in the store are immutable and Slip
+never deletes blobs, so a shard may safely name a blob id rather than
+copying its entries, and a worker may remember the blob ids it has already
+published to the currently open store (clearing that cache if the store
+changes) to skip redundant `publish_blob` calls across observers. The
+reader of section 35 (stage 3) still fails closed: any observer whose named
+`OwnershipList` blob is missing, fails to decode, or does not hash to its
+id is `failed`.
 
 ```
 OwnershipList := version: uv             1 (`OwnershipList::VERSION`)
@@ -1307,8 +1312,14 @@ Fixed         := key:     digest         own key id (unmapped)
                  as:      FixedAs        t = 0 | m = 1
                  line:    uv             1-based, or 0 iff column is 0
                  column:  uv             1-based, or 0 iff line is 0
-                 name:    str            entity display name, at most 4096 bytes
+                 name:    str            display-only entity name (never joined), at most 4096 bytes
 ```
+
+`Fixed.name` is display-only and is never used as a join key (joins compare
+`key` and `post` digests only). On write, the verify task clips any
+`Fixed.name` longer than 4096 bytes at a UTF-8 character boundary to at
+most 4096 bytes (`clip_message`) and counts the clipped entries in
+`verify.ownership.clipped`.
 
 **Version rule.** `version` is checked first at byte 0 (JSON path
 `version`): `0` or any value above `OwnershipList::VERSION` (1) is
@@ -1337,7 +1348,10 @@ of worker blob caching:
 - `verify.ownership.fixed`: total `Fixed` entries across the observer's lists;
 - `verify.ownership.lists`: number of blob ids in section 35;
 - `verify.ownership.bytes`: sum of encoded byte lengths of the observer's
-  `OwnershipList` blobs.
+  `OwnershipList` blobs;
+- `verify.ownership.clipped`: number of `Fixed` entries across the
+  observer's lists whose display `name` was clipped at a UTF-8 character
+  boundary to at most 4096 bytes (0 when none were clipped).
 
 ## 9. The run record
 

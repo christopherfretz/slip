@@ -477,7 +477,14 @@ fn ownership_list_reader_rows() {
         check(&bad, "fixed[0].line", at.fixed_line[0], "line is 0 and column is not");
     }
 
-    // Row 8: fixed name > 4096 bytes.
+    // Row 8: fixed name at most 4096 bytes — exact 4096 bytes accepted, 4097 bytes rejected.
+    let mut exact = sample_list();
+    exact.fixed[2].name = "a".repeat(MESSAGE_MAX);
+    exact.validate().unwrap();
+    let exact_bytes = exact.to_bytes();
+    assert_eq!(OwnershipList::from_bytes(&exact_bytes).unwrap(), exact);
+    assert_eq!(OwnershipList::from_json(&exact.to_json()).unwrap(), exact);
+
     let mut bad = sample_list();
     bad.fixed[2].name = "a".repeat(MESSAGE_MAX + 1);
     let (_, at) = raw_list(OwnershipList::VERSION, &bad);

@@ -1335,6 +1335,7 @@ fn wp150_stage2_blobs_and_counters_end_to_end() {
     assert_eq!(counter_value(&s0, "verify.ownership.fixed"), Some(1));
     assert_eq!(counter_value(&s0, "verify.ownership.lists"), Some(1));
     assert_eq!(counter_value(&s0, "verify.ownership.bytes"), Some(*len0 as u64));
+    assert_eq!(counter_value(&s0, "verify.ownership.clipped"), Some(0));
 
     // Check u1's section 35, blob and counters, and verify T join key matches u0's fixed key.
     let lists1 = read_lists(&tree.store, &s1);
@@ -1351,6 +1352,7 @@ fn wp150_stage2_blobs_and_counters_end_to_end() {
     assert_eq!(counter_value(&s1, "verify.ownership.fixed"), Some(0));
     assert_eq!(counter_value(&s1, "verify.ownership.lists"), Some(1));
     assert_eq!(counter_value(&s1, "verify.ownership.bytes"), Some(*len1 as u64));
+    assert_eq!(counter_value(&s1, "verify.ownership.clipped"), Some(0));
 
     // S9: own/own.h entered through dep/ro_inc.h records `through`.
     let includer_tree = Tree::new(
@@ -1399,6 +1401,7 @@ fn wp150_stage2_blobs_and_counters_end_to_end() {
         "verify.ownership.fixed",
         "verify.ownership.lists",
         "verify.ownership.bytes",
+        "verify.ownership.clipped",
     ] {
         assert_eq!(counter_value(&internal_shard, name), Some(0), "{name}");
     }
@@ -1466,4 +1469,69 @@ fn wp150_stage2_worker_remembers_published_blobs() {
         verify_caching(&tree.store, &tree.job(&ob, Phase::Verify, 1), &params, &mut fresh).unwrap();
     assert_eq!(sb2.ownership.as_ref().unwrap(), &[blob_id]);
     assert!(blob_path.exists(), "fresh worker publishes the blob");
+}
+
+// WP-150 stage 2 fix round 1 (SF1 #9): switching stores in `VerifyTask` clears
+// the worker's published-id cache and re-publishes the ownership list blob into
+// the second store.
+#[test]
+fn wp150_stage2_verify_task_store_switch_clears_cache() {
+    use slip_cli::worker::VerifyTask;
+    use slip_exec::worker::Post;
+
+    let tree = Tree::new("wp150-store-switch", &[("dep/d.h", S1_D), ("u0.cpp", S1_U0)], &[]);
+    let store_a = Store::open(&tree.base.join("store-a"), Access::Shared).unwrap();
+    let store_b = Store::open(&tree.base.join("store-b"), Access::Shared).unwrap();
+    let declared = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(RO)));
+    let declared_bytes = declared.to_bytes();
+    let declared_id = store_a.publish_declared(&declared_bytes).unwrap();
+    assert_eq!(store_b.publish_declared(&declared_bytes).unwrap(), declared_id);
+
+    let obs = tree.observer_of("u0.cpp", &[]);
+    let plan = Digest([7; 32]);
+    let map_job = Job {
+        store: bytes(store_a.root()),
+        plan,
+        phase: Phase::Map,
+        round: 0,
+        observer: obs.clone(),
+        transform: None,
+        post: None,
+    };
+    let map_shard = MapTask::new().run(&map_job).unwrap();
+    let map_bytes = map_shard.to_bytes();
+    store_a.publish_shard(&plan, Phase::Map, 0, &obs.id, &map_bytes).unwrap();
+    store_b.publish_shard(&plan, Phase::Map, 0, &obs.id, &map_bytes).unwrap();
+
+    let post = Post { pre: 0, declared: declared_id, image: tree.image().to_post() };
+    let job_a = Job {
+        store: bytes(store_a.root()),
+        plan,
+        phase: Phase::Verify,
+        round: 1,
+        observer: obs.clone(),
+        transform: None,
+        post: Some(post.clone()),
+    };
+    let job_b = Job { store: bytes(store_b.root()), ..job_a.clone() };
+
+    let mut task = VerifyTask::new(64, 16);
+    let sa = task.run(&job_a).unwrap();
+    let ids_a = sa.ownership.as_ref().expect("section 35 in store A");
+    assert_eq!(ids_a.len(), 1);
+    let blob_id = ids_a[0];
+    assert!(store_a.blob_path(&blob_id).exists(), "blob published to store A");
+    assert!(!store_b.blob_path(&blob_id).exists(), "store B has no blob yet");
+
+    // Same VerifyTask instance switches to store B: cache must clear so blob is
+    // published into store B as well.
+    let sb = task.run(&job_b).unwrap();
+    assert_eq!(sb.ownership.as_ref().unwrap(), &[blob_id]);
+    assert!(
+        store_b.blob_path(&blob_id).exists(),
+        "store switch must clear published cache and publish blob into store B"
+    );
+    assert!(store_b.read_blob(&blob_id).unwrap().is_some());
 }
