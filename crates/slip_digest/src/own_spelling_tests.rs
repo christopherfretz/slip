@@ -847,3 +847,29 @@ fn pending_cause_matching_is_exact() {
     let wrong_comment = "# pending\n# see spelling/friend-name\n# needs: kiln\nchanged S\n";
     assert!(!pending_names_cause(wrong_comment, "spelling/friend-name"));
 }
+
+/// WP-126 FR1 (kills R7): off unit level (`w.in_key > 0`), a resolved
+/// `FriendForm` raises `w.left_out` when its qualifier names a type or it has
+/// written template arguments, and does not raise `w.left_out` for a
+/// namespace-only qualifier with no arguments.
+#[test]
+fn friend_form_resolved_raises_left_out_off_unit_level() {
+    let check = |src: &str, want_delta: u64| {
+        crate::decl_func::tests::with_walk(src, |w| {
+            let fds = crate::decl_func::tests::of_kind(w, DeclKind::Friend);
+            assert_eq!(fds.len(), 1, "{src}");
+            let fd = fds[0];
+            let target = slip_kiln::written::friend_target(w.ast, fd);
+            let before = w.left_out;
+            w.in_key += 1;
+            let mut s = Stream::new();
+            super::friend_name(w, &mut s, fd, target);
+            w.in_key -= 1;
+            assert_eq!(s.cause(), None, "{src}");
+            assert_eq!(w.left_out - before, want_delta, "{src}");
+        });
+    };
+    check("struct B { void g(); }; struct S { friend void B::g(); };\n", 1);
+    check("template<class T> void h(T); struct S { friend void h<int>(int); };\n", 1);
+    check("namespace n { void f(); } struct S { friend void n::f(); };\n", 0);
+}

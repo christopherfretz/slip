@@ -1548,7 +1548,9 @@ The rest of profile mode:
        `Walk::write_type` already reads); for `FriendFormAnswer::Row(view)`,
        a resolved friend (`FriendTarget::Decl`, not `DEPENDENT`) reads its
        written `qualifier` and `args` into the unit's own-spelling list (or
-       raises the mark off unit level), while an unresolved or
+       raises the mark off unit level) and writes its own `heads` and
+       `requires` when present (e.g. a qualified friend class template
+       `template<class U> friend class N::X;`), while an unresolved or
        per-specialisation friend (`FriendFormFlags::DEPENDENT`, or a
        function-type target) writes its `kind`, `EVERY_SPEC`/`DEPENDENT`
        flags, `qualifier` (`write_written_nns`), `args` (`write_args`),
@@ -2985,10 +2987,11 @@ is the friend declaration, its target (`FriendTarget`) and the class's
 ordinary stream fields and are read by `own_spelling::friend_name` (§4.4
 "Spellings" rule 11, WP-126): for a resolved friend, `qualifier` and `args`
 feed the unit's own-spelling list without making requalification or
-written-vs-deduced non-dependent arguments differ; for an unresolved or
-per-specialisation friend (`DEPENDENT` or a function-type target), the row's
-semantic parts are written into the friend unit's stream. `NotCarried` (from
-a module image) stays indeterminate (`spelling/friend-name`).
+written-vs-deduced non-dependent arguments differ, and any own `heads` or
+trailing `requires` on the row are written into the friend unit's stream; for
+an unresolved or per-specialisation friend (`DEPENDENT` or a function-type
+target), the row's semantic parts are written into the friend unit's stream.
+`NotCarried` (from a module image) stays indeterminate (`spelling/friend-name`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|

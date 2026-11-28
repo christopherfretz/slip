@@ -1014,7 +1014,11 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured.
+///     instantiation-dependent operand or found set is captured. If the row
+///     also carries its own `heads` or trailing `requires` (e.g. a qualified
+///     friend class template `template<class U> friend class N::X;`), those
+///     are written into `s` as in the unresolved branch so a mismatched own
+///     template-head or requires-clause differs.
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
@@ -1048,6 +1052,8 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
     }
     let unresolved = flags.contains(FriendFormFlags::DEPENDENT)
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
+    let head_list: Vec<TemplateParamListId> =
+        ast.lists.iter::<TemplateParamListId>(heads).collect();
     if !unresolved {
         if w.unit_level() {
             if let Some(qual) = qualifier {
@@ -1058,6 +1064,9 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
             }
         } else if qualifier.is_some_and(|qual| nns_left_out(w, qual)) || args.is_some() {
             w.left_out += 1;
+        }
+        if !head_list.is_empty() || requires.is_some() {
+            write_friend_heads_and_requires(w, s, &head_list, requires);
         }
         return;
     }
@@ -1101,10 +1110,17 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
             }
         }
     }
-    let head_list: Vec<TemplateParamListId> =
-        ast.lists.iter::<TemplateParamListId>(heads).collect();
+    write_friend_heads_and_requires(w, s, &head_list, requires);
+}
+
+fn write_friend_heads_and_requires(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    head_list: &[TemplateParamListId],
+    requires: Option<ExprId>,
+) {
     s.count(head_list.len());
-    for head in head_list {
+    for &head in head_list {
         if w.in_key > 0 {
             crate::templ::template_head(w, s, head);
         } else {

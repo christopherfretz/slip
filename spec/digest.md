@@ -1805,14 +1805,15 @@ and no existing determinate unit's stream, key or tag changes
 (`spec/landed/digest-kinds/WP-173.md`). `scheme` stays 3 (confirmed by
 the supervisor at the merge).
 WP-126 reads `Ast::friend_form` (Kiln WP-3164) in `own_spelling::friend_name`
-(turning previously indeterminate `spelling/friend-name` friends determinate;
+(turning previously indeterminate `spelling/friend-name` friends determinate,
+and writing own `heads` and `requires` on resolved rows that carry them;
 `NotCarried` from a module image stays indeterminate) and writes the unit
 own-spelling list at the end of resolved and `default_argument` unit streams
 (`demand::write_part`, closing wrong equals where a resolved `definition` or
 `default_argument` unit pushed spelling facts such as `Fact::Chosen` or
-`Fact::Found`; `spec/landed/digest/WP-126.md`). No baseline of scheme 3 is
-recorded since WP-173, so it shares the number 3 (for the supervisor to
-confirm at the merge).
+`Fact::Found`; `spec/landed/digest/WP-126.md`). **Ruled: `scheme` stays 3:**
+no baseline of scheme 3 has been recorded (`bench/baselines` dates from
+WP-050), so WP-126 shares `scheme = 3`.
 
 WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `existing: &'a [Digest]` and `existing_local: &'a [ExistingLocal]` to

@@ -4257,6 +4257,14 @@ struct FriendInTemplateRow<'a> {
     src: &'a [u8],
     target: &'a [&'a str],
     want_post_substr: &'a str,
+    /// Negative control (WP-126 FR1 SF3): a sibling source containing another
+    /// template or member `h` with the same signature; after renaming `target`
+    /// to `g`, replacing `wrong_from` with `wrong_to` in the post-image leaves
+    /// a valid C++ program (0 parse errors) whose friend names `h` instead of
+    /// `g`, which digest verification must reject with non-empty differences.
+    neg_src: &'a [u8],
+    wrong_from: &'a str,
+    wrong_to: &'a str,
 }
 
 fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) {
@@ -4317,6 +4325,33 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
 
     // 3) Confirm the pre-image has no indeterminate units.
     assert_no_friend_name_indeterminate_causes(row.name, &files);
+
+    // 4) Negative control (SF3): editing the post-image friend to name another
+    //    existing template/member (`h`) parses cleanly with 0 errors and MUST
+    //    fail verification with non-empty digest differences.
+    let neg_files: [(&str, &[u8]); 1] = [("main.cpp", row.neg_src)];
+    let wrong_r = end_to_end_kind(
+        &format!("{}-wrong-target", row.name),
+        &neg_files,
+        &["main.cpp"],
+        row.target,
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &|post| edit_back(post, "main.cpp", row.wrong_from, row.wrong_to),
+    );
+    assert!(
+        wrong_r.refusals.is_empty(),
+        "{}-wrong-target: unexpected refusals: {:?}",
+        row.name,
+        wrong_r.refusals
+    );
+    assert!(
+        !wrong_r.differences.is_empty(),
+        "{}-wrong-target: redirecting friend to another target must fail verification with differences",
+        row.name
+    );
 }
 
 fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) {
@@ -4366,24 +4401,36 @@ fn wp149_elaborated_friend_in_class_template_verifies() {
             src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
             target: &["n", "f"],
             want_post_substr: "friend int g<>(int);",
+            neg_src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class T> int h(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            wrong_from: "friend int g<>(int);",
+            wrong_to: "friend int h<>(int);",
         },
         FriendInTemplateRow {
             name: "wp149-s1a-explicit-arg",
             src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<int>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
             target: &["n", "f"],
             want_post_substr: "friend int g<int>(int);",
+            neg_src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class T> int h(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<int>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            wrong_from: "friend int g<int>(int);",
+            wrong_to: "friend int h<int>(int);",
         },
         FriendInTemplateRow {
             name: "wp149-s1b-dep-member",
             src: b"namespace n { template <class T> struct S { int f(T&); }; } template <class V> class X { int p = 4; template <class T> friend int n::S<T>::f(T&); }; template <class T> int n::S<T>::f(T& t) { return t.p; } int u() { X<int> x; n::S<X<int>> s; return s.f(x); }\n",
             target: &["n", "S", "f"],
             want_post_substr: "template <class T> friend int n::S<T>::g(T&);",
+            neg_src: b"namespace n { template <class T> struct S { int f(T&); int h(T&); }; } template <class V> class X { public: int p = 4; template <class T> friend int n::S<T>::f(T&); }; template <class T> int n::S<T>::f(T& t) { return t.p; } int u() { X<int> x; n::S<X<int>> s; return s.f(x); }\n",
+            wrong_from: "template <class T> friend int n::S<T>::g(T&);",
+            wrong_to: "template <class T> friend int n::S<T>::h(T&);",
         },
         FriendInTemplateRow {
             name: "wp149-s1c-member-friend",
             src: b"namespace n { class X; struct B { int f(const X&); }; template <class T> class Y { int p = 3; friend int B::f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { Y<int> y; return x.p; } } int u() { n::B b; n::X* x = nullptr; return x ? b.f(*x) : 0; }\n",
             target: &["n", "B", "f"],
             want_post_substr: "friend int B::g(const X&);",
+            neg_src: b"namespace n { class X; struct B { int f(const X&); int h(const X&); }; template <class T> class Y { int p = 3; friend int B::f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { Y<int> y; return x.p; } } int u() { n::B b; n::X* x = nullptr; return x ? b.f(*x) : 0; }\n",
+            wrong_from: "friend int B::g(const X&);",
+            wrong_to: "friend int B::h(const X&);",
         },
     ];
     for row in &rows {
