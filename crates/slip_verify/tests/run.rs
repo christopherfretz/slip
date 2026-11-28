@@ -1712,6 +1712,8 @@ fn existing_shard(
     };
     let mut s = ok_shard(obs, verdict, None);
     s.rule_use = Some(RuleUse { rules, uses: vec![], kept: vec![] });
+    // WP-150: a shard with a rule-use section carries its ownership section.
+    s.ownership = Some(Vec::new());
     if !existing.is_empty() || !local.is_empty() {
         s.existing_use = Some(ExistingUse { existing, local });
     }
