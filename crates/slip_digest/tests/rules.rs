@@ -1649,7 +1649,11 @@ fn wp144_probe_abort_clean_and_aborted_directives() {
                     include: &[""],
                     std: "c++20",
                 };
-                slip_kiln::snippet::parse(&snippet, |p| {
+                // With the written-reference table, as every digested parse
+                // (WP-156): without it `<order>::<operands>` is
+                // `kiln/written-refs-not-recorded`.
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                     let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
@@ -1848,7 +1852,11 @@ fn wp144_probe_abort_deep_namespace_listed() {
                     include: &[""],
                     std: "c++20",
                 };
-                slip_kiln::snippet::parse(&snippet, |p| {
+                // With the written-reference table, as every digested parse
+                // (WP-156): without it `<order>::<operands>` is
+                // `kiln/written-refs-not-recorded`.
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                     let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };

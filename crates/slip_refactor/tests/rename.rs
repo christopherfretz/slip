@@ -4264,6 +4264,9 @@ struct FriendInTemplateRow<'a> {
     want_post_substr: &'a str,
     want_class_template: &'a str,
     want_friend_prefix: &'a str,
+    /// The friend names a specialisation (`f<>`, `f<int>`), so it has an
+    /// operand unit (T5, WP-156 fix round 5), loud with the friend.
+    friend_operands: bool,
 }
 
 fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) {
@@ -4315,8 +4318,20 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
         &right,
     );
     assert!(r.refusals.is_empty(), "{}: {:?}", row.name, r.refusals);
+    // WP-156 fix round 5: T5 is decided on the pattern entry's holder, so
+    // the friend's specialisation row of `f` is written and the friend's
+    // operand unit changes with it; the friend is loud already.
+    let operands =
+        |d: &String| d.starts_with(row.want_friend_prefix) && d.ends_with("::<operands>");
     assert_eq!(
-        r.differences.len(),
+        r.differences.iter().filter(|d| operands(d)).count(),
+        usize::from(row.friend_operands),
+        "{}: the friend's operand unit, in {:?}",
+        row.name,
+        r.differences
+    );
+    assert_eq!(
+        r.differences.iter().filter(|d| !operands(d)).count(),
         2,
         "{}: expected exactly class template + friend changed, got {:?}",
         row.name,
@@ -4338,11 +4353,13 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
     );
 
     // 3) Confirm the exact `slip_digest` indeterminate cause on the pre-image:
-    //    both indeterminate units carry `Cause::Unaccounted("spelling/friend-name")`.
-    assert_friend_name_indeterminate_causes(row.name, &files);
+    //    every indeterminate unit (the class template, the friend and the
+    //    friend's operand unit when it has one) carries
+    //    `Cause::Unaccounted("spelling/friend-name")`.
+    assert_friend_name_indeterminate_causes(row.name, &files, 2 + usize::from(row.friend_operands));
 }
 
-fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) {
+fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])], units: usize) {
     let tree = Tree::new(&common::work_root(), &format!("{name}-cause"), files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
@@ -4371,12 +4388,16 @@ fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) 
         })
         .unwrap();
     let pre_causes = pre_causes.unwrap();
-    assert_eq!(pre_causes.len(), 2, "{name}: expected 2 indeterminate units, got {pre_causes:?}");
+    assert_eq!(
+        pre_causes.len(),
+        units,
+        "{name}: expected {units} indeterminate units, got {pre_causes:?}"
+    );
     assert!(
         pre_causes
             .iter()
             .all(|(_, c)| *c == slip_digest::Cause::Unaccounted("spelling/friend-name")),
-        "{name}: expected spelling/friend-name on both units, got {pre_causes:?}"
+        "{name}: expected spelling/friend-name on every unit, got {pre_causes:?}"
     );
 }
 
@@ -4398,6 +4419,7 @@ fn wp149_known_mismatch_elaborated_friend_in_class_template() {
             want_post_substr: "friend int g<>(int);",
             want_class_template: "main.cpp: changed n::B",
             want_friend_prefix: "main.cpp: changed n::B::<friend ",
+            friend_operands: true,
         },
         FriendInTemplateRow {
             name: "wp149-s1a-explicit-arg",
@@ -4406,6 +4428,7 @@ fn wp149_known_mismatch_elaborated_friend_in_class_template() {
             want_post_substr: "friend int g<int>(int);",
             want_class_template: "main.cpp: changed n::B",
             want_friend_prefix: "main.cpp: changed n::B::<friend ",
+            friend_operands: true,
         },
         FriendInTemplateRow {
             name: "wp149-s1b-dep-member",
@@ -4414,6 +4437,7 @@ fn wp149_known_mismatch_elaborated_friend_in_class_template() {
             want_post_substr: "template <class T> friend int n::S<T>::g(T&);",
             want_class_template: "main.cpp: changed X",
             want_friend_prefix: "main.cpp: changed X::<friend ",
+            friend_operands: false,
         },
         FriendInTemplateRow {
             name: "wp149-s1c-member-friend",
@@ -4422,6 +4446,7 @@ fn wp149_known_mismatch_elaborated_friend_in_class_template() {
             want_post_substr: "friend int B::g(const X&);",
             want_class_template: "main.cpp: changed n::Y",
             want_friend_prefix: "main.cpp: changed n::Y::<friend ",
+            friend_operands: false,
         },
     ];
     for row in &rows {
