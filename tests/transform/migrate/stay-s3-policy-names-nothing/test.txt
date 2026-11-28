@@ -1,0 +1,5 @@
+spec: namespace-migration §3.1
+run: migrate --from legacy --to acme
+state: usage
+policy: policy.txt
+xfail: needs M4-S0

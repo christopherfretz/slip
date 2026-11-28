@@ -166,6 +166,8 @@ pub struct Test {
     pub require: Vec<Capability>,
     /// `symlink`: symbolic links created in the work tree; sorted by `link`.
     pub symlinks: Vec<Symlink>,
+    /// `policy`: policy file in the test directory, passed as `--policy`.
+    pub policy: Option<String>,
     pub xfail: Option<String>,
     /// `cdb.json` exists.
     pub cdb: bool,
@@ -217,16 +219,21 @@ impl Test {
     }
 }
 
-/// The names a test directory may hold (§6.2).
+/// The names a test directory may hold (§6.2). Area `migrate` also requires
+/// `why.md`, and a `policy: <file>` directive allows that file.
 const ENTRIES: [&str; 5] = ["test.txt", "pre", "post", "expect.txt", "cdb.json"];
+
+/// Names a `policy` directive may not take (the fixed entries of a test).
+const RESERVED_ENTRIES: [&str; 6] = ["test.txt", "pre", "post", "expect.txt", "cdb.json", "why.md"];
 
 /// Options the runner gives every run itself (§6.3 step 2), which `run`
 /// may not name.
-const RUNNER_OPTIONS: [&str; 13] = [
+const RUNNER_OPTIONS: [&str; 14] = [
     "--db",
     "--plan",
     "--owned",
     "--readonly",
+    "--policy",
     "--store",
     "--relative-to",
     "--write",
@@ -245,7 +252,8 @@ const RUNNER_OPTIONS: [&str; 13] = [
 /// `pre/`, an entry of the directory that a test does not have.
 pub fn parse_test(dir: &Path) -> Result<Test, String> {
     let (area, name) = area_and_name(dir)?;
-    check_entries(dir)?;
+    let declared_policy = scan_policy_name(dir);
+    check_entries(dir, &area, declared_policy.as_deref())?;
     let text = std::fs::read(dir.join("test.txt")).map_err(|e| format!("test.txt: {e}"))?;
     let text = String::from_utf8(text).map_err(|_| "test.txt: not UTF-8".to_owned())?;
     let pre_dir = dir.join("pre");
@@ -261,6 +269,9 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
             continue;
         }
         d.line(n, line, &pre).map_err(|e| format!("test.txt:{n}: {e}"))?;
+    }
+    if let Some(policy) = &d.policy {
+        check_policy_file(dir, policy)?;
     }
     let declared_links: std::collections::BTreeSet<&str> =
         d.symlinks.iter().map(|(_, s)| s.link.as_str()).collect();
@@ -333,6 +344,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         oracle_off,
         require,
         symlinks,
+        policy: d.policy,
         xfail: d.xfail,
         cdb: dir.join("cdb.json").is_file(),
         expect: dir.join("expect.txt").is_file(),
@@ -362,7 +374,54 @@ fn is_word(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
 }
 
-fn check_entries(dir: &Path) -> Result<(), String> {
+/// Reads the first valid `policy: <name>` directive from `dir/test.txt`, if
+/// `test.txt` is a regular non-symlink UTF-8 file, so [`check_entries`] can
+/// admit that file before the full directive parse runs.
+fn scan_policy_name(dir: &Path) -> Option<String> {
+    let path = dir.join("test.txt");
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    for line in text.split('\n') {
+        if let Some(value) = line.strip_prefix("policy: ")
+            && is_policy_filename(value)
+        {
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+fn is_policy_filename(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && !value.contains(['/', '\t', ' '])
+        && value != "."
+        && value != ".."
+        && !RESERVED_ENTRIES.contains(&value)
+}
+
+fn check_policy_file(dir: &Path, policy: &str) -> Result<(), String> {
+    let p = dir.join(policy);
+    match std::fs::symlink_metadata(&p) {
+        Ok(m) if m.file_type().is_symlink() => {
+            Err(format!("policy: `{policy}` is a symbolic link"))
+        }
+        Ok(m) if !m.is_file() => Err(format!("policy: `{policy}` is not a regular file")),
+        Ok(_) => {
+            let bytes = std::fs::read(&p).map_err(|e| format!("policy `{policy}`: {e}"))?;
+            if String::from_utf8(bytes).is_err() {
+                return Err(format!("policy `{policy}`: not UTF-8"));
+            }
+            Ok(())
+        }
+        Err(_) => Err(format!("policy: `{policy}` does not exist in test directory")),
+    }
+}
+
+fn check_entries(dir: &Path, area: &str, policy: Option<&str>) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut names = Vec::new();
     for entry in entries {
@@ -371,9 +430,17 @@ fn check_entries(dir: &Path) -> Result<(), String> {
     }
     names.sort();
     for n in names {
-        if !ENTRIES.iter().any(|e| n == *e) {
+        let allowed = ENTRIES.iter().any(|e| n == *e)
+            || (area == "migrate" && n == "why.md")
+            || policy.is_some_and(|p| n == p);
+        if !allowed {
+            let expected = if area == "migrate" {
+                "test.txt, pre/, post/, expect.txt, cdb.json, why.md, or the `policy` file"
+            } else {
+                "test.txt, pre/, post/, expect.txt, cdb.json"
+            };
             return Err(format!(
-                "`{}` is not an entry of a test (test.txt, pre/, post/, expect.txt, cdb.json)",
+                "`{}` is not an entry of a test ({expected})",
                 n.to_string_lossy()
             ));
         }
@@ -396,6 +463,17 @@ fn check_entries(dir: &Path) -> Result<(), String> {
     }
     if !dir.join("test.txt").is_file() {
         return Err("no test.txt".into());
+    }
+    if area == "migrate" {
+        let why = dir.join("why.md");
+        if !why.is_file() {
+            return Err("no why.md (required in area `migrate`)".into());
+        }
+        let bytes = std::fs::read(&why).map_err(|e| format!("why.md: {e}"))?;
+        let text = String::from_utf8(bytes).map_err(|_| "why.md: not UTF-8".to_owned())?;
+        if text.trim().is_empty() {
+            return Err("why.md is empty".into());
+        }
     }
     Ok(())
 }
@@ -470,6 +548,7 @@ struct Directives {
     oracle_off: Vec<(Oracle, String)>,
     require: Vec<Capability>,
     symlinks: Vec<(usize, Symlink)>,
+    policy: Option<String>,
     xfail: Option<String>,
     post_none: bool,
     timeout: Option<u64>,
@@ -648,6 +727,14 @@ impl Directives {
                 }
                 self.symlinks
                     .push((line_no, Symlink { link: path.to_owned(), target: target.to_owned() }));
+            }
+            "policy" => {
+                if !is_policy_filename(value) {
+                    return Err(format!(
+                        "policy: `{value}` is not a plain file name in the test directory"
+                    ));
+                }
+                once(&mut self.policy, "policy", value.to_owned())?;
             }
             "xfail" => once(&mut self.xfail, "xfail", value.to_owned())?,
             "post" => {

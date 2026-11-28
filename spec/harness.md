@@ -404,9 +404,13 @@ tests/transform/<area>/<name>/
   post/           the files of the expected post-image that differ from pre/, at the same relative paths
   expect.txt      the expected standard output of the run (§6.3)
   cdb.json        optional: the compilation database, with @ROOT@ for the tree's directory
+  why.md          required in area `migrate`: the rule and expected outcome
+  <policy>        optional: the policy file named by `policy:` in `test.txt`
 ```
 
-`<area>` is the transform (`rename`). Sources are self-contained: no
+`<area>` is the transform (`rename`, `migrate`). An area directory may
+also hold a regular file `INDEX.md`; any other non-directory entry there
+is an error of discovery. Sources are self-contained: no
 system header. A directory `pre/dep/` is read-only code, as in
 `spec/pitfalls.md`.
 
@@ -429,6 +433,7 @@ and lines starting with `#` are skipped:
 | `symlink` | `<link> -> <target>`: a symbolic link the runner creates in the work tree before each run (relative `<link>` not colliding with `pre/` or another symlink, relative `<target>` staying inside the tree and passing through no other declared symlink; never stored in git; may repeat) | none |
 | `post` | `none`: the run may write and writes nothing (below) | absent |
 | `timeout` | the seconds each invocation (of `slip`, and of clang by the clang oracle) may take, 1 to 86400 | 600 |
+| `policy` | a plain file name in the test directory (not one of the fixed entries), passed to `slip` as `--policy <path>` | absent |
 | `xfail` | the reason the test is expected to fail | absent |
 
 Without `cdb.json`, each main file has the command
@@ -455,15 +460,18 @@ runner creates them in the work tree.
 
 ```
 cargo xtask transform [--only <substring>]… [--bless] [-j <n>] [--no-clang] [--slip <path>]
-        [--verbose]
+        [--verbose] [--clang-lint]
 ```
 
 `--slip` names the executable under test (default: the workspace's
 `slip`, which the runner builds first); the runner's own tests give it a
-scripted stand-in. `--no-clang` is §6.4's. The tests are the directories
-`tests/transform/<area>/<name>/`; any other entry there (a file, a
-symbolic link) is an error of discovery, and `--only` that selects no
-test is an error.
+scripted stand-in. `--no-clang` is §6.4's. `--clang-lint` runs the clang
+oracle (§6.4) over every `migrate` fixture's `pre/` and expected `post/`
+(or every test matching `--only`) without building or running `slip`,
+failing if clang rejects any command or leaves a `post/` file uncompiled.
+The tests are the directories `tests/transform/<area>/<name>/`; any other
+entry there (a file other than `INDEX.md` inside an area, a symbolic link)
+is an error of discovery, and `--only` that selects no test is an error.
 
 For each test, in byte order of paths:
 
@@ -474,10 +482,14 @@ For each test, in byte order of paths:
    case-insensitive`, the runner probes whether the work directory's
    volume folds case, and skips the test (`SKIP`) if it does not. Nothing
    is written into the test's own directory except by `--bless`.
-2. `slip <run> --db <database> --owned … --readonly … --store <store>
+2. `slip <run> --db <database> --owned … --readonly … [--policy <file>] --store <store>
    --relative-to <tree> --write -j 2` and the `allow` options. `--write` is
    always given: a result that does not permit it must leave the tree
-   untouched, and the test checks that. Every invocation (this one and
+   untouched, and the test checks that. If `slip` exits with status 2 and
+   first standard-error line ``slip: unknown command `<cmd>` ``, the
+   command does not exist yet and the run is a `FAIL` (hence `XFAIL` under
+   `xfail:`, never `ERROR` and never a false pass for `state: usage`; an
+   unexpected pass under `xfail:` is `XPASS` and fails the gate). Every invocation (this one and
    the oracles') runs in a process group of its own and has the test's
    `timeout`: when it ends, the whole group is killed and the test is
    `KILLED`, also when the invocation itself has ended and a process it
