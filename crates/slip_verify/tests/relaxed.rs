@@ -476,6 +476,8 @@ fn verify_shard_with_relaxed(
         rebuilt_use: None,
         existing_use: None,
         ownership: has_rules.then_some(Vec::new()),
+        token_use: None,
+        watched_rows: None,
         relaxed,
     };
     shard.validate().expect("valid shard");

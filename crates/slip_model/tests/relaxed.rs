@@ -1,6 +1,6 @@
 //! Section 42 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
 //! WP-187): binary and JSON round-trips, reader guards, exact file offsets and
-//! JSON paths, and confirmation that unassigned section IDs 36..=41 are still
+//! JSON paths, and confirmation that unassigned section IDs 38..=41 are still
 //! refused as `UnknownSection`.
 
 use slip_model::agreement::Binding;
@@ -97,6 +97,8 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
         relaxed,
     }
 }
@@ -331,14 +333,14 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
 }
 
 #[test]
-fn unassigned_section_ids_36_to_41_are_unknown() {
-    // Take a valid shard's sections and append an unassigned id in 36..=41.
+fn unassigned_section_ids_38_to_41_are_unknown() {
+    // Take a valid shard's sections and append an unassigned id in 38..=41.
     let base = verify_shard(Some(ok_verdict(VerdictKind::Verified)), None);
     let bin = base.to_bytes();
     let reader = Reader::open(&bin, Shard::KIND, Shard::VERSION).unwrap();
     let existing: Vec<(u64, Vec<u8>)> =
-        (1u64..=35).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
-    for id in 36u64..=41 {
+        (1u64..=37).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
+    for id in 38u64..=41 {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for (sid, payload) in &existing {
             w.section(*sid, payload);

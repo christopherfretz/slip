@@ -314,17 +314,8 @@ fn coverage(pre: &Digests, post: &Digests, full: &Comparison, cov: &mut Coverage
     }));
 }
 
-/// The property of §4.1 for one pair; `Err` says what failed.
-fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> Result<(), String> {
-    comparable(pre, post)?;
-    let all_pre: Vec<&Group> = pre.groups.iter().collect();
-    let all_post: Vec<&Group> = post.groups.iter().collect();
-    let full = compare_groups(&all_pre, &all_post, ex).map_err(|e| e.to_string())?;
-    for f in &full.findings {
-        cov.findings[kind_index(f.kind)] += 1;
-    }
-    // §6: the verdict of every comparison is valid under slip_model's rules.
-    let shard = Shard {
+fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
+    Shard {
         observer: dg(1),
         phase: Phase::Verify,
         round: 1,
@@ -344,9 +335,23 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
         relaxed: None,
-    };
-    shard.validate()?;
+    }
+}
+
+/// The property of §4.1 for one pair; `Err` says what failed.
+fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> Result<(), String> {
+    comparable(pre, post)?;
+    let all_pre: Vec<&Group> = pre.groups.iter().collect();
+    let all_post: Vec<&Group> = post.groups.iter().collect();
+    let full = compare_groups(&all_pre, &all_post, ex).map_err(|e| e.to_string())?;
+    for f in &full.findings {
+        cov.findings[kind_index(f.kind)] += 1;
+    }
+    // §6: the verdict of every comparison is valid under slip_model's rules.
+    verify_shard(post, &full).validate()?;
     cov.used += u64::from(!full.used.is_empty());
     cov.only_pre += u64::from(full.only_pre > 0);
     cov.only_post += u64::from(full.only_post > 0);

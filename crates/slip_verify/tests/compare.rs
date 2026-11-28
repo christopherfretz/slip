@@ -154,6 +154,8 @@ fn check_valid(v: &Verdict) {
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
         relaxed: None,
     };
     if let Err(e) = shard.validate() {
