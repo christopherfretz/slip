@@ -1014,15 +1014,30 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured. If the row
-///     also carries its own `heads` or trailing `requires` (e.g. a qualified
-///     friend class template `template<class U> friend class N::X;`), those
-///     are written into `s` as in the unresolved branch so a mismatched own
-///     template-head or requires-clause differs.
+///     instantiation-dependent operand or found set is captured. For a
+///     resolved friend **class template** (`FriendFormKind::Class`, whose
+///     `ClassTemplate` target key does not carry its own template-head), the
+///     friend's own `heads` (and `requires`) are written in key form
+///     (`template_head`, omitting defaults); the matching `FriendFormAnswer::None`
+///     path writes the `ClassTemplate` target's own head in the same form so
+///     requalifying `template<class U> friend class X;` to `N::X` stays equal
+///     while any mismatched head or head requires-clause differs. For a
+///     resolved friend function template (`FriendFormKind::Function`), the
+///     `FunctionTemplate` target's key already carries its heads and requires,
+///     so nothing extra is written (keeping requalification of `template<class
+///     T> friend int peek(const T &);` to `legacy::peek` equal, pitfall N25).
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
-        FriendFormAnswer::None => return,
+        FriendFormAnswer::None => {
+            if let FriendTarget::Decl(t) = target
+                && ast.decls.get(t).kind() == DeclKind::ClassTemplate
+                && let Some(info) = ast.template_info(t)
+            {
+                write_friend_heads_key(w, s, &[info.params], None);
+            }
+            return;
+        }
         FriendFormAnswer::NotCarried => {
             lost_form(w, s, FRIEND_NAME);
             return;
@@ -1065,8 +1080,8 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         } else if qualifier.is_some_and(|qual| nns_left_out(w, qual)) || args.is_some() {
             w.left_out += 1;
         }
-        if !head_list.is_empty() || requires.is_some() {
-            write_friend_heads_and_requires(w, s, &head_list, requires);
+        if kind == FriendFormKind::Class && (!head_list.is_empty() || requires.is_some()) {
+            write_friend_heads_key(w, s, &head_list, requires);
         }
         return;
     }
@@ -1111,6 +1126,22 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         }
     }
     write_friend_heads_and_requires(w, s, &head_list, requires);
+}
+
+fn write_friend_heads_key(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    head_list: &[TemplateParamListId],
+    requires: Option<ExprId>,
+) {
+    s.count(head_list.len());
+    for &head in head_list {
+        crate::templ::template_head(w, s, head);
+    }
+    s.opt(requires.is_some());
+    if let Some(req) = requires {
+        crate::expr_dep::profile_expr(w, s, req);
+    }
 }
 
 fn write_friend_heads_and_requires(

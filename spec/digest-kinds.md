@@ -1545,12 +1545,18 @@ The rest of profile mode:
        directly: `FriendFormAnswer::None` has no written parts beyond
        `FriendTarget` (a qualified class or enum friend without an own head
        keeps its written qualifier as sugar on `FriendTarget::Type`, which
-       `Walk::write_type` already reads); for `FriendFormAnswer::Row(view)`,
+       `Walk::write_type` already reads; for an unqualified `ClassTemplate`
+       friend, it writes the target's own template-head in key form so
+       requalification to a qualified `FriendFormKind::Class` row stays equal);
+       for `FriendFormAnswer::Row(view)`,
        a resolved friend (`FriendTarget::Decl`, not `DEPENDENT`) reads its
        written `qualifier` and `args` into the unit's own-spelling list (or
-       raises the mark off unit level) and writes its own `heads` and
-       `requires` when present (e.g. a qualified friend class template
-       `template<class U> friend class N::X;`), while an unresolved or
+       raises the mark off unit level), and for `FriendFormKind::Class` writes
+       its own `heads` and `requires` in key form when present (e.g. a qualified
+       friend class template `template<class U> friend class N::X;`; resolved
+       `FriendFormKind::Function` writes nothing extra because the
+       `FunctionTemplate` target key already carries its heads and requires),
+       while an unresolved or
        per-specialisation friend (`FriendFormFlags::DEPENDENT`, or a
        function-type target) writes its `kind`, `EVERY_SPEC`/`DEPENDENT`
        flags, `qualifier` (`write_written_nns`), `args` (`write_args`),
