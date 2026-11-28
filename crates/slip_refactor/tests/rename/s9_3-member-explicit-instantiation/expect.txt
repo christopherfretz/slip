@@ -1,7 +1,7 @@
 subjects:
   089ac656 seed - rule=yes n::S::f()
-  271e2816 follower unreachable rule=yes n::S<char>::f() of=089ac656
-  da925178 follower unreachable rule=yes n::S<long>::f() of=089ac656
+  271e2816 follower - rule=yes n::S<char>::f() of=089ac656
+  da925178 follower - rule=yes n::S<long>::f() of=089ac656
 links:
 claims:
   main.cpp:1:50+1 replace "g" t0 votes=1 none [089ac656]

@@ -8,7 +8,7 @@ use slip_digest::query::Keys;
 use slip_kiln::kiln::ast::decl::{DeclKind, DefinitionBits, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
-use slip_kiln::written::{self, DeclNameKind};
+use slip_kiln::written::{self, DeclNameKind, Role as RefRole, WrittenRef};
 use slip_model::edits::{KeyId, Link, Role, Subject, subject_flags};
 use slip_model::keys::Rule;
 
@@ -157,24 +157,34 @@ impl Subjects {
 /// an extent row of that kind; an explicit specialisation when one of its
 /// declarations has a row and no `decl_names` entry, or when none of them
 /// has an entry.
-pub(crate) fn flag_unreachable(ctx: &mut Ctx<'_, '_, '_>) {
+pub(crate) fn flag_unreachable(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
     let unit = ctx.unit;
     let ast = unit.ast();
     let named: HashSet<DeclId> = ctx.named.old.iter().map(|d| d.decl).collect();
+    let spec_target_locs: HashSet<u32> =
+        hits.iter().filter(|r| r.role == RefRole::SpecTarget).map(|r| r.name.lo.to_raw()).collect();
     for (id, e) in ctx.subjects.entities() {
         for &s in ast.templates.specs_of(e) {
             let hidden = match ast.spec_info(s).map(|(_, i)| i.kind) {
                 Some(
                     SpecKind::ExplicitInstantiationDeclaration
                     | SpecKind::ExplicitInstantiationDefinition,
-                ) => !ast
-                    .redecls_of(s)
-                    .any(|x| written::row(unit, x) == Some(DeclNameKind::ExplicitInstantiation)),
+                ) => !ast.redecls_of(s).any(|x| {
+                    written::row(unit, x) == Some(DeclNameKind::ExplicitInstantiation)
+                        || ast
+                            .decl_extents
+                            .get(x)
+                            .is_some_and(|ext| spec_target_locs.contains(&ext.name.lo.to_raw()))
+                }),
                 Some(SpecKind::ExplicitSpecialization) => {
                     let mut any = false;
                     let mut lost = false;
                     for x in ast.redecls_of(s) {
-                        let has = named.contains(&x);
+                        let by_spec = ast
+                            .decl_extents
+                            .get(x)
+                            .is_some_and(|ext| spec_target_locs.contains(&ext.name.lo.to_raw()));
+                        let has = named.contains(&x) || by_spec;
                         any |= has;
                         lost |= !has && written::row(unit, x).is_some();
                     }
