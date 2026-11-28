@@ -238,6 +238,7 @@ fn edit_set(plan: Digest, counters: Vec<Counter>) -> EditSet {
         unparsed: Vec::new(),
         counters,
         instances: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 

@@ -202,6 +202,236 @@ pub(crate) fn least_sharing(blocking: &[Span], queries: &[Span]) -> Vec<Option<u
         .collect()
 }
 
+/// For each point `p` in `points`, the least range of `ranges` (sorted by
+/// `(lo, hi)`) that strictly contains `p` (`lo < p < hi`).
+pub(crate) fn least_strictly_containing(ranges: &[Span], points: &[u128]) -> Vec<Option<usize>> {
+    if ranges.is_empty() {
+        return vec![None; points.len()];
+    }
+    let his = MaxTree::new(ranges.iter().map(|r| r.1));
+    points
+        .iter()
+        .map(|&p| {
+            let r = ranges.partition_point(|b| b.0 < p);
+            his.first_above(0, r, p)
+        })
+        .collect()
+}
+
+/// `cyclic` extended with insertion members (WP-174): replace members are
+/// nodes `0..R`, insertion members are nodes `R..R+I`. A copy `c` of node
+/// `owner` draws on replace member `x` when `properly_inside(replaces[x], c)`
+/// and on insert member `y` when `within(tok, c)` for any bound token `tok`
+/// of `y`. Returns `(replaces_on_cycle, inserts_on_cycle)`.
+pub(crate) fn cyclic_with_inserts(
+    replaces: &[Span],
+    insert_tokens: &[Vec<Span>],
+    copies: &[(usize, Span)],
+) -> (Vec<usize>, Vec<usize>) {
+    let r_len = replaces.len();
+    let i_len = insert_tokens.len();
+    let total = r_len + i_len;
+    if copies.is_empty() || total == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let replace_his = MaxTree::new(replaces.iter().map(|s| s.1));
+    // Index insert tokens by `(tok.lo, tok.hi)` for fast range queries.
+    let mut tok_list: Vec<(Span, usize)> = insert_tokens
+        .iter()
+        .enumerate()
+        .flat_map(|(j, toks)| toks.iter().map(move |&t| (t, j)))
+        .collect();
+    tok_list.sort_unstable();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); total];
+    let mut self_loop = vec![false; total];
+    for &(owner, c) in copies {
+        // Replace targets properly inside `c`.
+        let [first, (start, end)] = properly_inside_of(replaces, c);
+        for x in first.0..first.1 {
+            if x == owner {
+                self_loop[owner] = true;
+            }
+            adj[owner].push(x);
+        }
+        let mut next = start;
+        while let Some(k) = replace_his.first_above(next, end, c.1) {
+            for x in next..k {
+                if x == owner {
+                    self_loop[owner] = true;
+                }
+                adj[owner].push(x);
+            }
+            next = k + 1;
+        }
+        for x in next.min(end)..end {
+            if x == owner {
+                self_loop[owner] = true;
+            }
+            adj[owner].push(x);
+        }
+        // Insert targets whose bound token is within `c`.
+        let lo_idx = tok_list.partition_point(|(t, _)| t.0 < c.0);
+        let hi_idx = tok_list.partition_point(|(t, _)| t.0 < c.1);
+        for &(tok, j) in &tok_list[lo_idx..hi_idx] {
+            if tok.1 <= c.1 {
+                let target = r_len + j;
+                if target == owner {
+                    self_loop[owner] = true;
+                }
+                adj[owner].push(target);
+            }
+        }
+    }
+    let component = scc(&adj);
+    let mut size_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for &c in &component {
+        *size_of.entry(c).or_default() += 1;
+    }
+    let mut bad_replaces = Vec::new();
+    let mut bad_inserts = Vec::new();
+    for u in 0..total {
+        if self_loop[u] || size_of[&component[u]] > 1 {
+            if u < r_len {
+                bad_replaces.push(u);
+            } else {
+                bad_inserts.push(u - r_len);
+            }
+        }
+    }
+    (bad_replaces, bad_inserts)
+}
+
+/// One round of §5.5's effect over replace members (`0..R`) and insertion
+/// members (`0..I`, WP-174).
+///
+/// - A replace member is effective iff it is outermost or maximal inside a
+///   range copied by an effective carrier (replace or insert).
+/// - An insertion member at `pos` is effective iff no replace member strictly
+///   contains `pos` (`m.lo < pos < m.hi`), OR some effective carrier copies a
+///   range `r` that contains one of its bound tokens (`within(tok, r)`) and
+///   no replace member properly inside `r` strictly contains `pos`.
+///
+/// `(member_index, innermost_container_index)` pairs.
+pub(crate) type ContainedPairs = Vec<(usize, usize)>;
+
+/// Returns `(buried_replaces, contested_inserts)`, each as `(member, innermost_container)`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn effect_with_inserts(
+    members: &[Span],
+    insert_pos: &[u128],
+    insert_tokens: &[Vec<Span>],
+    carriers: &[(usize, Span)],
+) -> (ContainedPairs, ContainedPairs) {
+    let r_len = members.len();
+    let i_len = insert_pos.len();
+    if r_len == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let mut ord: Vec<usize> = (0..r_len).collect();
+    ord.sort_unstable_by_key(|&i| (members[i].0, std::cmp::Reverse(members[i].1)));
+    let span = |p: usize| members[ord[p]];
+    let his = MaxTree::new((0..ord.len()).map(|p| span(p).1));
+    let container: Vec<Option<usize>> =
+        (0..ord.len()).map(|p| his.last_above(p, span(p).1 - 1).map(|q| ord[q])).collect();
+    // For each insert point `pos`, find the innermost replace member strictly
+    // containing `pos`: `m.lo < pos < m.hi`.
+    let ins_container: Vec<Option<usize>> = insert_pos
+        .iter()
+        .map(|&pos| {
+            let r = ord.partition_point(|&i| members[i].0 < pos);
+            his.last_above(r, pos).map(|q| ord[q])
+        })
+        .collect();
+    if container.iter().all(Option::is_none) && ins_container.iter().all(Option::is_none) {
+        return (Vec::new(), Vec::new());
+    }
+    let mut by_owner: BTreeMap<usize, Vec<Span>> = BTreeMap::new();
+    for &(e, r) in carriers {
+        by_owner.entry(e).or_default().push(r);
+    }
+    // Index insert tokens by `(tok.lo, tok.hi)` for copy carrying queries.
+    let mut tok_list: Vec<(Span, usize)> = insert_tokens
+        .iter()
+        .enumerate()
+        .flat_map(|(j, toks)| toks.iter().map(move |&t| (t, j)))
+        .collect();
+    tok_list.sort_unstable();
+
+    let mut eff_rep = vec![false; r_len];
+    let mut eff_ins = vec![false; i_len];
+    let mut queue: Vec<usize> = Vec::new();
+    for p in 0..ord.len() {
+        if container[p].is_none() {
+            let x = ord[p];
+            eff_rep[x] = true;
+            if by_owner.contains_key(&x) {
+                queue.push(x);
+            }
+        }
+    }
+    for j in 0..i_len {
+        if ins_container[j].is_none() {
+            eff_ins[j] = true;
+            if by_owner.contains_key(&(r_len + j)) {
+                queue.push(r_len + j);
+            }
+        }
+    }
+    while let Some(e) = queue.pop() {
+        for &r in by_owner.get(&e).into_iter().flatten() {
+            let from = ord.partition_point(|&i| {
+                let m = members[i];
+                m.0 < r.0 || (m.0 == r.0 && m.1 >= r.1)
+            });
+            let to = ord.partition_point(|&i| members[i].0 < r.1);
+            let mut reach = 0u128;
+            let mut inside_replaces: Vec<Span> = Vec::new();
+            for &x in &ord[from..to] {
+                let m = members[x];
+                if m.1 > r.1 {
+                    continue;
+                }
+                inside_replaces.push(m);
+                if m.1 > reach && !eff_rep[x] {
+                    eff_rep[x] = true;
+                    if by_owner.contains_key(&x) {
+                        queue.push(x);
+                    }
+                }
+                reach = reach.max(m.1);
+            }
+            // Insertions carried by `r`: bound token within `r` and no replace
+            // member properly inside `r` strictly contains `insert_pos[j]`.
+            let lo_idx = tok_list.partition_point(|(t, _)| t.0 < r.0);
+            let hi_idx = tok_list.partition_point(|(t, _)| t.0 < r.1);
+            for &(tok, j) in &tok_list[lo_idx..hi_idx] {
+                if eff_ins[j] || tok.1 > r.1 {
+                    continue;
+                }
+                let pos = insert_pos[j];
+                let blocked_in_copy = inside_replaces.iter().any(|&m| m.0 < pos && pos < m.1);
+                if !blocked_in_copy {
+                    eff_ins[j] = true;
+                    if by_owner.contains_key(&(r_len + j)) {
+                        queue.push(r_len + j);
+                    }
+                }
+            }
+        }
+    }
+    let buried_replaces = (0..ord.len())
+        .filter_map(|p| {
+            let x = ord[p];
+            (!eff_rep[x]).then(|| (x, container[p].expect("a non-outermost member")))
+        })
+        .collect();
+    let contested_inserts = (0..i_len)
+        .filter(|&j| !eff_ins[j])
+        .map(|j| (j, ins_container[j].expect("a non-outermost insertion")))
+        .collect();
+    (buried_replaces, contested_inserts)
+}
+
 /// The indices of `[lo, hi)` within `sorted` (by `(lo, hi)`) of the ranges
 /// properly inside `r` and of those that cross it from inside: two
 /// intervals, the ranges that start at `r.lo` and are shorter than `r`

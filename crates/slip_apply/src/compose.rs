@@ -1,16 +1,16 @@
 //! The text of a range, expansions and obligations (`spec/edits.md` §7.1
 //! "What the edits mean", step 5).
 //!
-//! For one post-image: the edits it needs (its outermost edits and,
-//! through every copy, the edits each copy carries), the files they read,
+//! For one post-image: the edits and insertions it needs (its outermost ones
+//! and, through every copy, those each copy carries), the files they read,
 //! then each expansion in the layout's order, each held until its last use.
 //! An expansion carries the ranges, in its own bytes, where spelled text
-//! landed, so a landing carried by a copy is shifted with it and every
-//! landing in a post-image is one obligation.
+//! landed, so a landing carried by a copy or inserted at an insertion site is
+//! shifted with it and every landing in a post-image is one obligation.
 
 use std::collections::BTreeMap;
 
-use slip_model::edits::{KeyId, Piece};
+use slip_model::edits::{KeyId, Piece, Side};
 
 use crate::ApplyError;
 use crate::Files;
@@ -34,7 +34,7 @@ impl Expansion {
     }
 }
 
-/// The state kept across the post-images of one build: per-edit marks,
+/// The state kept across the post-images of one build: per-node marks,
 /// use counts and expansions, reset by epoch, so one post-image costs what
 /// its own edits cost.
 #[derive(Debug)]
@@ -45,11 +45,13 @@ pub(crate) struct Work<'a, 'b> {
     epoch: u32,
     uses: Vec<usize>,
     expansions: Vec<Option<Expansion>>,
+    /// Files whose insertions have already passed the directive check.
+    checked_directives: Vec<bool>,
 }
 
 impl<'a, 'b> Work<'a, 'b> {
     pub fn new(lay: &'b Layout<'a>) -> Work<'a, 'b> {
-        let n = lay.edits();
+        let n = lay.nodes();
         let mut position = vec![0; n];
         for (k, &e) in lay.order.iter().enumerate() {
             position[e] = k;
@@ -61,6 +63,7 @@ impl<'a, 'b> Work<'a, 'b> {
             epoch: 0,
             uses: vec![0; n],
             expansions: (0..n).map(|_| None).collect(),
+            checked_directives: vec![false; lay.set.files.len()],
         }
     }
 
@@ -73,18 +76,19 @@ impl<'a, 'b> Work<'a, 'b> {
         let lay = self.lay;
         self.epoch += 1;
         let epoch = self.epoch;
-        // The edits this post-image needs, and how often each is used.
+        // The edits and insertions this post-image needs, and how often each is used.
         let mut needed = Vec::new();
         let mut stack = Vec::new();
-        for &r in &lay.children[lay.root(f)] {
+        for &r in lay.children[lay.root(f)].iter().chain(&lay.root_inserts[f]) {
             self.mark[r] = epoch;
             self.uses[r] = 1;
             needed.push(r);
             stack.push(r);
         }
         while let Some(e) = stack.pop() {
-            for c in lay.copies_of(e) {
-                for &m in lay.carried(c) {
+            for c_idx in lay.copy_indices_of(e) {
+                for &m in lay.carried(&lay.copies[c_idx]).iter().chain(&lay.carried_inserts[c_idx])
+                {
                     if self.mark[m] != epoch {
                         self.mark[m] = epoch;
                         self.uses[m] = 0;
@@ -98,22 +102,30 @@ impl<'a, 'b> Work<'a, 'b> {
         // The files they read, in path order.
         let mut bytes: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
         for g in files_needed(lay, f, &needed) {
-            bytes.insert(g, read_checked(lay.set, g, files)?);
+            let content = read_checked(lay.set, g, files)?;
+            if !self.checked_directives[g] {
+                check_file_directives(lay, g, &content)?;
+                self.checked_directives[g] = true;
+            }
+            bytes.insert(g, content);
         }
         needed.sort_unstable_by_key(|&e| self.position[e]);
         for &e in &needed {
             let x = self.expand(e, &bytes);
-            debug_assert_eq!(
-                x.bytes.len() as u64,
-                lay.lengths[e],
-                "an expansion has its planned length"
-            );
+            if lay.inserts() == 0 {
+                debug_assert_eq!(
+                    x.bytes.len() as u64,
+                    lay.lengths[e],
+                    "an expansion has its planned length"
+                );
+            }
             self.expansions[e] = Some(x);
         }
         let size = lay.set.files[f].size;
         let roots = &lay.children[lay.root(f)];
+        let root_ins = &lay.root_inserts[f];
         let mut post = Expansion::default();
-        self.text(&mut post, &bytes[&f], roots, 0, size);
+        self.text(&mut post, &bytes[&f], roots, root_ins, 0, size);
         debug_assert!(
             needed.iter().all(|&e| self.expansions[e].is_none()),
             "every expansion was used"
@@ -121,12 +133,12 @@ impl<'a, 'b> Work<'a, 'b> {
         Ok((post.bytes, post.spells))
     }
 
-    /// The expansion of edit `e`: its pieces in order.
+    /// The expansion of node `e` (replace or insert): its pieces in order.
     fn expand(&mut self, e: usize, bytes: &BTreeMap<usize, Vec<u8>>) -> Expansion {
         let lay = self.lay;
         let mut out = Expansion::default();
         let mut copy = lay.copy_at[e];
-        for p in &lay.edit(e).pieces {
+        for p in lay.pieces_of(e) {
             match p {
                 Piece::Literal(b) => out.bytes.extend_from_slice(b),
                 Piece::Spelled { key, text } => {
@@ -145,9 +157,17 @@ impl<'a, 'b> Work<'a, 'b> {
                     }
                 }
                 Piece::Copy(_) => {
-                    let c = lay.copies[copy];
+                    let ci = copy;
                     copy += 1;
-                    self.text(&mut out, &bytes[&c.file], lay.carried(&c), c.lo, c.hi);
+                    let c = lay.copies[ci];
+                    self.text(
+                        &mut out,
+                        &bytes[&c.file],
+                        lay.carried(&c),
+                        &lay.carried_inserts[ci],
+                        c.lo,
+                        c.hi,
+                    );
                 }
             }
         }
@@ -155,15 +175,47 @@ impl<'a, 'b> Work<'a, 'b> {
     }
 
     /// Appends the text of `[lo, hi)` of `file` to `out`: its bytes with
-    /// each edit of `carried` (the edits properly inside the range and
-    /// within no other edit properly inside it, ascending) replaced by its
-    /// expansion. Each expansion used is released after its last use.
-    fn text(&mut self, out: &mut Expansion, file: &[u8], carried: &[usize], lo: u64, hi: u64) {
+    /// each edit of `carried` replaced by its expansion and each insertion of
+    /// `carried_ins` written on a line of its own in `(side, rank)` order
+    /// (`after` before `before`) with its bound token's indentation.
+    fn text(
+        &mut self,
+        out: &mut Expansion,
+        file: &[u8],
+        carried: &[usize],
+        carried_ins: &[usize],
+        lo: u64,
+        hi: u64,
+    ) {
         let lay = self.lay;
-        let mut at = lo as usize;
+        let mut at = lo;
+        let mut ins_i = 0;
         for &m in carried {
             let edit = lay.edit(m);
-            out.bytes.extend_from_slice(&file[at..edit.lo as usize]);
+            while ins_i < carried_ins.len() {
+                let pos = lay.insert_edit(carried_ins[ins_i]).at.clamp(lo, hi);
+                if pos > edit.lo {
+                    break;
+                }
+                out.bytes.extend_from_slice(&file[at as usize..pos as usize]);
+                at = pos;
+                let end = ins_i
+                    + carried_ins[ins_i..]
+                        .iter()
+                        .take_while(|&&node| lay.insert_edit(node).at.clamp(lo, hi) == pos)
+                        .count();
+                let next_byte = if pos < edit.lo {
+                    file.get(pos as usize).copied()
+                } else {
+                    self.expansions[m]
+                        .as_ref()
+                        .and_then(|x| x.bytes.first().copied())
+                        .or_else(|| file.get(edit.hi as usize).copied())
+                };
+                self.emit_insertions(out, file, &carried_ins[ins_i..end], next_byte);
+                ins_i = end;
+            }
+            out.bytes.extend_from_slice(&file[at as usize..edit.lo as usize]);
             let x = self.expansions[m]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("edit {m} is expanded before it is used"));
@@ -172,8 +224,348 @@ impl<'a, 'b> Work<'a, 'b> {
             if self.uses[m] == 0 {
                 self.expansions[m] = None;
             }
-            at = edit.hi as usize;
+            at = edit.hi;
         }
-        out.bytes.extend_from_slice(&file[at..hi as usize]);
+        while ins_i < carried_ins.len() {
+            let pos = lay.insert_edit(carried_ins[ins_i]).at.clamp(lo, hi);
+            out.bytes.extend_from_slice(&file[at as usize..pos as usize]);
+            at = pos;
+            let end = ins_i
+                + carried_ins[ins_i..]
+                    .iter()
+                    .take_while(|&&node| lay.insert_edit(node).at.clamp(lo, hi) == pos)
+                    .count();
+            let next_byte = if pos < hi { file.get(pos as usize).copied() } else { None };
+            self.emit_insertions(out, file, &carried_ins[ins_i..end], next_byte);
+            ins_i = end;
+        }
+        out.bytes.extend_from_slice(&file[at as usize..hi as usize]);
     }
+
+    /// Emits a non-empty batch of insertions landing at one offset, already
+    /// sorted by `(side, rank)` (`After` before `Before`), each on a line of
+    /// its own with the indentation of the line of its bound token.
+    fn emit_insertions(
+        &mut self,
+        out: &mut Expansion,
+        file: &[u8],
+        batch: &[usize],
+        next_byte: Option<u8>,
+    ) {
+        let lay = self.lay;
+        let line_start = out.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let tail = &out.bytes[line_start..];
+        let at_bol = tail.is_empty();
+        let only_ws_no_spell = !at_bol
+            && tail.iter().all(|&b| b == b' ' || b == b'\t')
+            && out.spells.last().is_none_or(|s| s.1 <= line_start as u64);
+
+        let pending_ws =
+            if only_ws_no_spell { out.bytes.split_off(line_start) } else { Vec::new() };
+        let started_after_code = !at_bol && !only_ws_no_spell;
+        if started_after_code {
+            let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
+            out.bytes.extend_from_slice(first_eol);
+        }
+
+        for (idx, &node) in batch.iter().enumerate() {
+            let ie = lay.insert_edit(node);
+            let (indent, eol) = indent_and_eol(file, ie.token.lo);
+            out.bytes.extend_from_slice(indent);
+            let x = self.expansions[node]
+                .as_ref()
+                .unwrap_or_else(|| unreachable!("insertion {node} is expanded before it is used"));
+            out.append(x);
+            self.uses[node] -= 1;
+            if self.uses[node] == 0 {
+                self.expansions[node] = None;
+            }
+            let is_last = idx + 1 == batch.len();
+            if !is_last || !started_after_code || !matches!(next_byte, Some(b'\n' | b'\r')) {
+                out.bytes.extend_from_slice(eol);
+            }
+        }
+        if !pending_ws.is_empty() {
+            out.bytes.extend_from_slice(&pending_ws);
+        }
+    }
+}
+
+/// The leading `[ \t]*` indentation and line ending (`\r\n` or `\n`) of the
+/// line containing byte offset `offset` in `file`.
+fn indent_and_eol(file: &[u8], offset: u64) -> (&[u8], &[u8]) {
+    let off = (offset as usize).min(file.len());
+    let line_start = file[..off].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let mut indent_end = line_start;
+    while indent_end < file.len() && matches!(file[indent_end], b' ' | b'\t') {
+        indent_end += 1;
+    }
+    let line_end =
+        file[line_start..].iter().position(|&b| b == b'\n').map_or(file.len(), |i| line_start + i);
+    let eol: &[u8] =
+        if line_end > line_start && file[line_end - 1] == b'\r' { b"\r\n" } else { b"\n" };
+    (&file[line_start..indent_end], eol)
+}
+
+/// Enforces WP-174 decision 4 for every insertion in file `file_idx`: no
+/// preprocessing directive may lie between the insertion offset and its bound
+/// token, nor may the insertion offset lie strictly inside a directive.
+fn check_file_directives(
+    lay: &Layout<'_>,
+    file_idx: usize,
+    bytes: &[u8],
+) -> Result<(), ApplyError> {
+    let f = file_idx as u64;
+    let ins_ed = &lay.set.insertions.edits;
+    let lo = ins_ed.partition_point(|ie| ie.file < f);
+    let hi = ins_ed.partition_point(|ie| ie.file <= f);
+    if lo == hi {
+        return Ok(());
+    }
+    let dirs = scan_directives(bytes);
+    if dirs.is_empty() {
+        return Ok(());
+    }
+    for (idx, ie) in ins_ed[lo..hi].iter().enumerate() {
+        let edit_idx = lo + idx;
+        let (gap_lo, gap_hi) = match ie.side {
+            Side::Before => (ie.at, ie.token.lo),
+            Side::After => (ie.token.hi, ie.at),
+        };
+        let hits_gap = gap_lo < gap_hi && {
+            // Any directive `(d_lo, d_hi)` with `d_lo < gap_hi && gap_lo < d_hi`.
+            let k = dirs.partition_point(|d| d.1 <= gap_lo);
+            dirs.get(k).is_some_and(|d| d.0 < gap_hi)
+        };
+        let inside_dir = {
+            let k = dirs.partition_point(|d| d.1 <= ie.at);
+            dirs.get(k).is_some_and(|d| d.0 < ie.at && ie.at < d.1)
+        };
+        if hits_gap || inside_dir {
+            return Err(ApplyError::Invalid(format!(
+                "sections.insertions.edits[{edit_idx}]: a preprocessing directive lies between \
+                 the insertion offset and its bound token"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Scans `bytes` for C/C++ preprocessing directives, returning their sorted,
+/// disjoint byte spans `[dir_lo, dir_hi)` (from `#` or `%:`, up to excluding
+/// the terminating `\n`). Skips comments, string literals, raw string
+/// literals, char literals and backslash-newline splices.
+#[allow(clippy::too_many_lines, clippy::many_single_char_names)]
+fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut at_bol = true;
+
+    let splice_len = |p: usize| -> usize {
+        if p + 1 < n && bytes[p] == b'\\' {
+            if bytes[p + 1] == b'\n' {
+                return 2;
+            }
+            if p + 2 < n && bytes[p + 1] == b'\r' && bytes[p + 2] == b'\n' {
+                return 3;
+            }
+        }
+        0
+    };
+
+    while i < n {
+        let sl = splice_len(i);
+        if sl > 0 {
+            i += sl;
+            continue;
+        }
+        let b = bytes[i];
+        if b == b'\n' {
+            i += 1;
+            at_bol = true;
+            continue;
+        }
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\x0b' | b'\x0c') {
+            i += 1;
+            continue;
+        }
+        // Line comment.
+        if b == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < n {
+                let sl = splice_len(i);
+                if sl > 0 {
+                    i += sl;
+                    continue;
+                }
+                if bytes[i] == b'\n' {
+                    i += 1;
+                    at_bol = true;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment.
+        if b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut saw_nl = false;
+            while i < n {
+                if bytes[i] == b'\n' {
+                    saw_nl = true;
+                    i += 1;
+                } else if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
+                    i += 2;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            if saw_nl {
+                at_bol = true;
+            }
+            continue;
+        }
+        // Directive at logical beginning of line: `#` or digraph `%:`.
+        if at_bol && (b == b'#' || (b == b'%' && i + 1 < n && bytes[i + 1] == b':')) {
+            let dir_lo = i;
+            i += if b == b'#' { 1 } else { 2 };
+            while i < n {
+                let sl = splice_len(i);
+                if sl > 0 {
+                    i += sl;
+                    continue;
+                }
+                let c = bytes[i];
+                if c == b'\n' {
+                    break;
+                }
+                if c == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+                    i += 2;
+                    while i < n {
+                        let sl = splice_len(i);
+                        if sl > 0 {
+                            i += sl;
+                            continue;
+                        }
+                        if bytes[i] == b'\n' {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    break;
+                }
+                if c == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+                    i += 2;
+                    while i < n {
+                        if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                if c == b'"' || c == b'\'' {
+                    let q = c;
+                    i += 1;
+                    while i < n {
+                        let sl = splice_len(i);
+                        if sl > 0 {
+                            i += sl;
+                            continue;
+                        }
+                        if bytes[i] == b'\\' && i + 1 < n {
+                            i += 2;
+                        } else if bytes[i] == q {
+                            i += 1;
+                            break;
+                        } else if bytes[i] == b'\n' {
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+                i += 1;
+            }
+            let dir_hi = i;
+            out.push((dir_lo as u64, dir_hi as u64));
+            if i < n && bytes[i] == b'\n' {
+                i += 1;
+            }
+            at_bol = true;
+            continue;
+        }
+
+        // Raw string literal `R"delim(...)delim"` (not preceded by an ident char
+        // other than encoding prefixes u8/u/U/L).
+        if b == b'R' && i + 1 < n && bytes[i + 1] == b'"' {
+            let prev_ident = i > 0
+                && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+                && !matches!(&bytes[..i], [.., b'u' | b'U' | b'L'] | [.., b'u', b'8']);
+            if !prev_ident {
+                let delim_start = i + 2;
+                let mut d = delim_start;
+                while d < n
+                    && d - delim_start <= 16
+                    && !matches!(
+                        bytes[d],
+                        b'(' | b')' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | b'\x0b' | b'\x0c'
+                    )
+                {
+                    d += 1;
+                }
+                if d < n && bytes[d] == b'(' {
+                    let delim = &bytes[delim_start..d];
+                    i = d + 1;
+                    while i < n {
+                        if bytes[i] == b')'
+                            && i + 1 + delim.len() < n
+                            && &bytes[i + 1..i + 1 + delim.len()] == delim
+                            && bytes[i + 1 + delim.len()] == b'"'
+                        {
+                            i += 2 + delim.len();
+                            break;
+                        }
+                        i += 1;
+                    }
+                    at_bol = false;
+                    continue;
+                }
+            }
+        }
+
+        // Normal string or char literal.
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            i += 1;
+            while i < n {
+                let sl = splice_len(i);
+                if sl > 0 {
+                    i += sl;
+                    continue;
+                }
+                if bytes[i] == b'\\' && i + 1 < n {
+                    i += 2;
+                } else if bytes[i] == q {
+                    i += 1;
+                    break;
+                } else if bytes[i] == b'\n' {
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            at_bol = false;
+            continue;
+        }
+
+        at_bol = false;
+        i += 1;
+    }
+    out
 }

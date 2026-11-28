@@ -211,6 +211,7 @@ fn empty_set() -> EditSet {
         unparsed: Vec::new(),
         counters: Vec::new(),
         instances: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 

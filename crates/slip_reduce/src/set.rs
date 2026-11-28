@@ -7,20 +7,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::edits::{
-    Failure, FailureKind, HostRefusal, MacroSite, Piece, Place, Reason, Report, Severity,
-    SourcePlace, Stance,
+    Failure, FailureKind, GroupMember, HostRefusal, InsertStance, MacroSite, Piece, Place, Reason,
+    Report, Severity, Side, SourcePlace, Stance, TokenRange,
 };
 use slip_model::editset::{
-    Cause, Edit, EditSet, Exempt, Failed, Refusal, Reported, SCHEME, Seen, SetState,
+    Cause, Edit, EditSet, Exempt, Failed, InsertEdit, InsertRefusal, InsertSite, Refusal, Reported,
+    SCHEME, Seen, SetInsertions, SetState,
 };
 use slip_model::{Counter, Digest, FileRef};
 
 use crate::geometry::{
-    Span, at, cyclic, effect, least_crossing, least_sharing, parents, share_byte,
+    Span, at, cyclic, cyclic_with_inserts, effect, effect_with_inserts, least_crossing,
+    least_sharing, least_strictly_containing, parents, share_byte,
 };
 use crate::groups::Ties;
-use crate::outcome::{Outcome, site};
-use crate::records::{ClaimVal, Entry, FailVal, KPiece, Key, Sample, Site, Val, identity};
+use crate::outcome::{InsertOutcome, Outcome, insert_site, site};
+use crate::records::{
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, Sample, Site, Val, identity,
+    insert_identity,
+};
 
 /// A piece with its copy's file by rank.
 #[derive(Clone, Debug)]
@@ -89,6 +94,81 @@ impl Live {
     }
 }
 
+/// An insertion site with its file by rank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct PSite {
+    pub pid: u32,
+    pub at: u64,
+    pub side: Side,
+    pub rank: u32,
+}
+
+/// Which member of a rejected group caused the rejection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RootBlame {
+    Replace(Span),
+    Insert(PSite),
+}
+
+/// A live insertion site (§5.4, WP-174).
+#[derive(Clone, Debug)]
+pub(crate) struct LiveInsert {
+    pub site: PSite,
+    pub token: TokenRange,
+    pub pieces: Vec<P2>,
+    pub val: ClaimVal,
+    pub least_subject: Option<Digest>,
+    pub root: Option<Digest>,
+    pub rejected: Option<Rejection>,
+    pub gone: bool,
+}
+
+impl LiveInsert {
+    fn alive(&self) -> bool {
+        self.rejected.is_none() && !self.gone
+    }
+
+    fn pos(&self) -> u128 {
+        at(self.site.pid, self.site.at)
+    }
+
+    fn copies(&self) -> impl Iterator<Item = Span> + '_ {
+        self.pieces.iter().filter_map(|p| match p {
+            P2::Copy(pid, lo, hi) => Some((at(*pid, *lo), at(*pid, *hi))),
+            _ => None,
+        })
+    }
+
+    fn reject(&mut self, cause: Cause, other: Option<Span>) {
+        self.rejected = Some(Rejection { cause, other, sample: None });
+    }
+}
+
+/// An insertion site at which some `insert` claim remains after §5.2.
+#[derive(Clone, Debug)]
+pub(crate) struct InsertMember {
+    pub site: PSite,
+    /// Bound token spans on the unified line for every remaining insert claim.
+    pub tokens: Vec<Span>,
+    /// Copied ranges across every remaining insert claim, ascending.
+    pub copies: Vec<Span>,
+    /// Its index in `live_inserts`, if live.
+    pub live: Option<usize>,
+}
+
+/// A refusal of an insertion site made by the table or geometry.
+#[derive(Clone, Debug)]
+struct InsertSiteRefusal {
+    site: PSite,
+    cause: Cause,
+    reason: Reason,
+    macro_site: Option<MacroSite>,
+    subject: Option<Digest>,
+    sample: Sample,
+    other: Option<Span>,
+    other_insert: Option<PSite>,
+}
+
 /// A refusal of a site made by the table.
 #[derive(Clone, Debug)]
 struct SiteRefusal {
@@ -108,6 +188,11 @@ type ReportRec = (Option<PPlace>, Severity, Vec<u8>, bool, Sample);
 /// An instance (WP-139): place, specialisation's key, display, subjects.
 type InstanceRec = (PPlace, Option<Digest>, String, Vec<Digest>, Sample);
 type Pending = (Site, Vec<(Stance, Vec<KPiece>, ClaimVal)>, Vec<(Vec<Digest>, Sample)>);
+type PendingInsert = (
+    ISite,
+    Vec<(InsertStance, Option<TokenRange>, Vec<KPiece>, ClaimVal)>,
+    Vec<(Vec<Digest>, Sample)>,
+);
 
 /// What the stream leaves in memory: the records of the set, by rank of
 /// path, and the live sites.
@@ -120,36 +205,45 @@ pub(crate) struct Builder {
     pub live: Vec<Live>,
     /// Every site with a `replace` claim, ascending.
     members: Vec<Member>,
+    pub live_inserts: Vec<LiveInsert>,
+    /// Every insertion site with an `insert` claim, ascending.
+    insert_members: Vec<InsertMember>,
     blocking: Vec<(Span, Sample)>,
     kept: Vec<PPlace>,
     unresolved: Vec<PPlace>,
     refusals: Vec<SiteRefusal>,
+    insert_kept: Vec<PSite>,
+    insert_unresolved: Vec<PSite>,
+    insert_refusals: Vec<InsertSiteRefusal>,
     /// The rejected groups, by root, with the least site of a member with
     /// a refusal of its own: absent if a refusal of §5.2 alone took the
     /// group down.
-    rejected_roots: BTreeMap<Digest, Option<Span>>,
+    rejected_roots: BTreeMap<Digest, Option<RootBlame>>,
     roots: BTreeSet<Digest>,
     /// Edits with no tie, and how many of them the table rejected.
     ungrouped: u64,
     ungrouped_rejected: u64,
     /// `replace` claims that remain `replace` after §5.2.
     replaces: u64,
+    /// `insert` claims that remain `insert` after §5.2.
+    insert_claims: u64,
     reports: Vec<ReportRec>,
     changed: Vec<(Digest, PPlace, Vec<u8>, Sample)>,
     instances: Vec<InstanceRec>,
     failures: Vec<(FailureKind, String, Option<SourcePlace>, FailVal)>,
     pending: Option<Pending>,
+    pending_insert: Option<PendingInsert>,
     sites: u64,
     sites_live: u64,
     sites_kept: u64,
     sites_unresolved: u64,
 }
 
-/// Records that the group of root `r` is rejected, by a member at `site`
+/// Records that the group of root `r` is rejected, by a member at `blame`
 /// (with a refusal of its own) or by a refusal of §5.2 (`None`).
-fn note_root(roots: &mut BTreeMap<Digest, Option<Span>>, r: Digest, site: Option<Span>) {
-    let e = roots.entry(r).or_insert(site);
-    *e = match (*e, site) {
+fn note_root(roots: &mut BTreeMap<Digest, Option<RootBlame>>, r: Digest, blame: Option<RootBlame>) {
+    let e = roots.entry(r).or_insert(blame);
+    *e = match (*e, blame) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
@@ -180,6 +274,7 @@ impl Builder {
     /// One record of the merged stream, in order.
     pub fn push(&mut self, key: Key, val: Val, cx: &mut Context<'_>) -> Result<(), String> {
         if let Key::Claim { site: s, entry } = key {
+            self.flush_insert(cx)?;
             if self.pending.as_ref().is_none_or(|p| p.0 != s) {
                 self.flush(cx)?;
                 self.pending = Some((s, Vec::new(), Vec::new()));
@@ -194,7 +289,26 @@ impl Builder {
             }
             return Ok(());
         }
+        if let Key::InsertClaim { site: s, entry } = key {
+            self.flush(cx)?;
+            if self.pending_insert.as_ref().is_none_or(|p| p.0 != s) {
+                self.flush_insert(cx)?;
+                self.pending_insert = Some((s, Vec::new(), Vec::new()));
+            }
+            let Some((_, claims, observed)) = &mut self.pending_insert else {
+                unreachable!("set above")
+            };
+            match (entry, val) {
+                (IEntry::Claim { stance, token, pieces }, Val::Claim(v)) => {
+                    claims.push((stance, token, pieces, v));
+                }
+                (IEntry::Observed(variants), Val::Sample(v)) => observed.push((variants, v)),
+                _ => return Err(corrupt("an insertion claim without its value")),
+            }
+            return Ok(());
+        }
         self.flush(cx)?;
+        self.flush_insert(cx)?;
         match (key, val) {
             (Key::Observer(_), _) => return Err(corrupt("an observer record after the first")),
             (Key::File { path, size, content }, Val::File) => {
@@ -234,7 +348,8 @@ impl Builder {
 
     /// The end of the stream.
     pub fn finish(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
-        self.flush(cx)
+        self.flush(cx)?;
+        self.flush_insert(cx)
     }
 
     /// The site whose claims have all been read: §5.2's treatment and
@@ -260,7 +375,7 @@ impl Builder {
             if let Some(r) = root {
                 self.roots.insert(r);
                 if rejected_site {
-                    note_root(&mut self.rejected_roots, r, Some(span));
+                    note_root(&mut self.rejected_roots, r, Some(RootBlame::Replace(span)));
                 }
             } else {
                 self.ungrouped += 1;
@@ -331,12 +446,105 @@ impl Builder {
         Ok(())
     }
 
+    /// The insertion site whose claims have all been read: §5.2's treatment
+    /// and §5.4's table.
+    fn flush_insert(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
+        let Some((s, claims, observed)) = self.pending_insert.take() else { return Ok(()) };
+        let pid = self.pid(&s.path)?;
+        let out = insert_site(&s, claims, &observed, cx.selected);
+        let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };
+        let rejected_site = matches!(out.outcome, InsertOutcome::Rejected { .. });
+        let mut live_root = None;
+        let mut copies = Vec::new();
+        let mut tokens = Vec::new();
+        for (tok, pieces, _) in &out.edits {
+            self.insert_claims += 1;
+            tokens.push((at(pid, tok.lo), at(pid, tok.hi)));
+            for p in pieces {
+                if let KPiece::Copy(c) = p {
+                    let cp = self.pid(&c.path)?;
+                    copies.push((at(cp, c.lo), at(cp, c.hi)));
+                }
+            }
+            let root = cx.ties.find(&insert_identity(&s, *tok, pieces));
+            if let Some(r) = root {
+                self.roots.insert(r);
+                if rejected_site {
+                    note_root(&mut self.rejected_roots, r, Some(RootBlame::Insert(psite)));
+                }
+            } else {
+                self.ungrouped += 1;
+                if rejected_site {
+                    self.ungrouped_rejected += 1;
+                }
+            }
+            live_root = root;
+        }
+        if !out.edits.is_empty() {
+            tokens.sort_unstable();
+            tokens.dedup();
+            copies.sort_unstable();
+            copies.dedup();
+            let live = matches!(out.outcome, InsertOutcome::Live { .. })
+                .then_some(self.live_inserts.len());
+            self.insert_members.push(InsertMember { site: psite, tokens, copies, live });
+        }
+        match out.outcome {
+            InsertOutcome::Live { token, pieces, val } => {
+                let mut p2 = Vec::with_capacity(pieces.len());
+                for p in pieces {
+                    p2.push(match p {
+                        KPiece::Literal(b) => P2::Literal(b),
+                        KPiece::Copy(c) => P2::Copy(self.pid(&c.path)?, c.lo, c.hi),
+                        KPiece::Spelled { key, text } => P2::Spelled { key, text },
+                        KPiece::Identifier { text, key } => P2::Identifier { text, key },
+                    });
+                }
+                self.live_inserts.push(LiveInsert {
+                    site: psite,
+                    token,
+                    pieces: p2,
+                    val,
+                    least_subject: out.least_subject,
+                    root: live_root,
+                    rejected: None,
+                    gone: false,
+                });
+            }
+            InsertOutcome::Kept => {
+                self.insert_kept.push(psite);
+            }
+            InsertOutcome::Unresolved => {
+                self.insert_unresolved.push(psite);
+            }
+            InsertOutcome::Rejected { cause, reason, macro_site, sample } => {
+                self.insert_refusals.push(InsertSiteRefusal {
+                    site: psite,
+                    cause,
+                    reason,
+                    macro_site,
+                    subject: out.least_subject,
+                    sample,
+                    other: None,
+                    other_insert: None,
+                });
+            }
+            InsertOutcome::Nothing => {}
+        }
+        Ok(())
+    }
+
     fn alive(&self) -> Vec<usize> {
         (0..self.live.len()).filter(|&i| self.live[i].alive()).collect()
     }
 
+    fn alive_inserts(&self) -> Vec<usize> {
+        (0..self.live_inserts.len()).filter(|&i| self.live_inserts[i].alive()).collect()
+    }
+
     /// §5.4's geometry, rule by rule, each over the live sites the rules
     /// before it left: `contested` by another range, `overlap`, `cyclic`.
+    #[allow(clippy::too_many_lines)]
     pub fn geometry(&mut self) {
         // contested
         let blocking: Vec<Span> = self.blocking.iter().map(|b| b.0).collect();
@@ -350,6 +558,18 @@ impl Builder {
                 });
             }
         }
+        if !self.live_inserts.is_empty() && !blocking.is_empty() {
+            let points: Vec<u128> = self.live_inserts.iter().map(LiveInsert::pos).collect();
+            for (i, hit) in least_strictly_containing(&blocking, &points).into_iter().enumerate() {
+                if let Some(b) = hit {
+                    self.live_inserts[i].rejected = Some(Rejection {
+                        cause: Cause::Contested,
+                        other: Some(self.blocking[b].0),
+                        sample: Some(self.blocking[b].1.clone()),
+                    });
+                }
+            }
+        }
 
         // overlap, against every member (landed WP-062 §5): a live site
         // that crosses a member or a range a member copies, and a live site
@@ -358,8 +578,12 @@ impl Builder {
         let alive = self.alive();
         let s: Vec<Span> = alive.iter().map(|&i| self.live[i].span()).collect();
         let g: Vec<Span> = self.members.iter().map(|m| m.span).collect();
-        let mut gc: Vec<Span> =
-            self.members.iter().flat_map(|m| m.copies.iter().copied()).collect();
+        let mut gc: Vec<Span> = self
+            .members
+            .iter()
+            .flat_map(|m| m.copies.iter().copied())
+            .chain(self.insert_members.iter().flat_map(|m| m.copies.iter().copied()))
+            .collect();
         gc.sort_unstable();
         gc.dedup();
         let mut copies: Vec<(Span, usize)> =
@@ -395,19 +619,80 @@ impl Builder {
         for (i, other) in hit {
             self.live[i].reject(Cause::Overlap, Some(other));
         }
+        // Insertion copy pieces crossing a replace member.
+        if !self.live_inserts.is_empty() && !g.is_empty() {
+            let alive_ins = self.alive_inserts();
+            let mut icopies: Vec<(Span, usize)> = alive_ins
+                .iter()
+                .flat_map(|&i| self.live_inserts[i].copies().map(move |c| (c, i)))
+                .collect();
+            if !icopies.is_empty() {
+                icopies.sort_unstable();
+                let mut ic: Vec<Span> = icopies.iter().map(|x| x.0).collect();
+                ic.dedup();
+                let icopy_member = least_crossing(&g, &ic);
+                let mut ihit: BTreeMap<usize, Span> = BTreeMap::new();
+                for (ci, x) in icopy_member.iter().enumerate() {
+                    if let Some(x) = x {
+                        let lo = icopies.partition_point(|y| y.0 < ic[ci]);
+                        let hi = icopies.partition_point(|y| y.0 <= ic[ci]);
+                        for y in &icopies[lo..hi] {
+                            let e = ihit.entry(y.1).or_insert(g[*x]);
+                            *e = (*e).min(g[*x]);
+                        }
+                    }
+                }
+                for (i, other) in ihit {
+                    self.live_inserts[i].reject(Cause::Overlap, Some(other));
+                }
+            }
+        }
 
         // cyclic, over every member: a live site left on a cycle.
-        let member_copies: Vec<(usize, Span)> = self
-            .members
-            .iter()
-            .enumerate()
-            .flat_map(|(k, m)| m.copies.iter().map(move |&c| (k, c)))
-            .collect();
-        for k in cyclic(&g, &member_copies) {
-            if let Some(i) = self.members[k].live
-                && self.live[i].alive()
-            {
-                self.live[i].reject(Cause::Cyclic, None);
+        if self.insert_members.is_empty() {
+            let member_copies: Vec<(usize, Span)> = self
+                .members
+                .iter()
+                .enumerate()
+                .flat_map(|(k, m)| m.copies.iter().map(move |&c| (k, c)))
+                .collect();
+            for k in cyclic(&g, &member_copies) {
+                if let Some(i) = self.members[k].live
+                    && self.live[i].alive()
+                {
+                    self.live[i].reject(Cause::Cyclic, None);
+                }
+            }
+        } else {
+            let r_len = self.members.len();
+            let all_copies: Vec<(usize, Span)> = self
+                .members
+                .iter()
+                .enumerate()
+                .flat_map(|(k, m)| m.copies.iter().map(move |&c| (k, c)))
+                .chain(
+                    self.insert_members
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(j, m)| m.copies.iter().map(move |&c| (r_len + j, c))),
+                )
+                .collect();
+            let ins_tokens: Vec<Vec<Span>> =
+                self.insert_members.iter().map(|m| m.tokens.clone()).collect();
+            let (bad_rep, bad_ins) = cyclic_with_inserts(&g, &ins_tokens, &all_copies);
+            for k in bad_rep {
+                if let Some(i) = self.members[k].live
+                    && self.live[i].alive()
+                {
+                    self.live[i].reject(Cause::Cyclic, None);
+                }
+            }
+            for j in bad_ins {
+                if let Some(i) = self.insert_members[j].live
+                    && self.live_inserts[i].alive()
+                {
+                    self.live_inserts[i].reject(Cause::Cyclic, None);
+                }
             }
         }
     }
@@ -418,6 +703,14 @@ impl Builder {
         let mut out = BTreeSet::new();
         for l in self.live.iter().filter(|l| l.alive()) {
             out.insert(l.pid);
+            for p in &l.pieces {
+                if let P2::Copy(pid, _, _) = p {
+                    out.insert(*pid);
+                }
+            }
+        }
+        for l in self.live_inserts.iter().filter(|l| l.alive()) {
+            out.insert(l.site.pid);
             for p in &l.pieces {
                 if let P2::Copy(pid, _, _) = p {
                     out.insert(*pid);
@@ -447,12 +740,20 @@ impl Builder {
                 l.reject(Cause::FileDiffers, None);
             }
         }
+        for l in self.live_inserts.iter_mut().filter(|l| l.alive()) {
+            let copies_bad =
+                l.pieces.iter().any(|p| matches!(p, P2::Copy(pid, _, _) if bad.contains(pid)));
+            if bad.contains(&l.site.pid) || copies_bad {
+                l.reject(Cause::FileDiffers, None);
+            }
+        }
     }
 
     /// §5.5: groups rejected, then effect, repeated until nothing more is
     /// rejected. `indivisible`: every edit is one group. `refused_subjects`:
     /// the subjects some refusal of §5.2 names; `subject_refusals`: whether
     /// there is any.
+    #[allow(clippy::too_many_lines)]
     pub fn groups(
         &mut self,
         indivisible: bool,
@@ -461,32 +762,106 @@ impl Builder {
     ) {
         self.reject_groups(indivisible, refused_subjects, subject_refusals);
         let g: Vec<Span> = self.members.iter().map(|m| m.span).collect();
+        if self.insert_members.is_empty() {
+            loop {
+                // The carriers: the live sites that remain. Every member is a
+                // container, whatever became of it (landed WP-062 §5).
+                let carriers: Vec<(usize, Span)> = self
+                    .members
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.live.is_some_and(|i| self.live[i].alive()))
+                    .flat_map(|(k, m)| m.copies.iter().map(move |&c| (k, c)))
+                    .collect();
+                let mut other: BTreeMap<usize, Span> = BTreeMap::new();
+                for (x, p) in effect(&g, &carriers) {
+                    for (a, b) in [(x, p), (p, x)] {
+                        if let Some(i) = self.members[a].live
+                            && self.live[i].alive()
+                        {
+                            let e = other.entry(i).or_insert(g[b]);
+                            *e = (*e).min(g[b]);
+                        }
+                    }
+                }
+                if other.is_empty() {
+                    break;
+                }
+                for (i, o) in other {
+                    self.live[i].reject(Cause::Buried, Some(o));
+                }
+                self.reject_groups(indivisible, refused_subjects, subject_refusals);
+            }
+            return;
+        }
+        let r_len = self.members.len();
+        let ins_pos: Vec<u128> =
+            self.insert_members.iter().map(|m| at(m.site.pid, m.site.at)).collect();
+        let ins_tokens: Vec<Vec<Span>> =
+            self.insert_members.iter().map(|m| m.tokens.clone()).collect();
         loop {
-            // The carriers: the live sites that remain. Every member is a
-            // container, whatever became of it (landed WP-062 §5).
             let carriers: Vec<(usize, Span)> = self
                 .members
                 .iter()
                 .enumerate()
                 .filter(|(_, m)| m.live.is_some_and(|i| self.live[i].alive()))
                 .flat_map(|(k, m)| m.copies.iter().map(move |&c| (k, c)))
+                .chain(
+                    self.insert_members
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| m.live.is_some_and(|i| self.live_inserts[i].alive()))
+                        .flat_map(|(j, m)| m.copies.iter().map(move |&c| (r_len + j, c))),
+                )
                 .collect();
-            let mut other: BTreeMap<usize, Span> = BTreeMap::new();
-            for (x, p) in effect(&g, &carriers) {
+            let (buried_replaces, contested_inserts) =
+                effect_with_inserts(&g, &ins_pos, &ins_tokens, &carriers);
+            let mut rep_reject: BTreeMap<usize, (Cause, Span)> = BTreeMap::new();
+            let mut ins_reject: BTreeMap<usize, Span> = BTreeMap::new();
+            for (x, p) in buried_replaces {
                 for (a, b) in [(x, p), (p, x)] {
                     if let Some(i) = self.members[a].live
                         && self.live[i].alive()
                     {
-                        let e = other.entry(i).or_insert(g[b]);
-                        *e = (*e).min(g[b]);
+                        rep_reject
+                            .entry(i)
+                            .and_modify(|e| {
+                                if (Cause::Buried, g[b]) < *e {
+                                    *e = (Cause::Buried, g[b]);
+                                }
+                            })
+                            .or_insert((Cause::Buried, g[b]));
                     }
                 }
             }
-            if other.is_empty() {
+            for (j, p) in contested_inserts {
+                if let Some(i) = self.insert_members[j].live
+                    && self.live_inserts[i].alive()
+                {
+                    ins_reject.entry(i).and_modify(|e| *e = (*e).min(g[p])).or_insert(g[p]);
+                }
+                if let Some(i) = self.members[p].live
+                    && self.live[i].alive()
+                {
+                    let pt = (ins_pos[j], ins_pos[j]);
+                    rep_reject
+                        .entry(i)
+                        .and_modify(|e| {
+                            if (Cause::Contested, pt) < *e {
+                                *e = (Cause::Contested, pt);
+                            }
+                        })
+                        .or_insert((Cause::Contested, pt));
+                }
+            }
+            if rep_reject.is_empty() && ins_reject.is_empty() {
                 break;
             }
-            for (i, o) in other {
-                self.live[i].reject(Cause::Buried, Some(o));
+            for (i, (cause, o)) in rep_reject {
+                self.live[i].reject(cause, Some(o));
+            }
+            for (i, o) in ins_reject {
+                self.live_inserts[i].reject(Cause::Contested, Some(o));
             }
             self.reject_groups(indivisible, refused_subjects, subject_refusals);
         }
@@ -505,9 +880,14 @@ impl Builder {
         if indivisible {
             let any = subject_refusals
                 || !self.refusals.is_empty()
-                || self.live.iter().any(|l| l.rejected.is_some());
+                || !self.insert_refusals.is_empty()
+                || self.live.iter().any(|l| l.rejected.is_some())
+                || self.live_inserts.iter().any(|l| l.rejected.is_some());
             if any {
                 for l in &mut self.live {
+                    l.gone = l.rejected.is_none();
+                }
+                for l in &mut self.live_inserts {
                     l.gone = l.rejected.is_none();
                 }
             }
@@ -518,7 +898,19 @@ impl Builder {
             let span = l.span();
             match l.root {
                 Some(r) if l.rejected.is_some() => {
-                    note_root(&mut self.rejected_roots, r, Some(span));
+                    note_root(&mut self.rejected_roots, r, Some(RootBlame::Replace(span)));
+                }
+                Some(r) if named && !l.gone => note_root(&mut self.rejected_roots, r, None),
+                None if l.rejected.is_none() && named => l.gone = true,
+                _ => {}
+            }
+        }
+        for l in &mut self.live_inserts {
+            let named = l.val.subjects.iter().any(|k| refused.contains(k));
+            let site = l.site;
+            match l.root {
+                Some(r) if l.rejected.is_some() => {
+                    note_root(&mut self.rejected_roots, r, Some(RootBlame::Insert(site)));
                 }
                 Some(r) if named && !l.gone => note_root(&mut self.rejected_roots, r, None),
                 None if l.rejected.is_none() && named => l.gone = true,
@@ -526,6 +918,11 @@ impl Builder {
             }
         }
         for l in &mut self.live {
+            if l.alive() && l.root.is_some_and(|r| self.rejected_roots.contains_key(&r)) {
+                l.gone = true;
+            }
+        }
+        for l in &mut self.live_inserts {
             if l.alive() && l.root.is_some_and(|r| self.rejected_roots.contains_key(&r)) {
                 l.gone = true;
             }
@@ -563,8 +960,11 @@ impl Builder {
         let set_refused =
             !parts.subject_refusals.is_empty() || parts.no_observer || parts.rule_conflict;
         let finals: Vec<&Live> = self.live.iter().filter(|l| l.alive()).collect();
-        let accepted = !set_refused && !finals.is_empty();
+        let final_inserts: Vec<&LiveInsert> =
+            self.live_inserts.iter().filter(|l| l.alive()).collect();
+        let accepted = !set_refused && (!finals.is_empty() || !final_inserts.is_empty());
         let finals: Vec<&Live> = if accepted { finals } else { Vec::new() };
+        let final_inserts: Vec<&LiveInsert> = if accepted { final_inserts } else { Vec::new() };
 
         // Refusals of sites.
         let mut site_refusals: Vec<SiteRefusal> = self.refusals.clone();
@@ -586,6 +986,15 @@ impl Builder {
                 // its own, with the least member that has one (landed
                 // WP-062 §6). Under an `indivisible` request the refused
                 // state says it.
+                let other = l.root.and_then(|r| {
+                    self.rejected_roots.get(&r).copied().flatten().map(|b| match b {
+                        RootBlame::Replace(span) => span,
+                        RootBlame::Insert(s) => {
+                            let pt = at(s.pid, s.at);
+                            (pt, pt)
+                        }
+                    })
+                });
                 site_refusals.push(SiteRefusal {
                     pid: l.pid,
                     lo: l.lo,
@@ -595,7 +1004,39 @@ impl Builder {
                     macro_site: l.val.macro_site.clone(),
                     subject: l.least_subject,
                     sample: l.val.sample.clone(),
-                    other: l.root.and_then(|r| self.rejected_roots.get(&r).copied().flatten()),
+                    other,
+                });
+            }
+        }
+        let mut insert_site_refusals: Vec<InsertSiteRefusal> = self.insert_refusals.clone();
+        for l in &self.live_inserts {
+            if let Some(r) = &l.rejected {
+                insert_site_refusals.push(InsertSiteRefusal {
+                    site: l.site,
+                    cause: r.cause,
+                    reason: Reason::None,
+                    macro_site: l.val.macro_site.clone(),
+                    subject: l.least_subject,
+                    sample: r.sample.clone().unwrap_or_else(|| l.val.sample.clone()),
+                    other: r.other,
+                    other_insert: None,
+                });
+            } else if l.gone && !parts.indivisible {
+                let (other, other_insert) =
+                    match l.root.and_then(|r| self.rejected_roots.get(&r).copied().flatten()) {
+                        Some(RootBlame::Replace(span)) => (Some(span), None),
+                        Some(RootBlame::Insert(s)) => (None, Some(s)),
+                        None => (None, None),
+                    };
+                insert_site_refusals.push(InsertSiteRefusal {
+                    site: l.site,
+                    cause: Cause::WithGroup,
+                    reason: Reason::None,
+                    macro_site: l.val.macro_site.clone(),
+                    subject: l.least_subject,
+                    sample: l.val.sample.clone(),
+                    other,
+                    other_insert,
                 });
             }
         }
@@ -610,13 +1051,32 @@ impl Builder {
                 }
             }
         }
+        for l in &final_inserts {
+            named.insert(l.site.pid);
+            for p in &l.pieces {
+                if let P2::Copy(pid, _, _) = p {
+                    named.insert(*pid);
+                }
+            }
+        }
         named.extend(self.changed.iter().map(|c| c.1.0));
         named.extend(self.kept.iter().map(|k| k.0));
         named.extend(self.unresolved.iter().map(|k| k.0));
+        named.extend(self.insert_kept.iter().map(|s| s.pid));
+        named.extend(self.insert_unresolved.iter().map(|s| s.pid));
         for r in &site_refusals {
             named.insert(r.pid);
             if let Some(o) = r.other {
                 named.insert(place_of(o).0);
+            }
+        }
+        for r in &insert_site_refusals {
+            named.insert(r.site.pid);
+            if let Some(o) = r.other {
+                named.insert(place_of(o).0);
+            }
+            if let Some(s) = r.other_insert {
+                named.insert(s.pid);
             }
         }
         named.extend(self.reports.iter().filter_map(|r| r.0.map(|p| p.0)));
@@ -641,28 +1101,51 @@ impl Builder {
             files.push(FileRef { path: self.paths[pid as usize].clone(), size, content });
         }
         let pl = |p: PPlace| Place { file: index[p.0 as usize], lo: p.1, hi: p.2 };
+        let isite = |s: PSite| InsertSite {
+            file: index[s.pid as usize],
+            at: s.at,
+            side: s.side,
+            rank: s.rank,
+        };
+        let to_pieces = |ps: &[P2]| -> Vec<Piece> {
+            ps.iter()
+                .map(|p| match p {
+                    P2::Literal(b) => Piece::Literal(b.clone()),
+                    P2::Copy(pid, lo, hi) => Piece::Copy(pl((*pid, *lo, *hi))),
+                    P2::Spelled { key, text } => Piece::Spelled { key: *key, text: text.clone() },
+                    P2::Identifier { text, key } => {
+                        Piece::Identifier { text: text.clone(), key: *key }
+                    }
+                })
+                .collect()
+        };
 
-        // Edits.
+        // Edits and insertion edits.
         let edits: Vec<Edit> = finals
             .iter()
             .map(|l| Edit {
                 file: index[l.pid as usize],
                 lo: l.lo,
                 hi: l.hi,
-                pieces: l
-                    .pieces
-                    .iter()
-                    .map(|p| match p {
-                        P2::Literal(b) => Piece::Literal(b.clone()),
-                        P2::Copy(pid, lo, hi) => Piece::Copy(pl((*pid, *lo, *hi))),
-                        P2::Spelled { key, text } => {
-                            Piece::Spelled { key: *key, text: text.clone() }
-                        }
-                        P2::Identifier { text, key } => {
-                            Piece::Identifier { text: text.clone(), key: *key }
-                        }
-                    })
-                    .collect(),
+                pieces: to_pieces(&l.pieces),
+                subjects: l.val.subjects.clone(),
+                tiers: l.val.tiers,
+                macro_site: l.val.macro_site.clone(),
+                notes: l.val.notes.clone(),
+                observers: l.val.sample.observers,
+                votes: l.val.votes,
+                first: first(&l.val.sample),
+            })
+            .collect();
+        let insert_edits: Vec<InsertEdit> = final_inserts
+            .iter()
+            .map(|l| InsertEdit {
+                file: index[l.site.pid as usize],
+                at: l.site.at,
+                side: l.site.side,
+                rank: l.site.rank,
+                token: l.token,
+                pieces: to_pieces(&l.pieces),
                 subjects: l.val.subjects.clone(),
                 tiers: l.val.tiers,
                 macro_site: l.val.macro_site.clone(),
@@ -673,15 +1156,39 @@ impl Builder {
             })
             .collect();
         let mut groups: Vec<Vec<u64>> = Vec::new();
+        let mut insert_groups: Vec<Vec<GroupMember>> = Vec::new();
         if !parts.indivisible {
-            let mut by_root: BTreeMap<Digest, Vec<u64>> = BTreeMap::new();
+            let mut by_root: BTreeMap<Digest, Vec<GroupMember>> = BTreeMap::new();
             for (i, l) in finals.iter().enumerate() {
                 if let Some(r) = l.root {
-                    by_root.entry(r).or_default().push(i as u64);
+                    by_root.entry(r).or_default().push(GroupMember::Replace(i as u64));
                 }
             }
-            groups = by_root.into_values().filter(|g| g.len() >= 2).collect();
+            for (i, l) in final_inserts.iter().enumerate() {
+                if let Some(r) = l.root {
+                    by_root.entry(r).or_default().push(GroupMember::Insert(i as u64));
+                }
+            }
+            for mut g in by_root.into_values() {
+                if g.len() < 2 {
+                    continue;
+                }
+                g.sort();
+                if g.iter().any(|m| matches!(m, GroupMember::Insert(_))) {
+                    insert_groups.push(g);
+                } else {
+                    groups.push(
+                        g.into_iter()
+                            .map(|m| match m {
+                                GroupMember::Replace(i) => i,
+                                GroupMember::Insert(_) => unreachable!("checked above"),
+                            })
+                            .collect(),
+                    );
+                }
+            }
             groups.sort();
+            insert_groups.sort();
         }
 
         // `changed`, in force where an edit shares a byte with the place.
@@ -731,7 +1238,7 @@ impl Builder {
         if parts.rule_conflict {
             refusals.push(alone(Cause::RuleConflict));
         }
-        if self.replaces == 0 {
+        if self.replaces == 0 && self.insert_claims == 0 {
             refusals.push(alone(Cause::NoEdit));
         }
         for r in &parts.subject_refusals {
@@ -761,6 +1268,26 @@ impl Builder {
             });
         }
         refusals.sort_by(Refusal::cmp_key);
+
+        let mut insert_refusals: Vec<InsertRefusal> = insert_site_refusals
+            .iter()
+            .map(|r| InsertRefusal {
+                cause: r.cause,
+                file: index[r.site.pid as usize],
+                at: r.site.at,
+                side: r.site.side,
+                rank: r.site.rank,
+                reason: r.reason,
+                subject: r.subject,
+                display: r.subject.and_then(parts.display),
+                macro_site: r.macro_site.clone(),
+                other: r.other.map(|o| pl(place_of(o))),
+                other_insert: r.other_insert.map(isite),
+                observers: r.sample.observers,
+                first: first(&r.sample),
+            })
+            .collect();
+        insert_refusals.sort_by(InsertRefusal::cmp_key);
 
         // Instances (WP-139): those at an edit or at a refusal of a site.
         let mut ranges: BTreeSet<PPlace> = finals.iter().map(|l| (l.pid, l.lo, l.hi)).collect();
@@ -831,13 +1358,16 @@ impl Builder {
         set("reduce.sites.unresolved", self.sites_unresolved);
         set("reduce.sites.rejected", rejected_sites.len() as u64);
         let (groups_all, groups_rejected) = if parts.indivisible {
-            let any = self.replaces > 0;
-            let rejected = any && (set_refused || edits.is_empty());
+            let any = self.replaces > 0 || self.insert_claims > 0;
+            let rejected = any && (set_refused || (edits.is_empty() && insert_edits.is_empty()));
             (u64::from(any), u64::from(rejected))
         } else {
-            let live_ungrouped = self.live.iter().filter(|l| l.root.is_none()).count() as u64;
+            let live_ungrouped = self.live.iter().filter(|l| l.root.is_none()).count() as u64
+                + self.live_inserts.iter().filter(|l| l.root.is_none()).count() as u64;
             let live_ungrouped_rejected =
-                self.live.iter().filter(|l| l.root.is_none() && !l.alive()).count() as u64;
+                self.live.iter().filter(|l| l.root.is_none() && !l.alive()).count() as u64
+                    + self.live_inserts.iter().filter(|l| l.root.is_none() && !l.alive()).count()
+                        as u64;
             let mut rejected_roots: BTreeSet<Digest> =
                 self.rejected_roots.keys().copied().collect();
             if set_refused {
@@ -856,11 +1386,31 @@ impl Builder {
         };
         set("reduce.groups", groups_all);
         set("reduce.groups.rejected", groups_rejected);
-        set("reduce.edits", edits.len() as u64);
-        set("reduce.edits.shared", edits.iter().filter(|e| e.observers > 1).count() as u64);
-        set("reduce.edits.max_observers", edits.iter().map(|e| e.observers).max().unwrap_or(0));
+        set("reduce.edits", (edits.len() + insert_edits.len()) as u64);
+        set(
+            "reduce.edits.shared",
+            (edits.iter().filter(|e| e.observers > 1).count()
+                + insert_edits.iter().filter(|e| e.observers > 1).count()) as u64,
+        );
+        set(
+            "reduce.edits.max_observers",
+            edits
+                .iter()
+                .map(|e| e.observers)
+                .chain(insert_edits.iter().map(|e| e.observers))
+                .max()
+                .unwrap_or(0),
+        );
         set("reduce.edits.nested", parents(&spans).len() as u64);
-        set("reduce.files", edits.iter().map(|e| e.file).collect::<BTreeSet<_>>().len() as u64);
+        set(
+            "reduce.files",
+            edits
+                .iter()
+                .map(|e| e.file)
+                .chain(insert_edits.iter().map(|e| e.file))
+                .collect::<BTreeSet<_>>()
+                .len() as u64,
+        );
         for (sev, name) in
             [(Severity::Note, "note"), (Severity::Review, "review"), (Severity::Error, "error")]
         {
@@ -895,6 +1445,13 @@ impl Builder {
             unparsed: parts.unparsed,
             counters,
             instances,
+            insertions: SetInsertions {
+                edits: insert_edits,
+                groups: insert_groups,
+                kept: self.insert_kept.iter().map(|&s| isite(s)).collect(),
+                unresolved: self.insert_unresolved.iter().map(|&s| isite(s)).collect(),
+                refusals: insert_refusals,
+            },
         }
     }
 }

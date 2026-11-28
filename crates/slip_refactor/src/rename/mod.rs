@@ -150,6 +150,8 @@ pub(crate) fn run(
         changed,
         renamed: Vec::new(),
         instances,
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     };
     edits.normalise();
     Ok((edits, looked))

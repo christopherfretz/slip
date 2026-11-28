@@ -42,6 +42,7 @@ mod edits;
 mod editset;
 mod existing_use;
 mod found;
+mod insertions;
 mod names;
 mod negatives;
 mod overlay;

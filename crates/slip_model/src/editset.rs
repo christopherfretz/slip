@@ -7,7 +7,10 @@
 //! JSON forms and the invariants (§6.1) are in `formats`
 //! (`spec/landed/edits/WP-061.md`).
 
-use crate::edits::{Failure, Instance, KeyId, MacroSite, Piece, Place, Reason, Report, Subject};
+use crate::edits::{
+    Failure, GroupMember, Instance, KeyId, MacroSite, Piece, Place, Reason, Report, Side, Subject,
+    TokenRange,
+};
 use crate::hash::{BASIS_TAG, tagged_digest};
 use crate::keys::Rule;
 use crate::wire::Encoder;
@@ -237,6 +240,116 @@ impl Refusal {
     }
 }
 
+/// An insertion site `(file, at, side, rank)` in an edit set (§6, WP-174).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InsertSite {
+    /// Index into the set's `files`.
+    pub file: u64,
+    /// Byte offset in `file` (`at <=` the file's size).
+    pub at: u64,
+    pub side: Side,
+    pub rank: u32,
+}
+
+/// An accepted insertion: a collapsed `insert` claim (§5.3, §6, WP-174).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InsertEdit {
+    /// Index into the set's `files`.
+    pub file: u64,
+    /// Byte offset in `file` (`at <=` the file's size).
+    pub at: u64,
+    pub side: Side,
+    pub rank: u32,
+    /// The bound token's range in `file` (`lo < hi <=` file size).
+    pub token: TokenRange,
+    /// Non-empty replacement pieces; a copy's file is an index of `files`.
+    pub pieces: Vec<Piece>,
+    /// Sorted, no two equal.
+    pub subjects: Vec<KeyId>,
+    /// `edits::tiers::T0`.
+    pub tiers: u64,
+    /// Absent (tier 0 alone). `macro` in the spec.
+    pub macro_site: Option<MacroSite>,
+    /// Sorted, no two equal, at most [`FIRST_MAX`].
+    pub notes: Vec<Vec<u8>>,
+    /// The observers that made the claim.
+    pub observers: u64,
+    pub votes: u64,
+    /// The observers of the least 8 indices that made the claim, in plan order.
+    pub first: Vec<Digest>,
+}
+
+/// A refusal of an insertion site (§6, WP-174). Sorted by
+/// `(cause, file, at, side, rank, subject)` ([`InsertRefusal::cmp_key`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InsertRefusal {
+    /// Always a site cause (`cause.is_of_site()`).
+    pub cause: Cause,
+    /// Index into the set's `files`.
+    pub file: u64,
+    /// Byte offset in `file`.
+    pub at: u64,
+    pub side: Side,
+    pub rank: u32,
+    /// For `site_refused`; else `none`.
+    pub reason: Reason,
+    pub subject: Option<KeyId>,
+    /// The subject's display name, when `subject` is present.
+    pub display: Option<String>,
+    /// `macro` in the spec.
+    pub macro_site: Option<MacroSite>,
+    /// For `contested` by a range, `overlap`, `buried`, or `with_group`
+    /// caused by a `replace` member.
+    pub other: Option<Place>,
+    /// For `with_group` caused by an `insert` member.
+    pub other_insert: Option<InsertSite>,
+    pub observers: u64,
+    pub first: Vec<Digest>,
+}
+
+impl InsertRefusal {
+    /// The sort key `(cause, file, at, side, rank, subject)`, an absent
+    /// `subject` before any present one.
+    pub fn cmp_key(&self, other: &InsertRefusal) -> std::cmp::Ordering {
+        (self.cause, self.file, self.at, self.side, self.rank, self.subject).cmp(&(
+            other.cause,
+            other.file,
+            other.at,
+            other.side,
+            other.rank,
+            other.subject,
+        ))
+    }
+}
+
+/// The insertion records of an edit set (section 2 of `EDTS`, omitted when
+/// empty so edit sets without insertions keep their exact bytes; WP-174).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetInsertions {
+    /// Sorted by `(file, at, side, rank)`, no two equal; empty unless accepted.
+    pub edits: Vec<InsertEdit>,
+    /// Atomic groups of two or more accepted edits that include at least one
+    /// insertion (§4.4); empty unless accepted.
+    pub groups: Vec<Vec<GroupMember>>,
+    /// Sorted, no two equal.
+    pub kept: Vec<InsertSite>,
+    /// Sorted, no two equal.
+    pub unresolved: Vec<InsertSite>,
+    /// Sorted by [`InsertRefusal::cmp_key`], no two equal in it.
+    pub refusals: Vec<InsertRefusal>,
+}
+
+impl SetInsertions {
+    /// Whether every insertion list is empty (section 2 is omitted when true).
+    pub fn is_empty(&self) -> bool {
+        self.edits.is_empty()
+            && self.groups.is_empty()
+            && self.kept.is_empty()
+            && self.unresolved.is_empty()
+            && self.refusals.is_empty()
+    }
+}
+
 /// The edit set (§6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditSet {
@@ -280,6 +393,9 @@ pub struct EditSet {
     /// Sorted by the instance, no two equal in it; each at the range of an
     /// edit or of a refusal of a site. Since version 2 (WP-139).
     pub instances: Vec<Seen>,
+    /// Insertion edits, mixed/insertion groups, and insertion site outcomes
+    /// (section 2 of `EDTS`, omitted when empty; WP-174).
+    pub insertions: SetInsertions,
 }
 
 impl EditSet {
@@ -295,6 +411,24 @@ impl EditSet {
         let lo = self.edits.partition_point(|e| e.file < file);
         let hi = self.edits.partition_point(|e| e.file <= file);
         &self.edits[lo..hi]
+    }
+
+    /// The accepted insertions of the file at index `file` of `files` (they
+    /// are sorted by `(file, at, side, rank)`); empty if it has none.
+    pub fn insertions_of(&self, file: u64) -> &[InsertEdit] {
+        let lo = self.insertions.edits.partition_point(|e| e.file < file);
+        let hi = self.insertions.edits.partition_point(|e| e.file <= file);
+        &self.insertions.edits[lo..hi]
+    }
+
+    /// Whether the set has at least one accepted replacement or insertion edit.
+    pub fn has_edits(&self) -> bool {
+        !self.edits.is_empty() || !self.insertions.edits.is_empty()
+    }
+
+    /// Whether the set has any refusal (range, subject, set-level, or insertion).
+    pub fn has_refusals(&self) -> bool {
+        !self.refusals.is_empty() || !self.insertions.refusals.is_empty()
     }
 }
 

@@ -549,6 +549,8 @@ mod tests {
             changed: vec![],
             renamed: vec![],
             instances: vec![],
+            insertions: vec![],
+            insert_groups: vec![],
         };
         let (job, other) = (Digest([5; 32]), Digest([6; 32]));
         assert!(checked_edits(Some((section(job), vec![])), job).is_ok());

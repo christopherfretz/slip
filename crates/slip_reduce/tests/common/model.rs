@@ -998,5 +998,6 @@ pub fn reduce(
         unparsed,
         counters: counters.into_iter().map(|(name, value)| Counter { name, value }).collect(),
         instances: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }

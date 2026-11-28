@@ -12,8 +12,7 @@ use std::collections::BTreeSet;
 
 use slip_model::Digest;
 use slip_model::edits::Piece;
-use slip_model::editset::Edit;
-use slip_model::editset::{EditSet, SetState};
+use slip_model::editset::{Edit, EditSet, InsertEdit, SetState};
 use slip_model::formats;
 use slip_model::hash::content_digest;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
@@ -40,22 +39,33 @@ pub(crate) struct CopyRef {
 }
 
 /// The layout of an accepted edit set: what `plan` computes and `build`
-/// uses. Containers `0..E` are the edits, `E + f` the root of file `f`.
+/// uses. Node indices `0..E` are the replace edits, `E..E+I` are the
+/// insertion edits, and containers `0..E` are replace edits while `E + f`
+/// is the root of file `f`.
 #[derive(Debug)]
 pub(crate) struct Layout<'a> {
     pub set: &'a EditSet,
-    /// For each container, the edits directly inside it, by `lo`.
+    /// For each container (`0..E` replace edits, `E..E+F` file roots), the
+    /// replace edits directly inside it, by `lo`.
     pub children: Vec<Vec<usize>>,
-    /// The copy pieces of edit `e` are `copies[copy_at[e]..copy_at[e + 1]]`,
-    /// in piece order.
+    /// The copy pieces of node `e` (`0..E+I`) are
+    /// `copies[copy_at[e]..copy_at[e + 1]]`, in piece order.
     pub copy_at: Vec<usize>,
     pub copies: Vec<CopyRef>,
-    /// Every edit, each after the edits it draws on and those inside it.
+    /// For each copy `c`, the insertion nodes (`E + i`) directly carried by
+    /// `c`, sorted by `(at.clamp(c.lo, c.hi), side, rank)`.
+    pub carried_inserts: Vec<Vec<usize>>,
+    /// For each file `f`, the insertion nodes (`E + i`) emitted at the file's
+    /// root, sorted by `(at, side, rank)`.
+    pub root_inserts: Vec<Vec<usize>>,
+    /// Every node (`0..E+I`), each after the nodes it draws on and those
+    /// inside it.
     pub order: Vec<usize>,
-    /// The length of each edit's expansion (saturating; at most
-    /// [`POST_MAX`] once `plan` has returned).
+    /// The length of each node's expansion (exact for replaces when there are
+    /// no insertions; lower bound otherwise).
     pub lengths: Vec<u64>,
-    /// The post-image size of each file with an edit.
+    /// The post-image size of each file with an edit or insertion (exact when
+    /// there are no insertions; lower bound otherwise).
     pub post_sizes: Vec<Option<u64>>,
 }
 
@@ -64,8 +74,28 @@ impl Layout<'_> {
         self.set.edits.len()
     }
 
+    pub fn inserts(&self) -> usize {
+        self.set.insertions.edits.len()
+    }
+
+    pub fn nodes(&self) -> usize {
+        self.edits() + self.inserts()
+    }
+
     pub fn edit(&self, e: usize) -> &Edit {
         &self.set.edits[e]
+    }
+
+    pub fn insert_edit(&self, node: usize) -> &InsertEdit {
+        &self.set.insertions.edits[node - self.edits()]
+    }
+
+    pub fn pieces_of(&self, node: usize) -> &[Piece] {
+        if node < self.edits() {
+            &self.set.edits[node].pieces
+        } else {
+            &self.set.insertions.edits[node - self.edits()].pieces
+        }
     }
 
     pub fn root(&self, file: usize) -> usize {
@@ -76,6 +106,10 @@ impl Layout<'_> {
         &self.copies[self.copy_at[e]..self.copy_at[e + 1]]
     }
 
+    pub fn copy_indices_of(&self, e: usize) -> std::ops::Range<usize> {
+        self.copy_at[e]..self.copy_at[e + 1]
+    }
+
     /// The edits a copy carries at its own level: properly inside its
     /// range and within no other edit properly inside it.
     pub fn carried(&self, c: &CopyRef) -> &[usize] {
@@ -83,27 +117,53 @@ impl Layout<'_> {
     }
 }
 
-fn invalid_edit(e: usize, what: &str) -> ApplyError {
-    ApplyError::Invalid(format!("sections.set.edits[{e}]: {what}"))
+fn invalid_node(lay: &Layout<'_>, node: usize, what: &str) -> ApplyError {
+    if node < lay.edits() {
+        ApplyError::Invalid(format!("sections.set.edits[{node}]: {what}"))
+    } else {
+        ApplyError::Invalid(format!("sections.insertions.edits[{}]: {what}", node - lay.edits()))
+    }
 }
 
 /// Builds the layout and checks §7.1 step 2 and the length rule of step 3.
-#[allow(clippy::many_single_char_names, reason = "the names of the definitions")]
+#[allow(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "the names of the definitions"
+)]
 pub(crate) fn layout(set: &EditSet) -> Result<Layout<'_>, ApplyError> {
     if set.state != SetState::Accepted {
         return Err(ApplyError::NotAccepted);
     }
     set.validate().map_err(ApplyError::Invalid)?;
     let n = set.edits.len();
+    let ni = set.insertions.edits.len();
     let ed = &set.edits;
+    let ins_ed = &set.insertions.edits;
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); n + set.files.len()];
 
-    // The copy pieces, in edit and piece order, and their target ranges.
-    let mut copy_at = Vec::with_capacity(n + 1);
+    // The copy pieces, in node and piece order (replaces 0..n, then inserts
+    // n..n+ni), and their target ranges.
+    let mut copy_at = Vec::with_capacity(n + ni + 1);
     let mut copies = Vec::new();
     for e in ed {
         copy_at.push(copies.len());
         for p in &e.pieces {
+            if let Piece::Copy(place) = p {
+                copies.push(CopyRef {
+                    file: place.file as usize,
+                    lo: place.lo,
+                    hi: place.hi,
+                    container: usize::MAX,
+                    first: 0,
+                    end: 0,
+                });
+            }
+        }
+    }
+    for ie in ins_ed {
+        copy_at.push(copies.len());
+        for p in &ie.pieces {
             if let Piece::Copy(place) = p {
                 copies.push(CopyRef {
                     file: place.file as usize,
@@ -181,13 +241,81 @@ pub(crate) fn layout(set: &EditSet) -> Result<Layout<'_>, ApplyError> {
             "a carried edit is properly inside its copy"
         );
     }
+
+    // Place insertions onto the copies that carry them and onto file roots.
+    let mut carried_inserts: Vec<Vec<usize>> = vec![Vec::new(); copies.len()];
+    let mut root_inserts: Vec<Vec<usize>> = vec![Vec::new(); set.files.len()];
+    if ni > 0 {
+        let mut carried_anywhere = vec![false; ni];
+        for (ci, c) in copies.iter().enumerate() {
+            let f = c.file as u64;
+            let ilo = ins_ed.partition_point(|ie| ie.file < f);
+            let ihi = ins_ed.partition_point(|ie| ie.file <= f);
+            let carried_reps = &children[c.container][c.first..c.end];
+            for idx in ilo..ihi {
+                let ie = &ins_ed[idx];
+                if !(c.lo <= ie.token.lo && ie.token.hi <= c.hi) {
+                    continue;
+                }
+                if carried_reps.iter().any(|&m| ed[m].lo < ie.at && ie.at < ed[m].hi) {
+                    continue;
+                }
+                // If a replace edit `m` properly inside `c` replaces `ie.token`
+                // and a copy inside `m` already carries `ie.token`, let that
+                // inner copy emit `ie` so it is not emitted twice.
+                let handled_by_inner_copy = carried_reps.iter().any(|&m| {
+                    ed[m].lo <= ie.token.lo
+                        && ie.token.hi <= ed[m].hi
+                        && copies.iter().any(|c2| {
+                            c2.file == c.file
+                                && ed[m].lo <= c2.lo
+                                && c2.hi <= ed[m].hi
+                                && c2.lo <= ie.token.lo
+                                && ie.token.hi <= c2.hi
+                        })
+                });
+                if handled_by_inner_copy {
+                    continue;
+                }
+                carried_inserts[ci].push(n + idx);
+                carried_anywhere[idx] = true;
+            }
+            carried_inserts[ci].sort_by_key(|&node| {
+                let ie = &ins_ed[node - n];
+                (ie.at.clamp(c.lo, c.hi), ie.side, ie.rank)
+            });
+        }
+        for (idx, ie) in ins_ed.iter().enumerate() {
+            let f = ie.file as usize;
+            let roots = &children[n + f];
+            let strictly_inside = roots.iter().any(|&m| ed[m].lo < ie.at && ie.at < ed[m].hi);
+            if strictly_inside {
+                continue;
+            }
+            let token_replaced =
+                roots.iter().any(|&m| ed[m].lo <= ie.token.lo && ie.token.hi <= ed[m].hi);
+            if token_replaced && carried_anywhere[idx] {
+                continue;
+            }
+            root_inserts[f].push(n + idx);
+        }
+        for list in &mut root_inserts {
+            list.sort_by_key(|&node| {
+                let ie = &ins_ed[node - n];
+                (ie.at, ie.side, ie.rank)
+            });
+        }
+    }
+
     let mut lay = Layout {
         set,
         children,
         copy_at,
         copies,
-        order: Vec::with_capacity(n),
-        lengths: vec![0; n],
+        carried_inserts,
+        root_inserts,
+        order: Vec::with_capacity(n + ni),
+        lengths: vec![0; n + ni],
         post_sizes: vec![None; set.files.len()],
     };
     lay.order = order(&lay)?;
@@ -197,17 +325,19 @@ pub(crate) fn layout(set: &EditSet) -> Result<Layout<'_>, ApplyError> {
 }
 
 /// An iterative depth-first search over "is inside" and "carries in a
-/// copy": its post-order puts each edit after everything it draws on.
+/// copy": its post-order puts each node after everything it draws on.
 /// "Draws on" (§5.4) is "carries" followed by any number of "is inside",
 /// so a cycle of it is exactly a cycle of this graph (`spec/landed/edits/
-/// WP-063.md` §1); the first edit found on one is reported.
+/// WP-063.md` §1); the first node found on one is reported.
 fn order(lay: &Layout<'_>) -> Result<Vec<usize>, ApplyError> {
+    let total = lay.nodes();
     let n = lay.edits();
-    let mut color = vec![0u8; n]; // 0 unseen, 1 on the path, 2 done
-    let mut out = Vec::with_capacity(n);
-    // A frame: the edit, the list it is in (0 its children, k its k-th copy), the position.
+    let mut color = vec![0u8; total]; // 0 unseen, 1 on the path, 2 done
+    let mut out = Vec::with_capacity(total);
+    // Frame: (node, stage, pos) where stage 0 = children (for replaces),
+    // 1 + 2*k = carried replaces of k-th copy, 2 + 2*k = carried inserts of k-th copy.
     let mut stack: Vec<(usize, usize, usize)> = Vec::new();
-    for s in 0..n {
+    for s in 0..total {
         if color[s] != 0 {
             continue;
         }
@@ -216,17 +346,23 @@ fn order(lay: &Layout<'_>) -> Result<Vec<usize>, ApplyError> {
         while let Some(top) = stack.last_mut() {
             let e = top.0;
             let ncopies = lay.copy_at[e + 1] - lay.copy_at[e];
+            let max_stage = 2 * ncopies;
             let next = loop {
                 let list: &[usize] = if top.1 == 0 {
-                    &lay.children[e]
+                    if e < n { &lay.children[e] } else { &[] }
                 } else {
-                    lay.carried(&lay.copies[lay.copy_at[e] + top.1 - 1])
+                    let c_idx = lay.copy_at[e] + (top.1 - 1) / 2;
+                    if (top.1 - 1) % 2 == 0 {
+                        lay.carried(&lay.copies[c_idx])
+                    } else {
+                        &lay.carried_inserts[c_idx]
+                    }
                 };
                 if let Some(&m) = list.get(top.2) {
                     top.2 += 1;
                     break Some(m);
                 }
-                if top.1 == ncopies {
+                if top.1 == max_stage {
                     break None;
                 }
                 top.1 += 1;
@@ -234,7 +370,8 @@ fn order(lay: &Layout<'_>) -> Result<Vec<usize>, ApplyError> {
             };
             match next {
                 Some(m) if color[m] == 1 => {
-                    return Err(invalid_edit(
+                    return Err(invalid_node(
+                        lay,
                         m,
                         "the edit draws on itself, directly or through a chain of copies",
                     ));
@@ -255,21 +392,31 @@ fn order(lay: &Layout<'_>) -> Result<Vec<usize>, ApplyError> {
     Ok(out)
 }
 
-/// §5.5: an edit is effective if it is outermost, or carried by a copy of
-/// an effective edit. Every edit must be.
+/// §5.5: an edit or insertion is effective if it is at root, or carried by a
+/// copy of an effective edit or insertion. Every edit and insertion must be.
 fn effective(lay: &Layout<'_>) -> Result<(), ApplyError> {
-    let n = lay.edits();
-    let mut eff = vec![false; n];
+    let total = lay.nodes();
+    let mut eff = vec![false; total];
     let mut queue: Vec<usize> = Vec::new();
     for f in 0..lay.set.files.len() {
         for &r in &lay.children[lay.root(f)] {
             eff[r] = true;
             queue.push(r);
         }
+        for &r in &lay.root_inserts[f] {
+            eff[r] = true;
+            queue.push(r);
+        }
     }
     while let Some(e) = queue.pop() {
-        for c in lay.copies_of(e) {
-            for &m in lay.carried(c) {
+        for c_idx in lay.copy_indices_of(e) {
+            for &m in lay.carried(&lay.copies[c_idx]) {
+                if !eff[m] {
+                    eff[m] = true;
+                    queue.push(m);
+                }
+            }
+            for &m in &lay.carried_inserts[c_idx] {
                 if !eff[m] {
                     eff[m] = true;
                     queue.push(m);
@@ -278,7 +425,8 @@ fn effective(lay: &Layout<'_>) -> Result<(), ApplyError> {
         }
     }
     match eff.iter().position(|&x| !x) {
-        Some(e) => Err(invalid_edit(
+        Some(e) => Err(invalid_node(
+            lay,
             e,
             "the edit is not effective: it is inside another edit and no copy carries it",
         )),
@@ -287,13 +435,17 @@ fn effective(lay: &Layout<'_>) -> Result<(), ApplyError> {
 }
 
 /// The length of a copy's text: its range less the edits it carries, plus
-/// their expansions.
-fn copy_length(lay: &Layout<'_>, c: &CopyRef) -> u64 {
+/// their expansions and carried insertions' expansions (lower bound when
+/// insertions add indentation/newlines).
+fn copy_length(lay: &Layout<'_>, c: &CopyRef, carried_ins: &[usize]) -> u64 {
     let mut len = c.hi - c.lo;
     let mut grown = 0u64;
     for &m in lay.carried(c) {
         let e = lay.edit(m);
         len -= e.hi - e.lo;
+        grown = grown.saturating_add(lay.lengths[m]);
+    }
+    for &m in carried_ins {
         grown = grown.saturating_add(lay.lengths[m]);
     }
     len.saturating_add(grown)
@@ -308,13 +460,14 @@ fn lengths(lay: &mut Layout<'_>) -> Result<(), ApplyError> {
         let e = lay.order[k];
         let mut len = 0u64;
         let mut copy = lay.copy_at[e];
-        for p in &lay.set.edits[e].pieces {
+        for p in lay.pieces_of(e) {
             let add = match p {
                 Piece::Literal(b) => b.len() as u64,
                 Piece::Spelled { text, .. } | Piece::Identifier { text, .. } => text.len() as u64,
                 Piece::Copy(_) => {
+                    let ci = copy;
                     copy += 1;
-                    copy_length(lay, &lay.copies[copy - 1])
+                    copy_length(lay, &lay.copies[ci], &lay.carried_inserts[ci])
                 }
             };
             len = len.saturating_add(add);
@@ -323,7 +476,8 @@ fn lengths(lay: &mut Layout<'_>) -> Result<(), ApplyError> {
     }
     for f in 0..lay.set.files.len() {
         let roots = &lay.children[lay.root(f)];
-        if roots.is_empty() {
+        let root_ins = &lay.root_inserts[f];
+        if roots.is_empty() && root_ins.is_empty() {
             continue;
         }
         let file = &lay.set.files[f];
@@ -337,6 +491,7 @@ fn lengths(lay: &mut Layout<'_>) -> Result<(), ApplyError> {
                 first: 0,
                 end: roots.len(),
             },
+            root_ins,
         );
         if size > POST_MAX {
             return Err(ApplyError::TooLarge(file.path.clone()));
@@ -348,7 +503,8 @@ fn lengths(lay: &mut Layout<'_>) -> Result<(), ApplyError> {
 
 /// §7.1 steps 2 and 3 without the files' bytes.
 pub fn plan(set: &EditSet) -> Result<Vec<u64>, ApplyError> {
-    Ok(layout(set)?.lengths)
+    let lay = layout(set)?;
+    Ok(lay.lengths[..lay.edits()].to_vec())
 }
 
 /// An overlay names a file once (`spec/edits.md` §7.1; WP-074's second
@@ -415,9 +571,15 @@ pub fn build_into(
     let mut out_files = Vec::new();
     let mut spellings = Vec::new();
     for f in 0..set.files.len() {
-        let Some(size) = lay.post_sizes[f] else { continue };
+        let Some(planned_size) = lay.post_sizes[f] else { continue };
         let (post, spells) = work.post_image(f, files)?;
-        assert_eq!(post.len() as u64, size, "a post-image has the length plan computed");
+        let size = post.len() as u64;
+        if size > POST_MAX {
+            return Err(ApplyError::TooLarge(set.files[f].path.clone()));
+        }
+        if set.insertions.edits.is_empty() {
+            assert_eq!(size, planned_size, "a post-image has the length plan computed");
+        }
         let file = &set.files[f];
         let entry = OverlayFile {
             path: file.path.clone(),
@@ -459,8 +621,8 @@ pub(crate) fn read_checked(
     }
 }
 
-/// The files a post-image needs: its own and those its edits copy from,
-/// through every carried edit.
+/// The files a post-image needs: its own and those its edits and insertions
+/// copy from, through every carried edit and insertion.
 pub(crate) fn files_needed(lay: &Layout<'_>, f: usize, needed: &[usize]) -> BTreeSet<usize> {
     let mut out = BTreeSet::from([f]);
     for &e in needed {

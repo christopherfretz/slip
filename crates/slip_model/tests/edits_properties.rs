@@ -59,6 +59,8 @@ fn empty() -> Edits {
         changed: Vec::new(),
         renamed: Vec::new(),
         instances: Vec::new(),
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     }
 }
 

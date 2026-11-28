@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_model::edits::{Edits, Piece, Place, Stance};
+use slip_model::edits::{Edits, GroupMember, InsertStance, Piece, Place, Stance};
 use slip_model::keys::Rule;
 use slip_model::transform::{Transform, is_file_path};
 use slip_model::{Digest, Phase, Shard, Status};
@@ -14,8 +14,8 @@ use crate::Shards;
 use crate::groups::Ties;
 use crate::meter::{Held, Meter};
 use crate::records::{
-    ClaimVal, Entry, FailVal, KPiece, Key, NOTES_MAX, RefusalK, Sample, Site, Val, identity,
-    variant,
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, RefusalK, Sample, Site, Val,
+    identity, insert_identity, insert_variant, variant,
 };
 use crate::runs::BasisEntry;
 use crate::subjects::SubjectJoin;
@@ -212,6 +212,20 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
             ));
         }
     }
+    for (j, c) in edits.insertions.iter().enumerate() {
+        if !c.subjects.iter().all(is_subject) {
+            return Err(format!(
+                "edits.insertions[{j}] names a key that is no subject of the shard"
+            ));
+        }
+        if c.stance == InsertStance::Insert
+            && !ctx.request.ownership.is_owned(&edits.files[c.file as usize].path)
+        {
+            return Err(format!(
+                "edits.insertions[{j}] inserts into a file the request does not own"
+            ));
+        }
+    }
     Ok(Read {
         entry: BasisEntry { observer, shard: Some(id) },
         shard: Some(shard),
@@ -315,6 +329,58 @@ pub(crate) fn fold(
         }
         at = end;
     }
+    // Insertion claims are sorted by `(file, at, side, rank)` first (§4.7):
+    // the claims of one insertion site are adjacent.
+    let mut iat = 0;
+    while iat < edits.insertions.len() {
+        let c0 = &edits.insertions[iat];
+        let end = iat
+            + edits.insertions[iat..]
+                .iter()
+                .take_while(|c| {
+                    (c.file, c.at, c.side, c.rank) == (c0.file, c0.at, c0.side, c0.rank)
+                })
+                .count();
+        let site = ISite {
+            path: edits.files[c0.file as usize].path.clone(),
+            at: c0.at,
+            side: c0.side,
+            rank: c0.rank,
+        };
+        let alone = end - iat == 1;
+        let mut variants = Vec::new();
+        for c in &edits.insertions[iat..end] {
+            let pieces = kpieces(edits, &c.pieces);
+            if !alone {
+                variants.push(insert_variant(&site, c.stance, c.token, &pieces));
+            }
+            let key = Key::InsertClaim {
+                site: site.clone(),
+                entry: IEntry::Claim { stance: c.stance, token: c.token, pieces },
+            };
+            let val = Val::Claim(ClaimVal {
+                subjects: c.subjects.clone(),
+                tiers: c.tiers,
+                macro_site: c.macro_site.clone(),
+                reason: c.reason,
+                notes: c.notes.iter().take(NOTES_MAX).cloned().collect(),
+                votes: c.votes,
+                sample: Sample::one(index),
+                single: if alone { Sample::one(index) } else { Sample::default() },
+            });
+            put(records, key, val)?;
+        }
+        if !alone {
+            variants.sort_unstable();
+            variants.dedup();
+            put(
+                records,
+                Key::InsertClaim { site, entry: IEntry::Observed(variants) },
+                Val::Sample(Sample::one(index)),
+            )?;
+        }
+        iat = end;
+    }
     for r in &edits.reports {
         let key = Key::Report {
             place: r.place.as_ref().map(|p| site_of(edits, p)),
@@ -361,6 +427,34 @@ pub(crate) fn fold(
                         hi: c.hi,
                     };
                     identity(&site, &kpieces(edits, &c.pieces))
+                })
+                .collect();
+            joined.ties.tie(&members);
+        }
+        for g in &edits.insert_groups {
+            let members: Vec<Digest> = g
+                .iter()
+                .map(|&m| match m {
+                    GroupMember::Replace(idx) => {
+                        let c = &edits.claims[idx as usize];
+                        let site = Site {
+                            path: edits.files[c.file as usize].path.clone(),
+                            lo: c.lo,
+                            hi: c.hi,
+                        };
+                        identity(&site, &kpieces(edits, &c.pieces))
+                    }
+                    GroupMember::Insert(idx) => {
+                        let c = &edits.insertions[idx as usize];
+                        let site = ISite {
+                            path: edits.files[c.file as usize].path.clone(),
+                            at: c.at,
+                            side: c.side,
+                            rank: c.rank,
+                        };
+                        let tok = c.token.expect("validated insert group member has a bound token");
+                        insert_identity(&site, tok, &kpieces(edits, &c.pieces))
+                    }
                 })
                 .collect();
             joined.ties.tie(&members);

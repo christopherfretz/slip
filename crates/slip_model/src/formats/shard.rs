@@ -14,8 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, names, negatives, open, read_container, rebuilt_use, render_container, seal, spellings,
-    verdict,
+    found, insertions, names, negatives, open, read_container, rebuilt_use, render_container, seal,
+    spellings, verdict,
 };
 
 const HEADER: u64 = 1;
@@ -33,6 +33,7 @@ const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
+const INSERTIONS: u64 = insertions::ID;
 
 use super::MESSAGE_MAX;
 
@@ -58,6 +59,7 @@ enum Loc {
     Found(found::Loc),
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
+    Insertions(insertions::Loc),
 }
 
 impl Loc {
@@ -79,6 +81,7 @@ impl Loc {
             Loc::Found(l) => l.path(),
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
+            Loc::Insertions(l) => l.path(),
         }
     }
 }
@@ -92,6 +95,7 @@ pub(super) fn is_counter_name(name: &str) -> bool {
 }
 
 /// The first violation of the shard's invariants, in section order.
+#[allow(clippy::too_many_lines)]
 fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     let failed = s.outcome.status == Status::Failed;
     if s.outcome.status == Status::Ok && !s.outcome.message.is_empty() {
@@ -191,11 +195,16 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Found(l), what));
     }
-    // `edits`, id 32 since WP-139: last.
-    if let Some(e) = &s.edits
-        && let Some((l, what)) = edits::violation(e, edits::Context { phase, status })
-    {
-        return Some((Loc::Edits(l), what));
+    // `edits`, id 32 since WP-139, followed by `insertions`, id 38 (WP-174).
+    if let Some(e) = &s.edits {
+        if let Some((l, what)) = edits::violation(e, edits::Context { phase, status }) {
+            return Some((Loc::Edits(l), what));
+        }
+        if e.has_insertions()
+            && let Some((l, what)) = insertions::violation(e)
+        {
+            return Some((Loc::Insertions(l), what));
+        }
     }
     None
 }
@@ -257,6 +266,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
+        (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -298,6 +308,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             EDITS,
             REBUILT_USE,
             EXISTING_USE,
+            INSERTIONS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -320,6 +331,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         edits,
         rebuilt_use,
         existing_use,
+        insertions_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -355,12 +367,31 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
     })?;
     d.finish()?;
 
-    let (edits, edits_at) = match edits {
+    let (mut edits, edits_at) = match edits {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = edits::decode(&mut d)?;
             d.finish()?;
             (Some(v), Some(at))
+        }
+    };
+    let insertions_at = match insertions_sec {
+        None => None,
+        Some(mut d) => {
+            let (claims, groups, at) = insertions::decode(&mut d)?;
+            d.finish()?;
+            if claims.is_empty() && groups.is_empty() {
+                return Err(malformed(at.section, "an insertions section is empty"));
+            }
+            let Some(e) = edits.as_mut() else {
+                return Err(malformed(
+                    at.section,
+                    "an insertions section in a shard with no edits section",
+                ));
+            };
+            e.insertions = claims;
+            e.insert_groups = groups;
+            Some(at)
         }
     };
     let (digests, digests_at) = match digests {
@@ -508,6 +539,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an existing_use violation without existing_use"),
                 |o| o.of(l),
             ),
+            Loc::Insertions(l) => insertions_at.as_ref().map_or_else(
+                || unreachable!("an insertions violation without insertions"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -517,7 +552,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 15] = [
+const SECTION_NAMES: [SectionName; 16] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -533,6 +568,7 @@ const SECTION_NAMES: [SectionName; 15] = [
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
+    SectionName { id: INSERTIONS, name: "insertions", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -597,10 +633,16 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.existing_use {
         sections.push(("existing_use", existing_use::render(x)));
     }
+    if let Some(x) = &s.edits
+        && x.has_insertions()
+    {
+        sections.push(("insertions", insertions::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.
+#[allow(clippy::too_many_lines)]
 pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let s = read_container(v, Shard::KIND, Shard::VERSION, &SECTION_NAMES)?;
     if s.version < FIRST_READ {
@@ -622,6 +664,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         edits,
         rebuilt_use,
         existing_use,
+        insertions_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -655,7 +698,19 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         })
     })?;
 
-    let edits = edits.map(|v| edits::read(v, &sections.key("edits"))).transpose()?;
+    let mut edits = edits.map(|v| edits::read(v, &sections.key("edits"))).transpose()?;
+    if let Some(v) = insertions_sec {
+        let at_ins = sections.key("insertions");
+        let (claims, groups) = insertions::read(v, &at_ins)?;
+        if claims.is_empty() && groups.is_empty() {
+            return Err(at_ins.error("an insertions section is empty"));
+        }
+        let Some(e) = edits.as_mut() else {
+            return Err(at_ins.error("an insertions section in a shard with no edits section"));
+        };
+        e.insertions = claims;
+        e.insert_groups = groups;
+    }
     let digests = digests.map(|v| digests::read(v, &sections.key("digests"))).transpose()?;
     let verdict = verdict.map(|v| verdict::read(v, &sections.key("verdict"))).transpose()?;
     let binding =
