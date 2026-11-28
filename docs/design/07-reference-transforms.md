@@ -203,19 +203,19 @@ What this adds:
 
 | Need | First needed by | Where it stands (after [08](08-transform-api-v1.md)) |
 |---|---|---|
-| Constructions as calls; the variable a construction initialises | 2.1 | designed, 08 §3.2: `calls_to` grows; the parent node is what is initialised. Kiln: kept at the pin. Package Q1 |
-| `constant_value_of(expr)` | 2.1 | designed, 08 §7.1 and §7.2, with host-side values. Kiln: at the pin, contract requested (KS5). Package V1 |
-| Statement structure: parent, `is_if`, condition, branches | 2.1 | designed, 08 §3.1: one written tree (`syntax_of`, `parent_node_of`, `child_of`); `is_if` and its kind are L2. Kiln: nodes at the pin, extents requested (KR10) with an interim. Packages T1, T2 |
-| Structural edits: remove a statement, unwrap a block (with its checks), replace a node by a copy of a node | 2.1 | designed, 08 §4: `remove`, `replace` on nodes; unwrap is `replace` by a copy of the block's statements. Packages E1, E2a to E2c, E3 |
-| Shadowing on unwrap detected and diagnosed | 2.1 | designed, 08 §4.4 (H1): a check of declarations landing in a scope, refused with `shadowing`; L2 keeps the braces. Package E3 |
-| Facts keyed by an entity, folded across translation units | 2.2 | designed concretely, 08 §8.1 to §8.3, with the "at least one contribution" rule and guard-valued contributions. Packages F1, F2, F3 |
-| Guarded edits; a group spanning translation units | 2.2 | designed, 08 §8.4 and §8.5 (`.when`, `group_of(entity, tag)`). Packages F2, F4 |
-| List-aware removal (the element with its separator) | 2.2 | designed, 08 §4.5: a claim per element, lowered in reduce with the observer's view of the list. Kiln: clause extents requested (KR11) with an interim. Packages T3, E2a |
-| `expect_removed` | 2.2 | designed, 08 §8.7 and §9.4. Package D2 (trusted base) |
-| A fold under an assumption | 2.3 | designed, 08 §7.2: site assumptions, run-time semantics. Kiln: requested (KS6), interim fold in the host. Package V2 |
-| `access_of(ref)`: read, write, escape | 2.3 | designed, 08 §7.4: one step, and anything unrecognised is an escape. Kiln: kept at the pin. Package V3 |
-| A residual expression under an assumption, with a side-effect check | 2.3 | designed as **L2**, 08 §7.2 and `<slip/fold.h>` in §10.2; each drop states its typed justification (08 §7.3); the side-effect query is L1 and counts every call (Kiln: KS8 requested). Packages V2, V4, L1 |
-| A declared change finer than a whole function; verification under an assumption | all | decided, 08 §9: both, staged. An exemption is an edit site only and everything outside is aligned and digest-equal; drops carry typed claims the trusted base derives again; root assumptions are reviewed, derived ones proved or listed. Proposed to `spec/verify.md`, not yet agreed. Packages D1a to D1c, D2, D3, D4a, D4b (trusted base) |
+| Constructions as calls; the variable a construction initialises | 2.1 | designed, 08 §3.2: `calls_to` grows; the parent node is what is initialised. Kiln: kept at the pin. Package API-Q1 |
+| `constant_value_of(expr)` | 2.1 | designed, 08 §7.1 and §7.2, with host-side values. Kiln: at the pin, contract requested (KS5). Package API-V1 |
+| Statement structure: parent, `is_if`, condition, branches | 2.1 | designed, 08 §3.1: one written tree (`syntax_of`, `parent_node_of`, `child_of`); `is_if` and its kind are L2. Kiln: nodes at the pin, extents requested (KR10) with an interim. Packages API-T1, API-T2 |
+| Structural edits: remove a statement, unwrap a block (with its checks), replace a node by a copy of a node | 2.1 | designed, 08 §4: `remove`, `replace` on nodes; unwrap is `replace` by a copy of the block's statements. Packages API-E1, API-E2a to API-E2c, API-E3 |
+| Shadowing on unwrap detected and diagnosed | 2.1 | designed, 08 §4.4 (H1): a check of declarations landing in a scope, refused with `shadowing`; L2 keeps the braces. Package API-E3 |
+| Facts keyed by an entity, folded across translation units | 2.2 | designed concretely, 08 §8.1 to §8.3, with the "at least one contribution" rule and guard-valued contributions. Packages API-F1, API-F2, API-F3 |
+| Guarded edits; a group spanning translation units | 2.2 | designed, 08 §8.4 and §8.5 (`.when`, `group_of(entity, tag)`). Packages API-F2, API-F4 |
+| List-aware removal (the element with its separator) | 2.2 | designed, 08 §4.5: a claim per element, lowered in reduce with the observer's view of the list. Kiln: clause extents requested (KR11) with an interim. Packages API-T3, API-E2a |
+| `expect_removed` | 2.2 | designed, 08 §8.7 and §9.4. Package API-D2 (trusted base) |
+| A fold under an assumption | 2.3 | designed, 08 §7.2: site assumptions, run-time semantics. Kiln: requested (KS6), interim fold in the host. Package API-V2 |
+| `access_of(ref)`: read, write, escape | 2.3 | designed, 08 §7.4: one step, and anything unrecognised is an escape. Kiln: kept at the pin. Package API-V3 |
+| A residual expression under an assumption, with a side-effect check | 2.3 | designed as **L2**, 08 §7.2 and `<slip/fold.h>` in §10.2; each drop states its typed justification (08 §7.3); the side-effect query is L1 and counts every call (Kiln: KS8 requested). Packages API-V2, API-V4, API-L1 |
+| A declared change finer than a whole function; verification under an assumption | all | decided, 08 §9: both, staged. An exemption is an edit site only and everything outside is aligned and digest-equal; drops carry typed claims the trusted base derives again; root assumptions are reviewed, derived ones proved or listed. Proposed to `spec/verify.md`, not yet agreed. Packages API-D1a to API-D1c, API-D2, API-D3, API-D4a, API-D4b (trusted base) |
 
 ## 4. How a decision crosses translation units
 

@@ -1,9 +1,10 @@
 # 08 — The transform API, version 1: structure, fragments, facts
 
-Status: **design, revision 4 (2026-11-28)**, after three independent
-reviews (§19, §20 and §21 have the designer's notes on them). Not a
-specification. **§6's rules are superseded by design 09 once it
-merges** (the banner there). It is the design
+Status: **design, revision 5 (2026-11-28)**, after four independent
+reviews (§19 to §22 have the designer's notes on them). Not a
+specification. **§6's rules are superseded by design
+[09](09-namespace-migration.md)** (the banner there), and §16's
+packages carry the prefix `API-` beside 09's `M4-`. It is the design
 that [01](01-transform-api.md) §6 and [07](07-reference-transforms.md)
 asked for: everything between version 0 of `<slip/meta.h>`
 (`spec/api.md`) and a transform that manipulates no code as strings.
@@ -415,7 +416,7 @@ class error { /* version 0's members, */ constexpr refusal why() const noexcept;
 | the node is not one the compiler rebuilt (a rewritten operator, a defaulted comparison's synthesised call) | `rebuilt` | it has no written form to edit |
 | **category**: what lands fits the place. An expression place takes `expression`; a statement place takes `statement`, or `statements` if the place is an element of a statement sequence; a list place takes an element of that list's kind (`element` code made by `copy` of a clause, or the list's own category: `expression` for arguments, `declarator`, `attribute`, `specifier`); a declaration place takes `declaration` or `declarations`; a written-type place takes `type` | `category` | `raw` code (§5.1) is accepted anywhere and counted |
 | **type**, when an expression is replaced by exactly one copy of an expression, a literal or a `spell`: the new one has the old one's type **and value category, as the place sees them**. Where the place takes a prvalue of scalar type, an lvalue of that type is the same thing to it (the lvalue-to-rvalue conversion is applied either way): a literal replaced by the name of a constant passes. Where the place uses the expression as an lvalue, or the type is a class or array type, the categories must be equal | `type` | an lvalue replaced by a prvalue where the place binds a reference or takes an address changes overload resolution and lifetime; it is refused. A fragment's type is not known in map; it is the hole's type at the destination (§9.2) |
-| **templated entities** (review 2, MF1; review 3, MF4): a site in a templated entity (a template, a member of a class template, a generic lambda, a local class or lambda inside any of these: anything that has a pattern) is refused if the replaced node, or **any piece that lands** (a copy, a fragment, a `spell`, a `declare`), **contains an instantiation-dependent expression or type**. That is defined for every kind of node, statements included: some expression or type inside it, at any depth, is instantiation-dependent in the standard's sense | `dependent` | a hole of dependent type proves nothing (`g(t + 1)` to `g(t)` has "the same type"). A read of a member of the current instantiation is dependent, so a member that a specialisation may redefine is refused too. How the specialisations of an accepted site are compared is §9.2. `requalify`, `spell` and `identifier` edits make no site and are unaffected |
+| **templated entities** (review 2, MF1; review 3, MF4): a site in a templated entity (a template, a member of a class template, a generic lambda, a local class or lambda inside any of these: anything that has a pattern) is refused if the replaced node, or **any piece that lands** (a copy, a fragment, a `spell`, a `declare`), **contains an instantiation-dependent expression or type**. That is defined for every kind of node, statements included: some expression or type inside it, at any depth, is instantiation-dependent in the standard's sense | `dependent` | a hole of dependent type proves nothing (`g(t + 1)` to `g(t)` has "the same type"). A read of a member of the current instantiation is dependent, so a member that a specialisation may redefine is refused too. **And the place counts** (review 4, blocker 1): a site is refused if its hole **sits under an instantiation-dependent expression**, anywhere up to its full-expression (`g(t, kZero)` to `g(t, 0)`: the hole is not dependent, the call is, it has no callee to compare, and a specialisation outside the database can choose another `g` for a null pointer constant); and a statement site that changes what is in scope afterwards is refused if a dependent unqualified name after the landing could find what it added or lose what it removed. How the specialisations of an accepted site are compared is §9.2. `requalify`, `spell` and `identifier` edits make no site and are unaffected |
 | **justification**: an edit with `.because` has the shape its claim names (§7.3), and the host's own fold agrees with the claim | `invalid_argument` for the shape, `unproven` for the fold | the trusted base derives it again (§9.3) |
 | **precedence**: never fails. The host puts parentheses round an expression fill unless the place provably needs none: the fill is a primary or postfix expression; or its outermost operator binds more tightly than the place requires; or equally tightly on the side the operator's associativity allows. A fill that lands as a template argument and holds `>` or `>>` at its top level is parenthesised. `raw` fills in expression holes are always parenthesised | — | the place's requirement comes from the parent node, or from the fragment's parse |
 
@@ -654,7 +655,7 @@ indentation (an unwrapped block), apply re-indents it: the leading
 white space of each line that begins between tokens is shifted by the
 difference of the two places' indentations. Lines that begin inside a
 token (a raw string, a block comment) are not touched. It is staged
-(package E6); before it lands an unwrapped block keeps its inner
+(package API-E6); before it lands an unwrapped block keeps its inner
 indentation, which is ugly and correct.
 
 ### 4.9 `reopen`: a member under another namespace name, in place
@@ -917,9 +918,9 @@ ill-formed one fails the job, not a site.
 
 ## 6. Requalification
 
-> **Superseded by 09 §‹rules› once 09 merges;
-> review 2's MF4 to MF9 and MF12 are fixed there.** Design 09 (the M4
-> migration, `09-m4-migration.md` on branch `des/m4-migration`) owns the single specification of requalification: R2(a)
+> **Superseded by [09](09-namespace-migration.md) §6 and §7;
+> review 2's MF4 to MF9 and MF12 are fixed there.** Design 09 (the
+> namespace migration, M4; merged) owns the single specification of requalification: R2(a)
 > and R3 on a qualifier's first component, R5 on every namespace of
 > the new chain and on inline children, R6a, R6b's built-in callee and
 > its refinement for operators, the proof of `insert_using_directive`,
@@ -1020,7 +1021,7 @@ consteval void expect_existing(info entity_or_namespace, std::string_view why, d
   under the new root as existing, under the fold that says no
   dependency declares it.
 
-The STOP that revision 2 gave package R1a for this case is resolved.
+The STOP that revision 2 gave package API-R1a for this case is resolved.
 
 The rules, in order. `W` is the name as written, `E` its referent.
 
@@ -1297,7 +1298,7 @@ consteval justification because_same_value(info replaced, assumptions);
 | `because_neutral(x, a)` | `x` is an operand of a **built-in** `&&` or `\|\|` (`callee_of` the operator expression is null); under `a` its value is the operator's neutral value (`true` for `&&`, `false` for `\|\|`); and evaluating it has no side effect | a `replace` of the operator expression whose code carries the other operand by one `copy` |
 | `because_decided(c, a)` | `c` is the condition of an `if` that has no init-statement and declares nothing in its condition, or of a conditional expression, with either value; or of a `while`, or of a `for` with no init-statement, **with the value `false` only** (review 2, blocker 2: a `while` decided `true` replaced by its body is a loop turned into one pass); or of a `do`/`while`, with the value `false` only, whose body holds no `break` or `continue` that binds to it (the body runs once, and the part taken is the body); under `a` it has that value; evaluating it has no side effect; and the part not taken holds no label that can be reached from outside it (a named label, or a `case` of an enclosing `switch`), and no `co_await`, `co_yield` or `co_return` (dropping the last one changes what kind of function this is). So the part not taken is never evaluated | a `replace` of the statement or conditional expression whose code carries the part taken by one `copy` (of the branch, or of its statements); when no part is taken, `remove` of the statement or its replacement by a null statement |
 | `because_constant(e, a)` | under `a`, `e` has a value and evaluating it has no side effect | `replace(e, literal(v))` |
-| `because_same_value(e, a)` | all of: (1) `e` and the landed expression have the **same cv-unqualified type after the lvalue-to-rvalue conversion**, and it is a **scalar type that is not a pointer** (arithmetic, enumeration, `bool`, `nullptr_t`; no pointer, no pointer to member, no array, no class); (2) both evaluate under `a`, with no side effect, to values of **equal object representation** (`-0.0` and `0.0` differ; so do two NaNs with different payloads); (3) the landed expression is **usable in constant expressions**: a `constexpr` variable, an enumerator, or a `const` variable of integral or enumeration type with a constant initialiser; (4) the place takes a prvalue (§4.3: the conversion is applied to whatever stands there) | `replace(e, spell(constant))`: `42` becomes `kAnswer` |
+| `because_same_value(e, a)` | all of: (1) `e` and the landed expression have the **same cv-unqualified type after the lvalue-to-rvalue conversion**, and it is a **scalar type that is not a pointer** (arithmetic, enumeration, `bool`, `nullptr_t`; no pointer, no pointer to member, no array, no class); (2) both evaluate under `a`, with no side effect, to values of **equal value representation**: the object representation without its padding bits (`-0.0` and `0.0` differ; so do two NaNs with different payloads; the padding of `long double` and the unspecified bytes of `nullptr_t` are not compared); (3) the landed expression is **usable in constant expressions**: a `constexpr` variable, an enumerator, or a `const` variable of integral or enumeration type with a constant initialiser; (4) the place takes a prvalue (§4.3: the conversion is applied to whatever stands there) | `replace(e, spell(constant))`: `42` becomes `kAnswer` |
 
 1. In every shape the claim justifies the **dropped extents** and
    nothing else: whatever the edit writes round the copy (a cast) is
@@ -1404,7 +1405,7 @@ nodes, which the written tree does not have (§3.1 rule 1).
 | `constant_value_of(e, a)` | **request KS6**; interim at the pin | no override hook exists. Interim, in the host: a structural fold over `!`, built-in `&&`, `\|\|`, `?:`, `==`, `!=`, parentheses and conversions to `bool`, with assumed nodes as leaves and the plain fold on subtrees that hold no assumed node; null beyond that. It is exact where it answers. KS6 gives the general fold |
 | `may_have_side_effects` | **host, at the pin**; **request KS8** to say less often `true` | a walk of Kiln's full tree by rule 4. The implicit nodes it needs (conversions, temporaries, their destructors) are in the tree at the pin |
 | `access_of` | **kept at the pin** | the implicit-cast chain above the node, the parent map, lambda capture records |
-| Destructor triviality (H2) | **kept at the pin**, to confirm in package E3 | class data |
+| Destructor triviality (H2) | **kept at the pin**, to confirm in package API-E3 | class data |
 | The expanded tokens of a range (H1, §6.4) | **kept at the pin** | the token stream and expansion records already used by version 0's ranges |
 | Parsing a fragment as a translation unit | **kept at the pin** | the public `Parser` over a preprocessor; virtual files in the source manager |
 | The specialisations of a template in the transform unit | **kept at the pin** | `TemplateTables::specs_of`; KS7 withdrawn |
@@ -1789,7 +1790,12 @@ exemption is now exactly the bytes the edit owns.
    check: without that, two statements exchanged inside one merged
    site would both read as "in place"). An edit that is only a `spell` or `identifier`
    piece replacing a name, and every edit of `requalify`, is **not a
-   site**. A `reopen` is a site in a namespace's member list, which is
+   site**. Nor are the two insertions design 09 makes (its §15.3
+   states this as a condition on this document): **the insertions of
+   a wrap** (the braces and headers that reopen a namespace: they are
+   in no entity's digest and the members are proved by their keys) and
+   **the insertion of a paired using-directive** (proved by WP-143 and
+   by the digests of everything after it). A `reopen` is a site in a namespace's member list, which is
    in no entity's digest: it is proved by its members' keys (§10.1).
 2. **The holed digest.** The trusted base's entity digest is a hash
    over a tree. The *holed* digest of an entity is the same hash with
@@ -1844,7 +1850,15 @@ exemption is now exactly the bytes the edit owns.
    source bytes of a copy, the canonical text of a literal, the chosen
    spelling of a `spell`, a fragment's or `raw` piece's text with its
    holes filled the same way) and requires **byte equality with the
-   overlay** that verify parses. Any difference: every unit that
+   overlay** that verify parses. Two details (review 4). The
+   parentheses of §4.3 and the spaces that keep two tokens apart are
+   **decided by reduce and recorded in the edit set as pieces of
+   their own** (kind `glue`: exactly `(`, `)` or one space); the
+   trusted base's renderer reproduces them from the record and checks
+   that a `glue` piece is nothing else, and never decides them again.
+   And "the pre-image bytes" are the bytes whose **content hash** is
+   the one the shards recorded for the file: the trusted base hashes
+   what it reads and compares before rebuilding. Any difference: every unit that
    includes the file is `unaligned`.
 
    **(b) Every materialisation of a site is checked against its
@@ -1856,7 +1870,8 @@ exemption is now exactly the bytes the edit owns.
    does this today for spellings). A carried hole is therefore never
    "a bool expression" only: `use(fast_ && ok())` carried with its
    inner site must land `use(ok())` at every landing, the `ok()` being
-   that site's one copy.
+   that site's one copy. In a templated entity this is done **in each
+   specialisation's body too**, against the same pieces.
 
    **(c) Multiplicity is counted per node, with containment.** For
    every pre-image node `n` inside any site or any copy's source, the
@@ -1898,8 +1913,11 @@ exemption is now exactly the bytes the edit owns.
    own H2 and H3 (§4.4) from the pre-image tree: destructors of what
    was declared, labels and `switch` bodies at the landing. If they
    pass, nothing is listed. If the trusted base cannot decide (a
-   dependent type), the site is listed as "scope change". H1 needs no
-   second check: it is implied by rule 3.
+   dependent type), the site is listed as "scope change". Outside
+   templated entities H1 needs no second check: it is implied by rule
+   3. Inside one it is not (a dependent unqualified call has no
+   callee in the pattern), and the trusted base runs H1 itself there
+   (below).
 7. **What is not proved is listed, in full** (review 3, MF2). Per
    site of declared shape, the report shows: the *dropped extents*
    (pre-image bytes in the site with no instance anywhere), and
@@ -1942,37 +1960,81 @@ the trusted base decides itself on both images; otherwise the unit is
 copies' names have keys, and the pattern's holed digest means what a
 function's does.
 
+*The place* (review 4, blocker 1). A hole with nothing dependent in
+it can still sit in a dependent place: in `g(t, kZero)` the pattern
+has no callee and no conversion for rule 3 to compare, and only the
+specialisations the database instantiates are checked. So, **by the
+trusted base's own decision and not only map's**:
+
+- a site whose hole **sits under an instantiation-dependent
+  expression, at any depth up to its full-expression**, makes the
+  unit **`unaligned`** (map refuses it first with `dependent`, §4.3;
+  the trusted base's rule is what holds when a map did not);
+- for a **statement site** in a templated entity the trusted base
+  **runs H1 itself**: no name that the landing brings into scope, or
+  takes out of it, is the identifier of an instantiation-dependent
+  unqualified name that follows the landing in that scope. If one is:
+  `unaligned`.
+
+Test: `alignment-dependent-place-unaligned` (review 4's
+`r4_dependent_place.cpp`: `g(t, kZero)` to `g(t, 0)`, database
+instantiates `<int>` only), and
+`alignment-templated-unwrap-before-dependent-call-unaligned`.
+
 *The specialisations.* Version 0 compares each specialisation's
 derived `definition` unit in full, so every site in a pattern would
 fail there. They are compared **holed, at the same sites**:
 
-- A node of an instantiated body keeps the written extent of the
-  pattern node it was made from. The trusted base finds each site in
-  a specialisation's body exactly as it does in the pattern's, from
-  the byte edit and the authenticated extents (below). A site whose
-  extent has no node in a specialisation (a discarded `if constexpr`
-  branch) is no hole there.
+- **The contract this rests on** (KS9, §15; review 4 checked it at
+  the pin): a node of an instantiated body has the written extent of
+  the pattern node it was made from, and a non-dependent expression is
+  *the same node* in every specialisation. The trusted base finds each
+  site in a specialisation's body exactly as in the pattern's. A site
+  whose extent has no node in a specialisation (a discarded `if
+  constexpr` branch) is no hole there.
+- **Hash by position.** Because non-dependent nodes are shared, a
+  specialisation's body is a DAG: one node can stand at several
+  positions (`(use(a, kTimeout), ...)` expanded `k` times). The
+  authentication walk and the holed digest identify a node by its
+  **path from the entity's root**, never by its identity, so each
+  position is a node of the tree; a site that an expansion repeats is
+  then `k` holes of one extent, which the third tie below makes
+  `unaligned`. That is fail-closed and stated: a site inside a pack
+  expansion is not verified in version 1.
 - The specialisation's unit must satisfy rule 3 with those holes and
-  rule 5 inside them, with its own concrete types. The argument that
+  rule 5 (and 5a(b)) inside them, with its own concrete types. Why
   this is the same check and not a weaker one: a node that contains
-  nothing instantiation-dependent is not changed by instantiation
-  (same names, same keys, same types), so the hole and its pieces are
-  the pattern's; everything *outside* the hole, which is where
+  nothing instantiation-dependent and sits under nothing dependent is
+  not changed by instantiation, so the hole and its pieces are the
+  pattern's; everything *outside* the hole, which is where
   instantiation differs, is compared in full, per specialisation.
-- The pre-image side needs a spine per specialisation that some
-  observer instantiates. They are content-addressed like any spine,
-  so one specialisation seen by many observers has one. The cost is
-  sites × specialisations, and the budget below applies.
-- **If Kiln cannot guarantee the extents** (request KS9, §15), sites
-  in a templated entity that any observer instantiates are refused
-  with `dependent`, and this paragraph is void. Package D1b has that
-  as a STOP.
+- **A specialisation on one side only.** An edit that makes an
+  observer instantiate a specialisation it did not, or stop
+  instantiating one, changes that observer's set of derived units,
+  which version 0 already reports (a unit with no counterpart is not
+  verified). No hole excuses it.
+- **A budget per site.** The pre-image side needs a spine per
+  specialisation that some observer instantiates. They are
+  content-addressed, so one specialisation seen by many observers has
+  one; but one site in `SmallVector` is about 3 000 specialisations
+  in LLVM, some 8 MB. `verify.specialisation_budget` (default 256
+  specialisations per site, counted across the run in reduce): past
+  it the specialisations beyond the budget are **`unaligned`**, with
+  the reason, and the report says how many.
+- **If the contract is ever withdrawn**, the fallback is the trusted
+  base's, not map's (one observer's map cannot know what another
+  instantiates): every site in a templated entity that any observer
+  instantiates is `unaligned`.
 
 Tests: `alignment-specialisation-holed-at-pattern-extent` (a flag
-test in a function template, three instantiations: each unit aligned)
-and `alignment-specialisation-outside-hole-differs-fails` (the edit
-makes a dependent call outside the hole resolve to another overload
-in one specialisation only: that unit fails, the pattern's passes).
+test in a function template, three instantiations: each unit aligned),
+`alignment-specialisation-outside-hole-differs-fails` (the edit
+makes a call outside the hole resolve to another overload in one
+specialisation only: that unit fails, the pattern's passes),
+`alignment-specialisation-shared-node-hashed-by-position`,
+`alignment-specialisation-pack-expansion-unaligned`,
+`alignment-specialisation-budget-exceeded-unaligned`,
+`alignment-specialisation-on-one-side-only-not-verified`.
 
 The heavier choice, sites with dependent content mapped into each
 specialisation, stays in §17. The cost is stated: a flag test whose
@@ -2006,7 +2068,14 @@ store nothing new).
 entity that holds a site once. Pre-image: verify does not parse it,
 so map stores a **spine** for each entity in which the shard made a
 structural claim (guarded ones included, since reduce decides later):
-along the path from the entity's root to each site, for each node its
+along the path from the entity's root to each site **and to every
+copy source inside a site** (review 4, MF3: the sources of `copy(A)`
+and `copy(B)` in a decided `if (c) { A; B; }` are grandchildren of
+the hole, and rule 5's node digests and rule 5a(c)'s containment
+would otherwise rest on what map said about them). A copy source
+**outside every site** needs no spine: it is still there in the
+post-image, aligned by rule 3, and the trusted base reads its digest
+and extent from the post-image tree. Along each path, for each node its
 shallow digest, extent and written flag, and the `O(log fan-out)`
 Merkle siblings at each level (both hashes). From a spine the holed
 digest for *any subset* of the claimed sites is computed without the
@@ -2033,16 +2102,28 @@ tree.
    - **an implicit node is never a hole**: the hole is the written
      node, and implicit nodes round it stay on the parent's side (the
      one absorbed conversion of rule 5 excepted);
-   - several written nodes with **one extent inside one macro
-     extent**: the **outermost** is the hole;
+   - several written nodes of **equal extent**, in a macro or not
+     (`Foo(x)` is a functional cast over a construction; every `T(v)`
+     in a specialisation is): the **outermost** is the hole;
+   - a **zero-length insertion at a child's first or last byte** is
+     not covered by that child: a child covers an insertion only when
+     the position is strictly inside it. So an insertion before a
+     statement is a gap in the list, never a hole inside the
+     statement;
    - a byte range that **spells more than one node** (a macro
      argument expanded twice): `unaligned`.
 
-*Sharing and bounds.* A spine is **content-addressed** (its key is
-the hash of its entity's two roots and its set of site places) and is
-stored once per shard and collapsed across shards in reduce exactly
-as equal claims are: four thousand observers of one header that make
-the same claims have one spine, written by the header's owning shard.
+*Sharing and bounds.* A spine is **content-addressed**: its key is
+the hash of its entity's two roots and its set of places. **Every
+shard** that made the claims writes the entity's two roots (64 bytes)
+and the spine's key (32 bytes). **One shard writes the body**: the
+shard of the unit that owns the file under [02](02-pipeline.md) §4's
+ownership, or, for an entity no owner parsed in that form (a
+specialisation, another configuration), the first shard in unit order
+that has the key; reduce checks that every key some shard names has a
+body, and a missing body is `unaligned` for the units that need it.
+Four thousand observers of one header that make the same claims
+therefore store one spine and four thousand 96-byte records.
 Size per site: depth × (shallow digest, extent + log₂ fan-out sibling
 pairs), about 10 × 4 × 64 bytes = 2.6 kB before paths in one entity
 share their upper part (§13). Depth is not bounded (a long chain of
@@ -2078,14 +2159,14 @@ replace(e, copy(kept), {.when = go, .because = because_neutral(gone, a)});
    `constant`, the place of one node, and the assumed sites with their
    values. The trusted base, per observer, on the pre-image tree
    (re-parsed for the units that hold a claim, or from what map stored
-   by the trusted base's code: package V2 decides, and both are sound):
+   by the trusted base's code: package API-V2 decides, and both are sound):
 
    | Claim | The trusted base checks, itself |
    |---|---|
    | `neutral(x)` | `x`'s parent is a **built-in** `&&` or `\|\|` (the node is the built-in operator, not a call of `operator&&`); `x` evaluates under the assumptions to that operator's neutral value; `x` has no side effect; the site replaces the parent and carries the other operand by a copy |
    | `decided(c)` | `c` is where §7.3 allows; it evaluates to a boolean `v`, and **`v` is `false` if the construct is a loop**; no side effect; a `do`/`while` body holds no `break` or `continue` bound to it; the part not taken holds no `co_await`, `co_yield` or `co_return`; the `if` has no init-statement and no declaration in its condition; the part not taken holds no label reachable from outside it; the site replaces the construct and carries the part taken by a copy (or removes it, or leaves a null statement, when there is none) |
    | `constant(e)` | `e` evaluates to `v`; no side effect; the site replaces `e` by the literal of `v` |
-   | `same_value(e)` | the four conditions of §7.3, decided by the trusted base: one cv-unqualified scalar non-pointer type after lvalue-to-rvalue; both evaluate with no side effect to **equal object representations**; the landed expression is usable in constant expressions (so a `const int` with a dynamic initialiser fails); the site is one `spell` (or one literal) in a place that takes a prvalue, with the edge conversion absorbed as §9.2 rule 5 says |
+   | `same_value(e)` | the four conditions of §7.3, decided by the trusted base: one cv-unqualified scalar non-pointer type after lvalue-to-rvalue; both evaluate with no side effect to **equal value representations** (padding bits not compared); the landed expression is usable in constant expressions (so a `const int` with a dynamic initialiser fails); the site is one `spell` (or one literal) in a place that takes a prvalue, with the edge conversion absorbed as §9.2 rule 5 says |
 
    A claim that holds makes the dropped extents it names **justified**:
    they leave the list. A claim whose evaluation gives *another* value
@@ -2125,7 +2206,15 @@ replace(e, copy(kept), {.when = go, .because = because_neutral(gone, a)});
    conversions, run over **every function body in every observer,
    instantiated bodies included** (each specialisation any observer
    instantiates, implicit instantiations too), **library and system
-   headers included**. A pattern's body is not enough: `static_cast<D
+   headers included**. **A specialisation that is used but that no
+   observer has a body for** (declared by `extern template`, or
+   explicitly instantiated in a library outside the database) **is an
+   undefined function** for this rule, whatever its pattern says: the
+   trusted base does not instantiate it, and the constant is unproved
+   if it is a member or friend of `C`, and "within the database" at
+   best if a `C` reaches it (review 4, MF1: `extern template void
+   wipe<Engine>(Engine &)`). A splice of a reflection of `x`
+   (`obj.[:r:]`) is a reference to `x`. A pattern's body is not enough: `static_cast<D
    *>(this)->x = false` in a CRTP base and `memset(&t, …)` in a
    function template name no `x` and no `C` until instantiated. In
    what follows, "**holds a `C`**" means: `C`, a class with `C` as a
@@ -2134,7 +2223,8 @@ replace(e, copy(kept), {.when = go, .because = because_neutral(gone, a)});
    - *The variable.* `x` is a non-static data member of a class `C`
      that is **not an aggregate in any observer** (a constructor
      behind `#ifdef` makes it one in some), not a union, and not a
-     member of a union at any depth in any observer; `x` is not
+     member of a union at any depth in any observer, **instantiated
+     classes included** (`std::optional<C>`, `std::variant<…, C>`); `x` is not
      `mutable`, not `volatile`, not a reference, not a bit-field with
      fewer bits than `v` needs. Or `x` is a namespace-scope or static
      variable with one definition that is **constant-initialised**,
@@ -2164,31 +2254,44 @@ replace(e, copy(kept), {.when = go, .because = because_neutral(gone, a)});
      points or refers to, something that holds a `C` converts to `void
      *`, or to a pointer or reference to `char`, `signed char`,
      `unsigned char` or `std::byte`; none is the operand of
-     `reinterpret_cast` (or of a cast that resolves to one) or of
-     `std::bit_cast`; `this` inside `C` included (`memset(this, …)`:
-     the implicit conversion to `void *` is a node).
+     `reinterpret_cast` (or of a cast that resolves to one) or of a
+     **bit-cast node** (`std::bit_cast` and `__builtin_bit_cast` are
+     one node kind; the rule names kinds, never library functions);
+     `this` inside `C` included (`memset(this, …)`: the implicit
+     conversion to `void *` is a node). And three ways out that are
+     not conversions (review 4, MF2): **an operand of an `asm`
+     statement** that holds a `C` or points to one (`"+m"(e)`, as
+     `DoNotOptimize` writes); **a pointer or reference to something
+     that holds a `C` passed as a variadic argument** (`ioctl(fd, X,
+     &e)`: no conversion happens at the call); **`dynamic_cast<void
+     *>` of a pointer to `C` or to any base of `C`** (a `Base *` does
+     not "hold a `C`", and the result points at the whole object).
    - *A `C` never comes in from bytes.* No conversion **to** a pointer
      or reference to something that holds a `C` from `void *`, from a
      byte pointer, or by `reinterpret_cast` (a `static_cast<C *>` of a
-     `void *` is one); no `std::bit_cast` whose result holds a `C`; no
-     `std::launder` and no `std::start_lifetime_as` (or `_array`)
-     whose type holds a `C`.
-   - *No byte write reaches storage that holds a `C`.* Given the two
-     bans above, storage a byte write can reach holds a `C` only if a
-     `C` was created in it, so: **no new-expression with placement
-     arguments creates something that holds a `C`** (that includes
-     `std::construct_at`, whose instantiated body is such an
-     expression; a `C` in a standard container is therefore
-     unproved).
+     `void *` is one); no bit-cast node whose result holds a `C`; no
+     **launder node** (`std::launder`, `__builtin_launder`) and no
+     `start_lifetime_as` (or `_array`) whose type holds a `C`.
+   - *No `C` is created in storage someone else holds.* **No
+     new-expression with placement arguments creates something that
+     holds a `C`** (that includes `std::construct_at`, whose
+     instantiated body is such an expression; a `C` in a standard
+     container is therefore unproved; `new (std::nothrow) C` is
+     banned with the rest, which is broader than needed and
+     harmless).
    - *Closed world.* Every observer that includes a file declaring `C`
      was examined (§8.2 rule 4, with a unit whose preprocessing failed
      counting as including it).
 
-   The three storage bullets are bans on a construct, not an analysis
-   of where a pointer goes: any one of them, anywhere, makes the
-   constant unproved, with the place. Not covered, and said in the
-   report's notes: a write through a base's tail padding (undefined
-   behaviour, but in real code).
+   The three storage bullets are **a ban on these constructs**, each
+   a kind of node the trusted base can see; they are not an analysis
+   of where a pointer goes, and not a claim that no other route
+   exists (revision 4 said placement new was "the only remaining
+   route", and review 4 found three more). Any one of them, anywhere,
+   makes the constant unproved, with the place. Not covered, and said
+   in the report's notes: a write through a base's tail padding, or
+   through the reused padding of a `[[no_unique_address]]` member
+   (undefined behaviour, but in real code).
 
    **Proved** means proved over what the database shows, and the
    label says which. It is "**proved within the database**" unless
@@ -2197,7 +2300,8 @@ replace(e, copy(kept), {.when = go, .because = because_neutral(gone, a)});
    pointer or reference to something that holds a `C` is passed to,
    returned from, or stored where it is visible to, a function with
    no definition in any observer** (an `opaque(Engine *)` in another
-   library can do everything this rule bans). A non-private member
+   library can do everything this rule bans; a specialisation with no
+   body in any observer is such a function). A non-private member
    and a namespace-scope variable are always "within the database".
    **Unproved**: it is listed as unproved, with the reason and the
    place, every claim that rests on it is unjustified, and its drops
@@ -2312,7 +2416,9 @@ For the coordinator; each is a package of §16.
 | `Declared` gains guards' *results* only: reduce writes the declared changes whose guards held; the trusted base never evaluates a guard | §2 |
 | sites and holes derived from the edit set (the node none of whose children covers the edit); the tree digest, the authentication tree, the holed digest and the spine with its cross-checks; edited files rebuilt and compared with the overlay; the copy ledger with per-node multiplicity; every landed piece listed; `verified-as-declared`; `unaligned` | §2.2, §3 |
 | a specialisation's derived definition unit is compared holed at its pattern's sites | §2.2 |
-| a `changed` entity's post-image key is not the pre-image key of another entity in any observer (§10.3) | §2.1 |
+| a `changed` or created entity's post-image key is not the pre-image key of another entity in any observer (§10.3) | §2.1 |
+| a site under an instantiation-dependent expression is `unaligned`; H1 by the trusted base in templated entities; the specialisation budget | §2.2 |
+| a wrap's insertions and a paired directive's insertion are not sites (09 §15.3) | §2.2 |
 | a `changed` entity is identified in its users' digests by the place of its declaration, mapped through the edit set (§10.3) | §2.2 |
 | node digests; carried-code, literal, shape and hole-type obligations; the trusted base's own H2 and H3 | §10 (beside the spelled obligation) |
 | `Declared.assumptions` (roots), typed claims, the trusted base's checker, `verified-under-assumption` | new |
@@ -2661,7 +2767,7 @@ What the code relies on, and what it leaves to others:
   on `stays` (ADL customisation functions, hidden friends, dependency
   templates) are fixed there, and this library follows 09 when it
   merges. This transform must produce the same edit set on the M4
-  corpus; package L2 makes that the test. Where they differ,
+  corpus; package API-L2 makes that the test. Where they differ,
   one is wrong, and the verifier says which.
 
 ### 10.2 Remove a feature flag (07 §2), the three forms
@@ -3213,7 +3319,7 @@ itself differs. The calls' argument lists are holes and the calls are
 not, so each caller's holed digest still has the call's callee in it:
 it must be the same function. A function's key holds its parameter
 types, so the key changes with the signature. **The rule** (closing
-the question revision 2 left to D1b; it is a proposal to
+the question revision 2 left to API-D1b; it is a proposal to
 `spec/verify.md` §2.2 like the rest of §9): a `changed` entity is
 identified, in its users' digests, by **the place of its declaring
 name mapped through the edit set**, the way a local is (§9.2 rule 4).
@@ -3231,8 +3337,14 @@ two units see one each, and the same again when a dependency already
 has an `f(int)`. So, as WP-144 does for collisions: **a changed
 entity's post-image key must not be the pre-image key of any other
 entity, nor the post-image key of another changed entity, in any
-observer**; the comparison is across the run (reduce has every
-shard's keys), and a collision is "not verified: merged", naming both.
+observer**; **the post-image key of an entity the run creates
+(`declare`) is held to the same rule**. The comparison is across the
+run and needs no join of all pairs: each observer probes the `k`
+post-image keys against its own key set (WP-144's per-unit sets), and
+reduce sorts the `k` keys against each other. A collision is "not
+verified: merged", naming both. What it cannot see is a unit outside
+the run that declares the colliding entity, so a pass is reported as
+"no collision **within the database**".
 The library's `change_signature` should refuse earlier, with a fact
 over the candidate keys; the trusted base's rule is what holds when
 it does not. An argument with any call in
@@ -3240,7 +3352,7 @@ it blocks (§7.2 rule 4). **What it still lacks**, each an exact gap:
 
 | Gap | Why | Where it goes |
 |---|---|---|
-| the virtual family: an override must change with what it overrides, across units | no query gives the functions a function overrides. With `overrides_of(f)` the join is the pattern above with `group_of(root_of_family)` | package Q5 (`overrides_of`, kept at the pin to confirm) |
+| the virtual family: an override must change with what it overrides, across units | no query gives the functions a function overrides. With `overrides_of(f)` the join is the pattern above with `group_of(root_of_family)` | package API-Q5 (`overrides_of`, kept at the pin to confirm) |
 | pointer-to-function and `std::function` uses | the function is named without being called; the transform reports and blocks. The *type* at the use is now a node (§3.4), so a transform can rewrite `void (*)(int, int)`; deciding which pointer types flow to the function is a dataflow question | L3, with KR13 |
 | a forwarding template (`std::forward<Args>(args)...` into the function) | the call is dependent in the pattern; the transform sees instantiations' callees but the argument is a pack expansion, one written node for many arguments | refused at the site today (`category`); a design question for packs, §17 |
 | a macro that forwards arguments | tier 2 | refused in version 1 (§4.6); §17 |
@@ -3302,7 +3414,7 @@ rule that equal claims from many observers are one (every observer
 `create_file` and `require_include` are reserved by version 0 and not
 designed here beyond their signatures; an include is a directive, not
 a fragment, and where it goes among the others is a policy of its own.
-Package G1.
+Package API-G1.
 
 ### 11.2 Virtual dispatch becomes `std::variant` and `visit`
 
@@ -3370,14 +3482,14 @@ consteval void transform() {
 greatest fixed point of an `all_of` system is exactly "may, unless
 something on the way cannot"), a named group per function so every
 declaration changes or none. One map, no round. **The gaps:**
-`is_noexcept` (a function property; package Q5, with `is_virtual`,
+`is_noexcept` (a function property; package API-Q5, with `is_virtual`,
 `is_const` and their kind); a fifth fragment kind `specifier` and the
-`qualifiers` list of a declarator as an editable list (package E7);
+`qualifiers` list of a declarator as an editable list (package API-E7);
 and one that matters for correctness: `nodes_of(syntax::call, d)` is
 *written* calls. Implicit calls (destructors, conversions,
 constructors of temporaries) throw too. The sketch is unsound until a
 query gives the calls a function makes as resolved,
-`callees_of(function)`; package Q5. The verifier would not catch this
+`callees_of(function)`; package API-Q5. The verifier would not catch this
 (adding a wrong `noexcept` changes no name's meaning), so the package
 is a precondition of shipping such a transform, and the document says
 so rather than hide it: **`expect_changed` bounds a change, it does
@@ -3699,7 +3811,7 @@ transform touches**.
 | `contribute`, `holds`, guard operators | O(1) amortised | guards and keys are hash-consed |
 | a fragment | O(text) once per distinct text (the parse at load), then O(holes) per use | |
 | node digests for copies | O(size of the copied subtree), memoised bottom-up | nested copies share work: digesting a function after digesting its blocks costs the function's own nodes |
-| **the spine** of §9.2, per entity with a structural claim | O(sites × depth × log fan-out) digests stored (a balanced Merkle tree over each node's children bounds fan-out); computing them is one bottom-up digest of the entity, O(its nodes), shared with the node digests above. Content-addressed: stored once per shard, collapsed across shards like equal claims, so a header's spine exists once however many observers include it | typical: depth 10, four sibling pairs per level, 64 bytes (tree digest and authentication hash): about 2.6 kB per site; an entity whose spines would exceed its whole tree stores the tree. Revision 3's figure was 1.3 kB per site before paths in one entity share their upper part. A flag removal with 10 000 sites stores about 10 MB in the whole run, not per observer. Plus 32 bytes (the tree-digest root) per entity of a file that has a site. `requalify`, `spell` and `identifier` edits store **none** (no hole), so the migration's 10⁷ references add nothing here |
+| **the spine** of §9.2, per entity with a structural claim | O(sites × depth × log fan-out) digests stored (a balanced Merkle tree over each node's children bounds fan-out); computing them is one bottom-up digest of the entity, O(its nodes), shared with the node digests above. Content-addressed: stored once per shard, collapsed across shards like equal claims, so a header's spine exists once however many observers include it | typical: depth 10, four sibling pairs per level, 64 bytes (tree digest and authentication hash): about 2.6 kB per site; an entity whose spines would exceed its whole tree stores the tree. Revision 3's figure was 1.3 kB per site before paths in one entity share their upper part. A flag removal with 10 000 sites stores about 10 MB in the whole run, not per observer. Plus, in every shard, 64 bytes (the two roots) per entity of a file that has a site and 32 bytes per spine key; the spine's body is in one shard (§9.2). `requalify`, `spell` and `identifier` edits store **none** (no hole), so the migration's 10⁷ references add nothing here |
 
 **Never quadratic**, each with the structure that prevents it:
 
@@ -3745,7 +3857,7 @@ transform touches**.
 | holed digest, pre-image | from the spine: O(sites × depth × log fan-out) hashes, after the cross-check of the spine's root against the stored tree digest (one more recomputation of the same size); a re-parse of the pre-image only for an observer with no spine for an edited entity |
 | the copy ledger | each edited file rebuilt from its pre-image and the edit set and compared with the overlay: O(file bytes), once per file, not per observer. Then a sort of the copy pieces by source place and an interval count for multiplicity with containment: O(c log c) for `c` copies in the unit |
 | the scans of §9.3 rule 5 | references to `x` and the banned conversions and placement news, over every instantiated body of every observer: one pass over trees map already walks for digests; the per-class result is a fact folded across the run. No extra parse |
-| specialisations of a templated entity with a site | one spine per (specialisation, entity), content-addressed; the fallbacks of §9.2 bound it |
+| specialisations of a templated entity with a site | one spine per (specialisation, entity), content-addressed; bounded by `verify.specialisation_budget` per site (default 256), `unaligned` past it |
 | typed claims | one evaluation of the trusted base's checker per claim per observer; needs the pre-image tree of the units that hold claims (re-parse, or stored by the trusted base's code in map: V2 decides) |
 | derived constants | per constant: a streamed fold over the observers' records of constructors and references of one class. The records are gathered only for classes named in `Declared.constants`, so verify needs **one more pass over the pre-image of the units that see those classes**. For a flag removal that is the same set of units round 1 worked on |
 | layout | the masked comparison is the existing digest comparison with fields left out: no extra pass |
@@ -3812,7 +3924,7 @@ declaration and memoised at that grain) need KS2 to grow, and are §17.
 
    A version 0 transform that defined its own `slip::remove` was
    already ill-formed. One that defines `::reduce` gets
-   `entry-reserved` today and an entry point after package F5: the
+   `entry-reserved` today and an entry point after package API-F5: the
    only silent-looking change, and it is from an error to a meaning.
 4. **Newly reserved**: `contains`, `callees_of`, `overrides_of`,
    `residual_of`, `min_of`, `max_of`, `tokens_of`, `types_of`,
@@ -3862,7 +3974,7 @@ silences and the refusals.
 | KR12 | **Lookup records for operators and implicit lookups.** A row in the written-reference table (or a sibling table with the same fields: how found, the scope or using-directive it was found through, the ADL associated set of §18.7) for every name the *compiler* looked up on the program's behalf with no written name: an overloaded operator in an expression (`a + b`, `a << b`, `a == b`, `a[b]`, `a()`, `a->`), including rewritten comparison candidates and the reversed form; `begin` and `end` of a range-based `for` (member or ADL, and which); `get` and `tuple_size`/`tuple_element` of a structured binding; a literal operator; `operator co_await`; `operator new`/`delete` selected for a `new`-expression. Keyed by the expression or statement node, since there is no name token. Slip's need: after a namespace is renamed, decide whether the same function is still found, by the same rule it applies to written unqualified names. | The resolved callee of an operator node is recorded; how it was found, and the associated set, are not. Range-`for` and structured bindings record their resolved functions only. | M |
 | KR13 | **Locations of types as written.** For every type written in a declaration, a cast, a `new`, `sizeof`, an alias, a template argument and a trailing return type: the token range of the type-specifier (with its cv-qualifiers), and for each declarator operator (pointer, reference, pointer-to-member, array with its bound, function with its parameter list, cv-qualifiers and ref-qualifier) its own range and its nesting, so that a tool can address "the `*` of `Shape *p`" and "the argument of `unique_ptr<Shape>`". `decltype(…)` and `auto` are specifiers with ranges. Same contract: exact or none. This is the type-location layer other front ends have; Slip needs the ranges and the nesting, not a second type representation. | A named type has a written-reference row (its name and template-argument list). Declarators have a declaration extent and a name location. Nothing else of a written type has a location. | L |
 | KS8 | **A public side-effect query**, to answer `true` less often. `has_side_effects(expression)` as a public, specified function: false only when evaluating the expression can write no object, call no function whose body is not visible and proven effect-free, throw nothing and read no volatile; with KS6's overrides as an optional argument (a mapped node has no effect and is not looked into). `true` is always a permitted answer and `false` is a promise. Slip ships its own conservative walk (every call is an effect) and does not wait for this. | `has_side_effects` exists and is `pub(crate)`; its contract is the evaluator's internal need, not this one. | S to expose, M if the contract differs |
-| KS9 | **Extents of instantiated nodes.** A statement of contract, not new code if it already holds: every node of an instantiated body (function templates, members of class templates, generic lambdas, local classes) carries the written extent of the pattern node it was made from, and a node the instantiation creates with no pattern node (an implicit conversion, a rebuilt operator call) is marked implicit. Slip's trusted base locates edit sites in specialisations by these extents (§9.2); without the guarantee, sites in instantiated templated entities are refused. |
+| KS9 | **Extents of instantiated nodes: a sentence of contract and a test, no new code.** `spec/ast.md` should state, for instantiations, what the implementation does: (1) a non-dependent expression of a pattern is the same node in every specialisation; (2) a node rebuilt by substitution takes the `loc` and `end_loc` of the pattern node it was made from, so the range computed from them is the pattern node's; (3) wrapper and nothing-written kinds are marked as §21.2 marks them. And one conformance test that instantiates a template three ways and compares ranges with the pattern's. Slip's trusted base locates edit sites in specialisations by these ranges (08 §9.2). | Holds at the pin (checked by Slip's review 4: `templ/subst/exprs.rs` 47 to 71 and 421 to 423, `stmts.rs` 22); not stated in the specification | S (text and a test) |
 
 Order of need: **KS5** (a contract; V1 is cut only after it is sent,
 and the snapshot rule of §7.2 rule 7 is what Slip does until it is
@@ -3870,10 +3982,8 @@ answered); KR10 and KR11 (every list and statement edit is
 exact-or-refused without them, and the interim derivation refuses
 more than it should); KR12 (the migration's operator refusals); KS6
 (form 3 beyond boolean shapes; the trusted base's evaluator); KR13
-(written types beyond named specifiers); KS8; **KS9** (a question
-more than a request: it decides whether sites in instantiated
-templates are compared or refused, and D1b cannot be cut without the
-answer).
+(written types beyond named specifiers); KS8; **KS9** (text and a test for what
+already holds; API-D1b relies on it).
 
 Withdrawn: **KS7** (listing a template's specialisations): review 1
 found `TemplateTables::specs_of` at the pin, and class-type template
@@ -3923,57 +4033,75 @@ For the coordinator to cut WP files from. Conventions:
 Sizes: S is under a day of an implementer, M one to three, L more, by
 the measure of the packages so far.
 
-### 16.1 The order
+### 16.1 The order, merged with design 09
 
-Six seats. A package starts when what it needs has merged. 45
-packages (revision 1: 33). R1, E2 and D1 are split in three as review
-1 asked, and D4 in two; six are new for what this revision added (T4,
-V4, C4, C5, E8, R2); M1 has left the plan.
+**Ids.** Every package of this document has the prefix **`API-`**;
+design [09](09-namespace-migration.md)'s have `M4-`. The two lists
+are one plan (where an older section of this document still writes a
+bare id, it means the `API-` package): 09 §17.1 says who owns each shared piece, and the
+packages here that touch one **bind it, add the API on top, or lower
+to its format; none implements it again**:
 
-| Wave | Packages |
-|---|---|
-| 1 | **T1, F1, C2, E5** (cut now, when 08 merges), **V1** (cut when KS5 has been sent; it has a STOP for the non-manifest mode), **D1a** (TB; **held**, with D1b, D1c, D4a, D4b and the spec changes of §9.5, until revision 4's §9 passes review) |
-| 2 | T2, T3, Q1 (TB), V3, C1, F2 |
-| 3 | T4, V2, C3, F3, F4, E1 |
-| 4 | E2a, F5, Q5, R1a (TB), V4, C5 |
-| 5 | E2b, E2c, R1b, D1b (TB), E4, E8 |
-| 6 | E3, R1c, R2, C4, D1c (TB), E7 |
-| 7 | D2 (TB), D4a (TB), L2, G1, E6, P1 |
-| 8 | D3 (TB), D4b (TB), L1 |
+| Shared piece | Owner (09) | What the API package does |
+|---|---|---|
+| the insertion format in `spec/edits.md`, with reduce, apply and the overlay | M4-F1 | **API-E2b** (`insert`, positions) and **API-E8** (`reopen`) lower to it; API-E2b adds the order key and content key of §4.5 rule 4 as fields of that format, not a second format |
+| the facts section, blobs, the fold engine, the basis | M4-F2 | **API-F1** is the API's contributions on top: a transform's facts are more rows in the same section, folded by the same engine. API-F2 and API-F3 build on API-F1 |
+| rounds and the store | M4-C1 | **API-F5** is the `reduce` entry and `prior` on top |
+| the rule engine (09 §6, §7) | M4-R1a, M4-R1b, M4-R2, M4-R4, M4-R6 | **API-R1b**, **API-R1c** and **API-R2** bind it as host calls (`spell`, `requalify`, `insert_using_directive`): no second implementation, and their tests are 09's fixtures run through the API |
+| the declared writer | M4-V1 | **API-R1a**'s `expect_relocated`, `expect_kept`, `expect_existing` call it |
+| the wrap and header-copy routine | M4-M1b | **API-E8** calls it |
+| the fixtures and the equality test | M4-H1a to H1c, M4-EQ | **API-L2** is tested against them |
 
-Changes of order from revision 1, each from review 1: **F4 moves to
-wave 3** (it needs F2: `require(group, guard)`); **V1 waits for KS5 to
-be sent**; **E5 is cut with `stance_options` in its signature and the
-default guard only** (a guard that is not the default is `unsupported`
-until F2 lands, which then implements it: so a guarded stance is never
-silently unguarded); **M1 is out of the waves** (the coordinator's
-ruling on Q10: research after M4, §17).
+**The waves.** A package starts when what it needs has merged; the
+table is the earliest wave of each, with 09's waves beside it (an
+`M4-` package of wave `n` is available to an `API-` package of wave
+`n + 1`). Six seats across both lists: a wave wider than the seats is
+spread by the coordinator, critical path first (09 §17.2). 45 API
+packages.
 
-**E2a is large** (views, claims, `list_differs` and the removal
+| Wave | API packages | 09's packages in the same wave |
+|---|---|---|
+| 1 | API-T1, API-V1, API-C2, API-E5, API-D1a (TB), API-D4a (TB) | M4-F1, M4-F2, M4-R3a, M4-H1a, M4-H1b, M4-VD, M4-V4 |
+| 2 | API-T2, API-T3, API-Q1 (TB), API-V2, API-V3, API-C1, API-F1, API-Q5 | M4-S0, M4-M1a, M4-M1b, M4-R1a, M4-R1b, M4-V1, M4-V2, M4-V3 |
+| 3 | API-C3, API-E1, API-F2, API-T4 | M4-C1, M4-R2, M4-R4, M4-R5, M4-R6, M4-P1, M4-H1c |
+| 4 | API-E2a, API-E4, API-F3, API-F4, API-F5, API-R1a (TB), API-D1b (TB), API-V4, API-C5 | M4-H2, M4-G1, M4-SC1, M4-H3, M4-EQ |
+| 5 | API-E2b, API-E2c, API-E6, API-R1b, API-E8, API-D1c (TB) |  |
+| 6 | API-E3, API-E7, API-R1c, API-R2, API-D4b (TB), API-C4 |  |
+| 7 | API-D2 (TB), API-G1, API-L2, API-P1 |  |
+| 8 | API-D3 (TB), API-L1 |  |
+
+**Released and held** (the coordinator's ruling on review 4). Wave 1
+is cut when this document merges: **API-T1, API-C2, API-E5**; **API-V1** when KS5 has
+been sent (it has a STOP for the non-manifest mode); **API-D1a** (with
+review 4's MF3, the ties and the insertion rule in its scope) and
+**API-D4a** (the trusted base's checker for typed claims and root
+assumptions, which needs nothing: its evaluator is the second of the
+two of §9.3; what needed the site classes has moved to API-D4b).
+**Held until the coordinator has read this revision's §9**: API-D1b, API-D1c,
+API-D4b, and the spec changes of §9.5 that are theirs. **API-F1** moved from
+wave 1 to wave 2: it sits on M4-F2's section and engine.
+
+**API-E2a is large** (views, claims, `list_differs` and the removal
 lowering for fourteen list kinds). Review 2 suggests splitting it and
-the coordinator may when cutting: E2a-i, list views and claims in the
-shard with the comparison of views (no lowering; needs E1, T2, T3);
-E2a-ii, the lowering of removals (needs E2a-i, F2). The tests divide
+the coordinator may when cutting: API-E2a-i, list views and claims in the
+shard with the comparison of views (no lowering; needs API-E1, API-T2, API-T3);
+API-E2a-ii, the lowering of removals (needs API-E2a-i, API-F2). The tests divide
 along the same line (`list-view-*` and `list-observer-*` to the
 first).
 
-**Requalification packages (R1a, R1b, R1c, R2) are specified by 09**
-once it merges (the banner of §6). They stay in this plan for the
-dependency graph; their test lists below are revision 2's and will be
-replaced by 09's.
+**The M4 milestone** is 09's plan. What it needs from this list is
+only what makes the API-L2 library, for M4-EQ: API-T1, API-T2, API-T3, API-Q1, API-V1, API-C1, API-E1, API-E2a, API-F1, API-F2, API-R1a, API-R1b, API-R1c, API-R2, API-E8, API-L2. No `D` package:
+a migration makes no hole (§9.2 rule 1: `requalify`, `spell` and
+`identifier` edits, a wrap's insertions and a paired directive's are
+not sites). The native path of 09 needs none of the API packages.
 
-The acceptance test of this design is L1 and L2 passing with a
-`raw-code` count of zero. **The M4 milestone needs** T1, T2, T3, Q1,
-C1, C2, C3, F1, F2, E1, E2a, R1a, R1b, R1c, R2, E8 and L2: no `D`
-package, because a migration makes no hole (§6.1: `requalify`, `spell`
-and `identifier` edits have full digest equality, and `reopen` writes
-braces that are in no entity's digest; its members are proved by their
-keys). The Kiln requests can land at any time: each has a package
-that swaps the interim for it (noted where).
+The acceptance test of this design is API-L1 and API-L2 passing with a
+`raw-code` count of zero. The Kiln requests can land at any time: each
+has a package that swaps the interim for it (noted where).
 
 ### 16.2 The packages
 
-**T1. The written tree: parent map, `syntax`, `part`, expressions and
+**API-T1. The written tree: parent map, `syntax`, `part`, expressions and
 declarations** (M; needs nothing; **cut now**)
 - Does: §3.1 for expressions, declarations and references;
   `syntax_of`, `operator_of`, `parent_node_of`, `part_of`, `child_of`,
@@ -3995,7 +4123,7 @@ declarations** (M; needs nothing; **cut now**)
   when a tree query is made (a version 0 transform pays nothing:
   counter `tree-built` is 0 for the rename suite).
 
-**T2. Statements as nodes** (M; needs T1; swaps to KR10 when it lands)
+**API-T2. Statements as nodes** (M; needs API-T1; swaps to KR10 when it lands)
 - Does: the statement sort, the statement syntaxes and parts, extents
   by the interim rule of §7.5 (exact or null).
 - Tests: `statement-parts-if`, `statement-parts-loops`,
@@ -4009,7 +4137,7 @@ declarations** (M; needs nothing; **cut now**)
   guessing (it must be null there; list the shapes for KR10).
 - Cost: no per-statement allocation beyond the map entry.
 
-**T3. Clauses as nodes** (S; needs T1; swaps to KR11)
+**API-T3. Clauses as nodes** (S; needs API-T1; swaps to KR11)
 - Does: the clause sort; mem-initialisers (interim extents: to the
   matching closing bracket, §7.5), base-specifiers, captures, template
   arguments and attributes as nodes with null extents until KR11,
@@ -4026,8 +4154,8 @@ declarations** (M; needs nothing; **cut now**)
 - STOP: none beyond the common ones.
 - Cost: negligible.
 
-**Q1. Constructions as calls; entity queries** (M; **TB** for
-`is_dependency`, which is the trusted base's function; needs T1)
+**API-Q1. Constructions as calls; entity queries** (M; **TB** for
+`is_dependency`, which is the trusted base's function; needs API-T1)
 - Does: §3.2 and §3.3: `calls_to` over constructions, `is_class`,
   `is_constructor`, `is_data_member`, `members_of`, `template_of`,
   `type_entity_of`, `variables_of`, `references_into`,
@@ -4048,7 +4176,7 @@ declarations** (M; needs nothing; **cut now**)
 - Cost: each index one pass over the reference table, built on first
   use; `how_found` O(1).
 
-**V1. Values and `constant_value_of`** (M; needs nothing; **cut when
+**API-V1. Values and `constant_value_of`** (M; needs nothing; **cut when
 KS5 has been sent**)
 - Does: §7.1 and §7.2 rules 1 and 7: run-time semantics; the subject's
   semantic state retained for evaluation; the snapshot, so that no
@@ -4079,12 +4207,12 @@ KS5 has been sent**)
   subject unit by more than a few percent (counter in the harness);
   if it does, stop and report the number.
 
-**V2. Assumptions, the fold under them, side effects** (M; needs V1,
-T1; swaps the fold to KS6; **TB review** of the side-effect rule,
-which D4a implements a second time)
+**API-V2. Assumptions, the fold under them, side effects** (M; needs API-V1,
+API-T1; swaps the fold to KS6; **TB review** of the side-effect rule,
+which API-D4a implements a second time)
 - Does: §7.2 rules 2 to 6 with the interim fold and the side-effect
   walk of rule 4 over Kiln's full tree. The host's implementation
-  only: the trusted base has its own (D4a), and no crate is shared.
+  only: the trusted base has its own (API-D4a), and no crate is shared.
 - Tests: `assume-site`, `assume-fold-logical`, `assume-fold-conditional`,
   `assume-fold-comparison`, `assume-beyond-interim-is-null`,
   `assume-type-mismatch`, `side-effects-call`, `side-effects-assumed-node`,
@@ -4102,7 +4230,7 @@ which D4a implements a second time)
 - STOP: a shape where the interim would have to guess.
 - Cost: linear in the expression; memoised per (node, assumptions).
 
-**V3. `access_of`** (S; needs T1)
+**API-V3. `access_of`** (S; needs API-T1)
 - Tests: `access-read-write`, `access-compound`, `access-address`,
   `access-bind-argument`, `access-bind-return`, `access-member-call`,
   `access-capture`, `access-discarded-unevaluated`,
@@ -4114,8 +4242,8 @@ which D4a implements a second time)
   neighbour.
 - Cost: O(1) per call.
 
-**C1. Code categories, `literal`, list copies, the raw counter** (M;
-needs T1, V1)
+**API-C1. Code categories, `literal`, list copies, the raw counter** (M;
+needs API-T1, API-V1)
 - Does: §5.1; `category_of`; `copy(owner, part)`; `counter raw-code`
   in the run output and report; the test that Slip's own examples and
   L2 count zero.
@@ -4127,12 +4255,12 @@ needs T1, V1)
 - STOP: none beyond the common ones.
 - Cost: one byte per piece.
 
-**C2. Fragments: the header's compile-time checks** (S; needs nothing;
+**API-C2. Fragments: the header's compile-time checks** (S; needs nothing;
 **cut now**)
 - Does: `fixed_text`, the seven templates, the `consteval` lexer of
   §5.2 rule 4's table, as header code with tests that are *expected
   compile errors* of the transform. It is the conservative checker;
-  C3 is the authority.
+  API-C3 is the authority.
 - Tests: `fragment-compile-hole-count`, `fragment-compile-unbalanced`,
   `fragment-compile-free-identifier`, `fragment-compile-bad-kind`,
   `fragment-compile-list-fill`, `fragment-compile-ok`,
@@ -4147,7 +4275,7 @@ needs T1, V1)
   transform budgets (report the fragment and the step count).
 - Cost: compile-time steps linear in the text.
 
-**C3. Fragments: the host** (M; needs C1, C2)
+**API-C3. Fragments: the host** (M; needs API-C1, API-C2)
 - Does: the pattern parse at load in the hosts of §5.4 for
   `expression`, `statement`, `declaration` and `type` with the hole
   kinds of revision 1; the "looked up no name" test; the recorded
@@ -4173,7 +4301,7 @@ needs T1, V1)
   public entry, and the kind stays unsupported until it lands).
 - Cost: one parse per distinct text per job.
 
-**E1. `replace` on a node; `refused`** (M; needs T1, C1)
+**API-E1. `replace` on a node; `refused`** (M; needs API-T1, API-C1)
 - Does: §4.2, §4.3: the error model, the tier and directive checks,
   category, type, precedence; lowering to version 0's `replace`.
 - Also: the token-merge rule at apply (§4.3).
@@ -4199,8 +4327,8 @@ needs T1, V1)
   known in map.
 - Cost: O(1) plus tokens of the node's boundary.
 
-**E2a. Lists: views, claims, `remove`, the lowering** (L; needs E1,
-T2, T3, F2)
+**API-E2a. Lists: views, claims, `remove`, the lowering** (L; needs API-E1,
+API-T2, API-T3, API-F2)
 - Does: §4.5 to rule 2, rules 6 and 8, §4.5.1: list claims and views
   in the shard (their own section), the comparison of views
   (`list_differs`), the lowering of removals.
@@ -4223,7 +4351,8 @@ T2, T3, F2)
 - Cost: lowering O(m log m) per touched list; reduce's memory per
   list, not per run. Test with a 10 000-element enumerator list.
 
-**E2b. Lists: `insert`, positions, `reorder`** (M; needs E2a)
+**API-E2b. Lists: `insert`, positions, `reorder`** (M; needs API-E2a, M4-F1:
+it lowers to 09's insertion format)
 - Does: §4.5 rules 3 to 5.
 - Tests: `list-insert-front-back-empty`, `list-insert-order-two-transforms`,
   `list-insert-order-explicit-key`, `list-insert-order-by-content-key`,
@@ -4236,8 +4365,8 @@ T2, T3, F2)
   before a removal's indices are fixed.
 - STOP: none beyond the common ones.
 
-**E2c. Lists: optional parts, packs, variadics, template parameters**
-(S; needs E2a)
+**API-E2c. Lists: optional parts, packs, variadics, template parameters**
+(S; needs API-E2a)
 - Does: §4.5 rule 7 and §4.5.2.
 - Tests: `list-optional-else`, `list-optional-else-token-found`,
   `list-optional-initializer`, `list-optional-default-argument`,
@@ -4251,8 +4380,8 @@ T2, T3, F2)
 - STOP: an introducer that is not the token expected (it must be
   `rebuilt`; list the shapes).
 
-**E3. Declarations landing in a scope: the landing checks** (M;
-needs E2b, C3)
+**API-E3. Declarations landing in a scope: the landing checks** (M;
+needs API-E2b, API-C3)
 - Does: §4.4, for copies, `declare` fills and `identifier` fills, in
   sequences, classes and namespaces.
 - Tests: `hoist-ok-last-statement`, `hoist-shadowing-later-use`,
@@ -4270,7 +4399,7 @@ needs E2b, C3)
   pin (refuse there and report the type).
 - Cost: one token index per compound, on first landing.
 
-**E4. Wrap** (S; needs E1)
+**API-E4. Wrap** (S; needs API-E1)
 - Tests: `wrap-alone`, `wrap-with-inner-edit`,
   `wrap-with-replacement-divergent`, `wrap-with-copy-elsewhere`,
   `wrap-two-divergent`, `wrap-two-copies-is-not-a-wrap`.
@@ -4282,10 +4411,10 @@ needs E2b, C3)
   rejected except a wrap beside a copy of the node elsewhere).
 - Cost: none.
 
-**E5. Stances: `keep` and `refuse`** (S; needs nothing; **cut now**)
+**API-E5. Stances: `keep` and `refuse`** (S; needs nothing; **cut now**)
 - Does: the two verbs with `stance_options` in their signatures. Only
   the default guard is accepted: any other throws `unsupported` until
-  F2, which implements guarded stances and removes the throw.
+  API-F2, which implements guarded stances and removes the throw.
 - Tests: `stance-keep-objects`, `stance-keep-and-same-edit`,
   `stance-refuse-is-a-finding`, `stance-refuse-fails-group`,
   `stance-guard-unsupported-before-guards`.
@@ -4295,7 +4424,7 @@ needs E2b, C3)
   be mapped to exactly.
 - Cost: none.
 
-**E6. Re-indentation at apply** (M; needs E2)
+**API-E6. Re-indentation at apply** (M; needs API-E2a)
 - Tests: `indent-unwrap`, `indent-raw-string-untouched`,
   `indent-block-comment-untouched`, `indent-tabs-and-spaces`,
   `indent-macro-continuation`.
@@ -4303,8 +4432,8 @@ needs E2b, C3)
 - STOP: any case where the shift could change a token.
 - Cost: linear in the moved bytes.
 
-**E7. Specifier, qualifier, attribute and declarator lists** (M;
-needs E2b, C5, T4; attribute extents swap to KR11)
+**API-E7. Specifier, qualifier, attribute and declarator lists** (M;
+needs API-E2b, API-C5, API-T4; attribute extents swap to KR11)
 - Does: the four lists as editable lists with the lowering of §4.5
   (the `[[ ]]` introducer, where a first attribute goes).
 - Tests: `specifier-insert-noexcept`, `specifier-remove-virtual`,
@@ -4318,7 +4447,7 @@ needs E2b, C5, T4; attribute extents swap to KR11)
   declarator.
 - STOP: the declarator's parts are not locatable at the pin.
 
-**F1. Facts: declaration, boolean and set contributions, the fold**
+**API-F1. Facts: declaration, boolean and set contributions, the fold**
 (M; needs nothing; **cut now**)
 - Does: §8.1 less guard-valued contributions and `sum`; a facts
   section in the shard; the streaming fold in reduce.
@@ -4333,7 +4462,7 @@ needs E2b, C5, T4; attribute extents swap to KR11)
 - STOP: none beyond the common ones.
 - Cost: streaming; memory bounded by one key.
 
-**F2. Guards** (M; needs F1)
+**API-F2. Guards** (M; needs API-F1)
 - Does: §8.2, §8.4, §8.7's options: `guard` in canonical form,
   `holds`, `contributed`, `examined`, `examined_everywhere`, `.when`
   on edits, **stances** and declarations, the OR rule with its three
@@ -4357,7 +4486,7 @@ needs E2b, C5, T4; attribute extents swap to KR11)
 - STOP: none beyond the common ones.
 - Cost: one evaluation per distinct guard.
 
-**F3. Guard-valued contributions: the solver** (M; needs F2)
+**API-F3. Guard-valued contributions: the solver** (M; needs API-F2)
 - Does: §8.3.
 - Tests: `solve-chain`, `solve-all-of-cycle-greatest`,
   `solve-any-of-cycle-least`, `solve-negative-cycle-error`,
@@ -4369,7 +4498,7 @@ needs E2b, C5, T4; attribute extents swap to KR11)
   contributions (report the shape; do not spill silently).
 - Cost: linear; peak memory counted and budgeted.
 
-**F4. Named groups** (M; needs F2)
+**API-F4. Named groups** (M; needs API-F2)
 - Does: §8.5; a named-groups section; union across shards.
 - Tests: `group-of-across-units`, `group-of-tag`,
   `group-of-fails-whole`, `group-require`,
@@ -4379,7 +4508,7 @@ needs E2b, C5, T4; attribute extents swap to KR11)
 - STOP: `spec/edits.md` §4.7's transitivity cannot be kept streaming.
 - Cost: union-find over group names, external if large.
 
-**F5. The `reduce` entry and rounds** (L; needs F2)
+**API-F5. The `reduce` entry and rounds** (L; needs API-F2, M4-C1: on 09's rounds and store)
 - Does: §8.6.
 - Tests: `round-zero-prior-empty`, `round-request-from-map`,
   `round-request-from-reduce`, `round-only-last-effects`,
@@ -4397,8 +4526,8 @@ needs E2b, C5, T4; attribute extents swap to KR11)
   wall time separately; `prior(key_set)` is a probe per member the
   unit's key filter passes, never a scan per unit.
 
-**Q5. Function properties, overrides, callees as resolved** (M;
-needs T1)
+**API-Q5. Function properties, overrides, callees as resolved** (M;
+needs API-T1)
 - Does: `is_noexcept`, `is_virtual`, `is_const_member`,
   `overrides_of`, `callees_of(function)` including implicit calls.
 - Tests: `function-properties`, `overrides-direct-and-transitive`,
@@ -4408,8 +4537,8 @@ needs T1)
 - STOP: implicit calls are not all recorded at the pin (list which;
   a request to Kiln is then drafted by the coordinator).
 
-**R1a. Declared relocations and decision lists** (M; **TB** review of
-what feeds `Declared`; needs F2, Q1, E1)
+**API-R1a. Declared relocations and decision lists** (M; **TB** review of
+what feeds `Declared`; needs API-F2, API-Q1, API-E1)
 - Does: §6.1, §6.2 to the rules: `expect_relocated`, `expect_kept`,
   `namespace_in`, post-image names, decision lists in the shard (a
   section) and their resolution in reduce; the no-hole rule for
@@ -4427,7 +4556,7 @@ what feeds `Declared`; needs F2, Q1, E1)
   already in the destination is **resolved**: WP-144 landed, §6.2
   takes it, `expect_existing` feeds its lists.)
 
-**R1b. The rules for written names** (L; needs R1a)
+**API-R1b. The rules for written names** (L; needs API-R1a, M4-R1a, M4-R1b: binds 09's rule engine)
 - Does: R1 to R5 and R7 to R9; the destination set (inline
   namespaces, directives, every observer).
 - Tests: `requalify-r2-kept-no-edit`, `requalify-r2-through-directive-target-stays`,
@@ -4450,7 +4579,7 @@ what feeds `Declared`; needs F2, Q1, E1)
   (qualify or refuse instead, and list it).
 - Cost: the destination-names record under 1 MB per shard.
 
-**R1c. ADL, operators, the bulk form** (M; needs R1b; R6b swaps to
+**API-R1c. ADL, operators, the bulk form** (M; needs API-R1b, M4-R2, M4-R6; R6b swaps to
 KR12)
 - Does: R6a, R6b's interim, `requalify(span)` as one host call with
   its `refuse` stances and reports.
@@ -4469,7 +4598,7 @@ KR12)
 - Cost: one host call for the bulk form; under a second per unit for
   300 000 references (counter `requalify-ns`).
 
-**R2. `insert_using_directive`** (M; needs R1b)
+**API-R2. `insert_using_directive`** (M; needs API-R1b, M4-R4)
 - Does: §6.4: the directive claim, the identifier set per position,
   the reduce-time proof, the guard atom in decision lists.
 - Tests: `directive-proved-inserted`, `directive-captures-not-inserted`,
@@ -4483,7 +4612,7 @@ KR12)
   the guard is false).
 - Cost: one identifier set per (observer, position).
 
-**E8. `reopen`** (M; needs E2a, R1a)
+**API-E8. `reopen`** (M; needs API-E2a, API-R1a, M4-F1, M4-M1b)
 - Does: §4.9.
 - Tests: `reopen-middle`, `reopen-first-no-empty-block`,
   `reopen-last-no-empty-block`, `reopen-neighbours-one-run`,
@@ -4497,8 +4626,8 @@ KR12)
 - STOP: a shape where the braces written depend on a configuration
   (it must be refused).
 
-**D1a. The tree digest and the spine** (M; **TB**; needs nothing; cut
-when this revision's §9.2 is accepted)
+**API-D1a. The tree digest and the spine** (M; **TB**; needs nothing;
+**released**)
 - Does: the tree digest (balanced Merkle over children) of an entity
   and of a subtree at a place, computed in the walk that computes the
   entity digest; the holed digest given a set of places; the spine as
@@ -4524,7 +4653,14 @@ when this revision's §9.2 is accepted)
   `site-one-macro-extent-outermost-written-node`,
   `site-range-spelling-two-nodes-unaligned` (an argument expanded
   twice), `spine-larger-than-tree-stores-tree` (a chain of 5 000 `+`),
-  `spine-per-specialisation-content-addressed`.
+  `spine-per-specialisation-content-addressed`; review 4:
+  `spine-reaches-copy-sources-inside-site` (`if (c) { A; B; }`),
+  `spine-copy-source-altered-rejected`,
+  `copy-source-outside-sites-read-from-post-image`,
+  `site-equal-extent-outermost-written-node` (`Foo(x)`, no macro),
+  `site-insertion-at-first-byte-is-a-gap`, `site-insertion-at-last-byte-is-a-gap`,
+  `spine-hashed-by-position-shared-node`,
+  `spine-roots-and-key-in-every-shard-body-in-one`, `spine-body-missing-unaligned`.
 - Mutations: a container's callee left out of its shallow digest; a
   hole hashing its content's size; the spine's digest for a subset
   differing from the direct one; the cross-check skipped; the hole
@@ -4534,7 +4670,7 @@ when this revision's §9.2 is accepted)
   it; return the field).
 - Cost: one bottom-up pass per entity; spine size as §13.1.
 
-**D1b. Sites, the alignment, the verdict** (L; **TB**; needs D1a, E1)
+**API-D1b. Sites, the alignment, the verdict** (L; **TB**; needs API-D1a, API-E1; **held**)
 - Does: §9.2 rules 1 to 4 and 8: sites from the edit set through the
   offset map, the spine in the shard for claims (a section), the
   alignment obligation in verify, `verified-as-declared`, `unaligned`.
@@ -4561,6 +4697,15 @@ when this revision's §9.2 is accepted)
   `alignment-landed-spell-dependent-unaligned`,
   `alignment-edge-lvalue-to-rvalue-absorbed` (`42` to `kAnswer`),
   `alignment-reparse-budget-exceeded-unaligned`,
+  `alignment-dependent-place-unaligned` (review 4's
+  `r4_dependent_place.cpp`), `alignment-dependent-place-full-expression-boundary`,
+  `alignment-templated-unwrap-before-dependent-call-unaligned`,
+  `alignment-specialisation-shared-node-hashed-by-position`,
+  `alignment-specialisation-pack-expansion-unaligned`,
+  `alignment-specialisation-budget-exceeded-unaligned`,
+  `alignment-specialisation-on-one-side-only-not-verified`,
+  `alignment-created-entity-key-collides-not-verified`,
+  `alignment-wrap-insertion-is-not-a-site`, `alignment-paired-directive-is-not-a-site`,
   `verdict-as-declared-not-verified`, `outside-sites-still-compared`.
 - Mutations: the whole entity exempted; a `requalify` edit given a
   hole; the obligation checked in one observer only; the verdict
@@ -4569,13 +4714,13 @@ when this revision's §9.2 is accepted)
   verifier accepts beyond the edit set; any need to weaken an existing
   finding; the rule of §10.3 for a `changed` entity in its users'
   digests cannot be added to `spec/verify.md` §2.2 without changing an
-  existing verdict: return the case. **STOP: KS9.** If instantiated
-  nodes do not keep their pattern's written extents at the pin, sites
-  in instantiated templated entities are refused (`dependent`) and the
-  specialisation tests become refusal tests: return that.
+  existing verdict: return the case. **STOP: KS9.** A case at the
+  pin where an instantiated node's extent is not its pattern node's:
+  return it (it is a Kiln defect against KS9, and the trusted base's
+  fallback of §9.2 is `unaligned`, never a guess).
 - Cost: verify's time on an unedited unit unchanged (counter).
 
-**D1c. Obligations inside a hole** (L; **TB**; needs D1b, C3)
+**API-D1c. Obligations inside a hole** (L; **TB**; needs API-D1b, API-C3; **held**)
 - Does: §9.2 rules 5 to 7 and 9: carried code, **the copy ledger and
   the classification of every site** (justified claim shape, declared
   shape, or `unaligned`), literal, shape, hole type, the structured
@@ -4605,7 +4750,10 @@ when this revision's §9.2 is accepted)
   decided plus `insert(copy(B))`),
   `ledger-merged-list-site-exchange-listed` (`free(p); p = nullptr;`),
   `listed-every-landed-piece` (`kTimeoutA` to `0` shows the literal),
-  `listed-raw-piece`, `listed-spell-and-declare`,
+  `listed-raw-piece`, `listed-spell-and-declare`; review 4:
+  `ledger-glue-piece-is-only-parenthesis-or-space`,
+  `ledger-pre-image-content-hash-checked`,
+  `ledger-carried-site-checked-in-each-specialisation`,
   `scope-change-structured-binding-hidden-object`,
   `default-argument-site-reports-readers`.
 - Mutations: a name inside a carried node compared by spelling; a
@@ -4613,10 +4761,10 @@ when this revision's §9.2 is accepted)
   once; two copies in one site compared as a set instead of in order;
   a note accepted as a waiver; the shape taken from the pattern parse without looking at
   the destination.
-- STOP: as D1b.
+- STOP: as API-D1b.
 
-**D2. Removed and created entities** (M; **TB**; needs D1c, F2, E2a,
-C4)
+**API-D2. Removed and created entities** (M; **TB**; needs API-D1c, API-F2, API-E2a,
+API-C4)
 - Does: §9.4's first paragraph; `expect_removed`, `expect_created`
   and `Declared.created`; reduce writes only declarations whose guards
   held.
@@ -4628,7 +4776,7 @@ C4)
   reference to it accepted because its entity "had an exemption".
 - STOP: as D1.
 
-**D3. Layout** (M; **TB**; needs D2)
+**API-D3. Layout** (M; **TB**; needs API-D2)
 - Does: §9.4: `expect_layout_changed`, `Declared.layout`, the masked
   comparison of the listed classes' layout fields, the report block.
 - Tests: `layout-listed-class-masked`, `layout-and-other-difference-fails`,
@@ -4640,12 +4788,15 @@ C4)
 - STOP: KQ1's field list does not separate a class's layout fields
   (then this needs Kiln; stop).
 
-**D4a. Typed claims, root assumptions, the trusted base's checker**
-(L; **TB**; needs D1c, V4; the evaluator swaps to KS6)
+**API-D4a. Typed claims, root assumptions, the trusted base's checker**
+(L; **TB**; needs nothing; **released**; the evaluator swaps to KS6.
+What needs the site classes of API-D1c and the justifications of API-V4,
+rule 8's verdict and the `verdict-*` and `ledger-*`-dependent tests,
+is done in API-D4b)
 - Does: §9.3 rules 1 to 4, 7 and 8: claims in the plan,
   `Declared.assumptions`, the trusted base's **own** fold and
   side-effect check (no crate shared with the host),
-  `verified-under-assumption`, the differential test against V2.
+  `verified-under-assumption`, the differential test against API-V2.
 - Tests (verification suite): `root-site-listed`, `root-site-absent-fails`,
   `root-lists-calls-inside`, `claim-neutral-holds`, `claim-neutral-user-operator-fails`,
   `claim-decided-holds`, `claim-decided-init-statement-not-justified`,
@@ -4659,6 +4810,7 @@ C4)
   `claim-same-value-dynamic-initialisation-fails` (`const int kAnswer
   = compute();`), `claim-same-value-pointer-fails`,
   `claim-same-value-const-integral-constant-initialiser-holds`,
+  `claim-same-value-long-double-padding-ignored`, `claim-same-value-nullptr-holds`,
   `claim-decided-do-while-false-holds`, `claim-decided-do-while-true-not-justified`,
   `claim-decided-do-while-break-in-body-not-justified`,
   `claim-configuration-dependent-listed`,
@@ -4677,7 +4829,8 @@ C4)
   not a defect of one of them (then the semantics of §7.2 rule 1 are
   not what Kiln does; return it).
 
-**D4b. Derived assumptions** (L; **TB**; needs D4a, Q1)
+**API-D4b. Derived assumptions** (L; **TB**; needs API-D4a, API-D1c, API-V4, API-Q1;
+**held**)
 - Does: §9.3 rules 5 and 6: `expect_constant`, `Declared.constants`,
   the per-observer records and their fold, proved or unproved.
 - Tests (verification suite): `constant-proved`,
@@ -4713,7 +4866,14 @@ C4)
   `constant-static-constant-initialised-proved-within-database`,
   `constant-aggregate-in-one-observer-unproved`,
   `constant-private-member-pointer-reaches-outside-function-within-database`,
-  `constant-tail-padding-noted`.
+  `constant-tail-padding-noted`; and review 4's:
+  `constant-extern-template-body-absent-unproved` (`r4_extern_template.cpp`),
+  `constant-asm-operand-unproved`, `constant-variadic-argument-unproved`,
+  `constant-dynamic-cast-to-void-of-base-unproved`,
+  `constant-builtin-bit-cast-unproved`, `constant-builtin-launder-unproved`
+  (`r4_asm_variadic.cpp`), `constant-union-member-in-instantiated-class-unproved`
+  (`std::optional<C>`), `constant-splice-is-a-reference`,
+  `constant-no-unique-address-noted`.
 - Mutations: only constructors required to be defined; the implicit
   conversion of `this` to `void *` not seen; a non-private member
   reported as "proved" without "within the database"; the proof made
@@ -4723,7 +4883,7 @@ C4)
   observers by key (templates of constructors: list the shapes; they
   are unproved, not guessed).
 
-**G1. Files and includes** (M; needs C4, F2)
+**API-G1. Files and includes** (M; needs API-C4, API-F2)
 - Does: `create_file`, `require_include`; equal creations collapse.
 - Tests: `create-file-once-from-many`, `create-file-divergent`,
   `create-file-guarded`, `include-added-once`, `include-already-there`,
@@ -4731,8 +4891,8 @@ C4)
 - STOP: the include's place needs a policy the operator has not
   given (ask).
 
-**T4. Written types, declarators, attributes as nodes** (M; needs T1,
-T3; swaps to KR13 and KR11)
+**API-T4. Written types, declarators, attributes as nodes** (M; needs API-T1,
+API-T3; swaps to KR13 and KR11)
 - Does: §3.4: the `is_written_type` sort, the seven syntaxes, parts
   `type`, `inner`, `return_type`, `declarators`, `attributes`. At the
   pin: declarator chains for simple declarators, named type
@@ -4747,7 +4907,7 @@ T3; swaps to KR13 and KR11)
 - STOP: a written type the pin gives no location for and that looks
   common (list for KR13; it is null, not approximated).
 
-**V4. Justifications** (S; needs V2, E1)
+**API-V4. Justifications** (S; needs API-V2, API-E1)
 - Does: §7.3: `justification`, `because_neutral`, `because_decided`,
   `because_constant`, `edit_options::because`, the shape check, the
   host's own proof, the claim in the edit set (a section).
@@ -4764,8 +4924,8 @@ T3; swaps to KR13 and KR11)
 - Mutations: the claim attached without running the fold; a
   `decided` claim accepted on an `if` with an init-statement.
 
-**C4. Prospective entities: `prospective`, `declare`, the tie** (M;
-needs C5, F4, E2b)
+**API-C4. Prospective entities: `prospective`, `declare`, the tie** (M;
+needs API-C5, API-F4, API-E2b)
 - Does: §8.7's second half: namespace, class and local prospective
   entities; `declare` fills; uses tied to the declaring edit; "spelled
   and never declared".
@@ -4778,8 +4938,8 @@ needs C5, F4, E2b)
 - Mutations: a use applied when its declaration was rejected; two
   observers' locals of one name given one key.
 
-**C5. Fragment kinds and hole kinds added by revision 2** (M; needs
-C3, T4)
+**API-C5. Fragment kinds and hole kinds added by revision 2** (M; needs
+API-C3, API-T4)
 - Does: `declarator<>`, `attribute<>`, `specifier<>`; the hole kinds
   `member`, `template`, `template_arguments`, `~${t:type}`; their
   hosts and shapes.
@@ -4790,8 +4950,8 @@ C3, T4)
 - Mutations: a `member` hole filled by `identifier`; a template-id
   whose arguments are joined without separators.
 
-**L1. `<slip/view.h>`, `<slip/fold.h>` and the flag removal, end to
-end** (M; needs Q1, C3, E3, V4, V3, F3, F4, F5, D2; D3, D4a and D4b
+**API-L1. `<slip/view.h>`, `<slip/fold.h>` and the flag removal, end to
+end** (M; needs API-Q1, API-C3, API-E3, API-V4, API-V3, API-F3, API-F4, API-F5, API-D2; API-D3, API-D4a and API-D4b
 for the full verdicts)
 - Does: the headers of §10 as shipped L2; `remove_flag.cpp` as an
   example; the three forms as pipeline cases with `slip verify`.
@@ -4813,8 +4973,9 @@ for the full verdicts)
 - STOP: any site where the example needs `text` or `cat`: that is a
   finding against this design; return it.
 
-**L2. `<slip/refactor.h>`: `relocate_namespace` in L2** (M; needs
-R1c, R2, E8, Q1, F2)
+**API-L2. `<slip/refactor.h>`: `relocate_namespace` in L2** (M; needs
+API-R1c, API-R2, API-E8, API-Q1, API-F2, M4-H1c; M4-EQ then compares it with the native
+path)
 - Does: §10.1 as shipped L2.
 - Tests: `tests/transform/relocate/l2-equals-native` on the M4
   fixture and, in the corpus run, on the M4 subset of LLVM (equal edit
@@ -4828,7 +4989,7 @@ R1c, R2, E8, Q1, F2)
   one of them (then the two specify different things; return it).
 - Cost: map time per unit within twice the native path's.
 
-**P1. Scale** (M; needs R1c, E2a, F3, D1b)
+**API-P1. Scale** (M; needs API-R1c, API-E2a, API-F3, API-D1b)
 - Does: counters and budgets for the tree, the bulk forms, reduce's
   solver, the list lowering and the spine (bytes per site, verify's
   added time) in the harness's performance track;
@@ -4846,6 +5007,7 @@ both are now in the core (§3.4, §5.2).
 |---|---|---|
 | A `dependent_name` hole: an identifier a fragment declares to be looked up at instantiation | nothing in this document any more (11.2 is written without it); **out of version 1 by the coordinator's ruling** | an obligation for "resolves, in every instantiation, into this closed set"; WP-154's rule for dependent names |
 | Derived constants for classes whose objects pass through `void *` or placement new (containers, allocators) | §9.3 rule 5's bans; most real classes | an escape analysis in the trusted base, or a per-class root assumption the user signs |
+| **Sites in a dependent place, labelled instead of refused**: a non-dependent hole under a dependent expression accepted with the verdict qualified "for the database's specialisations" | §9.2 refuses (`unaligned`); library templates such as libc++'s are where it costs | a targeted review of the label's meaning; a rule for which dependent places can change their choice on the hole's value category or constant-ness |
 | **Sites in template patterns with dependent content**: each site mapped into every specialisation's definition unit, with concrete hole types and a spine per specialisation | §9.2; a flag test round dependent code is refused in version 1 | Kiln: the node map from an instantiation to its pattern; spines per specialisation |
 | A `macro` hole: a macro of the subject invoked in new code, spelled through the preprocessing record | §5.2 rule 4 | the invocation's expansion at the destination as an obligation |
 | **Tier 2: edits at a macro's definition**, every expansion a voter (revision 1's package M1) | §4.6; 10.3's forwarding macros; the largest refusal cause of §6.6 | research, after M4 (the coordinator's ruling on Q10) |
@@ -4917,7 +5079,7 @@ New, for the coordinator:
     (stored by the trusted base's code) and, for typed claims and
     derived constants, the pre-image tree of some units. Re-parse in
     verify, or store more in map? V2 of the trusted base (package
-    D4a) is where it is decided; the document's cost table assumes
+    API-D4a) is where it is decided; the document's cost table assumes
     re-parse for claims and storage for spines.
 13. **`examined(e)` rests on the plan's include record.** Where does
     the plan get the includes of a unit that failed before
@@ -4962,9 +5124,9 @@ the text says.
 2. **MF10, "mark the shared V2 as trusted base".** Q8's answer (two
    implementations, no shared crate) removes the sharing. V2 is now
    the host's fold only and is marked for trusted-base *review* of its
-   side-effect rule, because D4a implements the same rule a second
+   side-effect rule, because API-D4a implements the same rule a second
    time and the differential test compares them; the trusted code
-   itself is in D4a. I think that is the stronger arrangement and it
+   itself is in API-D4a. I think that is the stronger arrangement and it
    is what the ruling on Q8 implies, but it is not literally "V2 is
    trusted base".
 3. **MF8 is stricter than I would have proposed**, and I kept it. A
@@ -5032,13 +5194,13 @@ ruling and §6 says so in a banner.
 
 | Finding | Where it is now |
 |---|---|
-| Blocker 1, content of holes | §9.2 rule 5a (the copy ledger), rule 8, §9.3 rule 8; D1c's four `ledger-*` tests |
+| Blocker 1, content of holes | §9.2 rule 5a (the copy ledger), rule 8, §9.3 rule 8; API-D1c's four `ledger-*` tests |
 | Blocker 2, `while` decided `true` | §7.3, §9.3 rule 1: loops only for `false`; `co_await`/`co_yield`/`co_return`; H2's hidden object (§4.4) |
 | Blocker 3, derived constants | §9.3 rule 5, rewritten; "proved within the database"; rule 7 for configuration-dependent constants; `class_view::open` in §10.2 |
 | MF1 template patterns | §4.3 (`refusal::dependent`), §9.2 "Template patterns": **refused**, the lighter choice; the mapping is §17 |
 | MF2 spine trust and cost | §9.2: tree digest, cross-check, smallest covering node, content-addressed, balanced Merkle |
 | MF3 insert order | §4.5 rule 4; `edit_options::order` |
-| MF10 WP-144 | §6.2, `expect_existing`, §10.1; R1a's STOP resolved |
+| MF10 WP-144 | §6.2, `expect_existing`, §10.1; API-R1a's STOP resolved |
 | MF11 failed preprocessing | §8.2 rule 4 |
 | should-fixes | macros §4.6; `keep_only` §10.2; `prior` order §8.6; V1's STOP §16; `override`'s list §3.4; default arguments §9.2 rule 9 |
 | the four gaps of `xf_bool_to_enum` | §8.7 (allowed); §7.3 rule 4 (`because_same_value`, and why not across types); §4.3 (fixed); §10.3 (decided) |
@@ -5079,11 +5241,11 @@ Where the ruling's words and the text differ, or a choice was mine:
    transform) gets none.
 6. **The callers' digests** (§10.3) are closed as a design: identity
    by declaration place. It is still a proposal to `spec/verify.md`,
-   and D1b's STOP is now "this rule changes an existing verdict".
+   and API-D1b's STOP is now "this rule changes an existing verdict".
 7. **V1's interim** is narrower than revision 2 implied: until KS5
    gives a non-manifest mode, a fold is trusted only where the mode
    provably cannot matter, and is null elsewhere. The trusted base's
-   checker (D4a) has the same limit and the same rule.
+   checker (API-D4a) has the same limit and the same rule.
 8. **Not done here, by the ruling:** nothing in §6's rule table, in
    `insert_using_directive`'s proof or in `refactor::stays` was
    changed. The reference to 09's section number in the banner is a
@@ -5094,7 +5256,7 @@ Where the ruling's words and the text differ, or a choice was mine:
 All of review 3's findings were accepted by the coordinator and are in
 the text. The package ids of §16 are **not renumbered** here: F1, F2
 and V1 collide with design 09's, and one merged list follows the M4
-review. D1a to D1c, D4a and D4b are held until this revision's §9
+review. API-D1a to API-D1c, API-D4a and API-D4b are held until this revision's §9
 passes.
 
 | Finding | Where it is now |
@@ -5105,7 +5267,7 @@ passes.
 | MF2 listing | §9.2 rule 7: every landed piece; `raw` attributed |
 | MF3 spine | §9.2: authentication tree, depth rule, the three ties, tree fallback, re-parse budget |
 | MF4 dependent | §4.3 (instantiation-dependent, any landed piece, any templated entity); §9.2 "Templated entities" |
-| MF5 merging | §10.3; D1b's `alignment-changed-function-merge-not-verified` |
+| MF5 merging | §10.3; API-D1b's `alignment-changed-function-merge-not-verified` |
 | should-fixes | merged list sites §9.2 rules 1 and 5a; the label §9.3 rule 5; aggregates in every observer; first declaration §10.3; `do`/`while` §7.3 |
 
 Choices that were mine:
@@ -5114,7 +5276,7 @@ Choices that were mine:
    pattern's sites, found by extent, with a spine per specialisation.
    It rests on instantiated nodes keeping their pattern's written
    extent, which I have not verified in Kiln: request KS9, and a STOP
-   in D1b whose fallback is the refusal.
+   in API-D1b whose fallback is the refusal.
 2. **"Byte writes to storage holding a `C`" is a ban on placement
    new**, by the argument in the rule: with both conversion bans in
    force it is the only remaining way for byte-reachable storage to
@@ -5125,6 +5287,46 @@ Choices that were mine:
    review gave: no `break` or `continue` bound to the loop in the
    body, since unwrapping rebinds them.
 4. **The re-parse budget's default** (the larger of 16 units and 1%)
-   is a guess to be measured in D1b.
+   is a guess to be measured in API-D1b.
 5. **The spine roughly doubles** (two hashes per sibling): 2.6 kB per
    site before sharing.
+
+## 22. Designer's notes on review 4, and the alignment with 09
+
+All of review 4's findings were accepted and are in the text, with the
+coordinator's rulings.
+
+| Finding | Where it is now |
+|---|---|
+| Blocker 1, a dependent place | §4.3; §9.2 "Templated entities, the place": `unaligned` by the trusted base; H1 run by it for statement sites; labelling in §17 |
+| MF1 `extern template` | §9.3 rule 5, "what is scanned": an undefined function |
+| MF2 more ways out | §9.3 rule 5: `asm` operands, variadic arguments, `dynamic_cast<void *>`, bit-cast and launder as node kinds; "a ban on these constructs" |
+| MF3 copy sources | §9.2, the spine: reaches every copy source inside a site; others read from the post-image |
+| ties, insertions | §9.2: outermost written node of equal extent; an insertion is covered only strictly inside |
+| 5a(a) rendering | §9.2 rule 5a: `glue` pieces recorded by reduce; pre-image content hash |
+| budgets, storage | §9.2: `verify.specialisation_budget`; roots and key in every shard, the body in one; §13 agrees |
+| §10.3 | created entities' keys; "within the database" |
+| small items | union membership through instantiated classes; 5a(b) per specialisation; a specialisation on one side only; `[[no_unique_address]]`; splices; value representation |
+| KS9 | §15: a contract sentence and a test; the DAG consequence in §9.2 (hash by position) |
+| 09 | the banner of §6 (linked); §9.2 rule 1 (wraps and paired directives are not sites); §16.1 |
+
+Choices that were mine:
+
+1. **API-D4a no longer needs API-D1c or V4.** To be released now it has to
+   stand alone, so it is the trusted base's claim checker and its
+   evaluator only; "every site is a claim shape" and the verdict moved
+   to API-D4b, which now needs API-D4a, API-D1c, V4 and Q1.
+2. **F1 moved to wave 2**, behind M4-F2. If the coordinator wants an
+   API package on facts in wave 1, F1's header and `spec/api.md` text
+   can be cut ahead of its host half.
+3. **A site inside a pack expansion is `unaligned`** in every
+   specialisation that expands it more than once: the consequence of
+   hashing by position and the third tie. Fail-closed; relaxing it
+   needs a rule for "the same hole `k` times".
+4. **The specialisation budget's default (256 per site)** is a guess,
+   like the re-parse budget.
+5. **`glue` pieces** are a small addition to the edit-set format. They
+   belong with M4-F1's insertion format if 09's wraps need the same
+   separating spaces; I have not checked that against 09 §5.4.
+6. **The waves are earliest waves**, not seat assignments; several are
+   wider than six.
