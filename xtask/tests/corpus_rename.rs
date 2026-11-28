@@ -510,6 +510,7 @@ impl World {
                             negatives: None,
                             found: None,
                             rebuilt_use: None,
+                            surplus: None,
                             existing_use: None,
                             ownership: None,
                         };
@@ -658,6 +659,7 @@ impl World {
                     scheme: digests::SCHEME,
                     tu: digests::tu_digest(&groups),
                     groups,
+                    alt: None,
                 }),
                 verdict: None,
                 edits: None,
@@ -668,6 +670,7 @@ impl World {
                 negatives: Some(Vec::new()),
                 found: None,
                 rebuilt_use: None,
+                surplus: None,
                 existing_use: None,
                 ownership: None,
             };
@@ -1773,6 +1776,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            surplus: None,
             existing_use: None,
             ownership: None,
         };
@@ -2070,6 +2074,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
     }
