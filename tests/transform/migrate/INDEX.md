@@ -188,10 +188,13 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `planted-hash-value-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
 | `planted-cpo` | §1.3 O5; §6.2 R6a (ii), R4 | `M4-R2` |
 
-## Refusal anchors
+## Refusal anchors and pin entries
 
-Rule: a refusal's `<file>:<line>:<col>` anchor is the 1-based line and column of
-the first token of the construct its reason names.
+Rule (`09` §11.2): a refusal's `<file>:<line>:<col>` anchor is the 1-based line
+and column of the first token of the construct its reason names (outermost
+invocation for a macro expansion). Pin entries are qualified names — a function
+with its parameter types (`legacy::f(int)`), any other entity bare — listed in
+order of first declaration (`pin none` when empty).
 
 | Reason | Anchor construct (first token) |
 |---|---|

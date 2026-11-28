@@ -3946,9 +3946,10 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
     for good in [
         "state verified\n",
         "state verified_with_residue\n",
-        "refuse(macro_body) a.cpp:1:1 pin legacy::f\n",
+        "refuse(macro_body) a.cpp:1:1 pin legacy::f()\n",
         "refuse(operator_unknown) a.cpp:14:65 pin none\n",
-        "refuse(conditional_split) a.cpp:4:1 pin legacy::m1, legacy::m2\n",
+        "refuse(contested) a.cpp:7:10 pin none\n",
+        "refuse(conditional_split) a.cpp:4:1 pin legacy::m1(), legacy::m2(int, int)\n",
         "",
     ] {
         write("expect.txt", good);
@@ -4023,8 +4024,8 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
         "missing normative line must fail"
     );
 
-    // SF-3: `stderr:` directive matches verbatim or after `slip: `, fails when
-    // absent, including on `state: usage`.
+    // SF-3 / M-1: `stderr:` directive matches verbatim or after `slip: `, fails
+    // when absent, including on `state: input` (exit 3) and `state: usage`.
     let udir = root.join("tests/transform/migrate/usage-stderr");
     let uwrite = |rel: &str, text: &str| {
         let p = udir.join(rel);
@@ -4033,8 +4034,8 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
     };
     let utxt = "spec: namespace-migration §3.1\n\
                 run: migrate --from legacy --to acme\n\
-                state: usage\n\
-                stderr: policy: stay legacy::missing names no entity\n\
+                state: input\n\
+                stderr: slip: policy: stay legacy::missing names no entity\n\
                 oracle: no-determinism test\n";
     uwrite("test.txt", utxt);
     uwrite("why.md", "09 §3.1: policy names nothing.\n");
@@ -4042,28 +4043,22 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
     uwrite("expect.txt", "");
     let uwork = root.join("target/transform/migrate/usage-stderr");
 
-    // Matches with `slip: ` prefix.
+    // Matches verbatim with `slip: ` prefix (status 3).
     uwrite(
         "pre/fake.txt",
-        "== migrate *\nerr slip: policy: stay legacy::missing names no entity\nexit 2\n",
+        "== migrate *\nerr slip: policy: stay legacy::missing names no entity\nexit 3\n",
     );
     let ut = parse_test(&udir).unwrap();
-    assert_eq!(ut.stderr, ["policy: stay legacy::missing names no entity"]);
-    assert_eq!(run_one(&ut, Path::new(FAKE), &uwork, None, false), Outcome::Pass);
-
-    // Matches verbatim without `slip: ` prefix.
-    uwrite(
-        "pre/fake.txt",
-        "== migrate *\nerr policy: stay legacy::missing names no entity\nexit 2\n",
-    );
+    assert_eq!(ut.exit, 3);
+    assert_eq!(ut.stderr, ["slip: policy: stay legacy::missing names no entity"]);
     assert_eq!(run_one(&ut, Path::new(FAKE), &uwork, None, false), Outcome::Pass);
 
     // Fails when stderr does not contain the required line.
-    uwrite("pre/fake.txt", "== migrate *\nerr slip: some other usage error\nexit 2\n");
+    uwrite("pre/fake.txt", "== migrate *\nerr slip: some other input error\nexit 3\n");
     assert!(
         matches!(
             run_one(&ut, Path::new(FAKE), &uwork, None, false),
-            Outcome::Fail(m) if m.contains("stderr: expected line `policy: stay legacy::missing names no entity` not found in stderr")
+            Outcome::Fail(m) if m.contains("stderr: expected line `slip: policy: stay legacy::missing names no entity` not found in stderr")
         ),
         "missing stderr line must fail"
     );

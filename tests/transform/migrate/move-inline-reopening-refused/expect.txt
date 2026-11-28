@@ -1,1 +1,1 @@
-refuse(inline_reopening) a.cpp:3:1 pin legacy::v1::mover
+refuse(inline_reopening) a.cpp:3:1 pin legacy::v1::mover()

@@ -138,11 +138,11 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
 
   These three kinds are all there are (WP-178 ruling 4: revision 1's
   `allow-overload` is withdrawn; S5 says why). A line of any other
-  kind is an error of the run (`policy: <line>: unknown entry`), found
-  before round 0.
+  kind is an input error of the run (status 3, `slip: policy: <line>:
+  unknown entry`), found before round 0.
 
   An entry that names nothing in any observer is an error of the run
-  (`policy: <entry> names no entity`), found in round 0.
+  (status 3, `slip: policy: <entry> names no entity`), found in round 0.
 - Subcommands: `slip migrate survey` (round 0 alone), `slip migrate
   plan` (to the edit set and the report), `slip migrate apply`, `slip
   migrate verify`. `slip migrate` with none runs them in order and
@@ -752,6 +752,11 @@ And beside the ranges: **owned files that no observer reads** (a
 header nothing includes, a source file not in the database): they are
 not edited at all.
 
+They make the run's state `verified_with_residue` at best: each
+affected token is residue `not_compiled`, or `not_planned` for a file no
+observer read, exactly as `spec/edits.md` §8.4 gives for rename (WP-178
+review, Q-3).
+
 They are closed by adding a configuration (a
 second `--db`), which adds observers and nothing else: claims from an
 observer that sees the bytes are the only votes there. A post-image is
@@ -847,6 +852,29 @@ far the codebase is from migratable.
 `--format json` gives the same as a document under `spec/`'s report
 conventions; the text form is for a person.
 
+**The lines the fixtures check** (WP-177 and WP-178 reviews). Beside
+the groups, the text form prints one line for the run's state and one
+per rejected site, and these lines are normative:
+
+- `state <state>`: the state of `spec/edits.md` §8.5;
+- `refuse(<reason>) <file>:<line>:<column> pin <e1>, <e2>, …` or
+  `… pin none`, for each refused, `divergent` or `contested` site.
+
+`<reason>` is §11.3's name. **The anchor** is the first token of the
+construct the reason names:
+- for a reference (R1 to R12, U1 to U4, `operator_*`, `adl_only`,
+  `dependent*`, `crossing`), the reference's token: the operator token
+  for an operator, and the first identifier of a qualified name;
+- for a declaration or a block (§5.3, a friend's first declaration),
+  the declaration's or the opening's first token;
+- for a site in a macro expansion, the outermost invocation in the
+  expanding file, as §4.2 places it.
+
+**Pin entries** are qualified names. A function is written with its
+parameter types (`legacy::helper(legacy::Mine)`); any other entity is
+written bare. They are listed in the order of the entities' first
+declarations.
+
 ### 11.3 Repair
 
 A refused site leaves the run in one of two states, by `--on-refusal`:
@@ -907,6 +935,7 @@ How each kind of refusal is repaired:
 | `dependent*` | qualify by hand, then re-run: the name is then qualified and R3 applies | after G-dep, none needed for the unsplit case |
 | `conditional_split`, `crossing`, `mixed_*` | split the declaration or move the `#if`; for a name split between a macro's body and its argument (§9.3), pass the whole name | re-run; for the macro form, `pin` of the entity named |
 | `divergent` | the two configurations see different code at one place; edit so they agree | re-run |
+| `contested` | one configuration's claim is `replace` and another's `keep` (R2(0) in one, R4 in the other: `spec/edits.md` §5.4); edit so they agree | re-run; `pin none` (WP-178 review, W-1) |
 | finding after verify at an arrival (R11) | `stay` for the arriving function | re-run from the plan round |
 
 A hand edit is ordinary source change: the next run parses the new

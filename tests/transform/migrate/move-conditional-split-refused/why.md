@@ -5,4 +5,4 @@ the other branch.
 Pre-image: `m1`, `s()` (pinned by S3, closing `}` inside `#if FLAG`/`#else`),
 and `m2` in `namespace legacy`.
 Expected refusal: `refuse(conditional_split)` at `a.cpp:4:1` pinning the movers
-of the block (`legacy::m1`, `legacy::m2`).
+of the block (`legacy::m1()`, `legacy::m2()`).
