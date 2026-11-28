@@ -419,7 +419,9 @@ impl Walk<'_> {
         let e = self.entity(ast.strip_shadow(f));
         let Some(c) = self.enclosing_namespace(e) else { return (Route::Unknown, None) };
         if set.contains(&c) {
-            return (Route::Views(vec![self.entity_view(e)]), None);
+            let (view, cause) = self.entity_view_res(e);
+            let cause = cause.or_else(|| self.existing_state.probe_causes.get(&e).copied());
+            return (Route::Views(vec![view]), cause);
         }
         let mut views = Vec::new();
         let mut clean = [false; 2];
@@ -612,6 +614,15 @@ impl Walk<'_> {
         None
     }
 
+    /// Builds `ns_table` eagerly at depth 0 (WP-144 N1) when namespace rules
+    /// are active and the table is not refused, so a table first built deep
+    /// inside a walk can never bake depth-limit aborts into the shared table.
+    pub(crate) fn ensure_ns_table(&mut self) {
+        if self.ns_refs.table.is_none() && self.ns_rules() && self.rules.refused().is_none() {
+            let _ = self.ns_table();
+        }
+    }
+
     /// The table, made on first need from every declaration of the AST,
     /// in two passes that never re-enter it (WP-144 amendment 2):
     /// 1. Namespaces (`owned`, `listed`, read-only openings).
@@ -622,6 +633,7 @@ impl Walk<'_> {
             return Arc::clone(t);
         }
         assert!(!self.ns_refs.building, "ns_table re-entered during construction");
+        debug_assert_eq!(self.depth, 0, "ns_table must be built at depth 0");
         self.ns_refs.building = true;
         let ast = self.ast;
         let mut info_of: HashMap<DeclId, NsInfo> = HashMap::new();
@@ -704,12 +716,7 @@ impl Walk<'_> {
                         self.rebuilt_reference(d, t);
                     }
                     let (view, dir_cause) = self.mapped_res(d);
-                    let v = dirs.entry(n).or_default();
-                    if let Some(slot) = v.iter_mut().find(|(et, ev, _)| *et == t && *ev == view) {
-                        slot.2 = slot.2.or(dir_cause);
-                    } else {
-                        v.push((t, view, dir_cause));
-                    }
+                    record_dir(dirs.entry(n).or_default(), t, view, dir_cause);
                 }
             }
             if kind == DeclKind::Namespace {
@@ -1159,5 +1166,46 @@ pub(crate) fn found_list(
         ),
         ExprKind::ConceptSpecializationExpr => DeclId::try_new(n.a()).map(|c| vec![c]),
         _ => None,
+    }
+}
+
+/// Inserts a using-directive `(target, view, cause)` into `dirs[n]`, merging
+/// any probe-abort cause into an existing `(target, view)` slot so a clean
+/// directive never masks an aborted directive to the same target and view.
+fn record_dir(
+    v: &mut Vec<(DeclId, bool, Option<Cause>)>,
+    t: DeclId,
+    view: bool,
+    dir_cause: Option<Cause>,
+) {
+    if let Some(slot) = v.iter_mut().find(|(et, ev, _)| *et == t && *ev == view) {
+        slot.2 = slot.2.or(dir_cause);
+    } else {
+        v.push((t, view, dir_cause));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::kiln::ast::DeclId;
+
+    use super::record_dir;
+    use crate::walk::TOO_DEEP;
+
+    /// WP-144 3rd-review N6: a clean directive `(t, true, None)` followed by
+    /// an aborted directive `(t, true, Some(c))` to the same target must
+    /// merge `c` into the existing slot (and vice versa), never dropping it.
+    #[test]
+    fn record_dir_merges_probe_cause_in_both_orders() {
+        let t = DeclId::try_new(1).unwrap();
+        let mut clean_first = Vec::new();
+        record_dir(&mut clean_first, t, true, None);
+        record_dir(&mut clean_first, t, true, Some(TOO_DEEP));
+        assert_eq!(clean_first, vec![(t, true, Some(TOO_DEEP))]);
+
+        let mut aborted_first = Vec::new();
+        record_dir(&mut aborted_first, t, true, Some(TOO_DEEP));
+        record_dir(&mut aborted_first, t, true, None);
+        assert_eq!(aborted_first, vec![(t, true, Some(TOO_DEEP))]);
     }
 }
