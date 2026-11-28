@@ -89,6 +89,8 @@ enum : unsigned {
   __op_report = 82,
   __op_expect_changed = 83,
   __op_expect_renamed = 84,
+  __op_keep = 85,
+  __op_refuse = 86,
 };
 
 // Bits of the value of __op_kind (spec/api.md §3.4).

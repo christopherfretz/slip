@@ -139,6 +139,11 @@ pub enum Reason {
     /// table does not serve for that target kind (§9.3, §9.5). Added by
     /// WP-149, without a change of version.
     UnsupportedRole = 15,
+    // 16 is reserved for `outcome_only` (WP-154 Stage 2).
+    /// A programmable transform refused this place via `slip::refuse`
+    /// (§4.2, §4.8, `spec/api.md` §7.8). Added by WP-183, without a change
+    /// of version.
+    Transform = 17,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

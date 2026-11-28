@@ -1,0 +1,5 @@
+transform <id>
+refuse t.cpp:1:1-1:1 tiers X
+refuse t.cpp:4:11-4:15 tiers 2 macro "WRAP"
+report t.cpp:1:1-1:1 review "cannot handle directive call" attached
+report t.cpp:4:11-4:15 review "cannot handle macro body" attached

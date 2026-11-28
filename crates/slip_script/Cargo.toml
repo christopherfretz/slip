@@ -25,6 +25,8 @@ testing = []
 slip_script = { path = ".", features = ["testing"] }
 # The jobserver the script test groups run under (tests/api.rs).
 slip_exec.workspace = true
+# Multi-observer stance tests over `RunOutput::to_edits` -> `slip_reduce::reduce`.
+slip_reduce.workspace = true
 
 # The script tests (spec/api.md §11): one case per directory of tests/api/,
 # run by the binary's own `main` (no test framework).

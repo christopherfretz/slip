@@ -285,6 +285,7 @@ fn s4_errc_status_values() {
         (Errc::NotEditable, 4, "not_editable"),
         (Errc::Unsupported, 5, "unsupported"),
         (Errc::LimitExceeded, 6, "limit_exceeded"),
+        (Errc::Refused, 7, "refused"),
     ];
     for (e, n, name) in all {
         assert_eq!(e.status(), n);
@@ -797,7 +798,7 @@ fn s3_5_unknown_operation_is_254() {
     let w = world();
     let mut h = host(&w.fake);
     let mut unknown: Vec<u32> =
-        vec![0, 1, 25, 31, 38, 47, 52, 63, 69, 79, 85, 255, 256, 1 << 16, u32::MAX];
+        vec![0, 1, 25, 31, 38, 47, 52, 63, 69, 79, 87, 255, 256, 1 << 16, u32::MAX];
     unknown.extend(3..=15);
     for op in unknown {
         for (i, b) in [(vec![], vec![]), (vec![1, 2], vec![]), (vec![], b"x".to_vec())] {

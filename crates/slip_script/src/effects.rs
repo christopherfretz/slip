@@ -1,4 +1,4 @@
-//! The effects (`spec/api.md` §7): operations 64 to 84.
+//! The effects (`spec/api.md` §7): operations 64 to 86.
 //!
 //! An effect is staged like a query (`host.rs`): [`Host::effect`] reads
 //! the arguments, checks every refusal of §7 and every limit of §7.7 that
@@ -8,14 +8,15 @@
 //! refused request, and a request the subject answered inconsistently,
 //! records nothing (§4 rule 3, §3.5 rule 2).
 //!
-//! The host judges each request alone: it never compares one with
-//! another (§7.3 rule 3). Joining identical requests and merging groups
-//! is `RunOutput::canonical`'s, at `Host::finish`.
+//! The host judges each request alone except for the same-run overlap check
+//! between `keep` and `replace` (§7.3 rule 3, §7.8). Joining identical
+//! requests and merging groups is `RunOutput::canonical`'s, at `Host::finish`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use slip_model::edits::tiers as model_tiers;
 use slip_model::keys::{Name, Rule};
 use slip_model::{Digest, FileRef};
 
@@ -23,8 +24,10 @@ use crate::host::{
     ALLOWED_EXTENT, ALLOWED_NAME_RANGE, ALLOWED_RENAME_RULE, ALLOWED_UNIT_KEYS, Answer, Host,
     Record, Step, Stop, check_identifier, refuse,
 };
-use crate::output::{Changed, Edit, Piece, Place, Report, Severity, Tiers};
-use crate::subject::{Declaration, Entity, File, PlaceOf, Range, Reference, Unqualified, Value};
+use crate::output::{Changed, Edit, Piece, Place, Report, Severity, Stance, StanceKind, Tiers};
+use crate::subject::{
+    Declaration, Entity, File, PlaceOf, Range, Reference, StancePlace, Unqualified, Value,
+};
 use crate::wire::{self, Errc, Operation};
 
 /// A piece of a code value as the host holds it (§7.1). A spelled piece
@@ -157,6 +160,11 @@ pub(crate) enum Effect {
         name: Vec<u8>,
         rule: Rule,
     },
+    Keep(Stance),
+    Refuse {
+        stance: Stance,
+        report: Report,
+    },
     /// A request that repeats one already recorded (§7.5 rule 4).
     Nothing,
 }
@@ -168,6 +176,15 @@ fn limit<T>(what: &str, limit: u64) -> Step<T> {
 /// Whether `inner` lies in `outer`.
 fn within(inner: Range, outer: Range) -> bool {
     inner.file == outer.file && outer.lo <= inner.lo && inner.hi <= outer.hi
+}
+
+/// Whether two non-empty places in one file share at least one byte.
+fn places_share_byte(a: &Place, b: &Place) -> bool {
+    a.file == b.file && a.lo < a.hi && b.lo < b.hi && a.lo < b.hi && b.lo < a.hi
+}
+
+fn fmt_place(p: &Place) -> String {
+    format!("{}:{}-{}", String::from_utf8_lossy(&p.file.path), p.lo, p.hi)
 }
 
 impl Host<'_> {
@@ -210,6 +227,8 @@ impl Host<'_> {
             wire::OP_REPORT => self.report(ints, bytes)?,
             wire::OP_EXPECT_CHANGED => self.expect_changed(ints[0], bytes)?,
             wire::OP_EXPECT_RENAMED => self.expect_renamed(ints[0], bytes)?,
+            wire::OP_KEEP => self.keep(ints, bytes)?,
+            wire::OP_REFUSE => self.refuse_stance(ints, bytes)?,
             _ => unreachable!("operation {} is an effect of the table and not dispatched", row.op),
         };
         Ok(Answer::Effect(effect))
@@ -262,6 +281,17 @@ impl Host<'_> {
                 fx.text += name.len() as u64;
                 fx.renamed.insert(entity, name);
                 fx.record.renamed.push(rule);
+                0
+            }
+            Effect::Keep(stance) => {
+                fx.text += stance.notes.iter().map(|n| n.len() as u64).sum::<u64>();
+                fx.record.stances.push(stance);
+                0
+            }
+            Effect::Refuse { stance, report } => {
+                fx.text += report.message.len() as u64;
+                fx.record.stances.push(stance);
+                fx.record.reports.push(report);
                 0
             }
             Effect::Nothing => 0,
@@ -587,8 +617,27 @@ impl Host<'_> {
             }
             None => (r, tiers, code.pieces.iter().map(|p| self.piece(p)).collect()),
         };
+        let place = self.place_of(range);
+        if let Some(kept) = self
+            .effects
+            .record
+            .stances
+            .iter()
+            .find(|s| s.kind == StanceKind::Keep && places_share_byte(&s.place, &place))
+        {
+            return Err(Stop::Refused {
+                errc: Errc::InvalidArgument,
+                message: format!(
+                    "replace at {} overlaps an earlier keep at {} in the same run (§7.3 rule 3, \
+                     §7.8)",
+                    fmt_place(&place),
+                    fmt_place(&kept.place),
+                ),
+                place: Some(range),
+            });
+        }
         let notes = if note.is_empty() { Vec::new() } else { vec![note.to_vec()] };
-        let edit = Edit { place: self.place_of(range), pieces, tiers, notes };
+        let edit = Edit { place, pieces, tiers, notes };
         Ok(Effect::Edit { pieces: count, bytes, edit, group, named })
     }
 
@@ -1009,5 +1058,151 @@ impl Host<'_> {
         }
         self.text_fits(name.len() as u64)?;
         Ok(Effect::Renamed { entity: e, name: name.to_vec(), rule })
+    }
+
+    // -----------------------------------------------------------------------
+    // Stances: `keep` and `refuse` (§7.8).
+
+    fn keep(&self, ints: &[u64], why: &[u8]) -> Step<Effect> {
+        let v = self.value_arg(ints[0])?;
+        if ints[1] != 0 {
+            return Err(self.refusal_at(
+                v,
+                Errc::Unsupported,
+                "guarded stances are not supported before API-F2 (§7.8)".to_owned(),
+            ));
+        }
+        if matches!(v, Value::Entity(_)) {
+            return Err(self.wrong_kind(v, "a declaration, a reference or an expression"));
+        }
+        self.text_arg(why, "a reason")?;
+        let (range, tiers, macro_site) = match self.subject.stance_place(v) {
+            StancePlace::Own { range, tiers, macro_site } => {
+                let r = self.subject_range("stance_place", range)?;
+                if r.lo >= r.hi {
+                    return Err(Stop::Internal(
+                        "Subject::stance_place gave an empty Own range".to_owned(),
+                    ));
+                }
+                if tiers == 0 || tiers & !(model_tiers::T0 | model_tiers::T1) != 0 {
+                    return Err(Stop::Internal(format!(
+                        "Subject::stance_place gave invalid Own tiers {tiers}"
+                    )));
+                }
+                let macro_site = if tiers == model_tiers::T0 { None } else { macro_site };
+                (r, tiers, macro_site)
+            }
+            StancePlace::Fallback { keep_invocation: Ok((range, macro_site)), .. } => {
+                let r = self.subject_range("stance_place", range)?;
+                if r.lo >= r.hi {
+                    return Err(Stop::Internal(
+                        "Subject::stance_place gave an empty invocation range".to_owned(),
+                    ));
+                }
+                (r, model_tiers::T1, macro_site)
+            }
+            StancePlace::Fallback { keep_invocation: Err(reason), .. } => {
+                return Err(self.refusal_at(
+                    v,
+                    Errc::Refused,
+                    format!(
+                        "cannot keep a node with no clean file range ({}) (§7.8)",
+                        reason.name()
+                    ),
+                ));
+            }
+        };
+        let place = self.place_of(range);
+        if let Some(edit) =
+            self.effects.record.edits.iter().find(|e| places_share_byte(&e.place, &place))
+        {
+            return Err(Stop::Refused {
+                errc: Errc::InvalidArgument,
+                message: format!(
+                    "keep at {} overlaps an earlier replace at {} in the same run (§7.3 rule 3, \
+                     §7.8)",
+                    fmt_place(&place),
+                    fmt_place(&edit.place),
+                ),
+                place: Some(range),
+            });
+        }
+        if self.effects.record.stances.len() as u64 >= self.limits.edits {
+            return limit("stances requested", self.limits.edits);
+        }
+        self.text_fits(why.len() as u64)?;
+        let notes = if why.is_empty() { Vec::new() } else { vec![why.to_vec()] };
+        Ok(Effect::Keep(Stance { place, kind: StanceKind::Keep, tiers, macro_site, notes }))
+    }
+
+    fn refuse_stance(&self, ints: &[u64], why: &[u8]) -> Step<Effect> {
+        let v = self.value_arg(ints[0])?;
+        if ints[1] != 0 {
+            return Err(self.refusal_at(
+                v,
+                Errc::Unsupported,
+                "guarded stances are not supported before API-F2 (§7.8)".to_owned(),
+            ));
+        }
+        if matches!(v, Value::Entity(_)) {
+            return Err(self.wrong_kind(v, "a declaration, a reference or an expression"));
+        }
+        self.text_arg(why, "a reason")?;
+        let (place, tiers, macro_site, attached) = match self.subject.stance_place(v) {
+            StancePlace::Own { range, tiers, macro_site } => {
+                let r = self.subject_range("stance_place", range)?;
+                if tiers == 0 || tiers & !model_tiers::ALL != 0 {
+                    return Err(Stop::Internal(format!(
+                        "Subject::stance_place gave invalid tiers {tiers}"
+                    )));
+                }
+                let macro_site = if tiers == model_tiers::T0 { None } else { macro_site };
+                (self.place_of(r), tiers, macro_site, false)
+            }
+            StancePlace::Fallback {
+                refuse_tier,
+                refuse_invocation: Some((range, macro_site)),
+                ..
+            } => {
+                let r = self.subject_range("stance_place", range)?;
+                let tiers = if refuse_tier == 0 || refuse_tier & !model_tiers::ALL != 0 {
+                    model_tiers::X
+                } else {
+                    refuse_tier
+                };
+                let macro_site = if tiers == model_tiers::T0 { None } else { macro_site };
+                (self.place_of(r), tiers, macro_site, true)
+            }
+            StancePlace::Fallback { refuse_tier, refuse_invocation: None, .. } => {
+                let Some(main) = self.subject.main_file() else {
+                    return Err(Stop::Internal(
+                        "Subject::main_file gave None for a refuse with no file range".to_owned(),
+                    ));
+                };
+                let r = self.subject_range("main_file", Range { file: main, lo: 0, hi: 0 })?;
+                let tiers = if refuse_tier == 0 || refuse_tier & !model_tiers::ALL != 0 {
+                    model_tiers::X
+                } else {
+                    refuse_tier
+                };
+                (self.place_of(r), tiers, None, true)
+            }
+        };
+        if self.effects.record.stances.len() as u64 >= self.limits.edits {
+            return limit("stances requested", self.limits.edits);
+        }
+        if self.effects.record.reports.len() as u64 >= self.limits.reports {
+            return limit("reports", self.limits.reports);
+        }
+        self.text_fits(why.len() as u64)?;
+        let report = Report {
+            place: Some(place.clone()),
+            severity: Severity::Review,
+            message: why.to_vec(),
+            attached,
+        };
+        let stance =
+            Stance { place, kind: StanceKind::Refuse, tiers, macro_site, notes: Vec::new() };
+        Ok(Effect::Refuse { stance, report })
     }
 }

@@ -62,6 +62,38 @@ pub enum PlaceOf {
     Nowhere,
 }
 
+/// How a node's place resolves for a stance (`keep` or `refuse`, §7.8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StancePlace {
+    /// The node has its own tier-0/1 range (`extent` for references and
+    /// expressions, `name_range` for declarations).
+    Own {
+        range: Range,
+        /// Non-empty subset of `{T0, T1}` (`slip_model::edits::tiers`).
+        tiers: u64,
+        /// Outermost invocation in `range.file`; absent when `tiers == T0`.
+        macro_site: Option<slip_model::edits::MacroSite>,
+    },
+    /// The node has no tier-0/1 range of its own (e.g. macro body, pasted,
+    /// crossing, directive, `not_a_file`, `file_recoded`).
+    Fallback {
+        /// Why the node has no tier-0/1 range (`spec/edits.md` §2.3).
+        reason: slip_model::edits::Reason,
+        /// Tier bit for a `refuse` claim (`tiers::T2`, `tiers::T3` or `tiers::X`).
+        refuse_tier: u64,
+        /// For `keep`: outermost invocation's whole file range (name token to
+        /// end of its argument list) and its `MacroSite`, when in a clean
+        /// subject file without directives. `Err(reason)` otherwise, which
+        /// makes `keep` throw `errc::refused` naming that reason.
+        keep_invocation:
+            Result<(Range, Option<slip_model::edits::MacroSite>), slip_model::edits::Reason>,
+        /// For `refuse`: outermost invocation's name token and its `MacroSite`
+        /// when in a clean subject file; `None` falls back to `[0, 0)` of the
+        /// main file with `macro_site = None` (`spec/edits.md` §4.2).
+        refuse_invocation: Option<(Range, Option<slip_model::edits::MacroSite>)>,
+    },
+}
+
 /// Why an entity that has an identifier has no qualified name without
 /// template arguments (`spec/api.md` §7.1 rule 4): `Subject::unqualified`.
 /// `spell` of it is made all the same; the piece holds the entity, and
@@ -283,5 +315,31 @@ pub trait Subject {
     /// §7.4 rule 3: the place of `v` for a report. A range outside its
     /// file is a host failure when a report asks.
     fn place(&self, v: Value) -> PlaceOf;
+    /// The subject's main file, for a `refuse` claim whose place cannot be
+    /// named in a file (`[0, 0)` of the main file, `spec/edits.md` §4.2).
+    fn main_file(&self) -> Option<File> {
+        None
+    }
+    /// §7.8: where a stance (`keep` or `refuse`) on node `v` (a declaration,
+    /// reference or expression) lands.
+    fn stance_place(&self, v: Value) -> StancePlace {
+        let own = match v {
+            Value::Declaration(_) => self.name_range(v).ok().flatten(),
+            Value::Reference(_) | Value::Expression(_) => self.extent(v).ok().flatten(),
+            Value::Entity(_) => None,
+        };
+        if let Some(range) = own {
+            let t = self.tiers(range).unwrap_or([true, false]);
+            let tiers = (if t[0] { slip_model::edits::tiers::T0 } else { 0 })
+                | (if t[1] { slip_model::edits::tiers::T1 } else { 0 });
+            return StancePlace::Own { range, tiers, macro_site: None };
+        }
+        StancePlace::Fallback {
+            reason: slip_model::edits::Reason::Crossing,
+            refuse_tier: slip_model::edits::tiers::X,
+            keep_invocation: Err(slip_model::edits::Reason::Crossing),
+            refuse_invocation: None,
+        }
+    }
     fn file_ref(&self, f: File) -> slip_model::FileRef;
 }

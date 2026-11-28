@@ -423,7 +423,13 @@ type SiteP = (Vec<u8>, u64, u64);
 fn explained(request: &Transform, shards: &[(Digest, Option<Shard>)], set: &EditSet) {
     let path = |f: u64| set.files[f as usize].path.clone();
     let whole = set.state == slip_model::editset::SetState::Refused
-        && (request.indivisible || set.refusals.iter().any(|r| r.file.is_none()));
+        && (request.indivisible
+            || set.refusals.iter().any(|r| {
+                r.file.is_none()
+                    || (r.cause == slip_model::editset::Cause::SiteRefused
+                        && r.lo == 0
+                        && r.hi == 0)
+            }));
     if whole {
         return;
     }

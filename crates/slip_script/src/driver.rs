@@ -740,6 +740,7 @@ fn status_name(status: u8) -> String {
         Errc::NotEditable,
         Errc::Unsupported,
         Errc::LimitExceeded,
+        Errc::Refused,
     ]
     .into_iter()
     .find(|e| e.status() == status);

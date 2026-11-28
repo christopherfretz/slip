@@ -1,0 +1,4 @@
+transform <id>
+keep t.cpp:2:12-2:16 tiers 0 note "default guard ok"
+report - note "keep(non-default guard): unsupported (names API-F2)"
+report - note "refuse(non-default guard): unsupported (names API-F2)"

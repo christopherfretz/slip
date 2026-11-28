@@ -560,8 +560,15 @@ impl Builder {
     #[allow(clippy::too_many_lines)]
     pub fn assemble(self, mut parts: Parts<'_>) -> EditSet {
         let first = |s: &Sample| s.first.iter().map(|&i| (parts.observer)(i)).collect::<Vec<_>>();
-        let set_refused =
-            !parts.subject_refusals.is_empty() || parts.no_observer || parts.rule_conflict;
+        // A `site_refused` at `[0, 0)` (a refusal whose place could not be
+        // named in a file, `spec/edits.md` §4.2) is a refusal of no site
+        // and refuses the set as a whole (§5.5, fail-closed).
+        let no_site_refusal =
+            self.refusals.iter().any(|r| r.cause == Cause::SiteRefused && r.lo == 0 && r.hi == 0);
+        let set_refused = !parts.subject_refusals.is_empty()
+            || parts.no_observer
+            || parts.rule_conflict
+            || no_site_refusal;
         let finals: Vec<&Live> = self.live.iter().filter(|l| l.alive()).collect();
         let accepted = !set_refused && !finals.is_empty();
         let finals: Vec<&Live> = if accepted { finals } else { Vec::new() };

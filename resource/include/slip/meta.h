@@ -34,6 +34,7 @@
 #define __slip_lib_meta_edits 202611L     // replace, groups, reports, declared changes
 #define __slip_lib_meta_scope_lookup 202611L  // lookup(info scope, identifier)
 #define __slip_lib_meta_identifier 202611L    // identifier(name), a piece of code
+#define __slip_lib_meta_stances 202611L       // keep, refuse, guard, stance_options
 
 namespace slip {
 inline namespace v0 {
@@ -51,6 +52,7 @@ enum class errc : unsigned {
   not_editable = 4,      // an edit to a range Slip may not edit
   unsupported = 5,       // well formed, and this version cannot answer it
   limit_exceeded = 6,    // more host-side objects than a run may make
+  refused = 7,           // a precondition of a verb failed
 };
 
 // Thrown by every function below when it is misused. Absence is never an
@@ -121,6 +123,18 @@ class group {
  public:
   constexpr group() noexcept = default;
   friend constexpr bool operator==(group, group) noexcept = default;
+};
+
+// A guard under which a stance or edit applies (API-F2). Opaque; only its
+// default ("always") value is accepted before API-F2.
+class guard {
+  __l0::__u64 __h = 0;
+  constexpr explicit guard(__l0::__u64 __handle) noexcept : __h(__handle) {}
+  friend struct __access;
+
+ public:
+  constexpr guard() noexcept = default;
+  friend constexpr bool operator==(guard, guard) noexcept = default;
 };
 
 // ---------------------------------------------------------------------------
@@ -286,6 +300,20 @@ consteval void expect_changed(info __reference_or_expression, std::string_view _
 // identifier. Verification then compares it under the new name.
 consteval void expect_renamed(info __entity, std::string_view __new_identifier);
 
+// Stances (spec/api.md §7.8; __slip_lib_meta_stances).
+// Initialise with designated initialisers only: members may be added over time.
+struct stance_options {
+  guard when = {};  // only the default guard is accepted before API-F2
+};
+
+// Claims that this node must stay as it is, objecting to any overlapping edit
+// from any observer or transform.
+consteval void keep(info __node, std::string_view __why, stance_options = {});
+
+// Claims that this transform cannot handle this node: a finding (review report
+// and site refusal) that rejects the group of any edit at its site.
+consteval void refuse(info __node, std::string_view __why, stance_options = {});
+
 // ===========================================================================
 // Implementation. Nothing below is part of the contract.
 
@@ -293,6 +321,7 @@ struct __access {
   static constexpr info __info(__l0::__u64 __h) noexcept { return info(__h); }
   static constexpr code __code(__l0::__u64 __h) noexcept { return code(__h); }
   static constexpr group __group(__l0::__u64 __h) noexcept { return group(__h); }
+  static constexpr guard __guard(__l0::__u64 __h) noexcept { return guard(__h); }
   static constexpr range __range(__l0::__u64 __file, __l0::__u64 __span) noexcept {
     range __r;
     __r.__f = static_cast<unsigned>(__file);
@@ -303,6 +332,7 @@ struct __access {
   static constexpr __l0::__u64 __raw(info __i) noexcept { return __i.__h; }
   static constexpr __l0::__u64 __raw(code __c) noexcept { return __c.__h; }
   static constexpr __l0::__u64 __raw(group __g) noexcept { return __g.__h; }
+  static constexpr __l0::__u64 __raw(guard __g) noexcept { return __g.__h; }
   static constexpr __l0::__u64 __file(range __r) noexcept { return __r.__f; }
   static constexpr __l0::__u64 __span(range __r) noexcept {
     return (static_cast<__l0::__u64>(__r.__lo) << 32) | __r.__hi;
@@ -565,6 +595,16 @@ consteval void expect_changed(info __reference_or_expression, std::string_view _
 
 consteval void expect_renamed(info __entity, std::string_view __new_identifier) {
   __impl::__v1(__l0::__op_expect_renamed, __access::__raw(__entity), __new_identifier);
+}
+
+consteval void keep(info __node, std::string_view __why, stance_options __o) {
+  __l0::__u64 __in[2] = {__access::__raw(__node), __access::__raw(__o.when)};
+  __impl::__v(__l0::__op_keep, __in, 2, __why);
+}
+
+consteval void refuse(info __node, std::string_view __why, stance_options __o) {
+  __l0::__u64 __in[2] = {__access::__raw(__node), __access::__raw(__o.when)};
+  __impl::__v(__l0::__op_refuse, __in, 2, __why);
 }
 
 }  // namespace v0
