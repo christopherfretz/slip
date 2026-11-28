@@ -1657,6 +1657,7 @@ fn cmp_alt(pre: &Digests, post: &Digests, ex: &Exemptions) -> Comparison {
             assert!(full.findings.is_empty() && full.only_pre == 0 && full.only_post == 0);
         }
         AtSums::Differing(g) => {
+            assert!(!g.is_empty(), "at_sums must never return empty Differing");
             let in_g = |gr: &&Group| {
                 g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(gr.class, &gr.file))).is_ok()
             };
@@ -1836,4 +1837,137 @@ fn wp143_mutations_9_10_12() {
     // If an alternate is left out of alt_group_units, the sum differs from pre.
     let partial = alt_group_units(&[u(1, 1), u(3, 3)], &[alt("/a.h", 1, 1, 2, 2)]);
     assert_ne!(group_digest(&partial), pre_m12.groups[0].digest);
+}
+
+// WP-143 Fix Round 1 MF1: when one group matches by alternate sum (D1: /a.h)
+// and another matches by written sum while offering a non-matching alternate
+// (D2: /b.h), both `post.tu` and `post.alt.tu` differ from `pre.tu`, yet every
+// group is excluded from `G` -> `at_sums` MUST return `AtSums::Equal` (not
+// empty `Differing`).
+#[test]
+fn wp143_at_sums_empty_g_returns_equal() {
+    let pre = digests(vec![decl("/a.h", &[u(2, 2)]), decl("/b.h", &[u(3, 3)])]);
+    let post = digests_with_alts(
+        vec![decl("/a.h", &[u(1, 1)]), decl("/b.h", &[u(3, 3)])],
+        vec![alt("/a.h", 1, 1, 2, 2), alt("/b.h", 3, 3, 4, 4)],
+    );
+    assert_ne!(pre.tu, post.tu);
+    assert_ne!(pre.tu, post.alt.as_ref().unwrap().tu);
+    assert_eq!(at_sums(&pre, &post), AtSums::Equal);
+    let c = cmp_alt(&pre, &post, &Exemptions::none());
+    assert!(c.findings.is_empty());
+    let taken = taken_alternates(&pre, &post);
+    assert_eq!(taken, vec![&alt("/a.h", 1, 1, 2, 2)]);
+}
+
+fn make_u32_digest(tag: u8, n: u32) -> Digest {
+    let mut b = [0u8; 32];
+    b[0] = tag;
+    b[1..5].copy_from_slice(&n.to_le_bytes());
+    Digest(b)
+}
+
+fn make_units(base: u32, offset: u32, count: u32) -> Vec<Unit> {
+    (0..count)
+        .map(|j| Unit {
+            key: make_u32_digest(0x50, base + offset + j),
+            digest: make_u32_digest(0x60, base + offset + j),
+            flags: 0,
+        })
+        .collect()
+}
+
+fn push_group_alts(alts: &mut Vec<Alternate>, file: &str, base: u32, w_off: u32, a_off: u32) {
+    for j in 0..4 {
+        alts.push(Alternate {
+            class: Declared,
+            file: file.as_bytes().to_vec(),
+            written_key: make_u32_digest(0x50, base + w_off + j),
+            written_digest: make_u32_digest(0x60, base + w_off + j),
+            alt_key: make_u32_digest(0x50, base + a_off + j),
+            alt_digest: make_u32_digest(0x60, base + a_off + j),
+        });
+    }
+}
+
+// WP-143 Fix Round 1 SF6: many groups and many alternates exercise the
+// O((G + A) log (G + A)) slicing in `multisets` and binary search in
+// `taken_alternates` (including an unsorted alternates slice).
+#[test]
+fn wp143_many_groups_and_alternates() {
+    let (mut pre_groups, mut post_groups, mut alts) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut expected_taken, mut expected_findings, mut expected_g) = (0usize, 0usize, 0usize);
+
+    for i in 0u32..400 {
+        let file = format!("/h/f{i:04}.h");
+        let base = i * 16;
+        match i % 4 {
+            // Equal by written sum, with 4 unused alternates (D2-like).
+            0 => {
+                let us = make_units(base, 0, 4);
+                pre_groups.push(decl(&file, &us));
+                post_groups.push(decl(&file, &us));
+                push_group_alts(&mut alts, &file, base, 0, 8);
+            }
+            // Equal by alternate sum (D1-like): all 4 units redirected.
+            1 => {
+                pre_groups.push(decl(&file, &make_units(base, 0, 4)));
+                post_groups.push(decl(&file, &make_units(base, 4, 4)));
+                push_group_alts(&mut alts, &file, base, 4, 0);
+                expected_taken += 4;
+            }
+            // Mixed C7-like group in G: pre has both written & alt; post has written + alt.
+            2 => {
+                let mut p_us = make_units(base, 0, 8);
+                p_us.sort();
+                pre_groups.push(decl(&file, &p_us));
+                post_groups.push(decl(&file, &make_units(base, 4, 4)));
+                push_group_alts(&mut alts, &file, base, 4, 0);
+                expected_taken += 4;
+                expected_g += 1;
+            }
+            // Genuine change beside 4 redirected units: in G, 1 Changed finding.
+            _ => {
+                let mut p_us = make_units(base, 0, 4);
+                p_us.push(Unit {
+                    key: make_u32_digest(0x50, base + 10),
+                    digest: make_u32_digest(0x60, base + 10),
+                    flags: 0,
+                });
+                let mut q_us = make_units(base, 4, 4);
+                q_us.push(Unit {
+                    key: make_u32_digest(0x50, base + 10),
+                    digest: make_u32_digest(0x60, base + 11),
+                    flags: 0,
+                });
+                pre_groups.push(decl(&file, &p_us));
+                post_groups.push(decl(&file, &q_us));
+                push_group_alts(&mut alts, &file, base, 4, 0);
+                expected_taken += 4;
+                expected_findings += 1;
+                expected_g += 1;
+            }
+        }
+    }
+
+    let pre = digests(pre_groups);
+    let post = digests_with_alts(post_groups, alts);
+    comparable(&pre, &post).expect("comparable");
+    let AtSums::Differing(g) = at_sums(&pre, &post) else {
+        panic!("expected Differing");
+    };
+    assert_eq!(g.len(), expected_g);
+    let c = cmp_alt(&pre, &post, &Exemptions::none());
+    assert_eq!(c.findings.len(), expected_findings);
+    assert!(c.findings.iter().all(|x| x.kind == Changed));
+    assert_eq!(taken_alternates(&pre, &post).len(), expected_taken);
+
+    // Also verify unsorted alternates slice gives the identical comparison.
+    let mut rev_alts = post.alt.as_ref().unwrap().alternates.clone();
+    rev_alts.reverse();
+    let pre_all: Vec<&Group> = pre.groups.iter().collect();
+    let post_all: Vec<&Group> = post.groups.iter().collect();
+    let c_rev = compare_groups_with_alternates(&pre_all, &post_all, &rev_alts, &Exemptions::none())
+        .expect("unsorted alts");
+    assert_eq!(c_rev, c);
 }

@@ -736,6 +736,7 @@ fn declared(d: &Digested, key: &slip_model::Digest) -> Vec<(GroupClass, slip_mod
 
 /// Declared and `tu` units of `b` after step 1a (`spec/verify.md` §4,
 /// WP-143) against `a`, grouped by key: `(class, digest, flags)` sorted.
+/// Delegates directly to `slip_verify::apply_step1a` (single implementation).
 fn declared_after_step1a(
     a: &Digested,
     b: &Digested,
@@ -754,46 +755,14 @@ fn declared_after_step1a(
             .output
             .digests
             .groups
-            .iter()
-            .find(|pg| pg.class == g.class && pg.file == g.file)
-            .and_then(|pg| pg.units.as_deref())
+            .binary_search_by(|pg| (pg.class, pg.file.as_slice()).cmp(&(g.class, &g.file)))
+            .ok()
+            .and_then(|i| a.output.digests.groups[i].units.as_deref())
             .unwrap_or(&[]);
-        let group_alts: Vec<_> =
-            alts.iter().filter(|x| x.class == g.class && x.file == g.file).collect();
-        let in_pg = |k, d| p_units.binary_search_by_key(&(k, d), |u| (u.key, u.digest)).is_ok();
-        let active_in_qg = |k, d| {
-            q_units
-                .binary_search_by_key(&(k, d), |u| (u.key, u.digest))
-                .ok()
-                .is_some_and(|i| !q_units[i].is_indeterminate())
-        };
-        let mut removed = Vec::new();
-        let mut added = Vec::new();
-        for x in group_alts {
-            if !active_in_qg(x.written_key, x.written_digest) {
-                continue;
-            }
-            if in_pg(x.alt_key, x.alt_digest) {
-                if !in_pg(x.written_key, x.written_digest) {
-                    removed.push((x.written_key, x.written_digest));
-                }
-                added.push((x.alt_key, x.alt_digest));
-            }
-        }
-        let mut after: Vec<slip_model::digests::Unit> =
-            q_units.iter().copied().filter(|u| !removed.contains(&(u.key, u.digest))).collect();
-        for (key, digest) in added {
-            after.push(slip_model::digests::Unit { key, digest, flags: 0 });
-        }
-        after.sort_unstable_by_key(|u| (u.key, u.digest));
-        after.dedup_by(|x, y| {
-            if y.key == x.key && y.digest == x.digest {
-                y.flags |= x.flags;
-                true
-            } else {
-                false
-            }
-        });
+        let lo = alts.partition_point(|x| (x.class, x.file.as_slice()) < (g.class, &g.file));
+        let hi =
+            lo + alts[lo..].partition_point(|x| (x.class, x.file.as_slice()) == (g.class, &g.file));
+        let after = slip_verify::apply_step1a(p_units, q_units, &alts[lo..hi]);
         for u in after {
             out.entry(u.key).or_default().push((g.class, u.digest, u.flags));
         }
@@ -826,6 +795,9 @@ fn check_verify_exactness(a: &Digested, b: &Digested) -> Result<(), String> {
             }
         }
         slip_verify::AtSums::Differing(g) => {
+            if g.is_empty() {
+                return Err("at_sums returned empty Differing(G)".into());
+            }
             let in_g = |grp: &&slip_model::digests::Group| {
                 g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
             };
@@ -1116,7 +1088,7 @@ fn check_openings_and_surplus(e: &Expected, post: &Post, problems: &mut Vec<Stri
             .iter()
             .map(|o| {
                 assert!(
-                    o.note().contains("add `namespace "),
+                    o.note().contains("add an owned opening `namespace "),
                     "F3 note should tell user to add the owned opening: {}",
                     o.note()
                 );

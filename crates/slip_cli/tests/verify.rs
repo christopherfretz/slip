@@ -1549,6 +1549,182 @@ fn wp140_redirected_references_declared() {
     assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
 }
 
+// WP-143 Fix Round 1 (MF1 + SF2):
+// 1. C7 in O1: pre has both `using namespace legacy;` and `using namespace acme;`;
+//    post keeps `using namespace acme;` (with alternate `legacy`). Neither written
+//    sum nor alternate sum matches pre's sum, so the group MUST enter `G` and run
+//    step 1a in `verify_job.rs` (killing the `&[]` mutant on `post_alts`). Adding
+//    `int other() { return 2; }` mismatches with `added other()`.
+// 2. D1 header (`a.h`) beside D2 header (`b.h`) in O1: `a.h` matches by alternate
+//    sum while `b.h` matches by written sum and offers a non-matching alternate,
+//    so `post.tu != pre.tu` and `post.alt.tu != pre.tu`, yet `G` is empty and
+//    `at_sums` returns `Equal` -> `verified` (MF1).
+#[test]
+fn wp143_c7_through_g_and_d1_beside_d2() {
+    // Part 1: C7 in O1 (good -> verified through G + step 1a; bad -> added other()).
+    let f = Fixture::new("wp143-c7-o1");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write(
+        "s/main.cpp",
+        "#include \"dep/new_dep.h\"\nnamespace legacy { int g(int x) { return x; } }\nusing namespace legacy;\nusing namespace acme;\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/new_dep.h\"\nnamespace acme { int g(int x) { return x; } }\nusing namespace acme;\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+
+    // Bad C7: good plus `int other() { return 2; }`.
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/new_dep.h\"\nnamespace acme { int g(int x) { return x; } }\nusing namespace acme;\nint user() { return g(1) + (int)sizeof(Dep); }\nint other() { return 2; }\n",
+    );
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("added".to_owned(), "other()".to_owned())], "{out:?}");
+
+    // Part 2 (MF1): D1 header (`a.h`) beside D2 header (`b.h`) in O1 -> verified.
+    let f = Fixture::new("wp143-d1-beside-d2");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write("s/a.h", "namespace legacy { int g(int x); }\nusing namespace legacy;\n");
+    f.write("post/a.h", "namespace acme { int g(int x); }\nusing namespace acme;\n");
+    f.both("b.h", "using namespace acme;\n");
+    f.write(
+        "s/main.cpp",
+        "#include \"dep/new_dep.h\"\n#include \"a.h\"\n#include \"b.h\"\nnamespace legacy { int g(int x) { return x; } }\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/new_dep.h\"\n#include \"a.h\"\n#include \"b.h\"\nnamespace acme { int g(int x) { return x; } }\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+}
+
+// WP-143 Fix Round 1 (SF3) & WP-141 F6:
+// 1. F3 missing second guard (`namespace acme {}` omitted in O2 with no owned
+//    member of `acme`): `slip verify` reports `added <using_directive acme>`
+//    with the note `add an owned opening `namespace acme {}` before the directives`
+//    in both the text output and the JSON report (`where.post.what`).
+// 2. C2 (`Output::namespace_parts`): dropping `using namespace legacy;` in O2
+//    attaches the missing-namespace note (`does not name `legacy` ...`) to
+//    `added <using_directive acme>` in both text and JSON.
+#[test]
+fn wp143_f3_opening_note_and_part_note_in_report() {
+    // Part 1: F3 missing second guard (documented refusal with note).
+    let f = Fixture::new("wp143-f3-note");
+    f.both("dep/old_dep.h", "namespace legacy { struct Old {}; int h(Old); }\n");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write("s/use.h", "using namespace legacy;\n");
+    f.write("post/use.h", "namespace legacy {}\nusing namespace acme;\nusing namespace legacy;\n");
+    f.both(
+        "main.cpp",
+        "#include \"dep/old_dep.h\"\n#include \"dep/new_dep.h\"\n#include \"use.h\"\nint user() { return h(Old{}); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(
+        groups(&report),
+        [("added".to_owned(), "<using_directive acme>".to_owned())],
+        "{out:?}"
+    );
+    let expected_note = "add an owned opening `namespace acme {}` before the directives";
+    assert!(
+        out.stdout.contains(expected_note),
+        "F3 note missing from text report:\n{}",
+        out.stdout
+    );
+    let finding_groups = get(&report, "findings.groups").as_array().unwrap();
+    assert_eq!(finding_groups.len(), 1);
+    let post_what = finding_groups[0]
+        .get("where")
+        .and_then(|w| w.get("post"))
+        .and_then(|p| p.get("what"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert_eq!(post_what, expected_note, "F3 note missing from JSON report: {report:?}");
+
+    // Part 2: C2 (`Output::namespace_parts` note reaches both text and JSON).
+    let f = Fixture::new("wp143-c2-part-note");
+    f.both("dep/old_dep.h", "namespace legacy { struct Old {}; int h(Old); }\n");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write(
+        "s/main.cpp",
+        "#include \"dep/old_dep.h\"\n#include \"dep/new_dep.h\"\nnamespace legacy { int g(int x) { return x; } }\nusing namespace legacy;\nint user() { return g(1); }\n",
+    );
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/old_dep.h\"\n#include \"dep/new_dep.h\"\nnamespace acme { int g(int x) { return x; } }\nusing namespace acme;\nint user() { return g(1); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "not_verified");
+    assert!(
+        out.stdout.contains("does not name `legacy`"),
+        "namespace_parts note missing from text report:\n{}",
+        out.stdout
+    );
+    let finding_groups = get(&report, "findings.groups").as_array().unwrap();
+    let added = finding_groups
+        .iter()
+        .find(|g| g.get("kind").and_then(Value::as_str) == Some("added"))
+        .expect("added finding");
+    let post_what = added
+        .get("where")
+        .and_then(|w| w.get("post"))
+        .and_then(|p| p.get("what"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(
+        post_what.contains("does not name `legacy`"),
+        "namespace_parts note missing from JSON report: {added:?}"
+    );
+}
+
 // WP-140 review F4: a namespace's unit in the owned view is reported under
 // the name its key denotes and the namespace it is a part of. u1 is
 // untouched and writes a using-directive in the dependency's `fresh`, so

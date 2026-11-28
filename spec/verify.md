@@ -1073,7 +1073,7 @@ group sums first (`digest.md` §11):
 1. If no group in either image has an indeterminate unit (every
    `GroupSum.indeterminate` is 0), and either `pre.tu == post.tu` or
    `post.alt` is present and `pre.tu == post.alt.tu` (`tu_alt`, WP-143),
-   there is no finding and the observer is verified.
+   there is no finding and the observer is verified (`AtSums::Equal`).
    - Equal `tu` digests mean equal unit multisets, flags included except
      bit 1, emitted unreferenced (WP-155): no digest holds that bit
      (`digest.md` §11), so equal sums say nothing of it. That is
@@ -1089,6 +1089,15 @@ group sums first (`digest.md` §11):
      `tu_alt` hashes every group of `post.groups`, `tu_alt` is never
      accepted when any group without an alternate differs, and never when
      any group in either image has an indeterminate unit.
+   - **Mixed per-group match (empty `G`, WP-143 Fix Round 1):** if both
+     `tu` and `tu_alt` differ (for instance, one group matches by its
+     written sum while offering a non-matching alternate — D2 — and
+     another group matches by its alternate sum — D1), step 2 below
+     checks each group individually; if no group remains in `G` (every
+     group in both images is determinate and matches either by written
+     sum or by alternate sum), `at_sums` returns `AtSums::Equal` and the
+     observer is verified. Every excluded group has `Qg' = Pg` and no
+     indeterminate unit by the proof below.
 2. Otherwise let `G` be the groups, identified by `(class, file)`, that
    either have an indeterminate unit in either shard, or whose sum is
    not the same in both shards and (when both shards have a single
@@ -1096,8 +1105,10 @@ group sums first (`digest.md` §11):
    alternate sum in `post.alt.groups`, if any, does not equal the
    pre-image's sum (a group present in one shard only included). An
    alternate sum is never used on a group that has an indeterminate unit
-   in either shard. The rules of §4 (including step 1a) are applied to
-   the units of the groups of `G` alone.
+   in either shard. When `G` is empty, step 1 applies (`AtSums::Equal`);
+   otherwise `AtSums::Differing(G)` is returned with `G` non-empty, and
+   the rules of §4 (including step 1a) are applied to the units of the
+   groups of `G` alone.
 
 A group's **sum** is `(count, indeterminate, digest)`. The sums of one
 `(class, file)` are compared as a multiset, so the computation of `G`
@@ -1225,7 +1236,8 @@ pub fn compare_groups_with_alternates(
     alternates: &[Alternate],
     exemptions: &Exemptions,
 ) -> Result<Comparison, CompareError>;                                     // §4 (with step 1a), §4.2
-pub fn taken_alternates(pre: &Digests, post: &Digests) -> Vec<Alternate>;  // alternates step 1a acts on
+pub fn apply_step1a(p_units: &[Unit], q_units: &[Unit], alts: &[Alternate]) -> Vec<Unit>; // §4 step 1a on one group
+pub fn taken_alternates<'a>(pre: &Digests, post: &'a Digests) -> Vec<&'a Alternate>;      // alternates step 1a acts on
 
 pub fn names_changed(pre: &[NamesEntry], post: &[NamesEntry]) -> Vec<Digest>;      // §4.4
 pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: usize) -> Verdict;
@@ -2235,8 +2247,10 @@ say without recording where each node ends ("Open questions").
 | `derived_only_pre` | as `removed`: the derived unit's first mark, which is where its pattern is (its place, below) |
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
-| `added` | `post`: the unit's first mark; `pre`: the empty site |
+| `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
 | `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` the cause as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`); the empty site in the other |
+
+For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 
 The empty site is an empty `file`, line and column 0, an empty `node` and
 an empty `what`. A unit's first mark is the mark at offset 0. Where an
@@ -2575,8 +2589,9 @@ empty message.
   lookup in code it did not analyse (or in a dependent template not
   instantiated here) is unchanged by what a reference names in addition
   (the surplus, T1 and T2); no edit could keep that. The report gives
-  an informational count per rule of those owned references (§9.4,
-  `surplus`), without changing the verdict. And a using-directive
+  an informational count per rule of those owned references, summed
+  over observers (`verified` and `mismatch`, §9.4, `surplus`), without
+  changing the verdict. And a using-directive
   written inside the moved namespace moves with it like any owned
   member: that it no longer nominates into the part the rule leaves is
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
@@ -3135,7 +3150,7 @@ image overlay <overlay id>                       in place of the `image` lines o
 agreement rules <n> stale <n> unused <n>         when there are rules; `stale <n>` counts pairs
 stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `stale: <n> more (see the report)`
 unused rule <index>
-surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0
+surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
@@ -3734,7 +3749,7 @@ is pending, until Kiln records a range for it
   verify without declaration. What
   still fails closed: an alias that named both parts (`a4`, `a5`; needs
   `changed L` today; a narrower `narrowed <alias>` form is proposed for
-  the supervisor in `spec/landed/digest/WP-143.md` §6); a route through
+  the supervisor in `spec/landed/digest/WP-143.md` §3); a route through
   a using-declaration, whose shadow
   Kiln does not keep in a found set (the fixtures marked
   `# needs: kiln (found shadows)`); a name reached through an owned and a

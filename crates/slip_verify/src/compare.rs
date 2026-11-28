@@ -166,13 +166,17 @@ fn group_id(g: &Group) -> (GroupClass, &[u8]) {
 /// §4.1 step 1 and the definition of `G`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AtSums {
-    /// Equal `tu` digests and no group with an indeterminate unit in either
-    /// image: the observer is verified (§4.1 step 1).
+    /// No group in either image has an indeterminate unit, and every group
+    /// matches by written sum or (via `post.alt`) by alternate sum (including
+    /// the fast path `pre.tu == post.tu` or `pre.tu == post.alt.tu`): the
+    /// observer is verified (§4.1 step 1).
     Equal,
-    /// `G` (§4.1 step 2): the groups, by `(class, file)`, whose sum is not
-    /// the same in both images, a group in one image only included, and
-    /// every group of either image with an indeterminate unit; ascending,
-    /// no two equal. Returned also when the `tu` digests are equal.
+    /// `G` (§4.1 step 2): the non-empty set of groups, by `(class, file)`,
+    /// whose sum is not the same in both images (nor equal by alternate sum
+    /// for a single determinate group on each side), a group in one image
+    /// only included, and every group of either image with an indeterminate
+    /// unit; ascending, no two equal. Returned also when the `tu` digests are
+    /// equal and some group is indeterminate.
     Differing(Vec<(GroupClass, Vec<u8>)>),
 }
 
@@ -183,7 +187,9 @@ pub enum AtSums {
 /// post-image's alternate sum does not equal the pre-image's sum), so an id
 /// given twice in one image only is reported (and `compare_groups` rejects
 /// the duplicate) rather than hidden; and when a group of that id in either
-/// image has `indeterminate > 0`.
+/// image has `indeterminate > 0`. When no group remains (every group is
+/// determinate and matches by written sum or by alternate sum), returns
+/// `AtSums::Equal` (§4.1 step 1).
 pub fn at_sums(pre: &Digests, post: &Digests) -> AtSums {
     let flagged = |d: &Digests| d.groups.iter().any(|g| g.indeterminate > 0);
     if !flagged(pre)
@@ -222,6 +228,10 @@ pub fn at_sums(pre: &Digests, post: &Digests) -> AtSums {
             }
         },
     );
+    if out.is_empty() {
+        return AtSums::Equal;
+    }
+    debug_assert!(!out.is_empty());
     AtSums::Differing(out)
 }
 
@@ -454,8 +464,9 @@ impl<'a> Multisets<'a> {
 /// `Qg' = (Qg − {a : a ∉ Pg and b ∈ Pg}) ∪ {b : b ∈ Pg}`, each unit once.
 /// An indeterminate `a` has no alternate. Order-independent: every decision
 /// reads the original `Pg` and `Qg`, and the removed set (`a ∉ Pg`) is
-/// disjoint from the added set (`b ∈ Pg`).
-fn apply_step1a(p_units: &[Unit], q_units: &[Unit], alts: &[&Alternate]) -> Vec<Unit> {
+/// disjoint from the added set (`b ∈ Pg`). Both `p_units` and `q_units` are
+/// sorted ascending by `(key, digest)`.
+pub fn apply_step1a(p_units: &[Unit], q_units: &[Unit], alts: &[Alternate]) -> Vec<Unit> {
     let in_pg =
         |k: Digest, d: Digest| p_units.binary_search_by_key(&(k, d), |u| (u.key, u.digest)).is_ok();
     let active_in_qg = |k: Digest, d: Digest| {
@@ -514,24 +525,35 @@ fn multisets<'a>(
         v
     };
     let (before, after) = (sorted(pre), sorted(post));
+    // `alternates` from a valid `Digests` is already sorted by `(class, file)`.
+    // Borrow it directly when sorted; sort a local copy only when an unsorted
+    // slice is supplied (e.g. order-independence tests).
+    let sorted_alts: Option<Vec<Alternate>> =
+        (!alternates.windows(2).all(|w| (w[0].class, &w[0].file) <= (w[1].class, &w[1].file)))
+            .then(|| {
+                let mut v = alternates.to_vec();
+                v.sort_unstable_by(|a, b| (a.class, &a.file).cmp(&(b.class, &b.file)));
+                v
+            });
+    let alts: &[Alternate] = sorted_alts.as_deref().unwrap_or(alternates);
     let (mut p, mut q) = (Multisets::default(), Multisets::default());
     runs(
         &before,
         &after,
         |g| group_id(g),
         |(class, file), here, there| {
-            let group_alts: Vec<&Alternate> = if class == GroupClass::Derived {
-                Vec::new()
+            let group_alts: &[Alternate] = if class == GroupClass::Derived || alts.is_empty() {
+                &[]
             } else {
-                alternates
-                    .iter()
-                    .filter(|a| a.class == class && a.file.as_slice() == file)
-                    .collect()
+                let lo = alts.partition_point(|a| (a.class, a.file.as_slice()) < (class, file));
+                let hi = lo
+                    + alts[lo..].partition_point(|a| (a.class, a.file.as_slice()) == (class, file));
+                &alts[lo..hi]
             };
             if let ([x], [y]) = (here, there)
                 && !group_alts.is_empty()
             {
-                let q_after = apply_step1a(units_of(x), units_of(y), &group_alts);
+                let q_after = apply_step1a(units_of(x), units_of(y), group_alts);
                 let differs = !same_units(units_of(x), &q_after);
                 p.add(x, differs);
                 q.add_units(y.class, &y.file, &q_after, differs);
@@ -556,31 +578,53 @@ fn multisets<'a>(
     (p, q)
 }
 
+/// Group lookup by `(class, file)` in O(log G) without allocating when
+/// `groups` is already sorted (valid `Digests`).
+enum GroupIndex<'a> {
+    Borrowed(&'a [Group]),
+    Sorted(Vec<&'a Group>),
+}
+
+impl<'a> GroupIndex<'a> {
+    fn new(groups: &'a [Group]) -> Self {
+        if groups.windows(2).all(|w| group_id(&w[0]) <= group_id(&w[1])) {
+            GroupIndex::Borrowed(groups)
+        } else {
+            let mut v: Vec<&'a Group> = groups.iter().collect();
+            v.sort_unstable_by(|a, b| group_id(a).cmp(&group_id(b)));
+            GroupIndex::Sorted(v)
+        }
+    }
+
+    fn get(&self, class: GroupClass, file: &[u8]) -> Option<&'a Group> {
+        match self {
+            GroupIndex::Borrowed(gs) => {
+                gs.binary_search_by(|g| group_id(g).cmp(&(class, file))).ok().map(|i| &gs[i])
+            }
+            GroupIndex::Sorted(gs) => {
+                gs.binary_search_by(|g| group_id(g).cmp(&(class, file))).ok().map(|i| gs[i])
+            }
+        }
+    }
+}
+
 /// The alternates of `post` that step 1a takes against `pre` (both images
 /// with unit lists): each `(a, b)` in a declared or `tu` group where `a` is
 /// a determinate unit of `Qg`, `b` is a unit of `Pg`, and step 1a acts on it
 /// (`a ∉ Pg` or `b ∉ Qg`), ascending.
 pub fn taken_alternates<'a>(pre: &Digests, post: &'a Digests) -> Vec<&'a Alternate> {
     let Some(alt) = &post.alt else { return Vec::new() };
+    let pre_idx = GroupIndex::new(&pre.groups);
+    let post_idx = GroupIndex::new(&post.groups);
     let mut out = Vec::new();
     for a in &alt.alternates {
         if a.class == GroupClass::Derived {
             continue;
         }
-        let Some(pg) = pre
-            .groups
-            .iter()
-            .find(|g| g.class == a.class && g.file == a.file)
-            .and_then(|g| g.units.as_deref())
-        else {
+        let Some(pg) = pre_idx.get(a.class, &a.file).and_then(|g| g.units.as_deref()) else {
             continue;
         };
-        let Some(qg) = post
-            .groups
-            .iter()
-            .find(|g| g.class == a.class && g.file == a.file)
-            .and_then(|g| g.units.as_deref())
-        else {
+        let Some(qg) = post_idx.get(a.class, &a.file).and_then(|g| g.units.as_deref()) else {
             continue;
         };
         let active_post = qg

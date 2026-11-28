@@ -616,6 +616,7 @@ fn attach_random_alternates(
     pre: &Digests,
     post: &mut Digests,
     indet_with_alt: &mut u64,
+    multi_alt_seen: &mut u64,
 ) {
     let mut alts: Vec<Alternate> = Vec::new();
     for g in &post.groups {
@@ -633,21 +634,24 @@ fn attach_random_alternates(
             if u.is_indeterminate() || !rng.chance(30) {
                 continue;
             }
-            let (ak, ad) = if !pre_units.is_empty() && rng.chance(70) {
-                let pick = &pre_units[rng.below(pre_units.len() as u64) as usize];
-                (pick.key, pick.digest)
-            } else {
-                (key(rng.below(12)), dg(rng.below(4)))
-            };
-            if (ak, ad) != (u.key, u.digest) {
-                alts.push(Alternate {
-                    class: g.class,
-                    file: g.file.clone(),
-                    written_key: u.key,
-                    written_digest: u.digest,
-                    alt_key: ak,
-                    alt_digest: ad,
-                });
+            let tries = if rng.chance(35) { 2 + rng.below(2) } else { 1 };
+            for _ in 0..tries {
+                let (ak, ad) = if !pre_units.is_empty() && rng.chance(70) {
+                    let pick = &pre_units[rng.below(pre_units.len() as u64) as usize];
+                    (pick.key, pick.digest)
+                } else {
+                    (key(rng.below(12)), dg(rng.below(4)))
+                };
+                if (ak, ad) != (u.key, u.digest) {
+                    alts.push(Alternate {
+                        class: g.class,
+                        file: g.file.clone(),
+                        written_key: u.key,
+                        written_digest: u.digest,
+                        alt_key: ak,
+                        alt_digest: ad,
+                    });
+                }
             }
         }
     }
@@ -656,6 +660,12 @@ fn attach_random_alternates(
     }
     alts.sort();
     alts.dedup();
+    if alts.windows(2).any(|w| {
+        (w[0].class, &w[0].file, w[0].written_key, w[0].written_digest)
+            == (w[1].class, &w[1].file, w[1].written_key, w[1].written_digest)
+    }) {
+        *multi_alt_seen += 1;
+    }
     let mut alt_groups = Vec::new();
     for g in &post.groups {
         let ga: Vec<Alternate> =
@@ -679,22 +689,130 @@ fn attach_random_alternates(
     post.alt = Some(AltDigests { tu: tu_alt, groups: alt_groups, alternates: alts });
 }
 
+/// Builds a pair where one declared group matches by alternate sum (D1) and
+/// another matches by written sum while offering a non-matching alternate (D2):
+/// neither `post.tu` nor `post.alt.tu` equals `pre.tu`, yet every group
+/// outside `G` has `Qg' = Pg`, so `G` is empty and `at_sums` must return
+/// `Equal` (WP-143 Fix Round 1 MF1).
+fn build_empty_g_pair(rng: &mut Rng) -> (Digests, Digests) {
+    let mut pre_img = Image::new();
+    let mut post_img = Image::new();
+    // Group 0 (/s/a.h): redirected unit(1, d1) -> unit(2, d2) with alternate (1, d1).
+    let d1 = dg(rng.below(3));
+    let d2 = dg(3 + rng.below(3));
+    let keep = Unit { key: key(10), digest: dg(rng.below(3)), flags: 0 };
+    pre_img.push((
+        GroupClass::Declared,
+        FILES[0].to_vec(),
+        Unit { key: key(1), digest: d1, flags: 0 },
+    ));
+    pre_img.push((GroupClass::Declared, FILES[0].to_vec(), keep));
+    post_img.push((
+        GroupClass::Declared,
+        FILES[0].to_vec(),
+        Unit { key: key(2), digest: d2, flags: 0 },
+    ));
+    post_img.push((GroupClass::Declared, FILES[0].to_vec(), keep));
+    // Group 1 (/s/b.h): untouched unit(3, d3) whose alternate (4, d4) is not in pre.
+    let d3 = dg(rng.below(3));
+    let d4 = dg(3 + rng.below(3));
+    let u3 = Unit { key: key(3), digest: d3, flags: 0 };
+    pre_img.push((GroupClass::Declared, FILES[1].to_vec(), u3));
+    post_img.push((GroupClass::Declared, FILES[1].to_vec(), u3));
+    // Optionally add a shared third group (tu or declared /s/c.h).
+    if rng.chance(50) {
+        let extra = Unit { key: key(11), digest: dg(rng.below(3)), flags: 0 };
+        pre_img.push((GroupClass::Declared, FILES[2].to_vec(), extra));
+        post_img.push((GroupClass::Declared, FILES[2].to_vec(), extra));
+    }
+    let pre = digests(&pre_img);
+    let mut post = digests(&post_img);
+    let mut alts = vec![
+        Alternate {
+            class: GroupClass::Declared,
+            file: FILES[0].to_vec(),
+            written_key: key(2),
+            written_digest: d2,
+            alt_key: key(1),
+            alt_digest: d1,
+        },
+        Alternate {
+            class: GroupClass::Declared,
+            file: FILES[1].to_vec(),
+            written_key: key(3),
+            written_digest: d3,
+            alt_key: key(4),
+            alt_digest: d4,
+        },
+    ];
+    // Occasionally attach a second alternate to /s/b.h's unit as well.
+    if rng.chance(50) {
+        alts.push(Alternate {
+            class: GroupClass::Declared,
+            file: FILES[1].to_vec(),
+            written_key: key(3),
+            written_digest: d3,
+            alt_key: key(5),
+            alt_digest: dg(6),
+        });
+    }
+    alts.sort();
+    alts.dedup();
+    let mut alt_groups = Vec::new();
+    for g in &post.groups {
+        let ga: Vec<Alternate> =
+            alts.iter().filter(|a| a.class == g.class && a.file == g.file).cloned().collect();
+        if ga.is_empty() {
+            continue;
+        }
+        let au = alt_group_units(g.units.as_deref().unwrap(), &ga);
+        alt_groups.push(AltGroupSum {
+            class: g.class,
+            file: g.file.clone(),
+            count: au.len() as u64,
+            digest: group_digest(&au),
+        });
+    }
+    let tu_alt = tu_alt_digest(&post.groups, &alt_groups);
+    post.alt = Some(AltDigests { tu: tu_alt, groups: alt_groups, alternates: alts });
+    (pre, post)
+}
+
+fn random_alt_pair(
+    rng: &mut Rng,
+    case: usize,
+    indet_with_alt: &mut u64,
+    multi_alt_seen: &mut u64,
+) -> (Digests, Digests) {
+    if case.is_multiple_of(40) {
+        return build_empty_g_pair(rng);
+    }
+    let pre_img = base(rng);
+    let mut post_img = pre_img.clone();
+    let mut next_key = 32u64;
+    let mut dummy = Coverage::default();
+    for _ in 0..rng.below(4) {
+        edit(rng, &mut post_img, &mut next_key, &mut dummy);
+    }
+    let pre = digests(&pre_img);
+    let mut post = digests(&post_img);
+    attach_random_alternates(rng, &pre, &mut post, indet_with_alt, multi_alt_seen);
+    (pre, post)
+}
+
 #[test]
 fn s4_1_restriction_to_g_exact_with_alternates() {
     let mut rng = Rng(0x1430_a17e_c0de_5eed);
-    let (mut alt_equal_tu, mut alt_group_skipped, mut mixed_group, mut indet_with_alt) =
-        (0u64, 0u64, 0u64, 0u64);
+    let (
+        mut alt_equal_tu,
+        mut empty_g_seen,
+        mut multi_alt_seen,
+        mut alt_group_skipped,
+        mut mixed_group,
+        mut indet_with_alt,
+    ) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     for case in 0..4_000 {
-        let pre_img = base(&mut rng);
-        let mut post_img = pre_img.clone();
-        let mut next_key = 32u64;
-        let mut dummy = Coverage::default();
-        for _ in 0..rng.below(4) {
-            edit(&mut rng, &mut post_img, &mut next_key, &mut dummy);
-        }
-        let pre = digests(&pre_img);
-        let mut post = digests(&post_img);
-        attach_random_alternates(&mut rng, &pre, &mut post, &mut indet_with_alt);
+        let (pre, post) = random_alt_pair(&mut rng, case, &mut indet_with_alt, &mut multi_alt_seen);
         comparable(&pre, &post).expect("comparable");
         let keys: BTreeSet<Digest> = pre
             .groups
@@ -719,7 +837,11 @@ fn s4_1_restriction_to_g_exact_with_alternates() {
         match at_sums(&pre, &post) {
             AtSums::Equal => {
                 if pre.tu != post.tu {
-                    alt_equal_tu += 1;
+                    if post.alt.as_ref().is_some_and(|a| pre.tu == a.tu) {
+                        alt_equal_tu += 1;
+                    } else {
+                        empty_g_seen += 1;
+                    }
                 }
                 assert!(
                     full.findings.is_empty()
@@ -730,6 +852,7 @@ fn s4_1_restriction_to_g_exact_with_alternates() {
                 );
             }
             AtSums::Differing(g) => {
+                assert!(!g.is_empty(), "case {case}: at_sums returned empty Differing(G)");
                 let in_g = |gr: &&Group| {
                     g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(gr.class, &gr.file)))
                         .is_ok()
@@ -757,6 +880,8 @@ fn s4_1_restriction_to_g_exact_with_alternates() {
         }
     }
     assert!(alt_equal_tu > 0, "must hit tu_alt fast path");
+    assert!(empty_g_seen > 0, "must hit empty-G Equal path (D1 beside D2)");
+    assert!(multi_alt_seen > 0, "must hit units with >1 alternate");
     assert!(alt_group_skipped > 0, "must hit per-group alt sum skip");
     assert!(mixed_group > 0, "must hit mixed group in G");
     assert!(indet_with_alt > 0, "must hit indeterminate group with alternate");

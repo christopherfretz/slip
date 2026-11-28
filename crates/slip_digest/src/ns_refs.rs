@@ -240,6 +240,22 @@ pub struct NamespacePart {
     pub missing: Vec<(String, Vec<u8>)>,
 }
 
+impl NamespacePart {
+    /// Human-readable note naming the namespaces of `E(key)` this reference
+    /// misses and where each is first opened (`spec/verify.md` §2.1, §6.1).
+    pub fn note(&self) -> String {
+        let mut items = Vec::with_capacity(self.missing.len());
+        for (ns, file) in &self.missing {
+            if file.is_empty() {
+                items.push(format!("`{ns}`"));
+            } else {
+                items.push(format!("`{ns}` (opened in {})", String::from_utf8_lossy(file)));
+            }
+        }
+        format!("does not name {}", items.join(", "))
+    }
+}
+
 /// An owned whole-namespace reference whose target is a dependency namespace
 /// with no owned opening in this observer, while a namespace rule maps its
 /// owned view to another key (`docs/wp/WP-143.md` F3), informational.
@@ -256,10 +272,7 @@ pub struct NamespaceOpening {
 impl NamespaceOpening {
     /// Human-readable note telling the user to add the empty owned opening.
     pub fn note(&self) -> String {
-        format!(
-            "namespace `{}` has no owned opening here; add `namespace {} {{}}` so it has its owned view",
-            self.namespace, self.namespace
-        )
+        format!("add an owned opening `namespace {} {{}}` before the directives", self.namespace)
     }
 }
 

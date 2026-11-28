@@ -763,10 +763,11 @@ named namespace has two view keys.
 
 *Named whole*: the namespace a using-directive at namespace scope
 nominates, and the target of a namespace alias. In a read-only file
-(by the path of the file the declaration is written in) or entered
-through a read-only includer it is written with its key in the
-dependency view (its one view key if it has no dependency part), never
-`Ref::part`, and offers no alternate. In an owned file it has a
+(by path: the file the declaration is written in) it is written with
+its key in the dependency view (its one view key if it has no
+dependency part), never `Ref::part`, and offers no alternate; a
+declaration entered through a read-only includer likewise offers no
+alternate (`Walk::owned`). In an owned file it has a
 **reading** for each of its view keys `k`. A namespace **holds
 something under `k`** if a view of it whose key is `k` exists, by the
 definition of the paragraph above (the same predicate). An owned

@@ -1,4 +1,4 @@
-# N48 (WP-143): whole-namespace references (D1, A1, C1) in O0, O1 and O2,
+# N48 (WP-143): whole-namespace references (D1, D2, A1, C1, C7) in O0, O1 and O2,
 # plus F3 (the second guard `namespace acme {}` when an observer has no owned member of acme).
 # pre/good: D1 in O0 (no dependency).
 good:   verified
@@ -13,11 +13,20 @@ good-5: verified
 # pre-6/good-6: C1 in O1 (dep/ opens acme, header with both guards and both directives).
 good-6: verified
 # pre-7/good-7/bad-7: C1 in O2 (dep/ opens both legacy and acme).
-# bad-7 drops `using namespace legacy;` (C2).
+# bad-7 drops `using namespace legacy;` (C2 pitfall: drops dependency nominations).
 good-7: verified
 bad-7:  mismatch removed <using_directive legacy>
 bad-7:  mismatch added <using_directive acme>
-# pre-8/good-8/bad-8: C1 in O2 with no owned member of acme (F3).
-# good-8 has both guards; bad-8 omits `namespace acme {}`.
+# pre-8/good-8: C1 in O2 with no owned member of acme (F3, both guards).
+# Not a bad tree here: omitting the second guard `namespace acme {}` is a correct edit
+# refused by design (documented refusal, not a pitfall), pinned in
+# `crates/slip_digest/tests/rules/views/f3-missing-second-guard` and
+# `crates/slip_cli/tests/verify.rs::wp143_f3_opening_note_and_part_note_in_report`.
 good-8: verified
-bad-8:  mismatch added <using_directive acme>
+# pre-9/good-9: D1 header (`a.h`) beside D2 header (`b.h`) in O1 (MF1 empty-G path:
+# `a.h` matches by alternate sum, `b.h` matches by written sum while offering an alternate).
+good-9: verified
+# pre-10/good-10/bad-10: C7 in O1 (group enters `G` and runs step 1a in `verify_job.rs`).
+# bad-10 adds `int other() { return 2; }`.
+good-10: verified
+bad-10:  mismatch added other()
