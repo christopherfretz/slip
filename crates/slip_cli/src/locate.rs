@@ -55,6 +55,9 @@ pub struct Side {
     /// The cause of each indeterminate wanted key as the walk prints it,
     /// sorted by key.
     causes: Vec<(Digest, String)>,
+    /// Informational notes per wanted key from `Output::namespace_openings`
+    /// (WP-143 F3) and `Output::namespace_parts` (WP-141), sorted by key.
+    notes: Vec<(Digest, String)>,
     unstable: u64,
     /// The second writing panicked: the walk stopped tracing there, and
     /// the wanted units it had not traced have no trace.
@@ -107,6 +110,12 @@ impl Side {
     /// The cause of the indeterminate key `key`, as the walk prints it.
     fn cause(&self, key: &Digest) -> &str {
         self.causes.binary_search_by(|(k, _)| k.cmp(key)).map_or("", |i| self.causes[i].1.as_str())
+    }
+
+    /// Informational note for `key` (`Output::namespace_openings`,
+    /// `Output::namespace_parts`), if any.
+    fn note(&self, key: &Digest) -> Option<&str> {
+        self.notes.binary_search_by(|(k, _)| k.cmp(key)).ok().map(|i| self.notes[i].1.as_str())
     }
 }
 
@@ -174,7 +183,32 @@ pub fn take(
     names.sort();
     let causes =
         output.causes.iter().filter(|(k, _)| wanted(k)).map(|(k, c)| (*k, c.to_string())).collect();
-    Side { tu: output.digests.tu, names, units, traces, causes, unstable, panicked }
+    // WP-143 SF3 & WP-141 F6: carry `Output::namespace_openings` and
+    // `Output::namespace_parts` notes into `Where.post.what` for wanted keys.
+    let mut raw_notes: Vec<(Digest, String)> = Vec::new();
+    for o in &output.namespace_openings {
+        if wanted(&o.unit) {
+            raw_notes.push((o.unit, o.note()));
+        }
+    }
+    for p in &output.namespace_parts {
+        if wanted(&p.unit) {
+            raw_notes.push((p.unit, p.note()));
+        }
+    }
+    raw_notes.sort();
+    raw_notes.dedup();
+    let mut notes: Vec<(Digest, String)> = Vec::new();
+    for (k, text) in raw_notes {
+        match notes.last_mut() {
+            Some((prev_k, prev_text)) if *prev_k == k => {
+                prev_text.push_str("; ");
+                prev_text.push_str(&text);
+            }
+            _ => notes.push((k, text)),
+        }
+    }
+    Side { tu: output.digests.tu, names, units, traces, causes, notes, unstable, panicked }
 }
 
 /// `verify.traces.unstable` and `verify.traces.panicked` (§7.2) of a
@@ -219,27 +253,45 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
     match f.kind {
         FindingKind::Changed | FindingKind::DerivedChanged => {
             let pre = pre?;
-            match (f.pre, f.post) {
+            let mut w = match (f.pre, f.post) {
                 (Some(a), Some(b)) => {
                     let (ta, tb) = (pre.trace_of(key, &a)?, post.trace_of(key, &b)?);
                     if declared_and_derived(pre, post, key, &a, &b) {
                         // §4 step 4: the two units are not compared.
-                        return Some(Where { pre: first_mark(ta, ""), post: first_mark(tb, "") });
+                        Where { pre: first_mark(ta, ""), post: first_mark(tb, "") }
+                    } else {
+                        let d = first_difference(&ta.stream, &tb.stream);
+                        Where { pre: site(ta, d, pre), post: site(tb, d, post) }
                     }
-                    let d = first_difference(&ta.stream, &tb.stream);
-                    Some(Where { pre: site(ta, d, pre), post: site(tb, d, post) })
                 }
-                _ => Some(Where {
+                _ => Where {
                     pre: first_of_least(pre, key, |_| true)?,
                     post: first_of_least(post, key, |_| true)?,
-                }),
+                },
+            };
+            if f.kind == FindingKind::Changed
+                && let Some(note) = post.note(key)
+            {
+                let combined = if w.post.what.is_empty() {
+                    note.to_owned()
+                } else {
+                    format!("{}; {note}", w.post.what)
+                };
+                cut(&combined).clone_into(&mut w.post.what);
             }
+            Some(w)
         }
         FindingKind::Removed | FindingKind::DerivedOnlyPre => {
             Some(Where { pre: first_of_least(pre?, key, |_| true)?, post: Site::default() })
         }
         FindingKind::Added | FindingKind::DerivedOnlyPost => {
-            Some(Where { pre: Site::default(), post: first_of_least(post, key, |_| true)? })
+            let mut post_site = first_of_least(post, key, |_| true)?;
+            if f.kind == FindingKind::Added
+                && let Some(note) = post.note(key)
+            {
+                cut(note).clone_into(&mut post_site.what);
+            }
+            Some(Where { pre: Site::default(), post: post_site })
         }
         FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => {
             let side = |s: Option<&Side>| -> Option<Site> {
@@ -370,6 +422,7 @@ mod tests {
             units: Vec::new(),
             traces: Vec::new(),
             causes: Vec::new(),
+            notes: Vec::new(),
             unstable: 0,
             panicked: false,
         }

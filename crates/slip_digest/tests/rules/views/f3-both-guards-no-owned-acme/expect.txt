@@ -1,0 +1,6 @@
+# WP-143 F3: observer with both dependencies and no owned member of acme, with BOTH
+# guards (namespace legacy {} and namespace acme {}): the empty owned opening holds
+# nothing under legacy yet gives acme its owned view, so the alternate is taken: no finding.
+alternate <using_directive acme> => <using_directive legacy>
+use 1 via 0 direct 0
+surplus 1 1

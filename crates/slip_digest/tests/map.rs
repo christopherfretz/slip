@@ -297,7 +297,7 @@ fn s8_5_same_shard_bytes_from_two_runs() {
 fn s8_5_cause_counters() {
     let k = |n: u8| Digest([n; 32]);
     let output = Output {
-        digests: Digests { scheme: SCHEME, tu: Digest([0; 32]), groups: Vec::new() },
+        digests: Digests { scheme: SCHEME, tu: Digest([0; 32]), groups: Vec::new(), alt: None },
         counters: vec![
             Counter { name: "digest.bytes".into(), value: 9 },
             Counter { name: "digest.indeterminate".into(), value: 6 },
@@ -316,6 +316,8 @@ fn s8_5_cause_counters() {
         kept: Vec::new(),
         name_strings: Vec::new(),
         namespace_parts: Vec::new(),
+        namespace_openings: Vec::new(),
+        namespace_surplus: Vec::new(),
         made: Vec::new(),
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),

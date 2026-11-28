@@ -231,6 +231,7 @@ fn write_part(
         denotes: None,
         emitted,
         templated_stream: owner.templated_stream || stream_generic,
+        alternates: Vec::new(),
     }
 }
 
@@ -1112,6 +1113,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         denotes: None,
         emitted: false,
         templated_stream: crate::own_spelling::templated_decl_chain(w, e),
+        alternates: Vec::new(),
     }
 }
 
