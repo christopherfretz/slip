@@ -1,2 +1,0 @@
-indeterminate S
-indeterminate S::<friend void (type-parameter-0-0)>

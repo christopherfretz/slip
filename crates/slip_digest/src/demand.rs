@@ -183,6 +183,7 @@ fn write_part(
     let saved = w.take_unit();
     let mut stream = Stream::new();
     body(w, &mut stream);
+    crate::own_spelling::write_unit_list(w, &mut stream);
     let emits = std::mem::take(&mut w.unit.emits);
     w.unit = saved;
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).

@@ -187,6 +187,35 @@ fn each_pair_input(mut f: impl FnMut(&Path, &Input<'_>)) {
     }
 }
 
+/// Whether `expect` marks the pair `# pending` and has a `# needs:` line
+/// naming `cause` as a whole token (bounded by characters outside
+/// `[A-Za-z0-9/_-]`, so `spelling/foo` does not match `spelling/foo-bar`).
+fn pending_names_cause(expect: &str, cause: &str) -> bool {
+    if !expect.lines().any(|l| l.trim() == "# pending") {
+        return false;
+    }
+    let is_token = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-');
+    expect.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("# needs:") {
+            return false;
+        }
+        let bytes = trimmed.as_bytes();
+        let mut start = 0;
+        while let Some(rel) = trimmed[start..].find(cause) {
+            let at = start + rel;
+            let end = at + cause.len();
+            let left_ok = at == 0 || !is_token(bytes[at - 1]);
+            let right_ok = end == bytes.len() || !is_token(bytes[end]);
+            if left_ok && right_ok {
+                return true;
+            }
+            start = at + 1;
+        }
+        false
+    })
+}
+
 /// Decision 2: a list changes only the units that write one, and a unit
 /// writes one only when its own spellings hold a non-empty set: over the
 /// whole pair-test corpus, the units whose digest a list changes are as
@@ -238,19 +267,14 @@ fn a_list_changes_only_the_units_that_write_one() {
         lists += written;
         changed += n;
         // A pair `# pending` on Kiln is one whose expectation waits for
-        // it: the spelling cause its `needs:` line names is the cost the
-        // landed file records, not a stray. Any other one is.
+        // it: only the exact `spelling/*` cause its `# needs:` line names
+        // is skipped, never an unrelated `spelling/*` cause (WP-126 item 3).
         let expect = std::fs::read_to_string(dir.join("expect.txt")).unwrap_or_default();
-        let pending = expect.lines().any(|l| l.trim() == "# pending");
-        let named = |w: &str| {
-            pending
-                && expect.lines().any(|l| l.trim_start().starts_with("# needs:") && l.contains(w))
-        };
         for (name, u) in &with {
             for c in &u.causes {
                 if let Cause::Unaccounted(w) = c
                     && w.starts_with("spelling/")
-                    && !named(w)
+                    && !pending_names_cause(&expect, w)
                 {
                     sites.entry((*w).to_owned()).or_default().push(format!(
                         "{} {name}",
@@ -553,7 +577,10 @@ const REACHED: &[&str] = &[
     "spelling/using-enum",
     "spelling/pseudo-destructor-qualifier",
     "spelling/destructor-name",
-    "spelling/friend-name",
+    // Not `spelling/friend-name`: WP-126 reads `Ast::friend_form` (Kiln
+    // WP-3164), so `spelling/friend-name` is reached only for
+    // `FriendFormAnswer::NotCarried` from a module image, which the snippet
+    // front end cannot import yet (tested directly in `friend_form_not_carried_is_indeterminate`).
     "spelling/specialisation-arguments",
 ];
 
@@ -735,4 +762,86 @@ fn a_use_through_an_alias_lists_the_alias() {
         super::left_out_of_type(w, &mut Stream::new(), under, None);
         assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(ds)] if ds.len() == 1));
     });
+}
+
+/// WP-126 item 1: a `Friend` whose `FriendForm` is `NotCarried` (from a
+/// module image, Kiln `spec/ast.md` §23.4-§23.5) stays indeterminate with
+/// `spelling/friend-name` at unit level and raises `left_out` off unit level.
+#[test]
+fn friend_form_not_carried_is_indeterminate() {
+    use slip_kiln::kiln::ast::Ast;
+    use slip_kiln::kiln::ast::QualType;
+    use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+    use slip_kiln::kiln::ast::decl::{FnSpec, FriendTarget, TagKind};
+    use slip_kiln::kiln::ast::friend_form::FriendFormAnswer;
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use slip_kiln::kiln::source::symbol::Interner;
+    use slip_kiln::kiln::source::{Loc, SourceManager};
+    use std::sync::Arc;
+
+    let interner = Arc::new(Interner::new());
+    let mut types = TypeContext::new(TargetTypes::default());
+    let fn_ty = types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+    let mut ast = Ast::new(Arc::clone(&interner), types);
+    let tu = ast.tu;
+    let s_name = interner.intern("S");
+    let f_name = interner.intern("f");
+    let (fd, target) = {
+        let mut b = AstBuilder::new(&mut ast);
+        let rec = b.record(
+            DeclHead::new(tu, DeclName::ident(s_name), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let f_decl = b.function(
+            DeclHead::new(tu, DeclName::ident(f_name), Loc::INVALID),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+        let target = FriendTarget::Decl(f_decl);
+        let fd = b.friend(rec, Loc::INVALID, target);
+        (fd, target)
+    };
+    ast.decls.set_friend_form_not_carried(fd);
+    assert!(matches!(ast.friend_form(fd), FriendFormAnswer::NotCarried));
+
+    let sm = SourceManager::new();
+    let path = |_| Vec::new();
+    let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+    let rules = RuleTable::empty();
+    let mut w = Walk::new(&input, &rules);
+
+    // At unit level: indeterminate with `FRIEND_NAME` (`spelling/friend-name`).
+    let mut s = Stream::new();
+    super::friend_name(&mut w, &mut s, fd, target);
+    assert_eq!(s.cause(), Some(super::FRIEND_NAME));
+
+    // Off unit level: raises `left_out` instead of marking the stream.
+    let before = w.left_out;
+    w.in_key += 1;
+    let mut s = Stream::new();
+    super::friend_name(&mut w, &mut s, fd, target);
+    w.in_key -= 1;
+    assert_eq!(s.cause(), None);
+    assert_eq!(w.left_out, before + 1);
+}
+
+/// WP-126 item 3: `pending_names_cause` skips only the exact `spelling/*`
+/// cause named on a `# needs:` line of a `# pending` pair.
+#[test]
+fn pending_cause_matching_is_exact() {
+    let pending_friend = "# pending\n# needs: kiln (spelling/friend-name)\nchanged S\n";
+    assert!(pending_names_cause(pending_friend, "spelling/friend-name"));
+    assert!(!pending_names_cause(pending_friend, "spelling/friend"));
+    assert!(!pending_names_cause(pending_friend, "spelling/friend-name-extra"));
+    assert!(!pending_names_cause(pending_friend, "spelling/using-enum"));
+
+    let not_pending = "# needs: kiln (spelling/friend-name)\nchanged S\n";
+    assert!(!pending_names_cause(not_pending, "spelling/friend-name"));
+
+    let wrong_comment = "# pending\n# see spelling/friend-name\n# needs: kiln\nchanged S\n";
+    assert!(!pending_names_cause(wrong_comment, "spelling/friend-name"));
 }

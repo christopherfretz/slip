@@ -1,0 +1,4 @@
+changed Outer::Inner
+added Outer::Inner::<friend Base<8>::g()>
+added f(long)
+removed Outer::Inner::<friend Base<8>::g()>

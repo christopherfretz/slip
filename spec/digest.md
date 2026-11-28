@@ -1691,6 +1691,15 @@ WP-173 (the Kiln pin `040bc36bf`) adds two rows, `ColdDeclData`
 and no existing determinate unit's stream, key or tag changes
 (`spec/landed/digest-kinds/WP-173.md`). `scheme` stays 3 (confirmed by
 the supervisor at the merge).
+WP-126 reads `Ast::friend_form` (Kiln WP-3164) in `own_spelling::friend_name`
+(turning previously indeterminate `spelling/friend-name` friends determinate;
+`NotCarried` from a module image stays indeterminate) and writes the unit
+own-spelling list at the end of resolved and `default_argument` unit streams
+(`demand::write_part`, closing wrong equals where a resolved `definition` or
+`default_argument` unit pushed spelling facts such as `Fact::Chosen` or
+`Fact::Found`; `spec/landed/digest/WP-126.md`). No baseline of scheme 3 is
+recorded since WP-173, so it shares the number 3 (for the supervisor to
+confirm at the merge).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
