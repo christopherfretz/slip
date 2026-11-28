@@ -23,6 +23,7 @@ corrected by the Kiln agent.
 | [05-kiln-interface.md](05-kiln-interface.md) | The Slip/Kiln boundary and the extensions requested from Kiln |
 | [06-engineering-plan.md](06-engineering-plan.md) | Crates, specs, validation harness, performance tracking, milestones, work breakdown |
 | [07-reference-transforms.md](07-reference-transforms.md) | Design input: the transforms the general API must express (feature-flag removal in three forms), what each demands, how a decision crosses translation units |
+| [08-transform-api-v1.md](08-transform-api-v1.md) | Design of version 1 of the transform API: the written tree, structural edits, fragments with typed holes, requalification, facts and guards, verification of behaviour-changing transforms, the reference transforms in full, the package plan |
 | [09-namespace-migration.md](09-namespace-migration.md) | Milestone M4: `slip migrate`, what stays and what moves, the one requalification rule set shared by the native transform and the L2 library, macros, the coverage report, verification gaps, the LLVM run and the package plan |
 
 ## Goals, in priority order

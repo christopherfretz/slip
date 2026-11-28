@@ -309,6 +309,13 @@ Rulings of 2026-11-23, from the first conformance run of version 0
 builds a qualifier by concatenation. The M4 design replaces it with a
 primitive that requalifies a use for its target.
 
+**The design that applies the rule is [08](08-transform-api-v1.md)**
+(2026-11-28): the written tree, the edit verbs and their checks,
+fragments with typed holes, requalification (its §6 replaces the
+concatenation of §9.2 here), facts and guards made concrete, and the
+reference transforms written with no string operation on code. The
+wrap is its §4.7.
+
 ## 7. Effects: edits, facts, reports
 
 A transform's only effects are records appended to the observer's output
@@ -470,6 +477,10 @@ is missing or wrong, the verifier reports the reference whose resolution
 changed, and the repair hook ([03](03-equivalence.md) §6) gets a chance to fix
 it. The complete treatment of the migration, including the hazards a simple
 case analysis misses, is [03](03-equivalence.md) §7.
+
+This sketch is superseded by [08](08-transform-api-v1.md) §10.1, where
+the same library function is written in full with `requalify` and no
+`cat`.
 
 ## 10. Whole-cloth generation
 
