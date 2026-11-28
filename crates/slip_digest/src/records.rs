@@ -36,6 +36,15 @@ pub struct Record {
     /// `spec/verify.md` §6.1.
     pub name: String,
     pub indeterminate: bool,
+    /// Whether the unit's entity is local (WP-144: not a namespace and
+    /// `!Walk::is_program_wide`): `slip declare`'s `existing` lists a local
+    /// entity by `(key, file)` in `Declared.existing_local`.
+    pub local: bool,
+    /// For a local unit, the sorted, deduplicated subject paths of the files
+    /// its declarations lie in (expansion location, matching `Walk::existing`).
+    /// Empty when not local, or when a declaration is in no file (or has an
+    /// empty subject path).
+    pub files: Vec<Vec<u8>>,
 }
 
 /// One record per unit that `digest(input, …)` has under `rules`, sorted by
@@ -451,6 +460,29 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
                 ));
             }
         }
+        let (local, files) = match u.entity {
+            Some(e) if u.kind != KeyKind::Namespace && !w.is_program_wide(e, u.kind) => {
+                let chain = w.chain(e);
+                let mut files = BTreeSet::new();
+                if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
+                    for decl in chain {
+                        let loc = w.sm.expansion_loc(w.ast.decls.get(decl).loc());
+                        let Some(fid) = w.buffer_of(loc) else {
+                            files.clear();
+                            break;
+                        };
+                        let path = (w.subject_path)(fid);
+                        if path.is_empty() {
+                            files.clear();
+                            break;
+                        }
+                        files.insert(path);
+                    }
+                }
+                (true, files.into_iter().collect())
+            }
+            _ => (false, Vec::new()),
+        };
         out.push(Record {
             id: u.key,
             key,
@@ -458,15 +490,19 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             class: u.class,
             name,
             indeterminate: u.cause.is_some(),
+            local,
+            files,
         });
     }
     out.sort_by(|a, b| {
-        (a.id, &a.name, a.class, a.kind, a.indeterminate, &a.key).cmp(&(
+        (a.id, &a.name, a.class, a.kind, a.indeterminate, a.local, &a.files, &a.key).cmp(&(
             b.id,
             &b.name,
             b.class,
             b.kind,
             b.indeterminate,
+            b.local,
+            &b.files,
             &b.key,
         ))
     });

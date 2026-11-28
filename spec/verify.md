@@ -754,6 +754,7 @@ changed  <entity>
 created  <entity>
 removed  <entity>
 kept     <entity>
+existing <entity>
 ```
 
 - The first word is the keyword; blanks (spaces and tabs) separate it from
@@ -771,7 +772,10 @@ kept     <entity>
 
 **Records.** A **unit record** of an image is, for a unit of it, its
 `KeyId`, its `Key` (the record the id is the digest of, `digest.md` §3),
-its name and whether its key is a fallback key (`digest.md` §10). The
+its name, whether its key is a fallback key (`digest.md` §10), whether
+the unit is local (WP-144: not a namespace and `!is_program_wide`), and,
+for a local unit, the sorted, deduplicated subject paths of the files its
+declarations lie in (expansion location, matching `Walk::existing`). The
 records of an image are those of the observers the command selects, each
 digested once per table below. A name **resolves** in a set of records to
 the one `KeyId` that every unit of that name (and kind, if given) has.
@@ -780,8 +784,31 @@ the one `KeyId` that every unit of that name (and kind, if given) has.
 |---|---|---|
 | `relocate`, its `<entity>` | the pre-images | none |
 | `relocate`, a non-empty `<parent>` | the post-images | none |
-| `changed`, `removed` | the pre-images | none |
-| `created`, `kept` | the post-images | the rules this file gives |
+| `changed`, `removed`, `existing` | the pre-images | none |
+| `created`, `kept` | the post-images | the rules (and `existing` lists) this file gives |
+
+**The `existing` line** (WP-144). Names an owned entity or whole named
+namespace that was already in a target namespace before the edit (§2.1,
+"Entities that were already there"), resolved in the pre-images with no
+rules:
+
+- A **named namespace** gives one key in `Declared.existing` (listing the
+  namespace whole).
+- A **program-wide entity** gives its key in `Declared.existing`.
+- A **local entity** gives one `ExistingLocal { key, file }` entry in
+  `Declared.existing_local` per file a pre-image record of it lies in
+  (the union of `Record.files` across all matching records of that key).
+
+A line whose entity is not a namespace and is a dependency entity in a
+selected observer is `DependencyEntity` (a named namespace opened by both
+a dependency and owned code may be listed whole to list its owned part,
+§2.1). A named namespace matched by a `relocate` line's rule
+(mapping its parent chain through the file's rules: listing the target
+itself whole would say nothing moves), an unnamed namespace, a local
+entity with a declaration in no file (or a non-canonical path), and any
+`existing` line in a file without a namespace rule (`existing without a
+namespace rule`) are `Refused`. A second `existing` line for one entity is
+`Duplicate`. Line order between `existing` and `relocate` does not matter.
 
 **The rule of a `relocate` line.** Let `K = (parent, kind, name, disc)` be
 the `Key` of `<entity>`, and `P'` the new parent: `root` for an empty
@@ -889,9 +916,10 @@ declare.rs`, `loop_namespace_split_per_member`;
 
 **Errors**, each naming the line number. One error is reported: the
 first `Syntax` error in file order if the text has one; else the first
-error in file order among the `relocate`, `changed` and `removed` lines;
-else the first among the `created` and `kept` lines, which are resolved
-last because they need the rules the file gives:
+error in file order among the `relocate`, `changed`, `removed` and
+`existing` lines; else the first among the `created` and `kept` lines,
+which are resolved last because they need the rules (and `existing`
+lists) the file gives:
 
 | Error | When |
 |---|---|
@@ -900,10 +928,10 @@ last because they need the rules the file gives:
 | `Ambiguous` | units of that name have more than one `KeyId`; the message lists their kinds |
 | `Fallback` | the unit has a fallback key: there is no `Key` to make a rule from, and no stable key to exempt |
 | `NotRenamable` | `relocate` with an identifier for an entity whose `Name` is not an identifier |
-| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list give one key. Reported at the later line |
-| `DependencyEntity` | `relocate` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files: no rule renames it. A namespace is not refused: its rule applies in the owned view (§2.1, rule 2) |
+| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key. Reported at the later line |
+| `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`): of kind `specialisation` or `partial_specialisation` (rename the template), or `resolved` or `default_argument` (a part follows its owner), or an identity rule (`relocate n::C => n :: =`: the entity relocated to where it is; but for C language linkage, above, where such a line writes no rule). A namespace rule across the unnamed namespace, the third form §2.1 refuses, is never made by a line: the unnamed namespace's name is not an identifier (`NotRenamable`), and no identifier names it. The walk keys nothing under a table that holds such a rule, however it was made; this error is where its reason is given |
+| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule, an unnamed namespace, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -935,30 +963,39 @@ pub struct Record {
     pub class: GroupClass,
     pub name: String,            // §6.1
     pub indeterminate: bool,
+    pub local: bool,             // WP-144: not a namespace and `!is_program_wide`
+    pub files: Vec<Vec<u8>>,     // WP-144: for a local unit, sorted deduped expansion-location subject paths
 }
 /// One record per unit that `digest(input, …)` has under `rules`, sorted by
 /// `(id, name)`. `Err`, naming the unit, if a unit that has no fallback key
 /// gets a `Key` whose id is not the unit's `KeyId`: no record is guessed.
 /// `read_only` is the run's read-only files, as `Options::read_only`
 /// (`digest.md` §11); not read when `rules` is empty.
-pub fn records(input: &Input<'_>, rules: &RuleTable, read_only: ReadOnly<'_>) -> Result<Vec<Record>, String>;
+pub fn records(
+    input: &Input<'_>,
+    rules: &RuleTable,
+    read_only: ReadOnly<'_>,
+    existing: &[Digest],
+    existing_local: &[ExistingLocal],
+) -> Result<Vec<Record>, String>;
 /// By unit KeyId under the empty table: the units of dependency entities
 /// under `read_only`, and of friend declarations in a templated class that
 /// do not define their function. `merge` is the union of each set.
-pub struct Facts { pub dependency: BTreeSet<Digest>, pub undefined_friends: BTreeSet<Digest> }
+pub struct Facts { pub dependency: BTreeSet<Digest>, pub undefined_friends: BTreeSet<Digest>, pub c_linkage_rebuilt: BTreeSet<Digest> }
 pub fn facts(input: &Input<'_>, read_only: ReadOnly<'_>) -> Facts;
 
 // slip_cli::declare
 pub struct Entity { pub kind: Option<KeyKind>, pub text: String }
 pub enum Line { Relocate { entity: Entity, parent: Option<Entity>, name: Option<String> },   // None: the global namespace; `=`
-                Changed(Entity), Created(Entity), Removed(Entity), Kept(Entity) }
+                Changed(Entity), Created(Entity), Removed(Entity), Kept(Entity), Existing(Entity) }
 pub enum ErrorKind { Syntax, NoUnit, Ambiguous, Fallback, NotRenamable, Duplicate, Refused,
                      DependencyEntity, Order }
 pub struct LineError { pub line: u64, pub kind: ErrorKind, pub detail: String }
 pub fn read(text: &str) -> Result<Vec<(u64, Line)>, LineError>;            // line numbers from 1
 pub struct Needs { pub post: bool, pub post_mapped: bool }                 // which post-image parses the table asks for
 pub fn needs(lines: &[(u64, Line)]) -> Needs;
-pub struct Resolved { pub rules: RuleTable, pub changed: Vec<Digest>, pub removed: Vec<Digest> }
+pub struct Resolved { pub rules: RuleTable, pub changed: Vec<Digest>, pub removed: Vec<Digest>,
+                      pub existing: Vec<Digest>, pub existing_local: Vec<ExistingLocal>, pub unwritten: Vec<u64> }
 pub fn resolve(lines: &[(u64, Line)], pre: &[Record], post: &[Record]) -> Result<Resolved, LineError>;   // no facts
 /// `facts`: the pre-images' (`slip_digest::records::facts`, merged), for
 /// `DependencyEntity` and the rules of undefined friends.
@@ -2872,8 +2909,10 @@ Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
 `rule_use` (29) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
-Reporting entries that no folded observer matched (like a `kept` key with
-0 observers, changing no verdict) is WP-144 item 2b.
+The section is folded over this run's `verified` and `mismatch` shards
+(checked only on `unverifiable`, as `rule_use.kept` is); entries no
+folded observer matched are listed in the report like a `kept` key with 0
+observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **24,
 `binding`**, **29, `rule_use`**, **33, `rebuilt_use`**, and **34,
@@ -3040,6 +3079,14 @@ observer needed (§2.2).
   read shard of the run has is listed in the report as an exemption of
   list `kept` with 0 observers (§7.1, after `removed`), and changes no
   verdict.
+- *`Declared.existing` and `Declared.existing_local`* (WP-144): the walk
+  records which indices some entity matched in section 34
+  (`ExistingUse`), folded over this run's `verified` and `mismatch`
+  shards. Every entry is listed in the report's `exemptions` after `kept`
+  with its count of matching folded observers (list `existing`, and list
+  `existing_local` with its `"file"` / escaped path); an entry no folded
+  observer matched has `observers` 0 (returned by `Report::unseen_existing`
+  and `Report::unseen_existing_local`) and changes no verdict.
 
 **Why this is the condition.** The claim of §1, for a rule, is that the
 entity it names has the new name. Two observers disagree about an entity
@@ -3186,7 +3233,13 @@ and precede `"run"`. An `unseen` entry of `spellings` has `observers`
 0, `first` and `found` null and an empty `name`
 (`spec/landed/verify/WP-070.md` §2.6).
 
-Lines added to the text, after the `exemption` lines and before `wall`:
+Lines added to the text, after the `exemption` lines and before `wall`
+(when `Declared.existing` or `Declared.existing_local` is not empty,
+`exemption existing <key> observers <n>` and `exemption existing_local
+<key> observers <n> <path>` follow the `exemption kept` lines, and their
+JSON objects `{ "list": "existing", "key": <id>, "observers": <n> }` and
+`{ "list": "existing_local", "key": <id>, "file": <path>, "observers": <n> }`
+follow `kept` in `"exemptions"`):
 
 ```
 image overlay <overlay id>                       in place of the `image` lines of §7.1, for the overlay form
@@ -3266,6 +3319,10 @@ impl Report {
     pub fn unused(&self) -> Vec<u64>;
     /// §9.2: the keys of `Declared.kept` no read shard of the run has, in its order.
     pub fn unseen_kept(&self) -> Vec<Digest>;
+    /// §9.2 (WP-144): the keys of `Declared.existing` no folded shard matched, in its order.
+    pub fn unseen_existing(&self) -> Vec<Digest>;
+    /// §9.2 (WP-144): the entries of `Declared.existing_local` no folded shard matched, in its order.
+    pub fn unseen_existing_local(&self) -> Vec<slip_model::declared::ExistingLocal>;
     pub fn spellings(&self) -> &[spelling::Outcome];       // §10.6; one per obligation of the overlay
 }
 ```
