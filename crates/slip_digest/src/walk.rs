@@ -902,6 +902,53 @@ pub(crate) fn run_kept<R>(
     run_kept_inner(input, options, kept, false, f)
 }
 
+fn drain_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usize, Digest)>) {
+    let mut i = 0;
+    // The `default_argument` units of local functions an instantiation
+    // made (`demand::local_default_arguments`, WP-158): written once the
+    // queue is empty, and the queue drained again for what they demand.
+    // The second drain is a defence, not a need found: every entity such
+    // a default refers to is queued already (an implicit instantiation is
+    // a derived unit from `units::collect`, and `local_default_arguments`
+    // scans every declaration, not the queue), so today one pass is the
+    // fixpoint and dropping the drain changes no test (review of WP-158,
+    // mutation MC). It is kept so that a unit only such a default demands
+    // (a `Ref` to an on-demand unit) is written all the same.
+    let mut local_defaults = false;
+    loop {
+        if i == w.queue.len() {
+            if local_defaults {
+                break;
+            }
+            local_defaults = true;
+            w.hold_begin();
+            crate::demand::local_default_arguments(w, written);
+            w.hold_end(true);
+            continue;
+        }
+        let (e, class) = w.queue[i];
+        i += 1;
+        let saved = w.names_start();
+        w.hold_begin();
+        if let Some(mut u) = crate::units::write(w, e, class) {
+            // Its resolved units (`demand.rs`), after it.
+            let mut resolved = Vec::new();
+            crate::demand::resolved_units(w, e, &u, &mut resolved);
+            w.hold_end(true);
+            // The mark "emitted unreferenced" (`emitted.rs`, WP-155).
+            crate::emitted::mark(w, e, &mut u, &mut resolved);
+            if let Some(d) = w.names_end(saved) {
+                fed.push((written.len(), d));
+            }
+            written.push(u);
+            written.append(&mut resolved);
+        } else {
+            w.hold_end(false);
+            w.names_end(saved);
+        }
+    }
+}
+
 fn run_kept_inner<R>(
     input: &Input<'_>,
     options: &Options<'_>,
@@ -927,50 +974,7 @@ fn run_kept_inner<R>(
     // `written` of the entity's unit, which its resolved units' strings
     // are fed to as well.
     let mut fed: Vec<(usize, Digest)> = Vec::new();
-    let mut i = 0;
-    // The `default_argument` units of local functions an instantiation
-    // made (`demand::local_default_arguments`, WP-158): written once the
-    // queue is empty, and the queue drained again for what they demand.
-    // The second drain is a defence, not a need found: every entity such
-    // a default refers to is queued already (an implicit instantiation is
-    // a derived unit from `units::collect`, and `local_default_arguments`
-    // scans every declaration, not the queue), so today one pass is the
-    // fixpoint and dropping the drain changes no test (review of WP-158,
-    // mutation MC). It is kept so that a unit only such a default demands
-    // (a `Ref` to an on-demand unit) is written all the same.
-    let mut local_defaults = false;
-    loop {
-        if i == w.queue.len() {
-            if local_defaults {
-                break;
-            }
-            local_defaults = true;
-            w.hold_begin();
-            crate::demand::local_default_arguments(&mut w, &mut written);
-            w.hold_end(true);
-            continue;
-        }
-        let (e, class) = w.queue[i];
-        i += 1;
-        let saved = w.names_start();
-        w.hold_begin();
-        if let Some(mut u) = crate::units::write(&mut w, e, class) {
-            // Its resolved units (`demand.rs`), after it.
-            let mut resolved = Vec::new();
-            crate::demand::resolved_units(&mut w, e, &u, &mut resolved);
-            w.hold_end(true);
-            // The mark "emitted unreferenced" (`emitted.rs`, WP-155).
-            crate::emitted::mark(&mut w, e, &mut u, &mut resolved);
-            if let Some(d) = w.names_end(saved) {
-                fed.push((written.len(), d));
-            }
-            written.push(u);
-            written.append(&mut resolved);
-        } else {
-            w.hold_end(false);
-            w.names_end(saved);
-        }
-    }
+    drain_queue(&mut w, &mut written, &mut fed);
     written.push(crate::units::order_unit(&mut w));
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);

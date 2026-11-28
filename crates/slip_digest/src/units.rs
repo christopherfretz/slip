@@ -33,6 +33,7 @@ pub(crate) enum UnitClass {
 
 /// A unit as written, before grouping.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Written {
     /// The entity (its first declaration); `None` for the order unit.
     pub entity: Option<DeclId>,
