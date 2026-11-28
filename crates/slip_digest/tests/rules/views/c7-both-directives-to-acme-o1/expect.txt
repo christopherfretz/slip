@@ -1,4 +1,5 @@
 # C7 (O1): using namespace legacy; using namespace acme; becomes using namespace acme;
-# Pinned as it is before WP-141's build.
-removed <using_directive legacy>
+# WP-143: step 1a keeps written <using_directive acme> (in Pg) and adds alternate <using_directive legacy> (in Pg): no finding.
+alternate <using_directive acme> => <using_directive legacy>
 use 1 via 1 direct 0
+surplus 1 1
