@@ -437,7 +437,9 @@ pub(crate) fn profile(w: &mut Walk<'_>, s: &mut Stream, p: ProfileId) {
             let unit = w.unit_level();
             let left_out = w.left_out;
             w.spelling_off += 1;
+            w.in_profile_first += 1;
             profile_expr(w, s, e);
+            w.in_profile_first -= 1;
             w.spelling_off -= 1;
             if unit && w.left_out != left_out {
                 s.indeterminate(Cause::Unaccounted("spelling/profile"));

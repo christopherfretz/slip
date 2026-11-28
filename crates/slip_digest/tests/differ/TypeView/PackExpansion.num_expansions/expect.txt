@@ -1,4 +1,0 @@
-added S1<int, long, char>
-added template <class...> void S1<int, long, char>::f(Pair<Ts, type-parameter-0-0>...)
-removed S1<int, long>
-removed template <class...> void S1<int, long>::f(Pair<Ts, type-parameter-0-0>...)

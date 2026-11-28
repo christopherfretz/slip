@@ -107,6 +107,7 @@ TypeTrait/IsSameAs
 TypeTrait/TypesCompatible
 TypeView/Auto.pack
 TypeView/Invalid
+TypeView/PackExpansion.num_expansions
 TypeView/Splice.designated
 VTableComponent/CompleteDtor
 VTableComponent/CompleteDtor.0

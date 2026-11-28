@@ -1,7 +1,7 @@
 #include "side.h"
-// §4.6 TemplateName `CanonTemplateTemplateParm.pack`: non-pack against pack.
+// §4.6 TemplateName `CanonTemplateTemplateParm.pack`: non-pack against pack inside same PackExpansion.
 #ifdef B
-template <template <class> class... P> struct S { template <class... Ts> void f(P<Ts>...); };
+template <class... Us> struct O { template <template <class> class... P> struct S { void (*m)(P<Us>...); }; };
 #else
-template <template <class> class P> struct S { template <class... Ts> void f(P<Ts>...); };
+template <class... Us> struct O { template <template <class> class P> struct S { void (*m)(P<Us>...); }; };
 #endif

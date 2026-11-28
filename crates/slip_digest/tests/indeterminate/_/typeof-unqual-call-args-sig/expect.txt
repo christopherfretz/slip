@@ -1,0 +1,2 @@
+indeterminate U
+indeterminate template <class> decltype(h<T>(t)) g(type-parameter-0-0)

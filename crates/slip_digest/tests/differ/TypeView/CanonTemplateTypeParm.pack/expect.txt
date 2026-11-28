@@ -1,4 +1,5 @@
-added S
-added S::f(type-parameter-0-0...)
-removed S
-removed S::f(type-parameter-0-0)
+changed O
+added O::S
+added O::S::m
+removed O::S
+removed O::S::m

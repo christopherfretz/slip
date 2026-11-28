@@ -416,6 +416,9 @@ fn partial_spec_info(w: &mut Walk<'_>, s: &mut Stream, x: &PartialSpecInfo) {
     // WP-3016/3142 keeps it for a partial specialisation of a class and of
     // a variable template.
     let written = w.ast.templates.args_as_written(x.partial).map(|l| (l, x.canonical));
+    if let Some((l, _)) = written {
+        s.absorb(crate::types::lost_sugar_args_cause(w.ast, l));
+    }
     crate::own_spelling::left_out_of_args(w, s, x.args, written, marked);
 }
 

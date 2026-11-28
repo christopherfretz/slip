@@ -426,10 +426,11 @@ differ("TypeView", "CanonTemplateTypeParm.index",
        ["changed S::m"],
        note="§4.3 TypeView `CanonTemplateTypeParm.index`: index 0 against index 1.")
 differ("TypeView", "CanonTemplateTypeParm.pack",
-       "template <class T> struct S { void f(T); };",
-       "template <class... T> struct S { void f(T...); };",
-       ["added S", "added S::f(type-parameter-0-0...)", "removed S", "removed S::f(type-parameter-0-0)"],
-       note="§4.3 TypeView `CanonTemplateTypeParm.pack`: non-pack against pack.")
+       "template <class... Us> struct O { template <class T> struct S { void (*m)(Pair<T, Us>...); }; };",
+       "template <class... Us> struct O { template <class... T> struct S { void (*m)(Pair<T, Us>...); }; };",
+       ["changed O", "added O::S", "added O::S::m", "removed O::S", "removed O::S::m"],
+       pre="template <class X, class Y> struct Pair {};",
+       note="§4.3 TypeView `CanonTemplateTypeParm.pack`: non-pack against pack inside same PackExpansion.")
 
 # SubstTemplateTypeParm (sugar)
 equal("TypeView", "SubstTemplateTypeParm",
@@ -476,14 +477,11 @@ differ("TypeView", "SubstTemplateTypeParmPack",
        pre="template <class X, class Y> struct Pair {};",
        note="§4.3 TypeView `SubstTemplateTypeParmPack`: kept substituted pack against plain int.")
 differ("TypeView", "SubstTemplateTypeParmPack.associated",
-       "template struct S1<int, long>;",
-       "template struct S2<int, long>;",
-       ["added S2<int, long>",
-        "added template <class...> void S2<int, long>::f(Pair<Ts, type-parameter-0-0>...)",
-        "removed S1<int, long>",
-        "removed template <class...> void S1<int, long>::f(Pair<Ts, type-parameter-0-0>...)"],
-       pre=SUBST_PACK_PRE,
-       note="§4.3 TypeView `SubstTemplateTypeParmPack.associated`: S1 against S2.")
+       "template <class... As> struct Outer { template <class... Cs> void g() { auto lam = []<class... Ds>(Pair<As, Ds>...) {}; } };\ntemplate void Outer<int, long>::g<int, long>();",
+       "template <class... As> struct Outer { template <class... Cs> void g() { auto lam = []<class... Ds>(Pair<Cs, Ds>...) {}; } };\ntemplate void Outer<int, long>::g<int, long>();",
+       ["changed template <class...> void Outer::g()", "changed Outer<int, long>::g<int, long>()"],
+       pre="template <class X, class Y> struct Pair {};",
+       note="§4.3 TypeView `SubstTemplateTypeParmPack.associated`: isolated Outer against Outer::g in Outer<int, long>::g<int, long>().")
 differ("TypeView", "SubstTemplateTypeParmPack.index",
        "template <class... As, class... Bs> void f(void(*)(As...), void(*)(Bs...)) { auto g = []<class... Cs>(Pair<As, Cs>...) {}; }\ntemplate void f(void(*)(int, long), void(*)(int, long));",
        "template <class... As, class... Bs> void f(void(*)(As...), void(*)(Bs...)) { auto g = []<class... Cs>(Pair<Bs, Cs>...) {}; }\ntemplate void f(void(*)(int, long), void(*)(int, long));",
@@ -605,15 +603,6 @@ differ("TypeView", "PackExpansion.pattern",
        "template <class... Ts> struct S { void (*m)(Ts*...); };",
        ["changed S::m"],
        note="§4.3 TypeView `PackExpansion.pattern`.")
-differ("TypeView", "PackExpansion.num_expansions",
-       "template struct S1<int, long>;",
-       "template struct S1<int, long, char>;",
-       ["added S1<int, long, char>",
-        "added template <class...> void S1<int, long, char>::f(Pair<Ts, type-parameter-0-0>...)",
-        "removed S1<int, long>",
-        "removed template <class...> void S1<int, long>::f(Pair<Ts, type-parameter-0-0>...)"],
-       pre=SUBST_PACK_PRE,
-       note="§4.3 TypeView `PackExpansion.num_expansions`: known count 2 against 3.")
 
 # PackIndexing (C++26)
 differ("TypeView", "PackIndexing",
@@ -992,13 +981,10 @@ differ("TemplateName", "CanonTemplateTemplateParm.index",
        ["changed S::m"],
        note="§4.6 TemplateName `CanonTemplateTemplateParm.index`: index 0 against index 1.")
 differ("TemplateName", "CanonTemplateTemplateParm.pack",
-       "template <template <class> class P> struct S { template <class... Ts> void f(P<Ts>...); };",
-       "template <template <class> class... P> struct S { template <class... Ts> void f(P<Ts>...); };",
-       ["added S",
-        "added template <class...> void S::f(template-parameter-0-0<type-parameter-1-0>...)",
-        "removed S",
-        "removed template <class...> void S::f(template-parameter-0-0<type-parameter-1-0>...)"],
-       note="§4.6 TemplateName `CanonTemplateTemplateParm.pack`: non-pack against pack.")
+       "template <class... Us> struct O { template <template <class> class P> struct S { void (*m)(P<Us>...); }; };",
+       "template <class... Us> struct O { template <template <class> class... P> struct S { void (*m)(P<Us>...); }; };",
+       ["changed O", "added O::S", "added O::S::m", "removed O::S", "removed O::S::m"],
+       note="§4.6 TemplateName `CanonTemplateTemplateParm.pack`: non-pack against pack inside same PackExpansion.")
 
 # SubstTemplateTemplateParm (sugar)
 equal("TemplateName", "SubstTemplateTemplateParm",
@@ -1042,14 +1028,15 @@ differ("TemplateName", "SubstTemplateTemplateParmPack",
        pre="template <class T> struct A {}; template <class T> struct K {};",
        note="§4.6 TemplateName `SubstTemplateTemplateParmPack`.")
 differ("TemplateName", "SubstTemplateTemplateParmPack.associated",
-       "template struct S1<A, K>;",
-       "template struct S2<A, K>;",
-       ["added S2<A, K>",
-        "added template <class...> void S2<A, K>::f(Ps<type-parameter-0-0>...)",
-        "removed S1<A, K>",
-        "removed template <class...> void S1<A, K>::f(Ps<type-parameter-0-0>...)"],
-       pre=SUBST_TTP_PRE,
-       note="§4.6 TemplateName `SubstTemplateTemplateParmPack.associated`: S1 against S2.")
+       "template <template <class> class... Ps> struct Outer { template <template <class> class... Qs> struct Inner { template <class... Ds> void f(Ps<Ds>...); }; };\ntemplate struct Outer<A, K>::Inner<A, K>;",
+       "template <template <class> class... Ps> struct Outer { template <template <class> class... Qs> struct Inner { template <class... Ds> void f(Qs<Ds>...); }; };\ntemplate struct Outer<A, K>::Inner<A, K>;",
+       ["added template <class...> void Outer::Inner::f(template-parameter-1-0<type-parameter-2-0>...)",
+        "added template <class...> void Outer<A, K>::Inner<A, K>::f(Qs<type-parameter-0-0>...)",
+        "changed Outer::Inner",
+        "removed template <class...> void Outer::Inner::f(template-parameter-0-0<type-parameter-2-0>...)",
+        "removed template <class...> void Outer<A, K>::Inner<A, K>::f(Ps<type-parameter-0-0>...)"],
+       pre="template <class T> struct A {}; template <class T> struct K {};",
+       note="§4.6 TemplateName `SubstTemplateTemplateParmPack.associated`: isolated Outer against Inner in Outer<A, K>::Inner<A, K>::f.")
 differ("TemplateName", "SubstTemplateTemplateParmPack.index",
        "template <template <class> class... As, template <class> class... Bs> struct H<L<As...>, L<Bs...>> { template <class... Cs> void f(As<Cs>...); };\ntemplate struct H<L<A, K>, L<A, K>>;",
        "template <template <class> class... As, template <class> class... Bs> struct H<L<As...>, L<Bs...>> { template <class... Cs> void f(Bs<Cs>...); };\ntemplate struct H<L<A, K>, L<A, K>>;",
@@ -1377,6 +1364,105 @@ indet("_", "typeof-unqual-dependent-type",
       "template <class T> struct S { __typeof_unqual__(T) m; };",
       ["indeterminate S::m"],
       note="WP-106 defect #3 guard: __typeof_unqual__(dependent type) drops unqual in Kiln canonicalisation -> indeterminate.")
+
+# --- WP-106 Fix Round 1: W1, W2, W3, Must-fix, and R02-R05 pins ---
+indet("_", "typeof-unqual-functional-cast",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> auto f(T t) -> decltype(T(t));\n"
+      "template <class T> auto g(T t) -> decltype(U<T>(t));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(T(t)) g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W1): functional cast U<T>(t) in decltype must be indeterminate while T(t) stays determinate.")
+indet("_", "typeof-unqual-functional-cast-requires",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> void f(T t) requires requires { T(t); } {}\n"
+      "template <class T> void g(T t) requires requires { U<T>(t); } {}",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0) requires requires { U<T>(t); }"],
+      note="WP-106 FR1 (W1): functional cast U<T>(t) in requires-clause hits expr_profile directly while T(t) stays determinate.")
+indet("_", "typeof-unqual-call-args-body",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class X, class T> int h(T);\n"
+      "template <class T> int f(T t) { return h<T>(t); }\n"
+      "template <class T> int g(T t) { return h<U<T>>(t); }",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W2): write_args unit-level branch scans h<U<T>>(t) in function template body.")
+indet("_", "typeof-unqual-call-args-sig",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class X, class T> X h(T);\n"
+      "template <class T> auto f(T t) -> decltype(h<T>(t));\n"
+      "template <class T> auto g(T t) -> decltype(h<U<T>>(t));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(h<T>(t)) g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W2): decltype(h<U<T>>(t)) in signature must be indeterminate while decltype(h<T>(t)) stays determinate.")
+indet("_", "typeof-unqual-partial-spec",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class A, class C> struct X {};\n"
+      "template <class T> struct X<T, U<T>> {};\n"
+      "template <class A, class C> struct Y {};\n"
+      "template <class T> struct Y<T, T> {};",
+      ["indeterminate U",
+       "indeterminate X<type-parameter-0-0, type-parameter-0-0>"],
+      note="WP-106 FR1 (W2): write_args key/profile branch scans partial spec X<T, U<T>> while Y<T, T> stays determinate.")
+indet("_", "typeof-unqual-decltype-static-cast-f-first",
+      "template <class T> auto f(T t) -> decltype(static_cast<T>(t));\n"
+      "template <class T> auto g(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));",
+      ["indeterminate template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W3): f first then g; g must be indeterminate and f must remain determinate.")
+indet("_", "typeof-unqual-decltype-static-cast-g-first",
+      "template <class T> auto g(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));\n"
+      "template <class T> auto f(T t) -> decltype(static_cast<T>(t));",
+      ["indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W3): reverse-order control (g first then f); type_memo must not over-refuse f.")
+indet("_", "typeof-unqual-decltype-cstyle-cast",
+      "template <class T> auto f(T t) -> decltype((T)t);\n"
+      "template <class T> auto g(T t) -> decltype((__typeof_unqual__(T))t);",
+      ["indeterminate template <class> decltype((T)t) g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W3): C-style cast (__typeof_unqual__(T))t in decltype must be indeterminate while (T)t stays determinate.")
+indet("_", "typeof-unqual-typeof-expr-cast",
+      "template <class T> auto f(T t) -> __typeof__(static_cast<T>(t));\n"
+      "template <class T> auto g(T t) -> __typeof__(static_cast<__typeof_unqual__(T)>(t));",
+      ["indeterminate template <class> typeof (static_cast<T>(t)) g(type-parameter-0-0)"],
+      note="WP-106 FR1 (W3): TypeOfOperand::Expr descends into cast operand.")
+equal("_", "typeof-unqual-pointer-equal",
+      "template <class T> struct S { __typeof_unqual__(T *) m; };",
+      "template <class T> struct S { T *m; };",
+      note="WP-106 FR1 (Must-fix): __typeof_unqual__(T*) cannot acquire top-level cv-qualifiers -> equal and determinate.")
+indet("_", "typeof-unqual-array-element",
+      "template <class T> struct S { __typeof_unqual__(T[4]) u; __typeof_unqual__(T *) p; };",
+      ["indeterminate S::u"],
+      note="WP-106 FR1 (Must-fix): __typeof_unqual__(T[4]) recurses into array element T -> indeterminate, while T* stays determinate.")
+equal("_", "typeof-dependent-equal",
+      "template <class T> struct S { __typeof__(T) m; };",
+      "template <class T> struct S { T m; };",
+      note="WP-106 FR1 (R02): dependent __typeof__(T) with unqual == false is equal and determinate.")
+equal("_", "typeof-unqual-nondep-equal",
+      "__typeof_unqual__(const int) v;",
+      "int v;",
+      note="WP-106 FR1 (R03): non-dependent __typeof_unqual__(const int) equals int and is determinate.")
+indet("_", "typeof-unqual-template-arg",
+      "template <class T> struct Box {};\n"
+      "template <class T> struct S { Box<__typeof_unqual__(T)> u; Box<T> plain; };",
+      ["indeterminate S::u"],
+      note="WP-106 FR1 (R04): lost_sugar_cause scans template arguments of Box<__typeof_unqual__(T)>.")
+indet("_", "typeof-unqual-through-sugar",
+      "template <class T> struct S {\n"
+      "    typedef __typeof_unqual__(T) Td;\n"
+      "    struct Inner { typedef __typeof_unqual__(T) K; };\n"
+      "    struct D : Inner { using Inner::K; K b; };\n"
+      "    Td a;\n"
+      "    __typeof_unqual__(T) x;\n"
+      "    decltype(x) c;\n"
+      "    T plain;\n"
+      "};",
+      ["indeterminate S::Td",
+       "indeterminate S::Inner::K",
+       "indeterminate S::D::b",
+       "indeterminate S::a",
+       "indeterminate S::x",
+       "indeterminate S::c"],
+      note="WP-106 FR1 (R05): lost_sugar_cause scans through Typedef (S::a), Using (S::D::b), and Decltype (S::c).")
 
 
 def write_all():

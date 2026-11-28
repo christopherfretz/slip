@@ -295,6 +295,13 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
+    /// Above 0, the walk is inside `expr_dep::profile` walking a
+    /// `ProfileId`'s `first_expr` (whichever spelling Kiln interned first,
+    /// not the asking unit's own spelling). `lost_sugar_cause` is skipped
+    /// here so that the first spelling's lost sugar never rides in
+    /// `type_memo`; each unit's own written type/args/expression is scanned
+    /// at depth 0 instead (WP-106 FR1).
+    pub in_profile_first: u32,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -460,6 +467,7 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: HashMap::new(),
             spelling_off: 0,
+            in_profile_first: 0,
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,

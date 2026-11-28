@@ -485,7 +485,7 @@ impl Walk<'_> {
             }
             Some((TemplLinkKind::PartialSpecialization, _)) => {
                 if let Some((_, pi)) = ast.partial_spec_info(e) {
-                    let (template, params, args) = (pi.template, pi.params, pi.canonical);
+                    let (template, params, args) = (pi.template, pi.params, pi.args);
                     return self.spec_key(template, Some(params), args);
                 }
             }
@@ -677,8 +677,7 @@ impl Walk<'_> {
         } else {
             KeyKind::Specialisation
         };
-        let canonical = self.ast.types.canonical_args(args);
-        self.write_args(&mut s, canonical);
+        self.write_args(&mut s, args);
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
         cause = merge(cause, h.cause);

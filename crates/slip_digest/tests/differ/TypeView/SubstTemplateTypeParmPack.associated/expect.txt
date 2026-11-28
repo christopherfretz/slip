@@ -1,4 +1,2 @@
-added S2<int, long>
-added template <class...> void S2<int, long>::f(Pair<Ts, type-parameter-0-0>...)
-removed S1<int, long>
-removed template <class...> void S1<int, long>::f(Pair<Ts, type-parameter-0-0>...)
+changed template <class...> void Outer::g()
+changed Outer<int, long>::g<int, long>()

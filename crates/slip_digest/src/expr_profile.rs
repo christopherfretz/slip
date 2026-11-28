@@ -324,8 +324,11 @@ fn push_args(w: &mut Walk<'_>, s: &mut Stream, l: Option<ArgListId>, stack: &mut
     let args: Vec<TemplateArg> = types.args(canon).to_vec();
     if !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. })) {
         s.uv(ARGS_LIST);
-        w.write_args(s, canon);
+        w.write_args(s, l);
         return;
+    }
+    if w.in_profile_first == 0 && l != canon {
+        s.absorb(crate::types::lost_sugar_args_cause(w.ast, l));
     }
     s.uv(ARGS_EACH).count(args.len());
     for a in args {
@@ -805,9 +808,19 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             s.bool(aux & 1 != 0);
             // `ctad` immediately below writes the template name of a
-            // dependent CTAD placeholder (matching Kiln's `canonical(t)`
-            // + `ctad_word(t)`), so pass canonical `t` here.
-            w.write_type(s, w.ast.types.canonical(t));
+            // dependent CTAD placeholder (`deduced == Some(DEPENDENT)`), so
+            // pass canonical `t` only for that case (avoiding a redundant
+            // `lost_sugar_cause` refusal) and written `t` otherwise (so
+            // e.g. `U<T>(t)` with `typeof_unqual` is scanned, WP-106 FR1).
+            let ty = match ast.types.view(t.ty()) {
+                TypeView::DeducedTemplateSpecialization { name: _, deduced: Some(d) }
+                    if d == QualType::DEPENDENT =>
+                {
+                    ast.types.canonical(t)
+                }
+                _ => t,
+            };
+            w.write_type(s, ty);
             ctad(w, s, t);
             push_list_raw(w, n.a(), stack);
         }

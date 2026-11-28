@@ -1,0 +1,1 @@
+indeterminate template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)
