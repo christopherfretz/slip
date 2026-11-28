@@ -57,10 +57,13 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `shape-udir_qualified` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 | `shape-udir_in_namespace` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 
-## Refusal anchors
+## Refusal anchors and pin entries
 
-Rule: a refusal's `<file>:<line>:<col>` anchor is the 1-based line and column of
-the first token of the construct its reason names.
+Rule (`09` §11.2): a refusal's `<file>:<line>:<col>` anchor is the 1-based line
+and column of the first token of the construct its reason names (outermost
+invocation for a macro expansion). Pin entries are qualified names — a function
+with its parameter types (`legacy::f(int)`), any other entity bare — listed in
+order of first declaration (`pin none` when empty).
 
 | Reason | Anchor construct (first token) |
 |---|---|

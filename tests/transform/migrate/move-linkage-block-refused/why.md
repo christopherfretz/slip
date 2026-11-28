@@ -4,4 +4,4 @@ namespace.
 Pre-image: `extern "C" { c_stayer(); c_mover(); }` plus `outside_mover()` inside
 `namespace legacy`, with `c_stayer` pinned by S3.
 Expected refusal: `refuse(linkage_block)` at `a.cpp:2:1` pinning only the movers
-in the linkage block (`legacy::c_mover`, not `legacy::outside_mover`).
+in the linkage block (`legacy::c_mover()`, not `legacy::outside_mover()`).
