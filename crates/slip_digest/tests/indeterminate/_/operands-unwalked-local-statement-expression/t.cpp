@@ -1,0 +1,3 @@
+#include "side.h"
+// WP-156 fix round 4 (ruling 3): the shape `operands/unwalked-local` is left for, a local declared in an expression no stream walks that is no lambda and no requires-expression: a local class of a GNU statement expression in an array bound, in no numbering of `f`. A statement expression is no closure, so the names of its locals are not known to be named from inside it. Here `f` is refused first by its spelling (`spelling/full`: a statement expression), and its operand unit with it.
+int f() { char b[({ struct L { static constexpr int m() { return 4; } }; L::m(); })]; return sizeof(b); }

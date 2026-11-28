@@ -419,8 +419,8 @@ name, each pinned by an equal pair whose comment names it
 
 | Limit | Why | Asked of Kiln |
 |---|---|---|
-| a type name alone in an array bound (`int buf[sizeof(X)]`) | Kiln keeps a constant bound as a value only, for every declarator; the site (3) is reserved. A name in a bound's expression (`sizeof(make(x))`) is a site-9 entry and is written (§2.4, WP-156 fix round 3), so the limit narrows to a type name alone | the bound as written (KR9 §5.11) |
-| a pack index after substitution (`T...[sizeof(make(x)) - 4]`) | absent after substitution; site 5 is reserved | (asked, low) |
+| a type name alone in an array bound (`int buf[sizeof(X)]`) | Kiln keeps a constant bound as a value only, for every declarator; the site (3) is reserved. A name in a bound's expression (`sizeof(make(x))`) is a site-9 entry and is written (§2.4, WP-156 fix round 3; a dependent one, in a specialisation, by its own row: fix round 4), so the limit narrows to a type name alone | the bound as written (KR9 §5.11) |
+| a type name alone in a pack index after substitution (`T...[sizeof(typename S::Y) - 4]`) | absent after substitution; site 5 is reserved. A name in the index's expression (`sizeof(make(x))`) is a specialisation's own row (Kiln §18.9), a site-9 entry (§2.4, WP-156 fix round 4), so the limit narrows to a type name alone | (asked, low) |
 | `explicit(e)` of a function template specialisation | the stored value only; the pattern's own stream walks the written operand | |
 | a template candidate that lost to a non-template | no declaration in the parse: Kiln did not instantiate it (the compatibility level of `docs/wp/WP-155.md`) | whether it deduces there |
 
@@ -621,23 +621,61 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A specialisation's own rows** (WP-156 fix round 4, the fourth
+review's WRONG-ANSWER 1). A dependent entry of a pattern takes no part
+itself; what it binds to in each specialisation is Kiln's
+per-specialisation row (Kiln §18.9: the pattern entry, the key and the
+entity), and each such row that has an entity, is not unresolved and
+names no namespace is an entry of the key's unit, with its pattern
+entry's role and location. For a class specialisation the row's holder
+is the member instantiated from the pattern entry's holder (or from its
+nearest context that is a member: Kiln's member map), and its unit that
+member's; with none, the class's. A row its unit's stream did not meet
+and no part takes is deferred to the resolved unit `definition` when
+the unit has one (the instantiated body or initialiser,
+`digest-kinds.md` §11.9), which decides it as a part does. Within one
+pattern entry's rows of a unit, the entries are written in their
+entities' mapped key order, each entity once (the rows are recorded in
+instantiation order). So a dependent name in a place no stream of the
+specialisation walks (a bound folded to a value, a `vector_size`, a
+pack index, a `noexcept` operand, a default argument, a requirement
+of a satisfied constraint, an alias template's or a default template
+argument's substitution) is a site-9 entry of the unit that holds it:
+an alias template, a default template argument and a constraint are
+keyed by the template, concept or declaration itself, so their rows
+are entries of its unit (`tests/differ/_/operands-spec-*`; pitfall
+N53).
+
 - **Met**: the entry's name expression (role `Expr`, `Member`,
-  `Operator`, `UdSuffix`) was written by a kept stream of its unit (its
-  own, or an operand entry that is written): a `DeclRefExpr` or
-  `MemberExpr` at the entry's name location with its entity, an
-  operator call's callee, a `new` or `delete` expression's operator
-  function at its qualified name. Nothing more is written.
-- **Deferred**: its name is under a root a part of the unit walks (the
-  `noexcept` operand of `exception_spec`, a `default_argument` unit's
-  expression); the part decides it at its own end, met by its stream
-  or written in its operand unit.
+  `Operator`, `UdSuffix`, `Concept`, and `Template` for a class
+  template named for argument deduction in an expression) was written
+  by a kept stream of its unit (its own, or an operand entry that is
+  written): a `DeclRefExpr` or `MemberExpr` at the entry's name
+  location with its entity, an operator call's callee, a `new` or
+  `delete` expression's operator function at its qualified name, a
+  `ConceptSpecializationExpr` at the concept's name with its concept,
+  a functional cast, temporary object or unresolved construction whose
+  written type deduces the entity's template, at the name's qualified
+  start (WP-156 fix round 4, ruling 2: a concept-id or a deduced
+  template name alone in a bound, `char a[C<X> ? 1 : 2]`,
+  `int b[sizeof(Wr{1})]`). Nothing more is written. An expanded fold
+  expression's operator call is at the `...`, not at the operator its
+  pattern entry is at: such a specialisation's row is not met and is
+  written (a second record of what the body's stream holds).
+- **Deferred**: its name, with its entity, is under a root a part of
+  the unit walks (the `noexcept` operand of `exception_spec`, a
+  `default_argument` unit's expression), or it is a specialisation's
+  own row and the unit has a `definition` part (above); the part
+  decides it at its own end, met by its stream or written in its
+  operand unit.
 - **Unmet**: written in the unit's operand unit, after its groups, as
   one more group in table order: `uv 9`, then the reference to the
   entity, in the unit's state. No role, spelling or location is
   written.
 
-A name that joins no expression (a type, template or concept name)
-cannot be met; it is written, with every entry of its range, where
+A name that joins no expression (a type or template name, a concept
+name in a declaration's constraint that no expression holds) cannot be
+met; it is written, with every entry of its range, where
 the unit has one of these **triggers** (each read from the AST, with
 no location):
 
@@ -657,10 +695,12 @@ relocation does not.
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided
-(its unit was never written) is counted
+(its unit was never written, or it is a specialisation's own row
+deferred to a `definition` unit that was never written: the unit has a
+definition, so the name is in no unit) is counted
 (`digest.operands.names.unclaimed`) and makes `<order>`'s operand unit
-indeterminate (`operands/unclaimed-name`); an entry deferred to a part
-never written is counted apart (`digest.operands.names.undemanded`)
+indeterminate (`operands/unclaimed-name`); an entry deferred to another
+part never written is counted apart (`digest.operands.names.undemanded`)
 and is no cause. `unclaimed` is 0 on both sides of every fixture of
 the digest's tests (§13 item 9).
 
@@ -670,15 +710,38 @@ the digest's tests (§13 item 9).
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile); `operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
-(a site-9 entry naming a local the unit's numbering never met: a
-local class declared in a lambda inside an array bound).
+(a site-9 entry naming a local the unit's numbering never met, which
+is not self-contained). A local no numbering met is declared in an
+expression no stream walks; it is **self-contained**, and its entry is
+neither written nor refused (counted in
+`digest.operands.names.self_contained`; WP-156 fix round 4, ruling 3),
+when it is a requires-expression's parameter (in scope in its
+requirements only), or when it is declared in a lambda-expression
+(the innermost closure among it and its contexts) and the entry's
+holder is that closure or inside it, is inside the closure's owner
+(`Ast::closure_owner`, when that is no namespace), or is a context of
+the closure that is no namespace (a specialisation's own row is held by
+its specialisation or member; the instantiated closure of a default
+argument or a member's bound is inside it). A name of a closure's
+entity is inside the lambda-expression, is its call (`[]{ ... }()`),
+or reaches it through an object of a type the closure declares, whose
+write is indeterminate wherever no numbering met it. The names inside
+such an expression that bind outside it are entries as any other. What
+stays refused is a local of an unwalked expression that is no lambda
+and no requires-expression (a GNU statement expression, which its
+unit's spelling refuses first: `tests/indeterminate/_/operands-unwalked-local-statement-expression`),
+and a lambda's local named from a holder none of these is.
 
 **Named limits that stay `equal`**, each with a pinned pair
 (`tests/equal/_/limit-operands-*`): a type name alone in an operand
 Kiln does not keep, in a slot no trigger names (the class is closed
-by Kiln, KT1 2.8); a type name alone in an array bound (§2.3; a name
-in a bound's expression is unmet and written); a member template name
-after `.template` in an expression no stream walks.
+by Kiln, KT1 2.8); a type name alone in an array bound or in a pack
+index (§2.3; a name in a bound's or an index's expression is unmet and
+written, a dependent one by its specialisation's own row); a member
+template name after `.template` in an expression no stream walks. A
+concept-id or a deduced class template name alone in a bound is no
+such limit: both are joined (WP-156 fix round 4, ruling 2;
+`tests/differ/_/operands-concept-*`, `operands-ctad-bound`).
 
 **`noexcept` of a specialisation** (a function whose exception
 specification can be deferred, `digest-kinds.md` §11.2): its operand
@@ -2139,6 +2202,8 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.unkept` | entries that are indeterminate for a named cause (site 0: §2.4 "Named limits that fail closed") |
 | `digest.operands.names.unclaimed` | written-reference entries that take part and that no unit decided (§2.4 "Conservation"); always written, 0 on every fixture of the digest's tests; not 0 makes `<order>`'s operand unit indeterminate (`operands/unclaimed-name`) |
 | `digest.operands.names.undemanded` | entries deferred to a part that was never written (§2.4 "Conservation"), no cause |
+| `digest.operands.names.spec` | site-9 entries that are a specialisation's own rows (Kiln §18.9; §2.4 "A specialisation's own rows"), whatever the reason they are written |
+| `digest.operands.names.self_contained` | site-9 entries not written because their entity is a local declared in the same unwalked expression (§2.4 "Named limits that fail closed") |
 | `digest.operands.names.unmet`, `digest.operands.names.trigger.<t>` | site-9 entries by why they are written: a name a join takes that no stream met (L3), or a name a trigger covers (`t1`, `t1b`, `t2`, `t3`, `t4`, `t5`; `<order>`'s are `t1`) |
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |

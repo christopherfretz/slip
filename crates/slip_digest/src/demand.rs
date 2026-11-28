@@ -199,6 +199,9 @@ fn write_part(
             Part::Resolved(Resolved { property: Property::ExceptionSpec, .. }) => {
                 crate::operands::ledger::PartOf::ExceptionSpec
             }
+            Part::Resolved(Resolved { property: Property::Definition, .. }) => {
+                crate::operands::ledger::PartOf::Definition
+            }
             Part::Resolved(_) => crate::operands::ledger::PartOf::Other,
             Part::DefaultArgument(i) => crate::operands::ledger::PartOf::DefaultArgument(i),
         },

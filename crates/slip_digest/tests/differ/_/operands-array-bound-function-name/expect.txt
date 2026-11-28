@@ -2,3 +2,5 @@
 exact derived
 derived-changed F::m::<operands>
 derived-changed buf::<operands>
+# WP-156 fix round 4 (ruling 1): the specialisation's own row (Kiln §18.9) of the dependent `T::s` in `A<n::S>::a`'s bound is a site-9 entry of the member's operand unit.
+derived-changed A<n::S>::a::<operands>

@@ -1,3 +1,2 @@
 changed f()
-# WP-156 fix round 3 (the coordinator's ruling on commit 4's STOP): `L::m` is a site-9 entry of `f`'s operand unit, and `L`, declared in a lambda inside the unwalked array bound, is in no numbering of `f`: the named over-refusal `operands/unwalked-local`.
-indeterminate f()::<operands> (unsupported operands/unwalked-local)
+# WP-156 fix round 4 (ruling 3): `L::m`, a local of the lambda inside the unwalked array bound, is named from inside that lambda, so it is self-contained: not written and no refusal (fix round 3 refused it, `operands/unwalked-local`). `lg`, which binds outside, is a site-9 entry as before.

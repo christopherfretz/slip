@@ -1,10 +1,15 @@
 # WP-156: the review's pair `inst-sites` (n::S::s against Base::s), in
-# instantiated declarations. Limits (spec/digest.md §2.3): the array
-# bounds (i_par, i_Ca, i_body2: B1), the candidate that lost (i_lost: B7.1),
-# `explicit` of the constructor template's specialisation (i_W, which is
-# indeterminate on both sides: kiln/pattern-mem-initializers), and
-# the alias pattern at i_R<n::S> (WP-153's substitution units: i_v's site-8
-# operand is `n::S` on both sides).
+# instantiated declarations. Limits (spec/digest.md §2.3): the candidate
+# that lost (i_lost: B7.1) and `explicit` of the constructor template's
+# specialisation (i_W, which is indeterminate on both sides:
+# kiln/pattern-mem-initializers). WP-156 fix round 4 (ruling 1) closes
+# the array bounds (i_par, i_Ca, i_body2: B1) and the alias pattern at
+# i_R<n::S> (i_v's site-8 operand is `n::S` on both sides): each
+# specialisation's own row (Kiln §18.9) is a site-9 entry, of the member
+# instantiated from the pattern's holder (i_Ca<n::S>::a), of the
+# definition (i_body2, i_par's parameter), of the alias template (i_R) or
+# of the class whose member template is in no unit both sides have (i_M,
+# i_M2).
 exact derived
 indeterminate template <class> i_W::i_W(type-parameter-0-0)
 derived-changed i_Cb<n::S>::bf
@@ -25,3 +30,9 @@ derived-changed i_vt<n::S>::<operands>
 derived-changed template <class> void i_M2<n::S>::k(type-parameter-0-0, int)::<operands>
 derived-added template <class> decltype(S::s() , u) i_M<n::S>::g(type-parameter-0-0)
 derived-removed template <class> decltype(S::s() , u) i_M<n::S>::g(type-parameter-0-0)
+derived-changed i_Ca<n::S>::a::<operands>
+derived-changed i_M2<n::S>::<definition>::<operands>
+derived-changed i_M<n::S>::<definition>::<operands>
+derived-changed i_R::<operands>
+derived-changed i_body2<n::S>()::<definition>::<operands>
+derived-changed i_par<n::S>(n::S, char (*)[4])::<operands>

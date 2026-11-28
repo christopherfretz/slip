@@ -100,7 +100,7 @@ pub(crate) const UNKEPT: u8 = 0;
 
 /// How deep a written type is followed (a written type is never this
 /// deep; the bound keeps a malformed one finite).
-const MAX_DEPTH: u32 = 512;
+pub(crate) const MAX_DEPTH: u32 = 512;
 
 /// How many entries one operand unit writes at most: past it the unit is
 /// indeterminate (never met: an entry's nested entries are its own
@@ -145,8 +145,11 @@ pub(crate) enum Op {
     /// entry is indeterminate for the cause.
     Unkept(Cause),
     /// Site 9 (L5): a written name of the unit that no stream of it
-    /// walked, by the entity it names, and its entry (the trace's mark).
-    Name(DeclId, WrittenRefId),
+    /// walked, by the entity it names, its entry (the trace's mark), and
+    /// the declaration that holds it here (the row's holder; a
+    /// specialisation's own row is held by its specialisation), which
+    /// [`self_contained`] reads.
+    Name(DeclId, WrittenRefId, Option<DeclId>),
 }
 
 /// A group of site-9 entries written ahead of its unit's stream
@@ -243,6 +246,14 @@ impl Counts {
         }
         bump(format!("role.{role}"));
         bump(format!("holder.{holder}"));
+    }
+
+    /// One more written site-9 entry that is a specialisation's own row
+    /// (Kiln §18.9; `names.spec`), when `row` is one.
+    fn spec_row(&mut self, row: &ledger::Row) {
+        if row.spec.is_some() {
+            *self.names.entry("spec".to_owned()).or_insert(0) += 1;
+        }
     }
 }
 
@@ -398,6 +409,22 @@ pub(crate) fn mark(w: &mut Walk<'_>, e: ExprId) {
         }
         K::CXXDeleteExpr => {
             if let Some(d) = ast.exprs.operator_delete(e) {
+                w.unit.operands.marks.push((n.loc(), d));
+            }
+        }
+        // A concept-id's entry (role `Concept`) is at the concept's name,
+        // where its `ConceptSpecializationExpr` is; `a` the concept (WP-156
+        // fix round 4, the coordinator's ruling 2).
+        K::ConceptSpecializationExpr => {
+            if let Some(d) = DeclId::try_new(n.a()) {
+                w.unit.operands.marks.push((n.loc(), d));
+            }
+        }
+        // A class template named for argument deduction (role
+        // `Template`): the expression is at the name's qualified start
+        // (`ledger::ctad_template`).
+        K::CXXFunctionalCastExpr | K::CXXTemporaryObjectExpr | K::CXXUnresolvedConstructExpr => {
+            if let Some(d) = ledger::ctad_template(ast, e) {
                 w.unit.operands.marks.push((n.loc(), d));
             }
         }
@@ -1355,7 +1382,8 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
     }
     // L3 and L5: the written names of the unit (or deferred to this part)
     // that no stream of it walked, as one more group, in table order.
-    let names = decide(w);
+    let mut names = decide(w);
+    settle(w, &mut names);
     if !names.is_empty() {
         let mut gs = Stream::new();
         let mut count = 0usize;
@@ -1366,19 +1394,27 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
                 s.indeterminate(TOO_MANY);
                 break;
             }
-            let (es, _, _) = entry(w, op);
+            let ahead = gs.as_bytes().len();
+            let (es, written, _) = entry(w, op);
+            // A name of an entity declared in the same unwalked
+            // expression is not written ([`self_contained`]).
+            if !written {
+                continue;
+            }
             count += 1;
-            if let Op::Name(_, r) = op {
-                at.push((gs.as_bytes().len(), w.ast.written_refs.name_lo(r)));
+            if let Op::Name(_, r, _) = op {
+                at.push((ahead, w.ast.written_refs.name_lo(r)));
             }
             gs.raw(es.as_bytes()).absorb(es.cause());
         }
-        s.count(count);
-        for (ahead, loc) in at {
-            s.mark_name(ahead, loc);
+        if count > 0 {
+            s.count(count);
+            for (ahead, loc) in at {
+                s.mark_name(ahead, loc);
+            }
+            s.raw(gs.as_bytes()).absorb(gs.cause());
+            total += count;
         }
-        s.raw(gs.as_bytes()).absorb(gs.cause());
-        total += count;
     }
     w.unit.operands.on = false;
     let h = if total > 0 {
@@ -1416,11 +1452,20 @@ pub(crate) fn ensure_ledger(w: &mut Walk<'_>) {
 ///   unit's expression); the part decides it;
 /// - **unmet**: written here.
 ///
-/// An entry of a role L3 does not join (a type, template or concept name)
-/// is claimed by the unit's own `finish`, and written where one of L4's
-/// triggers covers it ([`Triggers`]). In a trigger's range a joined entry
-/// is decided as anywhere else: met (its stream walked it, so its entity
-/// is written there), deferred, or written.
+/// An entry of a role L3 does not join (a type or template name, a
+/// concept's in a declaration) is claimed by the unit's own `finish`, and
+/// written where one of L4's triggers covers it ([`Triggers`]). In a
+/// trigger's range a joined entry is decided as anywhere else: met (its
+/// stream walked it, so its entity is written there), deferred, or
+/// written.
+///
+/// A specialisation's own row (Kiln §18.9, the coordinator's ruling 1 of
+/// fix round 4) is decided as an entry is, by its pattern entry's role
+/// and location against the specialisation's marks; one its unit's
+/// stream did not meet and no other part walks is deferred to the
+/// resolved unit `definition` when the unit has one (digest-kinds §11.9:
+/// the instantiated body or initialiser, written right after the unit),
+/// which writes it if its stream did not meet it either.
 fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     let st = &w.unit.operands;
     let (Some(e), part, from) = (st.entity, st.part, st.from) else {
@@ -1440,8 +1485,10 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     marks.dedup();
     let count = counting(w);
     let holder = |r: &ledger::Row| r.holder.map(|h| ast.decls.get(h).kind());
+    let held = |r: &ledger::Row| r.holder.or_else(|| r.spec.map(|x| refs.spec(x).spec));
     let mut out = Vec::new();
-    let mut roots: Option<HashMap<Loc, ledger::PartOf>> = None;
+    let mut roots: Option<HashMap<(Loc, DeclId), ledger::PartOf>> = None;
+    let mut defined: Option<bool> = None;
     let range = book.of(Some(e));
     let triggers = if part.is_none() {
         Triggers::of(w, &book.rows[range.clone()], e)
@@ -1453,7 +1500,7 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
         let met = || {
             let at = |l: Loc| marks.binary_search(&(l, row.entity)).is_ok();
             at(refs.name_lo(row.entry))
-                || (refs.get(row.entry).role == RefRole::Operator
+                || (matches!(refs.get(row.entry).role, RefRole::Operator | RefRole::Template)
                     && at(refs.qualified_lo(row.entry)))
         };
         match part {
@@ -1466,8 +1513,9 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     if let Some(why) = triggers.covers(row) {
                         if count {
                             w.op_counts.name(why, refs.get(row.entry).role, holder(row));
+                            w.op_counts.spec_row(row);
                         }
-                        out.push(Op::Name(row.entity, row.entry));
+                        out.push(Op::Name(row.entity, row.entry, held(row)));
                     }
                     continue;
                 }
@@ -1476,15 +1524,26 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     continue;
                 }
                 let at = roots.get_or_insert_with(|| deferral_roots(w, e, from));
-                if let Some(&p) = at.get(&refs.name_lo(row.entry)) {
+                let p = at
+                    .get(&(refs.name_lo(row.entry), row.entity))
+                    .or_else(|| at.get(&(refs.qualified_lo(row.entry), row.entity)));
+                if let Some(&p) = p {
                     row.claim = Claim::Deferred(p);
+                    continue;
+                }
+                if row.spec.is_some()
+                    && *defined
+                        .get_or_insert_with(|| crate::demand::defining_declaration(w, e).is_some())
+                {
+                    row.claim = Claim::Deferred(ledger::PartOf::Definition);
                     continue;
                 }
                 row.claim = Claim::Claimed;
                 if count {
                     w.op_counts.name("unmet", refs.get(row.entry).role, holder(row));
+                    w.op_counts.spec_row(row);
                 }
-                out.push(Op::Name(row.entity, row.entry));
+                out.push(Op::Name(row.entity, row.entry, held(row)));
             }
             Some(p) => {
                 match row.claim {
@@ -1498,8 +1557,9 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                 if !met {
                     if count {
                         w.op_counts.name("unmet", refs.get(row.entry).role, holder(row));
+                        w.op_counts.spec_row(row);
                     }
-                    out.push(Op::Name(row.entity, row.entry));
+                    out.push(Op::Name(row.entity, row.entry, held(row)));
                 }
             }
         }
@@ -1508,6 +1568,57 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     w.unit.operands.marks = marks;
     out
 }
+
+/// The order of a group of site-9 entries, which [`decide`] and
+/// [`order_names`] give in table order: a specialisation's own rows
+/// (Kiln §18.9) are in recording order, which depends on the order of
+/// instantiation, so the entries of one pattern entry are ordered by
+/// their entity's mapped key (`Walk::key_bytes`, `None` last), and one
+/// entity is written once per pattern entry (two specialisations whose
+/// rows this unit holds resolved the name alike).
+fn settle(w: &mut Walk<'_>, ops: &mut Vec<Op>) {
+    let mut start = 0;
+    while start < ops.len() {
+        let Op::Name(_, entry, _) = ops[start] else {
+            start += 1;
+            continue;
+        };
+        let end = ops[start..]
+            .iter()
+            .position(|op| !matches!(op, Op::Name(_, x, _) if *x == entry))
+            .map_or(ops.len(), |n| start + n);
+        if end - start == 1 {
+            start = end;
+            continue;
+        }
+        let mut run: Vec<Keyed> = ops[start..end]
+            .iter()
+            .filter_map(|op| match *op {
+                Op::Name(entity, _, held) => Some((w.key_bytes(entity), entity, held)),
+                _ => None,
+            })
+            .collect();
+        // `None` (no mapped key) last.
+        run.sort_by(|a, b| match (&a.0, &b.0) {
+            (Some(x), Some(y)) => x.cmp(y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        let mut seen = HashSet::new();
+        run.retain(|&(_, entity, _)| seen.insert(w.entity(entity)));
+        let kept = run.len();
+        ops.splice(
+            start..end,
+            run.into_iter().map(|(_, entity, held)| Op::Name(entity, entry, held)),
+        );
+        start += kept;
+    }
+}
+
+/// One site-9 entry of a [`settle`] run: its entity's mapped key, its
+/// entity and its holder.
+type Keyed = (Option<Vec<u8>>, DeclId, Option<DeclId>);
 
 /// L4: where the entries of a role L3 does not join (a type, template or
 /// concept name: types are interned and keep no location) are written,
@@ -1573,7 +1684,7 @@ impl Triggers {
         let mut concepts: HashMap<DeclId, usize> = HashMap::new();
         let mut redecls: HashMap<DeclId, WrittenRefId> = HashMap::new();
         for r in rows {
-            let Some(h) = r.holder else { continue };
+            let Some(h) = r.holder.filter(|_| r.spec.is_none()) else { continue };
             first.entry(h).or_insert(r.entry.index());
             match refs.get(r.entry).role {
                 RefRole::Concept => {
@@ -1630,10 +1741,12 @@ impl Triggers {
     /// The trigger whose range row `r` is in, if any.
     fn covers(&self, r: &ledger::Row) -> Option<&'static str> {
         self.all.or_else(|| {
-            r.holder.and_then(|h| self.ranges.get(&h)).and_then(|&(lo, hi, which)| {
-                let i = r.entry.index();
-                (lo <= i && i <= hi).then_some(which)
-            })
+            r.holder.filter(|_| r.spec.is_none()).and_then(|h| self.ranges.get(&h)).and_then(
+                |&(lo, hi, which)| {
+                    let i = r.entry.index();
+                    (lo <= i && i <= hi).then_some(which)
+                },
+            )
         })
     }
 }
@@ -1695,13 +1808,19 @@ fn qualifier_range(ast: &Ast, r: WrittenRefId) -> Option<usize> {
     fires.then(|| last.unwrap_or(r.index()))
 }
 
-/// The locations of the name expressions under the roots the parts of the
-/// unit of entity `e`, read from `from`, walk (L3 "deferred"): the
-/// `noexcept` operand the resolved unit `exception_spec` writes
-/// (`demand::exception_spec_operand`) and the expressions of its
+/// The locations and declarations of the name expressions under the roots
+/// the parts of the unit of entity `e`, read from `from`, walk (L3
+/// "deferred"): the `noexcept` operand the resolved unit `exception_spec`
+/// writes (`demand::exception_spec_operand`) and the expressions of its
 /// `default_argument` units (`demand::default_argument_exprs`), found
-/// with `ExprArena::children` from each root.
-fn deferral_roots(w: &Walk<'_>, e: DeclId, from: Option<DeclId>) -> HashMap<Loc, ledger::PartOf> {
+/// with `ExprArena::children` from each root. An entry is deferred only
+/// to a part where a name expression has its location and its entity
+/// (the fourth review's note: the location alone was the key).
+fn deferral_roots(
+    w: &Walk<'_>,
+    e: DeclId,
+    from: Option<DeclId>,
+) -> HashMap<(Loc, DeclId), ledger::PartOf> {
     let mut at = HashMap::new();
     let Some(from) = from else { return at };
     let ast = w.ast;
@@ -1722,11 +1841,17 @@ fn deferral_roots(w: &Walk<'_>, e: DeclId, from: Option<DeclId>) -> HashMap<Loc,
                 break;
             }
             let n = ast.exprs.get(x);
-            if matches!(
-                n.kind(),
-                K::DeclRefExpr | K::MemberExpr | K::CXXOperatorCallExpr | K::UserDefinedLiteral
-            ) {
-                at.entry(n.loc()).or_insert(p);
+            let named = match n.kind() {
+                K::DeclRefExpr | K::MemberExpr => Some(ast.exprs.decl(x)),
+                K::CXXOperatorCallExpr | K::UserDefinedLiteral => callee(ast, x),
+                K::ConceptSpecializationExpr => DeclId::try_new(n.a()),
+                K::CXXFunctionalCastExpr
+                | K::CXXTemporaryObjectExpr
+                | K::CXXUnresolvedConstructExpr => ledger::ctad_template(ast, x),
+                _ => None,
+            };
+            if let Some(d) = named {
+                at.entry((n.loc(), d)).or_insert(p);
             }
             stack.extend(ast.exprs.children(x, &ast.lists));
         }
@@ -1753,17 +1878,24 @@ pub(crate) fn order_names(w: &mut Walk<'_>) {
         if count {
             let holder = row.holder.map(|h| w.ast.decls.get(h).kind());
             w.op_counts.name("t1", w.ast.written_refs.get(row.entry).role, holder);
+            w.op_counts.spec_row(row);
         }
-        ops.push(Op::Name(row.entity, row.entry));
+        let held = row.holder.or_else(|| row.spec.map(|x| w.ast.written_refs.spec(x).spec));
+        ops.push(Op::Name(row.entity, row.entry, held));
     }
     w.ledger = Some(book);
+    settle(w, &mut ops);
     let saved = w.take_unit();
     let mut stream = Stream::new();
     let mut marks = Vec::new();
     for op in ops {
-        let (es, _, _) = entry(w, op);
-        if let Op::Name(_, r) = op {
-            marks.push((stream.as_bytes().len(), w.ast.written_refs.name_lo(r)));
+        let ahead = stream.as_bytes().len();
+        let (es, written, _) = entry(w, op);
+        if !written {
+            continue;
+        }
+        if let Op::Name(_, r, _) = op {
+            marks.push((ahead, w.ast.written_refs.name_lo(r)));
         }
         stream.raw(es.as_bytes()).absorb(es.cause());
     }
@@ -1784,6 +1916,81 @@ pub(crate) const UNCLAIMED: Cause = Cause::Unaccounted("operands/unclaimed-name"
 /// determinate (KT1 2.9).
 pub(crate) const UNWALKED_LOCAL: Cause = Cause::Unsupported("operands/unwalked-local");
 
+/// Whether the written name of entry `r`, held by `held`, of local entity
+/// `d` that no numbering met is named from inside the expression that
+/// declares `d` (the coordinator's ruling 3 of fix round 4): `d` is a
+/// requires-expression's parameter, or it is declared in a
+/// lambda-expression and named from inside it: `d` is
+/// a closure type, or a context of `d` is (its call operator, a local of
+/// its body: the innermost such closure is the region), and the
+/// declaration holding the name is the region or under it, or under the
+/// region's owner (`Ast::closure_owner`: the declaration whose source
+/// holds the lambda-expression; not a namespace or the translation unit,
+/// which own a lambda of a namespace-scope expression), or is a context
+/// of the region that is no namespace (a specialisation's own row, Kiln
+/// §18.9, is held by its specialisation or the member instantiated from
+/// the pattern's holder: the instantiated closure of a default argument
+/// or of a member's bound is in the specialisation, and its owner is the
+/// parameter or the member). A name of a closure's entity is in the
+/// closure's scope, so inside the
+/// lambda-expression, or is its call (`[]{ ... }()`, held by the owner),
+/// or reaches it through an object of the closure's type, which no
+/// declaration outside an expression no stream walks has (a write of that
+/// type is indeterminate where it is). The names of such an expression
+/// that bind outside it are written as any other.
+fn self_contained(ast: &Ast, d: DeclId, r: WrittenRefId, held: Option<DeclId>) -> bool {
+    // A requires-expression's parameter is in scope in its requirements
+    // only, so every name of it is inside the requires-expression.
+    if ast.decls.get(d).ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::RequiresExprBody)
+    {
+        return true;
+    }
+    let mut region = None;
+    let mut x = Some(d);
+    for _ in 0..MAX_DEPTH {
+        let Some(c) = x else { break };
+        if ast.closure_lambda(c).is_some() {
+            region = Some(c);
+            break;
+        }
+        x = ast.decls.get(c).ctx();
+    }
+    let Some(region) = region else { return false };
+    let owner = ast.closure_owner(region).filter(|&o| {
+        !matches!(ast.decls.get(o).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    });
+    let under = |h: DeclId| {
+        let mut x = Some(h);
+        for _ in 0..MAX_DEPTH {
+            let Some(c) = x else { return false };
+            if c == region || Some(c) == owner {
+                return true;
+            }
+            x = ast.decls.get(c).ctx();
+        }
+        false
+    };
+    let holds = |h: DeclId| {
+        if matches!(ast.decls.get(h).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return false;
+        }
+        let mut x = ast.decls.get(region).ctx();
+        for _ in 0..MAX_DEPTH {
+            let Some(c) = x else { return false };
+            if c == h {
+                return true;
+            }
+            x = ast.decls.get(c).ctx();
+        }
+        false
+    };
+    let holders = ast.written_refs.holders(r);
+    match held {
+        Some(h) => under(h) || holds(h),
+        None => !holders.is_empty() && holders.iter().all(|&h| under(h)),
+    }
+}
+
 /// Writes one entry: its stream, whether it is written (S5), and the
 /// operands its walk met (S7).
 fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
@@ -1797,6 +2004,7 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
         w.names = Some(slip_model::wire::Encoder::default());
     }
     let mut es = Stream::new();
+    let mut skip = false;
     let site = match op {
         Op::Expr(site, e) => {
             es.uv(u64::from(site));
@@ -1817,15 +2025,23 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
         // the unit's number); one `write_ref` cannot write is
         // indeterminate.
         //
-        // A local that no numbering of the unit met (it is declared inside
-        // an expression no stream walks: a local class of a lambda in an
-        // array bound) is the named limit `UNWALKED_LOCAL`.
-        Op::Name(d, _) => {
+        // A local that no numbering of the unit met is declared inside an
+        // expression no stream walks. Named from inside that expression
+        // ([`self_contained`]: a lambda's closure, its call operator or a
+        // local of its body, a requires-expression's parameter), it is not
+        // written (the coordinator's ruling
+        // 3 of fix round 4); otherwise it is the named limit
+        // `UNWALKED_LOCAL`.
+        Op::Name(d, r, held) => {
             es.uv(u64::from(NAME));
             let mut ns = Stream::new();
             w.write_ref(&mut ns, d);
             if ns.cause() == Some(Cause::UndeclaredLocal) {
-                es.indeterminate(UNWALKED_LOCAL);
+                if self_contained(w.ast, d, r, held) {
+                    skip = true;
+                } else {
+                    es.indeterminate(UNWALKED_LOCAL);
+                }
             } else {
                 es.raw(ns.as_bytes()).absorb(ns.cause());
             }
@@ -1834,11 +2050,12 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
     };
     w.unit.operands.writing -= 1;
     let nested = std::mem::replace(&mut w.unit.operands.nested, saved).unwrap_or_default();
-    let written = site == ALIAS_ARGS
-        || site == UNKEPT
-        || site == NAME
-        || w.op_refs != refs
-        || es.cause().is_some();
+    let written = !skip
+        && (site == ALIAS_ARGS
+            || site == UNKEPT
+            || site == NAME
+            || w.op_refs != refs
+            || es.cause().is_some());
     // S5: what the walk of an entry that is not written met was not kept
     // (L3).
     if !written {
@@ -1851,7 +2068,9 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
         }
     }
     if counting(w) {
-        if site == UNKEPT {
+        if skip {
+            *w.op_counts.names.entry("self_contained".to_owned()).or_insert(0) += 1;
+        } else if site == UNKEPT {
             w.op_counts.unkept += 1;
         } else if written {
             w.op_counts.sites[usize::from(site)] += 1;

@@ -1,3 +1,5 @@
 exact derived
 added A::operator+(const A::X &, const A::X &)
 derived-changed f<A::X, A::X>(A::X, A::X)::<definition>
+# WP-156 fix round 4 (ruling 1): the instantiation's own row (Kiln §18.9) of the fold's operator names the overload on side B only; an expanded fold's call is at the `...`, not at the operator its pattern entry is at, so the row is not joined and is a site-9 entry (the change above, again).
+derived-added f<A::X, A::X>(A::X, A::X)::<definition>::<operands>

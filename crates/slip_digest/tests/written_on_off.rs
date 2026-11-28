@@ -107,7 +107,27 @@ fn wp067_written_changes_only_the_ledger_cause() {
     assert!(lost.is_empty(), "every unit without the table is the same with it: {lost:?}");
     let added: Vec<String> =
         on_plain.iter().filter(|u| !off_plain.contains(u)).map(|u| name(u.0)).collect();
-    assert_eq!(added, ["__builtin_va_list"], "the units only a site-9 entry demands");
+    // WP-156 fix round 4 (ruling 1): the satisfaction of `assignable_from`
+    // for `std::vector<bool>`'s iterators has its own rows (Kiln §18.9),
+    // site-9 entries of the concept's operand unit, which name the
+    // implicit assignment operators.
+    let mut added = added;
+    added.sort();
+    assert_eq!(
+        added,
+        [
+            "__builtin_va_list",
+            "std::_Bit_const_iterator::operator=(const std::_Bit_const_iterator &)",
+            "std::_Bit_const_iterator::operator=(const std::_Bit_const_iterator &)::<exception_spec>",
+            "std::_Bit_const_iterator::operator=(std::_Bit_const_iterator &&)",
+            "std::_Bit_const_iterator::operator=(std::_Bit_const_iterator &&)::<exception_spec>",
+            "std::_Bit_iterator::operator=(const std::_Bit_iterator &)",
+            "std::_Bit_iterator::operator=(const std::_Bit_iterator &)::<exception_spec>",
+            "std::_Bit_iterator::operator=(std::_Bit_iterator &&)",
+            "std::_Bit_iterator::operator=(std::_Bit_iterator &&)::<exception_spec>",
+        ],
+        "the units only a site-9 entry demands"
+    );
     let order: Vec<_> =
         off_digest.names.iter().filter(|(_, s)| s == "<order>::<operands>").collect();
     assert_eq!(order.len(), 1, "the operand unit of `<order>` without the table");

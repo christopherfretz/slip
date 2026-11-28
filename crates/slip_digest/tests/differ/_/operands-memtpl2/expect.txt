@@ -9,3 +9,5 @@ derived-added template <class> decltype(S::s() , u) i_M<n::S>::g(type-parameter-
 derived-removed i_M<n::S>::g<int>(int)
 derived-removed i_M<n::S>::g<int>(int)::<operands>
 derived-removed template <class> decltype(S::s() , u) i_M<n::S>::g(type-parameter-0-0)
+# WP-156 fix round 4 (ruling 1): the class specialisation's own row (Kiln §18.9) of `T::s` in the member template, whose unit is on one side only, is a site-9 entry of the class's definition.
+derived-changed i_M<n::S>::<definition>::<operands>
