@@ -52,7 +52,7 @@ fn ok_verdict(kind: VerdictKind) -> Verdict {
 }
 
 fn empty_digests() -> Digests {
-    Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: Vec::new() }
+    Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: Vec::new(), alt: None }
 }
 
 fn sample_entry(class: GroupClass, key: u8) -> Accepted {
@@ -85,6 +85,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         inputs: Some(Vec::new()),
         counters: vec![Counter { name: "verify.findings".to_owned(), value: 0 }],
         digests: Some(empty_digests()),
+        surplus: None,
         verdict,
         edits: None,
         binding: Some(Binding { overlay: None, declared: d(0x02), pre: 0 }),

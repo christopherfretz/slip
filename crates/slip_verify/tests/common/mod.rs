@@ -247,6 +247,7 @@ impl Run {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            surplus: None,
             existing_use: None,
             ownership: None,
             relaxed: None,
@@ -264,7 +265,7 @@ impl Run {
         }
         let mut s = self.base(obs, Status::Ok, "");
         s.counters = counters(by_kind);
-        s.digests = Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![] });
+        s.digests = Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None });
         s.names = Some(slip_model::names::Names::default());
         s.verdict = Some(verdict);
         let mut inputs = s.inputs.take().unwrap();

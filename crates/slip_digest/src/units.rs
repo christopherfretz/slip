@@ -80,6 +80,11 @@ pub(crate) struct Written {
     /// Relaxed digest draft when `Relax` is on and at least one site fired
     /// (`relax.rs`, WP-187).
     pub relaxed: Option<crate::relax::RelaxedDraft>,
+    /// Alternates offered by this written declaration (`ns_refs::alternates`,
+    /// `spec/digest.md` §3.4, §11; WP-143): `(alt_key, alt_digest)` pairs.
+    /// When two declarations write one unit `(class, file, key, digest)`,
+    /// `groups::build` takes the intersection of their alternates (F6).
+    pub alternates: Vec<(Digest, Digest)>,
 }
 
 /// Every declaration that is the first of a unit, in arena order
@@ -835,6 +840,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         denotes: None,
         emitted,
         relaxed,
+        alternates: Vec::new(),
     })
 }
 
@@ -1085,6 +1091,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         denotes: None,
         emitted: false,
         relaxed: None,
+        alternates: Vec::new(),
     }
 }
 

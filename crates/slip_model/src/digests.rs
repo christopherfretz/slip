@@ -110,6 +110,53 @@ pub struct Digests {
     /// `tu_digest` of `groups`.
     pub tu: Digest,
     pub groups: Vec<Group>,
+    /// Alternates of owned whole-namespace references (`spec/digest.md` §3.4,
+    /// §11; WP-143): present only when some unit of the image has an
+    /// alternate (never under the empty table or a table that gives no
+    /// namespace a second view key).
+    pub alt: Option<AltDigests>,
+}
+
+/// The alternates of a translation unit's `digests` section (`spec/digest.md`
+/// §3.4, §11; WP-143).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AltDigests {
+    /// [`tu_alt_digest`] of the section's `groups` with `self.groups`: each
+    /// group with an alternate sum contributes its alternate sum, every
+    /// other group its written sum.
+    pub tu: Digest,
+    /// The alternate sum of every group that has at least one alternate in
+    /// `alternates` and `indeterminate == 0`; strictly ascending by
+    /// `(class, file)`.
+    pub groups: Vec<AltGroupSum>,
+    /// Every alternate `(written -> alt)` of the image; non-empty, strictly
+    /// ascending by `(class, file, written_key, written_digest, alt_key,
+    /// alt_digest)`.
+    pub alternates: Vec<Alternate>,
+}
+
+/// A group's alternate sum (`spec/digest.md` §11): the sum of the group with
+/// every alternate of that group put in place of its written unit, over the
+/// set (`(Qg − {a}) ∪ {b}`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AltGroupSum {
+    pub class: GroupClass,
+    pub file: Vec<u8>,
+    pub count: u64,
+    pub digest: Digest,
+}
+
+/// One alternate of a declared (or `tu`) unit (`spec/digest.md` §3.4, §11):
+/// the unit `(written_key, written_digest)` in group `(class, file)` may
+/// also be compared as `(alt_key, alt_digest)` (`spec/verify.md` §4 step 1a).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Alternate {
+    pub class: GroupClass,
+    pub file: Vec<u8>,
+    pub written_key: Digest,
+    pub written_digest: Digest,
+    pub alt_key: Digest,
+    pub alt_digest: Digest,
 }
 
 /// `H("slip.group.v1", list<Unit>)` over units sorted and without
@@ -124,6 +171,31 @@ pub fn group_digest(units: &[Unit]) -> Digest {
     tagged_digest(GROUP_TAG, e.as_bytes())
 }
 
+/// The unit list of a group with every alternate in `alts` (belonging to
+/// that group) put in place of its written unit, as a set (`(Qg − {a}) ∪ {b}`):
+/// sorted and deduplicated by `(key, digest)`. Used to compute a group's
+/// [`AltGroupSum`] (`spec/digest.md` §11, WP-143).
+pub fn alt_group_units(units: &[Unit], alts: &[Alternate]) -> Vec<Unit> {
+    let mut out: Vec<Unit> = units
+        .iter()
+        .copied()
+        .filter(|u| !alts.iter().any(|a| a.written_key == u.key && a.written_digest == u.digest))
+        .collect();
+    for a in alts {
+        out.push(Unit { key: a.alt_key, digest: a.alt_digest, flags: 0 });
+    }
+    out.sort_unstable_by_key(|u| (u.key, u.digest));
+    out.dedup_by(|b, a| {
+        if a.key == b.key && a.digest == b.digest {
+            a.flags |= b.flags;
+            true
+        } else {
+            false
+        }
+    });
+    out
+}
+
 /// `H("slip.tu.v1", list<GroupSum>)` over groups sorted by `(class, file)`,
 /// which the caller ensures. A group's sum is `(class, file, count,
 /// indeterminate, digest)`; its unit list is not part of it.
@@ -136,6 +208,32 @@ pub fn tu_digest(groups: &[Group]) -> Digest {
             .uv(group.count)
             .uv(group.indeterminate)
             .digest(&group.digest);
+    }
+    tagged_digest(TU_TAG, e.as_bytes())
+}
+
+/// `H("slip.tu.v1", list<GroupSum>)` taking each group's alternate sum from
+/// `alt_groups` (strictly ascending by `(class, file)`) where present
+/// (`indeterminate` 0) and its written sum otherwise (`spec/digest.md` §11,
+/// `spec/verify.md` §4.1; WP-143).
+pub fn tu_alt_digest(groups: &[Group], alt_groups: &[AltGroupSum]) -> Digest {
+    let mut e = Encoder::new();
+    e.count(groups.len());
+    let mut at = 0usize;
+    for group in groups {
+        if let Some(a) = alt_groups.get(at)
+            && a.class == group.class
+            && a.file == group.file
+        {
+            at += 1;
+            e.uv(a.class as u64).bytes(&a.file).uv(a.count).uv(0).digest(&a.digest);
+        } else {
+            e.uv(group.class as u64)
+                .bytes(&group.file)
+                .uv(group.count)
+                .uv(group.indeterminate)
+                .digest(&group.digest);
+        }
     }
     tagged_digest(TU_TAG, e.as_bytes())
 }

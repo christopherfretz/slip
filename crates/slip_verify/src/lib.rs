@@ -32,7 +32,8 @@ pub mod run;
 pub mod spelling;
 
 pub use compare::{
-    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
-    comparable, compare_groups, compare_groups_relaxed, names_changed, unverifiable, verdict,
+    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, apply_step1a,
+    at_sums, comparable, compare_groups, compare_groups_full, compare_groups_relaxed,
+    compare_groups_with_alternates, names_changed, taken_alternates, unverifiable, verdict,
     verified,
 };

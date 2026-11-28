@@ -448,7 +448,13 @@ fn verify_shard_with_relaxed(
         outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
         inputs: Some(Vec::new()),
         counters,
-        digests: Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: Vec::new() }),
+        digests: Some(Digests {
+            scheme: SCHEME,
+            tu: tu_digest(&[]),
+            groups: Vec::new(),
+            alt: None,
+        }),
+        surplus: None,
         verdict: Some(Verdict {
             kind: VerdictKind::Verified,
             pre: pre_id,
