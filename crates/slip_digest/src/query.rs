@@ -252,6 +252,7 @@ impl<'a> Keys<'a> {
         {
             return Err(NoKey::ContentKeyed);
         }
+        self.w.ensure_ns_table();
         match self.w.key(e) {
             KeyRes::Key { id, cause: None, .. } => Ok(id),
             KeyRes::None(None) => Err(NoKey::NotAUnit),
@@ -271,17 +272,20 @@ impl<'a> Keys<'a> {
     /// A5 (WP-141): the single key R1 writes for namespace `ns` named to
     /// find `found` (`None`: `Ref::views`, or no key).
     pub(crate) fn ns_found_key(&mut self, ns: DeclId, found: &[DeclId]) -> Option<Digest> {
+        self.w.ensure_ns_table();
         self.w.ns_found_key(ns, found)
     }
 
     /// A5: the view keys of namespace `ns`.
     pub(crate) fn ns_view_keys(&mut self, ns: DeclId) -> Vec<Digest> {
+        self.w.ensure_ns_table();
         self.w.ns_view_keys(ns).into_iter().map(|(_, k)| k).collect()
     }
 
     /// A5: the key of the whole reading `d` (a using-directive or alias)
     /// writes for its target (`None`: not whole).
     pub(crate) fn ns_whole_key(&mut self, d: DeclId) -> Option<Digest> {
+        self.w.ensure_ns_table();
         self.w.ns_whole_key(d)
     }
 

@@ -969,6 +969,7 @@ fn run_kept_inner<R>(
     }
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
+    w.ensure_ns_table();
     let mut written: Vec<Written> = Vec::new();
     // The names digests (digest §9 "The names digest"): by the index in
     // `written` of the entity's unit, which its resolved units' strings

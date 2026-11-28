@@ -1,0 +1,6 @@
+# WP-144 N11: `acme::child` has clean mapped member `g()`, propagating
+# `clean_holds_mapped` upward to `acme` and clearing `acme.holds1_cause`
+# despite aborted sibling `f()`, so `call_r1` (R1 on `acme`) and
+# `legacy (the moved part of acme)` are NOT indeterminate.
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

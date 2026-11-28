@@ -237,6 +237,81 @@ fn records_under_rules() {
     assert_eq!(named(&post_recs, "fresh::f(fresh::S)").id, named(&pre_recs, "old::f(old::S)").id);
 }
 
+// WP-144 (PR 2b): `Record::local` and `Record::files` distinguish
+// namespaces and program-wide entities (`local: false`, `files: []`) from
+// local entities (`local: true`, `files` = sorted, deduplicated
+// expansion-location subject paths of every declaration in the chain).
+#[test]
+fn wp144_record_local_and_files() {
+    let files = [
+        (
+            "main.cpp",
+            "#include \"h.h\"\n\
+             namespace acme {\n\
+               int ext_fn(int) { return 1; }\n\
+               struct S {};\n\
+               using Alias = int;\n\
+               static int helper() { return 2; }\n\
+               namespace { int anon_fn() { return 3; } }\n\
+               static_assert(true);\n\
+               MAKE_STATIC(macro_fn)\n\
+             }\n",
+        ),
+        (
+            "h.h",
+            "#define MAKE_STATIC(name) static int name() { return 4; }\n\
+             namespace acme {\n\
+               static int helper();\n\
+             }\n",
+        ),
+    ];
+    let ((recs, out), errors) = with_input(&files, "c++20", &[], |input| {
+        let rules = RuleTable::empty();
+        let recs = records(input, &rules, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+        let out = slip_digest::digest(
+            input,
+            &Options {
+                rules: &rules,
+                read_only: slip_digest::ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+            },
+        );
+        (recs, out)
+    })
+    .expect("parses");
+    assert_eq!(errors, 0);
+    let recs = recs.expect("records");
+    check(&recs, &out).unwrap();
+    // Namespace, program-wide entities, and `<order>`: `local: false`, empty `files`.
+    for name in ["acme", "acme::ext_fn(int)", "acme::S", "acme::Alias", "<order>"] {
+        let r = named(&recs, name);
+        assert!(!r.local, "{name} is not local: {r:?}");
+        assert!(r.files.is_empty(), "{name} has no local files: {r:?}");
+    }
+    // `static int helper()` declared in `h.h` and defined in `main.cpp`:
+    // both files, sorted.
+    let helper = named(&recs, "acme::helper()");
+    assert!(helper.local, "{helper:?}");
+    assert_eq!(helper.files, vec![b"h.h".to_vec(), b"main.cpp".to_vec()]);
+    // Unnamed-namespace member: local, in `main.cpp`.
+    let anon = named(&recs, "acme::(anonymous namespace)::anon_fn()");
+    assert!(anon.local, "{anon:?}");
+    assert_eq!(anon.files, vec![b"main.cpp".to_vec()]);
+    // Repeatable (`static_assert`): local, in `main.cpp`.
+    let sa = named(&recs, "acme::<static_assert>");
+    assert!(sa.local, "{sa:?}");
+    assert_eq!(sa.files, vec![b"main.cpp".to_vec()]);
+    // Macro-expanded declaration: expansion location (`main.cpp`), not spelling (`h.h`).
+    let macro_fn = named(&recs, "acme::macro_fn()");
+    assert!(macro_fn.local, "{macro_fn:?}");
+    assert_eq!(macro_fn.files, vec![b"main.cpp".to_vec()]);
+}
+
 /// Pairs for which `records` is `Err`, with the reason: each is a finding
 /// about the walk (a key that is not the same when computed again).
 const ALLOWED_ERR: &[(&str, &str)] = &[];
