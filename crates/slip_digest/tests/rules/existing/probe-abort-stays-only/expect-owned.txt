@@ -1,0 +1,9 @@
+# All files owned: `dep_m` is now owned and moves into `legacy`, while `acme` still depends on `f`'s abort.
+removed acme
+removed acme::dep_m()
+indeterminate acme
+indeterminate acme::dep_m()
+indeterminate acme::g()
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate u()

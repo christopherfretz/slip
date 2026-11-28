@@ -1,0 +1,7 @@
+# `acme::inner` propagates `holds0_cause` to enclosing `acme` (which has `holds[0] = false`),
+# so `ByKey::key_causes[acme]` makes `r2_user::<using_directive modern>` indeterminate.
+indeterminate acme
+indeterminate acme::inner
+indeterminate r2_user::<using_directive modern>
+indeterminate template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)
