@@ -859,8 +859,8 @@ is why S5 keeps the mover out.
 
 | | Gap | Closed by |
 |---|---|---|
-| **G-dep** | **A qualifier added to a dependent name.** WP-154 covers a dependent token *respelled for a rename*; a spelled obligation answered by an unresolved name fails. `cast<T>(v)`, `make_range(a, b)`, `handleErrors(...)` with dependent arguments in owned templates must become `llvm::cast<T>(v)`. | Package M4-V2 (trusted base, design first): a `Declared.tokens` entry "qualified by namespace `N`", accepted when (i) the post-image qualifier is non-dependent and denotes `N` under the rules, (ii) the pre-image found set at the definition equals the post-image found set under the rules, (iii) every recorded instantiation's digest is equal (already compared), with WP-154's witness rule for a pattern no observer instantiates. |
-| **G-pat** | **A pattern whose definition-context found set differs, with nothing edited.** A template pattern's digest holds the lookup set of a dependent call or operator at the definition (`oper_lookups`, the unresolved lookup's set). A moved template's new chain is `acme`, which in any real destination declares `operator==`, `swap`, `begin`: the set differs, and **every moved template with a dependent operator would be a finding** (review 1, MF3, `s12`). | Package M4-V2 too (one design with G-dep and G-str): a difference in a pattern's found set is accepted when **every recorded instantiation's selection at that node is equal** under the rules, and a **witness rule** holds: at least one instantiation in some observer, else the pattern is listed `unwitnessed` (a note by default; a finding under the strict flag WP-154 defines). The difference itself is counted in the report. A pattern whose post-image does not compile (`s12` (b)) is R6b (i)'s refusal in the plan and a post-image error otherwise. |
+| **G-dep** | **A qualifier added to a dependent name.** WP-154 covers a dependent token *respelled for a rename*; a spelled obligation answered by an unresolved name fails. `cast<T>(v)`, `make_range(a, b)`, `handleErrors(...)` with dependent arguments in owned templates must become `llvm::cast<T>(v)`. | Package M4-V2b (trusted base; designed in `notes/m4-trusted-base-gaps.md`): a `Declared.tokens` entry "qualified by namespace `N`", accepted when (i) the post-image qualifier is non-dependent and denotes `N` under the rules, (ii) the pre-image found set at the definition equals the post-image found set under the rules, (iii) every recorded instantiation's digest is equal (already compared), with WP-154's witness rule for a pattern no observer instantiates. |
+| **G-pat** | **A pattern whose definition-context found set differs, with nothing edited.** A template pattern's digest holds the lookup set of a dependent call or operator at the definition (`oper_lookups`, the unresolved lookup's set). A moved template's new chain is `acme`, which in any real destination declares `operator==`, `swap`, `begin`: the set differs, and **every moved template with a dependent operator would be a finding** (review 1, MF3, `s12`). | Package M4-V2a (one design with G-dep and G-str): a difference in a pattern's found set is accepted when **every recorded instantiation's selection at that node is equal** under the rules, and a **witness rule** holds: at least one instantiation in some observer, else the pattern is listed `unwitnessed` (a note by default; a finding under the strict flag WP-154 defines). The difference itself is counted in the report. A pattern whose post-image does not compile (`s12` (b)) is R6b (i)'s refusal in the plan and a post-image error otherwise. |
 | **G-str** | **An edited argument that is also stringised.** gtest's `EXPECT_EQ(a, b)` and, with assertions on, `assert(e)` substitute the argument *and* make a string of it. Requalifying inside changes the string, so the holder's digest differs. | Package M4-V3 (trusted base, design first): a string literal that Kiln marks `Made{Stringize}` is digested with the argument's tokens inside applied edit ranges replaced by a marker, pre- and post-image alike; each such string is a note in the report, and a finding under `--strict-strings`. Precedent: WP-112. Without it, unit tests and every assertion build fail to verify. |
 | G-kept | The `kept` list at scale, written from the basis and checked against `spec/verify.md` §9.2's `direct` and `kept_via`. | Package M4-V1. |
 | G-op | `slip_kiln::written` leaves out the `Operator` and `UdSuffix` roles (a WP-163 note). R6b reads them. Not trusted base: the digest already has every callee. | Package M4-R3a. |
@@ -1195,7 +1195,7 @@ on top, or consume its format.
 | 5 | Operator and literal-operator roles in `slip_kiln::written` | **M4-R3a** (WP-176) | used through the engine |
 | 6 | **One Rust rule engine**: R1–R12, U1–U4 | **M4-R1a, R1b, R2, R4, R6** | 08 R1b, R1c and R2 bind it as host calls (`spell`, `requalify`, `insert_using_directive`); no second implementation, no second test list |
 | 7 | The declared writer (`rules`, `files`, `kept`, `existing`, `tokens`); TB | **M4-V1** | 08 R1a's `expect_relocated`, `expect_kept`, `expect_existing` call it |
-| 8 | G-dep, G-pat, G-str; TB | **M4-VD** (WP-179; design), **M4-V2**, **M4-V3** | depends on them |
+| 8 | G-dep, G-pat, G-str; TB | **M4-VD** (WP-179; design), **M4-V2a-0**, **M4-V2a**, **M4-V2b**, **M4-V3** | depends on them |
 | 9 | One wrap and header-copy routine | **M4-M1b** | 08 E8 (`reopen`) calls it |
 | 10 | The fixture family as the shared oracle; the equality test | **M4-H1a** (WP-177), **H1b** (WP-178), **H1c**, **M4-EQ** | 08 L2 is tested against them |
 
@@ -1203,7 +1203,7 @@ on top, or consume its format.
 
 ```
 wave 1:  M4-F1  M4-F2  M4-R3a  M4-H1a  M4-H1b  M4-VD  (M4-V4 when a seat is free)
-wave 2:  M4-S0  M4-M1a  M4-M1b  M4-R1a  M4-R1b  M4-V1   then M4-V2, M4-V3 as VD is reviewed
+wave 2:  M4-S0  M4-M1a  M4-M1b  M4-R1a  M4-R1b  M4-V1   then M4-V2a-0, M4-V3, and M4-V2a, M4-V2b as WP-154 lands
 wave 3:  M4-C1  M4-R2  M4-R4  M4-R5  M4-R6  M4-P1  M4-H1c
 wave 4:  M4-H2  M4-G1  M4-SC1  M4-H3  M4-EQ
 ```
@@ -1452,23 +1452,21 @@ shared #6)
 - STOP: any disagreement with `spec/verify.md` §9.2's `direct` and
   `kept_via`.
 
-**M4-V2. Dependent qualification and pattern found sets** (M; **TB**;
-**critical path**; shared #8)
-- Does: G-dep and G-pat as VD specifies.
-- Needs: M4-VD reviewed; WP-154's stages on `main`.
-- Tests and mutations from the design; at least: a qualifier that
-  denotes another namespace; found sets that differ with an
-  instantiation whose selection differs (finding); found sets that
-  differ with every selection equal (accepted, counted); an
-  unwitnessed pattern; `s12` (a) accepted and (b) not.
-
-**M4-V3. Stringised arguments** (M; **TB**; **critical path** for
-rung 3; shared #8)
-- Does: G-str as VD specifies.
+**M4-V2a-0. The relaxed-pair core** (S–M; **TB**; **critical path**; shared #8; WP-187)
+- Does: `notes/m4-trusted-base-gaps.md` §1.1 to §1.4 and §5.1. No verdict changes.
 - Needs: M4-VD reviewed.
-- Tests and mutations from the design; at least: a string change
-  outside an edit range is a finding; the note is counted; strict
-  mode; an argument stringised and never substituted.
+
+**M4-V3. Stringised arguments** (M; **TB**; **critical path** for rung 1's unit-test observer; shared #8; WP-188)
+- Does: G-str for spelled obligations (§4 there), `OVLY` 2.
+- Needs: M4-V2a-0.
+
+**M4-V2a. Pattern found sets** (M; **TB**; **critical path**; shared #8; WP-189)
+- Does: G-pat (§3 there), and the operator join of Kiln §18.13.7.
+- Needs: M4-V2a-0; WP-154 stage 1 on `main`.
+
+**M4-V2b. Dependent qualification** (M; **TB**; **critical path**; shared #8; WP-190)
+- Does: G-dep (§2, §1.5 there); token claims in stringised arguments.
+- Needs: M4-V2a; WP-154's stages 1 to 3 on `main`.
 
 ### 17.5 Wave 3
 
@@ -1560,7 +1558,7 @@ shared #6)
 **M4-R6. Dependent names** (M; **critical path** for rung 3; shared
 #6)
 - Does: R9, replacing R1a's interim.
-- Needs: M4-R1b, M4-V2.
+- Needs: M4-R1b, M4-V2b.
 - Tests (H1b): `dependent-found-set-stays-qualified`,
   `dependent-split-refused`, `dependent-adl-at-instantiation-refused`,
   `dependent-uninstantiated-witness`, `dependent-no-edit-empty-set-kept`
@@ -1663,7 +1661,7 @@ should-fixes were accepted.
 |---|---|
 | MF1 scope exemption | R2(0); §6.1's found-in scope; U1 (ii)'s classes |
 | MF2 facts depend on decisions | §3.3 rewritten as raw facts; the fold applies S1–S7; the macro fact dropped for reduce's unanimity (§9.2) |
-| MF3 pattern digests | G-pat (§12.3), packaged with G-dep in M4-V2 and designed in M4-VD; R9 refuses only names that need an edit; R6b (i)'s hiding test |
+| MF3 pattern digests | G-pat (§12.3), packaged as M4-V2a (G-dep in M4-V2b) and designed in M4-VD; R9 refuses only names that need an edit; R6b (i)'s hiding test |
 | MF4 S5 by name | functions by key, the rest by name |
 | MF5 hidden friends | R6a (iii): greedy test or digest equality; `adl_only` only where a rule would qualify |
 | MF6 one stayer pins every macro block | §9.3: edit at the definition plus tier 0 wraps in the expanding file |

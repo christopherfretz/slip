@@ -16,7 +16,9 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
+use std::hash::BuildHasher;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -31,11 +33,12 @@ use slip_kiln::Lookups;
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse};
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
-use slip_model::formats::content_id;
+use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
+use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -100,6 +103,24 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>);
 /// `CompareError` (step 5), with the observer's main file.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
+    verify_caching(store, job, params, &mut HashSet::new())
+}
+
+/// [`verify`], remembering the content ids of ownership list blobs already
+/// published to `store` in `published` so a worker skips redundant
+/// `Store::publish_blob` calls across observers (`spec/model.md` §8.9,
+/// WP-150 stage 2).
+///
+/// # Errors
+///
+/// As [`verify`], plus a failure publishing an ownership list blob.
+#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
+pub fn verify_caching<S: BuildHasher>(
+    store: &Store,
+    job: &Job,
+    params: &Params,
+    published: &mut HashSet<Digest, S>,
+) -> Result<Shard, String> {
     if job.phase != Phase::Verify {
         return Err("the verify task runs phase verify only; the job is of phase map".to_owned());
     }
@@ -139,9 +160,19 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
     // WP-118: what the walk says of the rebuilt files: section 33 from it
     // (R6.4, R1.3), and guard RB below.
     let walked_rebuilt = std::mem::take(&mut output.rebuilt);
+    // WP-150 stage 2: section 35 (ownership list blobs) and its counters,
+    // on every `ok` verify shard under non-empty rules (inert for verdicts).
+    let ownership = if rules.is_empty() {
+        None
+    } else {
+        let made = std::mem::take(&mut output.made);
+        let fixed = std::mem::take(&mut output.fixed);
+        Some(publish_ownership_lists(store, &made, &fixed, published)?)
+    };
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
+    post.ownership = ownership;
     let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
         Ok(post.finish(&mut shard, unverifiable(reason, pre_id, rules_id)))
     };
@@ -694,6 +725,10 @@ struct Post {
     rebuilt_use: Option<RebuiltUse>,
     /// Section 34 (WP-144), when it is not empty.
     existing_use: Option<ExistingUse>,
+    /// Section 35 (WP-150 stage 2): the sorted ownership list blob ids and
+    /// their five `verify.ownership.*` counters, when the rule table is not
+    /// empty.
+    ownership: Option<(Vec<Digest>, Vec<Counter>)>,
 }
 
 impl Post {
@@ -732,6 +767,7 @@ impl Post {
             spellings: None,
             rebuilt_use: None,
             existing_use,
+            ownership: None,
         }
     }
 
@@ -768,6 +804,7 @@ impl Post {
             spellings,
             rebuilt_use,
             existing_use,
+            ownership,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -800,6 +837,10 @@ impl Post {
             counters.extend(spelling_counters);
             section
         });
+        let ownership = ownership.map(|(lists, ownership_counters)| {
+            counters.extend(ownership_counters);
+            lists
+        });
         counters.sort_by(|a, b| a.name.cmp(&b.name));
         for grp in &mut digests.groups {
             grp.units = None;
@@ -817,8 +858,110 @@ impl Post {
         out.spellings = spellings;
         out.rebuilt_use = rebuilt_use;
         out.existing_use = existing_use;
+        out.ownership = ownership;
         out
     }
+}
+
+/// Groups the walk's `made` and `fixed` entries by `(file, through)`,
+/// encodes each non-empty group as an [`OwnershipList`] blob, publishes it
+/// via [`Store::publish_blob`] unless its content id is already in
+/// `published`, and returns `(list_ids, counters)` (`spec/model.md` §8.9,
+/// WP-150 stage 2).
+///
+/// The returned `list_ids` are strictly ascending (empty when there are no
+/// entries). The counters (`verify.ownership.made`, `.fixed`, `.lists`,
+/// `.bytes`, `.clipped`) are a deterministic function of this observer's
+/// lists, never of `published`.
+#[derive(Default)]
+struct OwnershipGroup {
+    made: Vec<MadeEntry>,
+    /// Each `FixedEntry` paired with whether its display `name` was clipped
+    /// to at most `MESSAGE_MAX` (4096) bytes (`verify.ownership.clipped`).
+    fixed: Vec<(FixedEntry, bool)>,
+}
+
+fn publish_ownership_lists<S: BuildHasher>(
+    store: &Store,
+    made: &[slip_digest::Made],
+    fixed: &[slip_digest::Fixed],
+    published: &mut HashSet<Digest, S>,
+) -> Result<(Vec<Digest>, Vec<Counter>), String> {
+    let mut groups: BTreeMap<(&[u8], &[u8]), OwnershipGroup> = BTreeMap::new();
+    for m in made {
+        let entry =
+            MadeEntry { key: m.key, post: m.post, rule: m.rule, line: m.line, column: m.column };
+        groups.entry((m.file.as_slice(), &[])).or_default().made.push(entry);
+    }
+    for f in fixed {
+        let clipped = clip_message(&f.name);
+        let was_clipped = clipped.len() < f.name.len();
+        let entry = FixedEntry {
+            key: f.key,
+            as_: match f.as_ {
+                slip_digest::FixedAs::T => FixedAs::T,
+                slip_digest::FixedAs::M => FixedAs::M,
+            },
+            line: f.line,
+            column: f.column,
+            name: clipped.to_owned(),
+        };
+        groups
+            .entry((f.file.as_slice(), f.through.as_slice()))
+            .or_default()
+            .fixed
+            .push((entry, was_clipped));
+    }
+    let mut ids: Vec<Digest> = Vec::with_capacity(groups.len());
+    let mut made_total: u64 = 0;
+    let mut fixed_total: u64 = 0;
+    let mut bytes_total: u64 = 0;
+    let mut clipped_total: u64 = 0;
+    for ((file, through), OwnershipGroup { made: mut made_entries, fixed: mut fixed_entries }) in
+        groups
+    {
+        made_entries.sort_by_key(|m| (m.key, m.post, m.rule, m.line, m.column));
+        made_entries.dedup_by_key(|m| (m.key, m.post));
+        fixed_entries.sort_by(|(a, _), (b, _)| {
+            (a.key, a.as_, a.line, a.column, &a.name)
+                .cmp(&(b.key, b.as_, b.line, b.column, &b.name))
+        });
+        fixed_entries.dedup_by_key(|(f, _)| (f.key, f.as_));
+        clipped_total += fixed_entries.iter().filter(|(_, clipped)| *clipped).count() as u64;
+        let fixed_entries: Vec<FixedEntry> = fixed_entries.into_iter().map(|(f, _)| f).collect();
+        let list = OwnershipList {
+            file: file.to_vec(),
+            through: through.to_vec(),
+            made: made_entries,
+            fixed: fixed_entries,
+        };
+        let bytes = list.to_bytes();
+        let id = content_digest(&bytes);
+        if !published.contains(&id) {
+            let stored = store
+                .publish_blob(&bytes)
+                .map_err(|e| format!("cannot publish ownership list {id}: {e}"))?;
+            debug_assert_eq!(stored, id);
+            published.insert(id);
+        }
+        made_total += list.made.len() as u64;
+        fixed_total += list.fixed.len() as u64;
+        bytes_total += bytes.len() as u64;
+        ids.push(id);
+    }
+    ids.sort();
+    ids.dedup();
+    let counters = [
+        ("verify.ownership.bytes", bytes_total),
+        ("verify.ownership.clipped", clipped_total),
+        ("verify.ownership.fixed", fixed_total),
+        ("verify.ownership.lists", ids.len() as u64),
+        ("verify.ownership.made", made_total),
+    ]
+    .iter()
+    .map(|&(name, value)| Counter { name: name.to_owned(), value })
+    .collect();
+    Ok((ids, counters))
 }
 
 /// Section 33 (WP-118 §4.4) of an `ok` verify shard, from the walk's
@@ -1493,6 +1636,177 @@ mod tests {
         };
         assert_eq!(still_there_with(&f, missing), Err(Left::Gone));
         assert!(!as_recorded_with(&f.path, missing));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_store(label: &str) -> (PathBuf, Store) {
+        let base = std::env::var_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map_or_else(
+            || {
+                let exe = std::env::current_exe().unwrap();
+                exe.parent().and_then(Path::parent).and_then(Path::parent).unwrap().join("tmp")
+            },
+            PathBuf::from,
+        );
+        let dir = base.join(format!("wp150-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("store"), slip_exec::store::Access::Shared).unwrap();
+        (dir, store)
+    }
+
+    fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
+        counters.iter().find(|c| c.name == name).map(|c| c.value)
+    }
+
+    // WP-150 stage 2 fix round 1 (SF1 #6, #7):
+    // - Writer dedup preserves both `T` and `M` fixed entries for the same key.
+    // - Writer dedup preserves multiple `made` entries with the same key and
+    //   distinct `post` values (including `None` vs `Some`).
+    #[test]
+    fn wp150_stage2_publish_dedup() {
+        let (dir, store) = test_store("dedup");
+        let mut published = HashSet::new();
+        let key = Digest([0x42; 32]);
+        let made_entry = |rule, post, line| slip_digest::Made {
+            key,
+            rule,
+            post,
+            file: b"/s/a.h".to_vec(),
+            line,
+            column: 1,
+            name: "a".to_owned(),
+        };
+        let fixed_entry = |as_, line, name: &str| slip_digest::Fixed {
+            key,
+            as_,
+            file: b"/s/a.h".to_vec(),
+            line,
+            column: 1,
+            name: name.to_owned(),
+            through: Vec::new(),
+        };
+        let made = vec![
+            made_entry(0, None, 1),
+            made_entry(1, Some(Digest([0x10; 32])), 2),
+            made_entry(2, Some(Digest([0x10; 32])), 3),
+            made_entry(1, Some(Digest([0x20; 32])), 4),
+        ];
+        let fixed = vec![
+            fixed_entry(slip_digest::FixedAs::T, 10, "old::f(int)"),
+            fixed_entry(slip_digest::FixedAs::T, 11, "dup"),
+            fixed_entry(slip_digest::FixedAs::M, 12, "old::f(int)"),
+        ];
+
+        let (ids, counters) =
+            publish_ownership_lists(&store, &made, &fixed, &mut published).unwrap();
+        assert_eq!(ids.len(), 1);
+        let bytes = store.read_blob(&ids[0]).unwrap().unwrap();
+        let list = OwnershipList::from_bytes(&bytes).unwrap();
+        assert_eq!(list.made.len(), 3, "all three distinct (key, post) made entries kept");
+        assert_eq!(
+            list.made.iter().map(|m| m.post).collect::<Vec<_>>(),
+            vec![None, Some(Digest([0x10; 32])), Some(Digest([0x20; 32]))]
+        );
+        assert_eq!(list.fixed.len(), 2, "both T and M fixed entries for the same key kept");
+        assert_eq!(list.fixed[0].as_, FixedAs::T);
+        assert_eq!(list.fixed[1].as_, FixedAs::M);
+        assert_eq!(counter_of(&counters, "verify.ownership.made"), Some(3));
+        assert_eq!(counter_of(&counters, "verify.ownership.fixed"), Some(2));
+        assert_eq!(counter_of(&counters, "verify.ownership.lists"), Some(1));
+        assert_eq!(counter_of(&counters, "verify.ownership.bytes"), Some(bytes.len() as u64));
+        assert_eq!(counter_of(&counters, "verify.ownership.clipped"), Some(0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // WP-150 stage 2 fix round 1 (SF1 #11; SF2): exact 4096-byte `Fixed.name`
+    // is not clipped (`verify.ownership.clipped == 0`); names > 4096 bytes
+    // (including multi-byte UTF-8 straddling byte 4096) are clipped cleanly at
+    // a UTF-8 char boundary and counted in `verify.ownership.clipped`.
+    #[test]
+    fn wp150_stage2_publish_name_clipping() {
+        use slip_model::formats::MESSAGE_MAX;
+
+        let (dir, store) = test_store("clip");
+        let mut published = HashSet::new();
+        let entry = |k, as_, line, name: String| slip_digest::Fixed {
+            key: Digest([k; 32]),
+            as_,
+            file: b"/s/clip.h".to_vec(),
+            line,
+            column: 1,
+            name,
+            through: Vec::new(),
+        };
+
+        let exact_4096 = "a".repeat(MESSAGE_MAX);
+        let (exact_ids, exact_counters) = publish_ownership_lists(
+            &store,
+            &[],
+            &[entry(0x01, slip_digest::FixedAs::T, 1, exact_4096.clone())],
+            &mut published,
+        )
+        .unwrap();
+        let exact_list =
+            OwnershipList::from_bytes(&store.read_blob(&exact_ids[0]).unwrap().unwrap()).unwrap();
+        assert_eq!(exact_list.fixed[0].name, exact_4096, "exact 4096-byte name must not clip");
+        assert_eq!(counter_of(&exact_counters, "verify.ownership.clipped"), Some(0));
+
+        let over_ascii = "b".repeat(MESSAGE_MAX + 1);
+        let mut over_utf8 = "x".repeat(MESSAGE_MAX - 1);
+        over_utf8.push('é');
+        assert_eq!(over_utf8.len(), MESSAGE_MAX + 1);
+
+        let clip_fixed = vec![
+            entry(0x01, slip_digest::FixedAs::T, 1, exact_4096.clone()),
+            entry(0x02, slip_digest::FixedAs::T, 2, over_ascii),
+            entry(0x03, slip_digest::FixedAs::M, 3, over_utf8),
+        ];
+        let (clip_ids, clip_counters) =
+            publish_ownership_lists(&store, &[], &clip_fixed, &mut published).unwrap();
+        let clip_list =
+            OwnershipList::from_bytes(&store.read_blob(&clip_ids[0]).unwrap().unwrap()).unwrap();
+        assert_eq!(clip_list.fixed[0].name, exact_4096);
+        assert_eq!(clip_list.fixed[1].name, "b".repeat(MESSAGE_MAX));
+        assert_eq!(clip_list.fixed[2].name, "x".repeat(MESSAGE_MAX - 1));
+        assert_eq!(counter_of(&clip_counters, "verify.ownership.fixed"), Some(3));
+        assert_eq!(counter_of(&clip_counters, "verify.ownership.clipped"), Some(2));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // WP-150 stage 2 fix round 1 (SF1 #8): a failed `publish_blob` must NOT
+    // insert the blob id into `published`, so a retry after the failure clears
+    // actually writes the blob to disk. Uses a regular-file collision at
+    // `<store>/blobs` so `publish_blob` fails reliably even when running as root.
+    #[test]
+    fn wp150_stage2_failed_publish_blob_does_not_cache() {
+        let (dir, store) = test_store("fail-publish");
+        let blobs_entry = store.root().join("blobs");
+        std::fs::write(&blobs_entry, b"not a directory").unwrap();
+
+        let fixed = vec![slip_digest::Fixed {
+            key: Digest([0x55; 32]),
+            as_: slip_digest::FixedAs::T,
+            file: b"/s/d.h".to_vec(),
+            line: 1,
+            column: 1,
+            name: "old::hook(int)".to_owned(),
+            through: Vec::new(),
+        }];
+        let mut published = HashSet::new();
+        let err = publish_ownership_lists(&store, &[], &fixed, &mut published).unwrap_err();
+        assert!(err.contains("cannot publish ownership list"), "{err}");
+        assert!(published.is_empty(), "failed publish_blob must not record id in cache");
+
+        // Restore `blobs/` and retry with the same `published` set: must now publish.
+        std::fs::remove_file(&blobs_entry).unwrap();
+        let (ids, _) = publish_ownership_lists(&store, &[], &fixed, &mut published).unwrap();
+        assert_eq!(ids.len(), 1);
+        assert!(published.contains(&ids[0]));
+        assert!(store.blob_path(&ids[0]).exists(), "retry must publish blob to disk");
+        assert!(store.read_blob(&ids[0]).unwrap().is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
