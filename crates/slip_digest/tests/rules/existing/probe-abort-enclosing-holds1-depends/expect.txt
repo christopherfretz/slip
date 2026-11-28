@@ -1,0 +1,7 @@
+# `acme::inner` has only aborted `f` (`holds1_cause`), propagating `holds1_cause` to enclosing `acme`
+# (which has no clean mapped member), so `legacy (the moved part of acme)` IS indeterminate while
+# `acme`, `Dep`, `x`, and `u` are NOT.
+indeterminate acme::inner
+indeterminate legacy (the moved part of acme)
+indeterminate template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)

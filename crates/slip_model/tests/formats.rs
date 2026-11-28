@@ -141,6 +141,7 @@ fn sample_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         ownership: None,
     }
 }
@@ -168,6 +169,7 @@ fn failed_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         ownership: None,
     }
 }
@@ -476,6 +478,7 @@ fn small_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         ownership: None,
     }
 }

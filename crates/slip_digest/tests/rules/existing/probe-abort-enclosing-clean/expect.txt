@@ -1,0 +1,6 @@
+# `acme::inner` depends on `f`'s abort (indeterminate), while enclosing `acme` is cleanly decided
+# (`acme::x()` sets `stays`/`holds[0]`, `acme::h()` sets `clean_holds_mapped`), so `acme`, `x`, `h`, `u` are NOT indeterminate.
+indeterminate acme::inner
+indeterminate acme::inner::g()
+indeterminate template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)

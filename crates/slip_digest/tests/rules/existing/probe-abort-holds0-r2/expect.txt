@@ -1,0 +1,7 @@
+# `acme` has `holds0_cause` (its dep view key is `acme`, matching `modern`'s mapped key),
+# so `r2_user::<using_directive modern>` absorbs `holds0_cause` via `ByKey::key_causes`,
+# while `modern` and `modern::m()` and `other`/`other::y()` are NOT indeterminate.
+indeterminate acme
+indeterminate r2_user::<using_directive modern>
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

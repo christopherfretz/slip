@@ -68,6 +68,7 @@ fn verify_shard(ownership: Option<Vec<Digest>>) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         ownership,
     }
 }

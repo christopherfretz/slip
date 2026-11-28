@@ -1,0 +1,5 @@
+# `acme` is cleanly decided in view 0 (`dep.h`, `acme::x()`), so `acme`, `Dep`, `x`, `u` are not indeterminate;
+# `holds[1]` depended solely on `f`, so the mapped view unit `legacy (the moved part of acme)` IS indeterminate.
+indeterminate legacy (the moved part of acme)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
