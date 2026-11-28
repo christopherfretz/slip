@@ -267,13 +267,13 @@ impl Validate for Edits {
         assert_eq!(&e, self, "{name}: the section is not normalised");
         assert!(self.failure.is_none() && self.groups.is_empty(), "{name}");
         assert!(self.renamed.is_empty(), "{name}");
-        let has_capture = self
-            .claims
-            .iter()
-            .any(|c| c.stance == Stance::Refuse && c.reason == Reason::CapturedAtInstance);
+        let has_note_refusal = self.claims.iter().any(|c| {
+            c.stance == Stance::Refuse
+                && matches!(c.reason, Reason::CapturedAtInstance | Reason::UnsupportedRole)
+        });
         assert!(
             self.reports.is_empty()
-                || (has_capture
+                || (has_note_refusal
                     && self
                         .reports
                         .iter()
@@ -679,6 +679,7 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::Directive => "directive",
         Reason::Instantiated => "instantiated",
         Reason::CapturedAtInstance => "captured_at_instance",
+        Reason::UnsupportedRole => "unsupported_role",
     }
 }
 
@@ -901,27 +902,33 @@ fn a_seed_rule_does_not_depend_on_instantiation() {
     assert_eq!(not.flags, 0);
 }
 
-/// `docs/wp/WP-119.md` item 4, the WP-073 fix round's F3 (`spec/edits.md`
-/// §9.5, `unreachable`): the explicit instantiation after the member's
-/// explicit specialisation was recorded nowhere by Kiln, and the post-image
-/// kept `template void S<int>::f();`, which named no member. Since Kiln
-/// WP-2470 (in the pin since WP-066) it has its declaration row: the name
-/// is claimed and renamed, and the post-image compiles. The directory
-/// stays `# pending` (its follower `unreachable`, what it expects).
+/// `docs/wp/WP-149.md` item 3 (WP-066 F4, WP-073 F3, `spec/edits.md` §9.3):
+/// the explicit instantiation after the member's explicit specialisation is
+/// now reached (`s9_3-member-explicit-instantiation-after-specialisation`,
+/// unmarked): all three tokens are claimed, the follower carries no flag,
+/// the rename verifies end to end by the digest, and leaving the explicit
+/// instantiation behind fails to compile.
 #[test]
-fn f3_post_image_compiles() {
+fn f3_explicit_instantiation_after_specialisation_verifies() {
     let case = cases()
         .into_iter()
-        .find(|c| c.name == "s9_5-unreachable-explicit-instantiation-after-specialisation")
+        .find(|c| c.name == "s9_3-member-explicit-instantiation-after-specialisation")
         .expect("the F3 directory");
     let Ran::Edits(e) = run_case(&case) else { panic!("F3 diagnosed") };
+    assert!(e.subjects.iter().all(|s| s.flags == 0), "{:?}", e.subjects);
     let files = post_image(&case, &e);
     let main = &files.iter().find(|(p, _)| p == "main.cpp").unwrap().1;
     assert!(main.ends_with(b"template void S<int>::g(); }\n"), "{}", String::from_utf8_lossy(main));
-    assert!(
-        with_unit("f3-post", &files, &case.args, |_, _, _| ()).is_some(),
-        "the F3 post-image does not compile"
-    );
+    let src: Vec<(&str, &[u8])> =
+        case.files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    let r = end_to_end("wp149-f3-e2e", &src, &["main.cpp"], &["n", "S", "f"], "g", &right);
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        end_to_end("wp149-f3-left-behind", &src, &["main.cpp"], &["n", "S", "f"], "g", &|post| {
+            edit_back(post, "main.cpp", "template void S<int>::g();", "template void S<int>::f();");
+        })
+    }));
+    assert!(failed.is_err(), "leaving explicit instantiation behind must fail verification");
 }
 
 /// `docs/wp/WP-073.md` part C and `docs/wp/WP-119.md` item 4
@@ -1305,12 +1312,31 @@ fn end_to_end_with(
     std: &str,
     wrong: &dyn Fn(&mut Image),
 ) -> EndToEnd {
+    end_to_end_kind(name, files, mains, target, TargetKind::Function, new, dependent, std, wrong)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the harness: the request, the run and its verification in one place"
+)]
+fn end_to_end_kind(
+    name: &str,
+    files: &[(&str, &[u8])],
+    mains: &[&str],
+    target: &[&str],
+    kind: TargetKind,
+    new: &str,
+    dependent: Dependent,
+    std: &str,
+    wrong: &dyn Fn(&mut Image),
+) -> EndToEnd {
     let request = |root: &str| {
         let c = Case {
             name: name.into(),
             dir: PathBuf::new(),
             target: target.iter().map(|c| c.as_bytes().to_vec()).collect(),
-            kind: TargetKind::Function,
+            kind,
             new_name: new.as_bytes().to_vec(),
             args: Vec::new(),
             dependent,
@@ -3882,6 +3908,937 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
     let headers: Vec<&String> =
         files.iter().filter(|p| p.to_ascii_lowercase().ends_with("/h.h")).collect();
     assert_eq!(headers.len(), 1, "one name for the header: {files:?}");
+}
+
+// ---------------------------------------------------------------------
+// WP-149: every Kiln written-reference role decided against §9,
+// end-to-end tests per applicable row (Function & Variable), and
+// explicit refusals naming the role and place for unserved roles.
+
+/// Asserts that `wrong` (leaving a renamed name behind) either fails to
+/// compile or produces a digest difference (never `verified`).
+fn assert_not_verified(
+    name: &str,
+    files: &[(&str, &[u8])],
+    target: &[&str],
+    kind: TargetKind,
+    new: &str,
+    wrong: &(dyn Fn(&mut Image) + std::panic::RefUnwindSafe),
+) {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        end_to_end_kind(
+            name,
+            files,
+            &["main.cpp"],
+            target,
+            kind,
+            new,
+            Dependent::Leave,
+            "c++20",
+            wrong,
+        )
+    }));
+    match res {
+        Err(_) => {}
+        Ok(r) => assert!(
+            !r.refusals.is_empty() || !r.differences.is_empty(),
+            "{name}: leaving the name behind must not verify: {r:?}"
+        ),
+    }
+}
+
+/// `spec/edits.md` §9.3 (`Role::Expr`, WP-149): id-expressions for Function
+/// and Variable targets are edited and verified by the digest; leaving one
+/// behind fails verification.
+#[test]
+fn wp149_role_expr_end_to_end() {
+    let fn_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { int f(int x) { return x + 1; } }\nint u() { int (*p)(int) = &n::f; return n::f(1) + p(2); }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-expr-fn",
+        &fn_src,
+        &["main.cpp"],
+        &["n", "f"],
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-expr-fn-wrong",
+        &fn_src,
+        &["n", "f"],
+        TargetKind::Function,
+        "g",
+        &|post| {
+            edit_back(post, "main.cpp", "n::g(1)", "n::f(1)");
+        },
+    );
+
+    let var_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { int v = 7; }\nint u() { int* p = &n::v; return n::v + *p; }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-expr-var",
+        &var_src,
+        &["main.cpp"],
+        &["n", "v"],
+        TargetKind::Variable,
+        "w",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-expr-var-wrong",
+        &var_src,
+        &["n", "v"],
+        TargetKind::Variable,
+        "w",
+        &|post| {
+            edit_back(post, "main.cpp", "return n::w", "return n::v");
+        },
+    );
+}
+
+/// `spec/edits.md` §9.3 (`Role::Member`, WP-149): member access for member
+/// functions and static data members is edited and verified by the digest.
+#[test]
+fn wp149_role_member_end_to_end() {
+    let fn_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { struct S { int f() { return 1; } }; }\nint u(n::S* p) { n::S s; return s.f() + p->f(); }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-member-fn",
+        &fn_src,
+        &["main.cpp"],
+        &["n", "S", "f"],
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-member-fn-wrong",
+        &fn_src,
+        &["n", "S", "f"],
+        TargetKind::Function,
+        "g",
+        &|post| edit_back(post, "main.cpp", "s.g()", "s.f()"),
+    );
+
+    let var_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { struct S { static inline int v = 3; }; }\nint u(n::S* p) { n::S s; return s.v + p->v; }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-member-var",
+        &var_src,
+        &["main.cpp"],
+        &["n", "S", "v"],
+        TargetKind::Variable,
+        "w",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-member-var-wrong",
+        &var_src,
+        &["n", "S", "v"],
+        TargetKind::Variable,
+        "w",
+        &|post| edit_back(post, "main.cpp", "s.w", "s.v"),
+    );
+}
+
+/// `spec/edits.md` §9.3 (`Role::Template`, WP-149): template-ids for
+/// function templates and variable templates (including `a.template f<int>()`,
+/// which Kiln records with `Role::Template`, and `n::f<int>(1)` / `n::v<int>`)
+/// are edited and verified.
+#[test]
+fn wp149_role_template_end_to_end() {
+    let fn_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { struct S { template <class T> T f(T x) { return x; } }; }\nint u() { n::S s; return s.template f<int>(1); }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-tmpl-fn",
+        &fn_src,
+        &["main.cpp"],
+        &["n", "S", "f"],
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-tmpl-fn-wrong",
+        &fn_src,
+        &["n", "S", "f"],
+        TargetKind::Function,
+        "g",
+        &|post| edit_back(post, "main.cpp", "s.template g<int>(1)", "s.template f<int>(1)"),
+    );
+
+    let var_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { template <class T> T v = T(5); }\nint u() { return n::v<int>; }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-tmpl-var",
+        &var_src,
+        &["main.cpp"],
+        &["n", "v"],
+        TargetKind::Variable,
+        "w",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-tmpl-var-wrong",
+        &var_src,
+        &["n", "v"],
+        TargetKind::Variable,
+        "w",
+        &|post| edit_back(post, "main.cpp", "n::w<int>", "n::v<int>"),
+    );
+}
+
+/// `spec/edits.md` §9.2, §9.3 (`Role::UsingDecl`, WP-149): using-declarators
+/// for Function and Variable targets are edited and their shadows follow;
+/// leaving the declarator behind fails verification.
+#[test]
+fn wp149_role_using_decl_end_to_end() {
+    let fn_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace a { int f(int x) { return x; } }\nnamespace b { using a::f; int u() { return f(1); } }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-using-fn",
+        &fn_src,
+        &["main.cpp"],
+        &["a", "f"],
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-using-fn-wrong",
+        &fn_src,
+        &["a", "f"],
+        TargetKind::Function,
+        "g",
+        &|post| edit_back(post, "main.cpp", "using a::g;", "using a::f;"),
+    );
+
+    let var_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace a { int v = 9; }\nnamespace b { using a::v; int u() { return v; } }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-using-var",
+        &var_src,
+        &["main.cpp"],
+        &["a", "v"],
+        TargetKind::Variable,
+        "w",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-using-var-wrong",
+        &var_src,
+        &["a", "v"],
+        TargetKind::Variable,
+        "w",
+        &|post| edit_back(post, "main.cpp", "using a::w;", "using a::v;"),
+    );
+}
+
+/// `spec/edits.md` §9.3 (`Role::Elaborated`, WP-149): friend function
+/// declarations (unqualified redeclaration, qualified function, qualified
+/// member function, non-dependent friend template specialisation, and friend
+/// of a member of every specialisation of a class template) are edited and
+/// verified end to end by the digest.
+#[test]
+fn wp149_role_elaborated_end_to_end() {
+    struct Row<'a> {
+        name: &'a str,
+        src: &'a [u8],
+        target: &'a [&'a str],
+        from_post: &'a str,
+        to_old: &'a str,
+    }
+    let cases = [
+        Row {
+            name: "wp149-elab-unqual-friend",
+            src: b"namespace n { int f(int x); class C { int p = 1; friend int f(int); }; int f(int x) { C c; return c.p + x; } }\n",
+            target: &["n", "f"],
+            from_post: "friend int g(int);",
+            to_old: "friend int f(int);",
+        },
+        Row {
+            name: "wp149-elab-qual-friend",
+            src: b"namespace n { class C; int f(const C&); }\nnamespace n { class C { int p = 2; friend int n::f(const C&); }; int f(const C& c) { return c.p; } }\n",
+            target: &["n", "f"],
+            from_post: "friend int n::g(const C&);",
+            to_old: "friend int n::f(const C&);",
+        },
+        Row {
+            name: "wp149-elab-qual-member-friend",
+            src: b"namespace n { class X; struct B { int f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { return x.p; } }\n",
+            target: &["n", "B", "f"],
+            from_post: "friend int n::B::g(const X&);",
+            to_old: "friend int n::B::f(const X&);",
+        },
+        Row {
+            name: "wp149-elab-friend-tmpl-spec",
+            src: b"namespace n { template <class T> int f(T x) { return (int)x; } class B { friend int f<>(int); friend int f<long>(long); }; }\nint u() { return n::f(1) + n::f(2L); }\n",
+            target: &["n", "f"],
+            from_post: "friend int g<>(int);",
+            to_old: "friend int f<>(int);",
+        },
+        Row {
+            name: "wp149-elab-friend-dep-member",
+            src: b"namespace n { template <class T> struct S { int f(T&); }; }\nclass X { int p = 4; template <class T> friend int n::S<T>::f(T&); };\ntemplate <class T> int n::S<T>::f(T& t) { return t.p; }\nint u() { X x; n::S<X> s; return s.f(x); }\n",
+            target: &["n", "S", "f"],
+            from_post: "friend int n::S<T>::g(T&);",
+            to_old: "friend int n::S<T>::f(T&);",
+        },
+    ];
+    for row in cases {
+        let files: [(&str, &[u8]); 1] = [("main.cpp", row.src)];
+        let r = end_to_end_kind(
+            row.name,
+            &files,
+            &["main.cpp"],
+            row.target,
+            TargetKind::Function,
+            "g",
+            Dependent::Leave,
+            "c++20",
+            &right,
+        );
+        assert!(r.refusals.is_empty() && r.differences.is_empty(), "{}: {r:?}", row.name);
+        assert_not_verified(
+            &format!("{}-wrong", row.name),
+            &files,
+            row.target,
+            TargetKind::Function,
+            "g",
+            &|post| edit_back(post, "main.cpp", row.from_post, row.to_old),
+        );
+    }
+    check_elaborated_friend_spelling_holds();
+}
+
+struct FriendInTemplateRow<'a> {
+    name: &'a str,
+    src: &'a [u8],
+    target: &'a [&'a str],
+    want_post_substr: &'a str,
+    want_class_template: &'a str,
+    want_friend_prefix: &'a str,
+}
+
+fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) {
+    let files: [(&str, &[u8]); 1] = [("main.cpp", row.src)];
+    // 1) Check the edit set and post-image text directly.
+    let req = |root: &str| {
+        let c = Case {
+            name: row.name.into(),
+            dir: PathBuf::new(),
+            target: row.target.iter().map(|c| c.as_bytes().to_vec()).collect(),
+            kind: TargetKind::Function,
+            new_name: b"g".to_vec(),
+            args: Vec::new(),
+            dependent: Dependent::Leave,
+            files: Vec::new(),
+        };
+        transform(&c, root)
+    };
+    let (t, shards) = map_shards(row.name, &files, &["main.cpp"], "c++20", &req);
+    let red = reduced(row.name, &t, shards);
+    assert_eq!(
+        red.edits.state,
+        slip_model::editset::SetState::Accepted,
+        "{}: edit set should be accepted: {:?}",
+        row.name,
+        red.edits.refusals
+    );
+    let post = applied(row.name, &red.edits, &files);
+    let post_src = String::from_utf8_lossy(&post[0].1);
+    assert!(
+        post_src.contains(row.want_post_substr),
+        "{}: expected {:?} in post-image:\n{post_src}",
+        row.name,
+        row.want_post_substr
+    );
+
+    // 2) End-to-end verification parses both pre and post with 0 errors and
+    //    reports only the class template and its friend as loud `changed`
+    //    (from `Cause::Unaccounted("spelling/friend-name")`).
+    let r = end_to_end_kind(
+        row.name,
+        &files,
+        &["main.cpp"],
+        row.target,
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty(), "{}: {:?}", row.name, r.refusals);
+    assert_eq!(
+        r.differences.len(),
+        2,
+        "{}: expected exactly class template + friend changed, got {:?}",
+        row.name,
+        r.differences
+    );
+    assert!(
+        r.differences.iter().any(|d| d == row.want_class_template),
+        "{}: missing {:?} in {:?}",
+        row.name,
+        row.want_class_template,
+        r.differences
+    );
+    assert!(
+        r.differences.iter().any(|d| d.starts_with(row.want_friend_prefix)),
+        "{}: missing prefix {:?} in {:?}",
+        row.name,
+        row.want_friend_prefix,
+        r.differences
+    );
+
+    // 3) Confirm the exact `slip_digest` indeterminate cause on the pre-image:
+    //    both indeterminate units carry `Cause::Unaccounted("spelling/friend-name")`.
+    assert_friend_name_indeterminate_causes(row.name, &files);
+}
+
+fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) {
+    let tree = Tree::new(&common::work_root(), &format!("{name}-cause"), files).unwrap();
+    let root = tree.root().to_str().unwrap().to_owned();
+    let obs = tree.observer("main.cpp", "c++20", &[]);
+    let (_, pre_causes) = tree
+        .parse(&obs, &written_options(), |u| {
+            assert_eq!(u.errors(), 0, "{name}: pre-image has errors");
+            let prefix = format!("{root}/");
+            let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
+            slip_digest::map::with_input(u, &subject, |input| {
+                let none = RuleTable::new(Vec::new()).unwrap();
+                let out = slip_digest::digest(
+                    input,
+                    &slip_digest::Options {
+                        rules: &none,
+                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: slip_digest::Detail::All,
+                        names: true,
+                        rule_use: false,
+                    },
+                );
+                out.causes
+            })
+            .unwrap()
+        })
+        .unwrap();
+    let pre_causes = pre_causes.unwrap();
+    assert_eq!(pre_causes.len(), 2, "{name}: expected 2 indeterminate units, got {pre_causes:?}");
+    assert!(
+        pre_causes
+            .iter()
+            .all(|(_, c)| *c == slip_digest::Cause::Unaccounted("spelling/friend-name")),
+        "{name}: expected spelling/friend-name on both units, got {pre_causes:?}"
+    );
+}
+
+/// WP-149 Fix round 1 (S1) known mismatch: `Role::Elaborated` friends declared
+/// inside a **class template** produce the right edit (and compile cleanly),
+/// while verification reports `changed <class template>` and
+/// `changed <class template>::<friend ...>` today because `slip_digest`'s
+/// `own_spelling::friend_name` marks any friend of a class member, template
+/// specialisation, or function type inside a templated stream indeterminate
+/// with `Cause::Unaccounted("spelling/friend-name")`, and the class template
+/// absorbs that cause through its friend/member key list.
+#[test]
+fn wp149_known_mismatch_elaborated_friend_in_class_template() {
+    let rows = [
+        FriendInTemplateRow {
+            name: "wp149-s1a-empty-args",
+            src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            target: &["n", "f"],
+            want_post_substr: "friend int g<>(int);",
+            want_class_template: "main.cpp: changed n::B",
+            want_friend_prefix: "main.cpp: changed n::B::<friend ",
+        },
+        FriendInTemplateRow {
+            name: "wp149-s1a-explicit-arg",
+            src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<int>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            target: &["n", "f"],
+            want_post_substr: "friend int g<int>(int);",
+            want_class_template: "main.cpp: changed n::B",
+            want_friend_prefix: "main.cpp: changed n::B::<friend ",
+        },
+        FriendInTemplateRow {
+            name: "wp149-s1b-dep-member",
+            src: b"namespace n { template <class T> struct S { int f(T&); }; } template <class V> class X { int p = 4; template <class T> friend int n::S<T>::f(T&); }; template <class T> int n::S<T>::f(T& t) { return t.p; } int u() { X<int> x; n::S<X<int>> s; return s.f(x); }\n",
+            target: &["n", "S", "f"],
+            want_post_substr: "template <class T> friend int n::S<T>::g(T&);",
+            want_class_template: "main.cpp: changed X",
+            want_friend_prefix: "main.cpp: changed X::<friend ",
+        },
+        FriendInTemplateRow {
+            name: "wp149-s1c-member-friend",
+            src: b"namespace n { class X; struct B { int f(const X&); }; template <class T> class Y { int p = 3; friend int B::f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { Y<int> y; return x.p; } } int u() { n::B b; n::X* x = nullptr; return x ? b.f(*x) : 0; }\n",
+            target: &["n", "B", "f"],
+            want_post_substr: "friend int B::g(const X&);",
+            want_class_template: "main.cpp: changed n::Y",
+            want_friend_prefix: "main.cpp: changed n::Y::<friend ",
+        },
+    ];
+    for row in &rows {
+        check_elaborated_friend_in_class_template_row(row);
+    }
+}
+
+/// Trusted-base spelled-entity check (`spec/verify.md` §10) holds on the
+/// `Role::Elaborated` spelled piece emitted for `template <class T> friend
+/// int n::S<T>::f(T&);`.
+fn check_elaborated_friend_spelling_holds() {
+    let dep_src = b"namespace n { template <class T> struct S { int f(T&); }; }\nclass X { int p = 4; template <class T> friend int n::S<T>::f(T&); };\ntemplate <class T> int n::S<T>::f(T& t) { return t.p; }\n";
+    let files: [(&str, &[u8]); 1] = [("main.cpp", dep_src)];
+    let req = |root: &str| {
+        let c = Case {
+            name: "wp149-elab-spell".into(),
+            dir: PathBuf::new(),
+            target: vec![b"n".to_vec(), b"S".to_vec(), b"f".to_vec()],
+            kind: TargetKind::Function,
+            new_name: b"g".to_vec(),
+            args: Vec::new(),
+            dependent: Dependent::Leave,
+            files: Vec::new(),
+        };
+        transform(&c, root)
+    };
+    let (t, shards) = map_shards("wp149-elab-spell", &files, &["main.cpp"], "c++20", &req);
+    let red = reduced("wp149-elab-spell", &t, shards);
+    let set = &red.edits;
+    assert_eq!(set.state, slip_model::editset::SetState::Accepted);
+    let spelled: Vec<_> = set
+        .edits
+        .iter()
+        .filter_map(|e| match e.pieces.as_slice() {
+            [Piece::Spelled { key, .. }] => Some((e.lo, e.hi, *key)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(spelled.len(), 1, "one spelled piece for the friend: {spelled:?}");
+    let post = applied("wp149-elab-spell", set, &files);
+    let rules: Vec<_> = set.subjects.iter().filter_map(|s| s.rule.clone()).collect();
+    let table = RuleTable::new(rules).unwrap();
+    let post_refs: Vec<(&str, &[u8])> =
+        post.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    let tree = Tree::new(&common::work_root(), "wp149-elab-spell-post", &post_refs).unwrap();
+    let root = tree.root().to_str().unwrap().to_owned();
+    let obs = tree.observer("main.cpp", "c++20", &[]);
+    let (_, r) = tree
+        .parse(&obs, &written_options(), |u| {
+            assert_eq!(u.errors(), 0);
+            let prefix = format!("{root}/");
+            let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
+            slip_digest::map::with_input(u, &subject, |input| {
+                let obs = vec![slip_digest::spelling::Obligation {
+                    file: b"main.cpp".to_vec(),
+                    lo: u32::try_from(spelled[0].0).unwrap(),
+                    hi: u32::try_from(spelled[0].1).unwrap(),
+                    key: spelled[0].2,
+                }];
+                slip_digest::spelling::check_spellings(
+                    u,
+                    input,
+                    &table,
+                    slip_digest::ReadOnly::NO_FILE,
+                    &[],
+                    &[],
+                    &obs,
+                )
+            })
+            .unwrap()
+        })
+        .unwrap();
+    assert_eq!(r.unwrap(), [slip_digest::spelling::Spelling::Holds]);
+}
+
+/// `spec/edits.md` §9.3 (`Role::SpecTarget`, WP-149): explicit
+/// specialisations and explicit instantiations of function templates,
+/// variable templates, and class template members (function and static data
+/// member) are edited with no `unreachable` flag and verify end to end.
+#[test]
+fn wp149_role_spec_target_end_to_end() {
+    struct Row<'a> {
+        name: &'a str,
+        src: &'a [u8],
+        target: &'a [&'a str],
+        kind: TargetKind,
+        new: &'a str,
+        from_post: &'a str,
+        to_old: &'a str,
+    }
+    let cases = [
+        Row {
+            name: "wp149-spec-fn-tmpl",
+            src: b"namespace n { template <class T> T f(T x) { return x; } }\ntemplate <> int n::f<int>(int x) { return x + 1; }\nextern template long n::f<long>(long);\ntemplate long n::f<long>(long);\nint u() { return n::f(1) + (int)n::f(2L); }\n",
+            target: &["n", "f"],
+            kind: TargetKind::Function,
+            new: "g",
+            from_post: "template long n::g<long>(long);",
+            to_old: "template long n::f<long>(long);",
+        },
+        Row {
+            name: "wp149-spec-var-tmpl",
+            src: b"namespace n { template <class T> T v = T(1); }\ntemplate <> int n::v<int> = 2;\ntemplate long n::v<long>;\nint u() { return n::v<int> + (int)n::v<long>; }\n",
+            target: &["n", "v"],
+            kind: TargetKind::Variable,
+            new: "w",
+            from_post: "template long n::w<long>;",
+            to_old: "template long n::v<long>;",
+        },
+        Row {
+            name: "wp149-spec-member-fn",
+            src: b"namespace n { template <class T> struct S { int f() { return 1; } };\ntemplate int S<long>::f();\nextern template int S<char>::f(); }\nint u() { n::S<long> s; return s.f(); }\n",
+            target: &["n", "S", "f"],
+            kind: TargetKind::Function,
+            new: "g",
+            from_post: "template int S<long>::g();",
+            to_old: "template int S<long>::f();",
+        },
+        Row {
+            name: "wp149-spec-member-var",
+            src: b"namespace n { template <class T> struct S { static T v; };\ntemplate <class T> T S<T>::v = T(3);\ntemplate int S<int>::v; }\nint u() { return n::S<int>::v; }\n",
+            target: &["n", "S", "v"],
+            kind: TargetKind::Variable,
+            new: "w",
+            from_post: "template int S<int>::w;",
+            to_old: "template int S<int>::v;",
+        },
+    ];
+    for row in cases {
+        let files: [(&str, &[u8]); 1] = [("main.cpp", row.src)];
+        let r = end_to_end_kind(
+            row.name,
+            &files,
+            &["main.cpp"],
+            row.target,
+            row.kind,
+            row.new,
+            Dependent::Leave,
+            "c++20",
+            &right,
+        );
+        assert!(r.refusals.is_empty() && r.differences.is_empty(), "{}: {r:?}", row.name);
+        assert_not_verified(
+            &format!("{}-wrong", row.name),
+            &files,
+            row.target,
+            row.kind,
+            row.new,
+            &|post| {
+                edit_back(post, "main.cpp", row.from_post, row.to_old);
+            },
+        );
+    }
+}
+
+/// `spec/edits.md` §9.3 (`Role::Redecl`, WP-149): out-of-line qualified
+/// definitions and redeclarations of functions and variables are edited and
+/// verified end to end by the digest.
+#[test]
+fn wp149_role_redecl_end_to_end() {
+    let fn_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { struct S { int f(); }; }\nint n::S::f() { return 5; }\nint u() { n::S s; return s.f(); }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-redecl-fn",
+        &fn_src,
+        &["main.cpp"],
+        &["n", "S", "f"],
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-redecl-fn-wrong",
+        &fn_src,
+        &["n", "S", "f"],
+        TargetKind::Function,
+        "g",
+        &|post| edit_back(post, "main.cpp", "int n::S::g()", "int n::S::f()"),
+    );
+
+    let var_src: [(&str, &[u8]); 1] = [(
+        "main.cpp",
+        b"namespace n { struct S { static int v; }; }\nint n::S::v = 6;\nint u() { return n::S::v; }\n",
+    )];
+    let r = end_to_end_kind(
+        "wp149-redecl-var",
+        &var_src,
+        &["main.cpp"],
+        &["n", "S", "v"],
+        TargetKind::Variable,
+        "w",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert_not_verified(
+        "wp149-redecl-var-wrong",
+        &var_src,
+        &["n", "S", "v"],
+        TargetKind::Variable,
+        "w",
+        &|post| edit_back(post, "main.cpp", "int n::S::w = 6;", "int n::S::v = 6;"),
+    );
+}
+
+/// `spec/edits.md` §4.2, §9.3 (WP-149): non-subject names in stage-3 roles
+/// (designator, `offsetof`, using-directive, namespace alias, concept,
+/// elaborated class) are claimed `keep` and left untouched while the
+/// function/variable target is renamed and verified.
+#[test]
+fn wp149_non_subject_stage3_roles_kept() {
+    let src = b"\
+namespace n { int f() { return 1; } }
+struct S { int f; };
+namespace other { namespace f { int x = 2; } }
+namespace use_ns { using namespace other::f; namespace a = other::f; }
+namespace cns { template <class T> concept f = true; template <f T> int k(T) { return 0; } }
+int u() {
+  S s{.f = 3};
+  int o = __builtin_offsetof(S, f);
+  return n::f() + s.f + o + use_ns::a::x + cns::k(1);
+}
+";
+    let files: [(&str, &[u8]); 1] = [("main.cpp", src)];
+    let r = end_to_end_kind(
+        "wp149-stage3-kept",
+        &files,
+        &["main.cpp"],
+        &["n", "f"],
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    // Every non-subject `f` (designator `.f`, `offsetof(S, f)`, `using
+    // namespace other::f`, `namespace a = other::f`, `concept f`, `<f T>`,
+    // `struct S { int f; }`, `s.f`, `namespace f`) is claimed `keep`.
+    assert!(r.kept >= 9, "expected stage-3 non-subject keeps, got {}", r.kept);
+}
+
+struct UnservedRoleCase {
+    tag: &'static str,
+    src: &'static str,
+    target: &'static [&'static str],
+    kind: TargetKind,
+    want_role: &'static str,
+    needle: &'static str,
+}
+
+const UNSERVED_ROLE_CASES: &[UnservedRoleCase] = &[
+    UnservedRoleCase {
+        tag: "designator-agg",
+        src: "struct S { int f; };\nS s{.f = 1};\n",
+        target: &["S", "f"],
+        kind: TargetKind::Variable,
+        want_role: "designator",
+        needle: ".f = 1",
+    },
+    UnservedRoleCase {
+        tag: "designator-offsetof",
+        src: "struct S { int f; };\nint o = __builtin_offsetof(S, f);\n",
+        target: &["S", "f"],
+        kind: TargetKind::Variable,
+        want_role: "designator",
+        needle: "S, f)",
+    },
+    UnservedRoleCase {
+        tag: "type",
+        src: "namespace n { struct f {}; }\nn::f x;\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "type",
+        needle: "n::f x",
+    },
+    UnservedRoleCase {
+        tag: "nns",
+        src: "namespace n { struct f { static inline int x = 1; }; }\nint u = n::f::x;\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "nns",
+        needle: "n::f::x",
+    },
+    UnservedRoleCase {
+        tag: "base",
+        src: "namespace n { struct f {}; }\nstruct D : n::f {};\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "base",
+        needle: ": n::f {}",
+    },
+    UnservedRoleCase {
+        tag: "mem-init",
+        src: "struct S { int f; S() : f(1) {} };\n",
+        target: &["S", "f"],
+        kind: TargetKind::Variable,
+        want_role: "mem-init",
+        needle: ": f(1)",
+    },
+    UnservedRoleCase {
+        tag: "using-directive",
+        src: "namespace n { namespace f { int x = 1; } }\nusing namespace n::f;\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "using-directive",
+        needle: "namespace n::f;",
+    },
+    UnservedRoleCase {
+        tag: "ns-alias",
+        src: "namespace n { namespace f { int x = 1; } }\nnamespace a = n::f;\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "ns-alias",
+        needle: "= n::f;",
+    },
+    UnservedRoleCase {
+        tag: "concept",
+        src: "namespace n { template <class T> concept f = true; }\ntemplate <n::f T> void u(T) {}\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "concept",
+        needle: "<n::f T>",
+    },
+    UnservedRoleCase {
+        tag: "elaborated-class",
+        src: "namespace n { struct f {}; }\nstruct D { friend struct n::f; };\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "elaborated",
+        needle: "struct n::f;",
+    },
+    UnservedRoleCase {
+        tag: "spec-target-class-tmpl",
+        src: "namespace n { template <class T> struct f {}; }\ntemplate struct n::f<int>;\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "spec-target",
+        needle: "struct n::f<int>;",
+    },
+    UnservedRoleCase {
+        tag: "redecl-class",
+        src: "namespace n { struct C { struct f; }; }\nstruct n::C::f {};\n",
+        target: &["n", "C", "f"],
+        kind: TargetKind::Any,
+        want_role: "redecl",
+        needle: "n::C::f {}",
+    },
+    UnservedRoleCase {
+        tag: "template-class-tmpl",
+        src: "namespace n { template <class T> struct f {}; }\nn::f<int> x;\n",
+        target: &["n", "f"],
+        kind: TargetKind::Any,
+        want_role: "template",
+        needle: "n::f<int> x;",
+    },
+];
+
+/// `spec/edits.md` §9.3, §9.5 (WP-149 items 2 and 4): a name of a target in
+/// any role the table does not serve is an explicit refusal
+/// (`Reason::UnsupportedRole`) naming the role (via its `Severity::Note`
+/// report) and the exact place of the token — never a silent skip.
+#[test]
+fn wp149_unserved_roles_refused_naming_role_and_place() {
+    for case in UNSERVED_ROLE_CASES {
+        let base = case
+            .src
+            .find(case.needle)
+            .unwrap_or_else(|| panic!("{}: needle {:?}", case.tag, case.needle));
+        let rel = case.needle.rfind('f').unwrap();
+        let want_lo = (base + rel) as u64;
+        let want_hi = want_lo + 1;
+        let files: [(&str, &[u8]); 1] = [("main.cpp", case.src.as_bytes())];
+        let name = format!("wp149-refuse-{}", case.tag);
+        let request = |root: &str| {
+            let c = Case {
+                name: name.clone(),
+                dir: PathBuf::new(),
+                target: case.target.iter().map(|c| c.as_bytes().to_vec()).collect(),
+                kind: case.kind,
+                new_name: b"g".to_vec(),
+                args: Vec::new(),
+                dependent: Dependent::Leave,
+                files: Vec::new(),
+            };
+            transform(&c, root)
+        };
+        let (t, shards) = map_shards(&name, &files, &["main.cpp"], "c++20", &request);
+        let reduced = reduced(&name, &t, shards);
+        let set = &reduced.edits;
+        assert_eq!(set.state, slip_model::editset::SetState::Refused, "{}", case.tag);
+        let site_refusal = set.refusals.iter().find(|r| {
+            r.cause == slip_model::editset::Cause::SiteRefused
+                && r.reason == Reason::UnsupportedRole
+                && r.lo == want_lo
+                && r.hi == want_hi
+        });
+        assert!(
+            site_refusal.is_some(),
+            "{}: expected SiteRefused(unsupported_role) at {want_lo}..{want_hi}, got {:?}",
+            case.tag,
+            set.refusals
+        );
+        let want_msg = format!("`{}`", case.want_role);
+        let note = set.reports.iter().find(|r| {
+            r.report.severity == slip_model::edits::Severity::Note
+                && r.report.place.is_some_and(|p| p.lo == want_lo && p.hi == want_hi)
+                && String::from_utf8_lossy(&r.report.message).contains(&want_msg)
+        });
+        assert!(
+            note.is_some(),
+            "{}: expected Note naming {want_msg} at {want_lo}..{want_hi}, got {:?}",
+            case.tag,
+            set.reports
+        );
+    }
 }
 
 // spec/harness.md §11.5: this crate's work directories follow the rule.

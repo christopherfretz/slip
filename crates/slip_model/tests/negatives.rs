@@ -32,6 +32,7 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     }
 }
 
