@@ -88,7 +88,7 @@ pub enum Stance {
     Unresolved = 3,
 }
 
-/// A part of a replacement (§4.2, `spec/api.md` §7.1). Tags 0, 1, 2, 3.
+/// A part of a replacement (§4.2, `spec/api.md` §7.1). Tags 0, 1, 2, 3, 4.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Piece {
     /// Its bytes; not empty.
@@ -103,9 +103,16 @@ pub enum Piece {
     /// to `text`, meant to denote that entity (`spec/api.md` §7.2). Added
     /// by WP-132.
     Identifier { text: Vec<u8>, key: Option<KeyId> },
+    /// `text`, one plain identifier (`spec/api.md` §6.1 rule 1), written as
+    /// a dependent name that was spelled `was` (another plain identifier,
+    /// `text != was`). Carries no key and gives no spelled-entity obligation;
+    /// each landing derives a declared token (`spec/landed/edits/WP-154.md`
+    /// §5.2). Added by WP-154.
+    Dependent { text: Vec<u8>, was: Vec<u8> },
 }
 
-/// Why a claim refuses (§2.3, §4.2); `None` unless the stance is `Refuse`.
+/// Why a claim refuses (§2.3, §4.2), or why an `unresolved` claim was left
+/// (`OutcomeOnly`). `None` for `Replace` and `Keep`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reason {
     None = 0,
@@ -139,7 +146,10 @@ pub enum Reason {
     /// table does not serve for that target kind (§9.3, §9.5). Added by
     /// WP-149, without a change of version.
     UnsupportedRole = 15,
-    // 16 is reserved for `outcome_only` (WP-154 Stage 2).
+    /// A dependent name whose rows all bind a subject, of which some row has
+    /// no witness in this observer (`spec/landed/edits/WP-154.md` §5.2). The
+    /// one reason a claim of stance `unresolved` may carry. Added by WP-154.
+    OutcomeOnly = 16,
     /// A programmable transform refused this place via `slip::refuse`
     /// (§4.2, §4.8, `spec/api.md` §7.8). Added by WP-183, without a change
     /// of version.
@@ -323,6 +333,7 @@ impl Piece {
             Piece::Copy(_) => 1,
             Piece::Spelled { .. } => 2,
             Piece::Identifier { .. } => 3,
+            Piece::Dependent { .. } => 4,
         }
     }
 
@@ -336,6 +347,9 @@ impl Piece {
             }
             (Piece::Identifier { text: ta, key: ka }, Piece::Identifier { text: tb, key: kb }) => {
                 ta.cmp(tb).then_with(|| ka.map(|k| *k.as_bytes()).cmp(&kb.map(|k| *k.as_bytes())))
+            }
+            (Piece::Dependent { text: ta, was: wa }, Piece::Dependent { text: tb, was: wb }) => {
+                ta.cmp(tb).then_with(|| wa.cmp(wb))
             }
             _ => self.tag().cmp(&other.tag()),
         }

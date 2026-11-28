@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use slip_model::container::TRAILER_LEN;
+use slip_model::declared::Declared;
 use slip_model::edits::{Piece, Place, Reason, tiers};
 use slip_model::editset::{
     Cause, Edit, EditSet, Refusal, SetState, cross, properly_inside, share_byte, within,
@@ -19,7 +20,7 @@ use slip_model::json;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::result::TransformResult;
 use slip_model::transform_run::TransformRun;
-use slip_model::{Counter, Digest, FileRef};
+use slip_model::{Counter, Digest, FileRef, Shard};
 
 fn d(n: u8) -> Digest {
     Digest([n; 32])
@@ -55,9 +56,11 @@ fn goldens() -> Vec<Vec<u8>> {
     [
         "editset.json",
         "editset-refused.json",
+        "editset-v4.json",
         "overlay.json",
         "result.json",
         "result-refused.json",
+        "result-v3.json",
         "transform-run.json",
     ]
     .iter()
@@ -111,8 +114,45 @@ fn survives(bytes: &[u8]) {
     one(bytes, TransformRun::from_bytes, TransformRun::to_bytes, TransformRun::validate, |x| {
         TransformRun::from_json(&x.to_json()).ok()
     });
+    one(bytes, Declared::from_bytes, Declared::to_bytes, Declared::validate, |x| {
+        Declared::from_json(&x.to_json()).ok()
+    });
+    one(bytes, Shard::from_bytes, Shard::to_bytes, Shard::validate, |x| {
+        Shard::from_json(&x.to_json()).ok()
+    });
     let r = catch_unwind(AssertUnwindSafe(|| content_id(bytes)));
     assert!(r.is_ok(), "content_id panicked");
+}
+
+// WP-154 FR1 (SF4): every truncation and resealed single-byte corruption of
+// `declared-v5.bin`, `shard-token-use.json` (section 36) and
+// `shard-watched-rows.json` (section 37) makes no reader panic, and what is
+// accepted is in canonical form.
+#[test]
+fn corrupted_wp154_declared_and_shard_goldens() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let mut files = vec![fs::read(dir.join("declared-v5.bin")).unwrap()];
+    for name in ["shard-token-use.json", "shard-watched-rows.json"] {
+        let text = fs::read_to_string(dir.join(name)).unwrap();
+        files.push(undump(&json::parse(text.as_bytes()).unwrap()).unwrap());
+    }
+    for bytes in files {
+        survives(&bytes);
+        for n in 0..bytes.len() {
+            survives(&reseal(bytes[..n].to_vec()));
+        }
+        survives(&bytes[..bytes.len() - 1]);
+        for at in 0..bytes.len() - TRAILER_LEN {
+            for v in [0x00, 0xff, bytes[at] ^ 0x01, bytes[at] ^ 0x80] {
+                if v == bytes[at] {
+                    continue;
+                }
+                let mut b = bytes.clone();
+                b[at] = v;
+                survives(&reseal(b));
+            }
+        }
+    }
 }
 
 // spec/model.md §1 rule 6, §2.1: every truncation of each golden, and
@@ -277,6 +317,7 @@ fn gen_set(r: &mut Lcg) -> EditSet {
             Vec::new()
         },
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
     }
 }
 
@@ -496,6 +537,7 @@ fn crossing_checks_agree_with_every_pair() {
             unparsed: Vec::new(),
             counters: Vec::new(),
             instances: Vec::new(),
+            unresolved_reasons: Vec::new(),
         };
         let want = brute_geometry(&x);
         found[match want {
