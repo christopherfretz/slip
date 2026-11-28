@@ -243,6 +243,7 @@ mod stmt;
 mod stream;
 mod templ;
 pub mod trace;
+pub mod tree;
 mod types;
 mod units;
 mod value;

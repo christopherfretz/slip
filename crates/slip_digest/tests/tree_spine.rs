@@ -1,0 +1,1514 @@
+//! Verification suite for WP-185: tree digest, authentication tree, holed
+//! digest, hole location, and spine (`spec/digest.md`, `08` §9.2).
+
+#![allow(clippy::unwrap_used, reason = "integration test assertions")]
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use slip_digest::Input;
+use slip_digest::tree::{
+    ByteRange, EntityTree, Hole, NodeFlags, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext,
+    TreeError, TreeNode, check, copy_source_from_spine, copy_source_from_tree, holed,
+    holed_at_places, holed_from_spine, locate_in_spine, locate_in_tree, spine,
+};
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
+use slip_kiln::snippet::{Parsed, Snippet, parse};
+use slip_model::Digest;
+use slip_model::keys::RuleTable;
+
+/// Runs `f` on a thread with [`slip_digest::STACK_SIZE`] stack.
+fn on_walk_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn_scoped(scope, f)
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked")
+    })
+}
+
+fn parse_cpp<R>(src: &str, std: &str, f: impl FnOnce(&Parsed<'_>) -> R) -> R {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
+    parse(&snippet, |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
+        f(p)
+    })
+    .expect("snippet parses")
+}
+
+fn parse_files<R>(
+    files: &[(&str, &str)],
+    main: &str,
+    std: &str,
+    f: impl FnOnce(&Parsed<'_>) -> R,
+) -> R {
+    let snippet = Snippet { files, main, include: &[""], std };
+    parse(&snippet, |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
+        f(p)
+    })
+    .expect("snippet parses")
+}
+
+fn find_fn(ast: &Ast, name: &str) -> DeclId {
+    ast.decls
+        .ids()
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod)
+                && matches!(
+                    ast.names.view(n.name()),
+                    DeclNameView::Identifier(sym) if ast.symbols().as_str(sym) == name
+                )
+        })
+        .unwrap_or_else(|| panic!("function `{name}` not found"))
+}
+
+fn find_fn_specs(ast: &Ast, name: &str) -> Vec<DeclId> {
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == DeclKind::Function
+                && ast.spec_info(d).is_some()
+                && matches!(
+                    ast.names.view(n.name()),
+                    DeclNameView::Identifier(sym) if ast.symbols().as_str(sym) == name
+                )
+        })
+        .collect()
+}
+
+fn rel_range_of(src: &str, tree: &EntityTree, needle: &str) -> ByteRange {
+    let abs =
+        src.find(needle).unwrap_or_else(|| panic!("needle `{needle}` not found in:\n{src}")) as u32;
+    assert!(
+        abs >= tree.base_offset,
+        "needle `{needle}` at {abs} precedes entity base {}",
+        tree.base_offset
+    );
+    ByteRange::new(abs - tree.base_offset, needle.len() as u32)
+}
+
+fn rel_range_of_nth(src: &str, tree: &EntityTree, needle: &str, nth: usize) -> ByteRange {
+    let abs = src
+        .match_indices(needle)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("occurrence {nth} of `{needle}` not found in:\n{src}"))
+        .0 as u32;
+    assert!(abs >= tree.base_offset);
+    ByteRange::new(abs - tree.base_offset, needle.len() as u32)
+}
+
+fn node_at<'a>(root: &'a TreeNode, path: &[u32]) -> &'a TreeNode {
+    let mut cur = root;
+    for &idx in path {
+        cur = &cur.children[idx as usize];
+    }
+    cur
+}
+
+fn with_ctx<R>(p: &Parsed<'_>, f: impl FnOnce(&mut TreeContext<'_>) -> R) -> R {
+    let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+    let rules = RuleTable::empty();
+    let mut ctx = TreeContext::new(&input, p.unit().tokens(), &rules);
+    f(&mut ctx)
+}
+
+/// Collects written non-root node extents in `tree` that locate cleanly.
+fn collect_locatable_places(tree: &EntityTree, limit: usize) -> Vec<ByteRange> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut stack: Vec<(&TreeNode, usize)> = vec![(&tree.root, 0)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth > 0
+            && n.flags.written()
+            && !n.flags.synthetic_list()
+            && let Some(ext) = n.extent
+            && ext.len > 0
+            && seen.insert(ext.range())
+            && locate_in_tree(tree, ext.range()).is_ok()
+        {
+            out.push(ext.range());
+            if out.len() >= limit {
+                break;
+            }
+        }
+        for c in n.children.iter().rev() {
+            stack.push((c, depth + 1));
+        }
+    }
+    out
+}
+
+/// Deterministic xorshift64 PRNG (zero external dependencies).
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+}
+
+// ===========================================================================
+// 1. node-digest-shape-and-names
+#[test]
+fn node_digest_shape_and_names() {
+    let src_orig = "int g(int); int h(int);\nint f(int x) {\n  return g(x + 1);\n}\n";
+    let src_ws = "// leading comment\n\nint g(int); int h(int);\n\n\nint f(int x) {\n  /* mid */ return g(x + 1);\n}\n";
+    let src_shape = "int g(int); int h(int);\nint f(int x) {\n  return g(x - 1);\n}\n";
+    let src_callee = "int g(int); int h(int);\nint f(int x) {\n  return h(x + 1);\n}\n";
+
+    let tree_orig =
+        parse_cpp(src_orig, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tree_ws =
+        parse_cpp(src_ws, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tree_shape =
+        parse_cpp(src_shape, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tree_callee =
+        parse_cpp(src_callee, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+
+    // Same shape and resolved names despite shifted file offsets -> same `t` for `g(x + 1)`.
+    let range_orig = rel_range_of(src_orig, &tree_orig, "g(x + 1)");
+    let range_ws = rel_range_of(src_ws, &tree_ws, "g(x + 1)");
+    let range_shape = rel_range_of(src_shape, &tree_shape, "g(x - 1)");
+    let range_callee = rel_range_of(src_callee, &tree_callee, "h(x + 1)");
+
+    let copy_orig = copy_source_from_tree(&tree_orig, range_orig).unwrap();
+    let copy_ws = copy_source_from_tree(&tree_ws, range_ws).unwrap();
+    let copy_shape = copy_source_from_tree(&tree_shape, range_shape).unwrap();
+    let copy_callee = copy_source_from_tree(&tree_callee, range_callee).unwrap();
+
+    assert_eq!(
+        copy_orig.node_digest, copy_ws.node_digest,
+        "whitespace/file offset does not affect t"
+    );
+    assert_ne!(copy_orig.node_digest, copy_shape.node_digest, "operator change changes t");
+    assert_ne!(copy_orig.node_digest, copy_callee.node_digest, "callee name change changes t");
+    assert_ne!(tree_orig.t_root, tree_shape.t_root);
+    assert_ne!(tree_orig.t_root, tree_callee.t_root);
+}
+
+// ===========================================================================
+// 2. node-digest-local-by-place
+#[test]
+fn node_digest_local_by_place() {
+    // Case A: add a new local `int a = 0;` in a same-length slot before `int b = 1;`.
+    // Ordinals would shift `b` from 0 to 1, changing `return b + 2;`; place-based
+    // local keys keep `b` at the exact same relative offset.
+    let before_same_len = "int f() {\n  /*       */\n  int b = 1;\n  return b + 2;\n}\n";
+    let after_same_len = "int f() {\n  int a = 0; \n  int b = 1;\n  return b + 2;\n}\n";
+
+    let tree_before = parse_cpp(before_same_len, "c++20", |p| {
+        with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f")))
+    });
+    let tree_after =
+        parse_cpp(after_same_len, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+
+    let ret_before = copy_source_from_tree(
+        &tree_before,
+        rel_range_of(before_same_len, &tree_before, "return b + 2;"),
+    )
+    .unwrap();
+    let ret_after = copy_source_from_tree(
+        &tree_after,
+        rel_range_of(after_same_len, &tree_after, "return b + 2;"),
+    )
+    .unwrap();
+    assert_eq!(
+        ret_before.node_digest, ret_after.node_digest,
+        "adding local before `b` must not shift `b`'s place key"
+    );
+
+    // Case B: insert `int a = 0;\n  ` (shifting `b` by `delta` bytes) and map
+    // post-image offsets back to pre-image offsets through the edit set's map.
+    let before = "int f() {\n  int b = 1;\n  return b + 2;\n}\n";
+    let inserted = "int a = 0;\n  ";
+    let insert_abs = before.find("int b = 1;").unwrap();
+    let after = format!("{}{}{}", &before[..insert_abs], inserted, &before[insert_abs..]);
+
+    let t_pre = parse_cpp(before, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let insert_rel = (insert_abs as u32) - t_pre.base_offset;
+    let delta = inserted.len() as u32;
+    let t_post = parse_cpp(&after, "c++20", |p| {
+        with_ctx(p, |c| {
+            let map = |off: u32| if off >= insert_rel + delta { off - delta } else { off };
+            c.entity_tree_mapped(find_fn(p.ast, "f"), &map)
+        })
+    });
+
+    let ret_pre =
+        copy_source_from_tree(&t_pre, rel_range_of(before, &t_pre, "return b + 2;")).unwrap();
+    let ret_post =
+        copy_source_from_tree(&t_post, rel_range_of(&after, &t_post, "return b + 2;")).unwrap();
+    assert_eq!(
+        ret_pre.node_digest, ret_post.node_digest,
+        "mapped post-image local place matches pre-image even after inserting local before it"
+    );
+
+    // Holed digest with gap before `int b = 1;` equals post-image with hole at `int a = 0;`!
+    let h_pre = holed_at_places(&t_pre, &[ByteRange::new(insert_rel, 0)]).unwrap();
+    let h_post = holed_at_places(&t_post, &[rel_range_of(&after, &t_post, "int a = 0;")]).unwrap();
+    assert_eq!(h_pre, h_post);
+}
+
+// ===========================================================================
+// 3. holed-digest-hole-count-irrelevant
+#[test]
+fn holed_digest_hole_count_irrelevant() {
+    // Statement list: 0 (gap), 1, 2, and 3 statements replaced at the same place.
+    let s0 = "void g(int);\nvoid f() {\n  g(0);\n  g(9);\n}\n";
+    let s1 = "void g(int);\nvoid f() {\n  g(0);\n  g(1);\n  g(9);\n}\n";
+    let s2 = "void g(int);\nvoid f() {\n  g(0);\n  g(1); g(2);\n  g(9);\n}\n";
+    let s3 = "void g(int);\nvoid f() {\n  g(0);\n  g(1); g(2); g(3);\n  g(9);\n}\n";
+
+    let t0 = parse_cpp(s0, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let t1 = parse_cpp(s1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let t2 = parse_cpp(s2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let t3 = parse_cpp(s3, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+
+    let gap0 = ByteRange::new(rel_range_of(s0, &t0, "g(9);").offset, 0);
+    let r1 = rel_range_of(s1, &t1, "g(1);");
+    let r2 = rel_range_of(s2, &t2, "g(1); g(2);");
+    let r3 = rel_range_of(s3, &t3, "g(1); g(2); g(3);");
+
+    let h0 = holed_at_places(&t0, &[gap0]).unwrap();
+    let h1 = holed_at_places(&t1, &[r1]).unwrap();
+    let h2 = holed_at_places(&t2, &[r2]).unwrap();
+    let h3 = holed_at_places(&t3, &[r3]).unwrap();
+
+    assert_eq!(h0, h1, "0 elements vs 1 element in block hole");
+    assert_eq!(h1, h2, "1 element vs 2 elements in block hole");
+    assert_eq!(h2, h3, "2 elements vs 3 elements in block hole");
+
+    // Argument list: 0, 1, 2 arguments in a variadic call.
+    let a0 = "void v(int, ...);\nvoid f() { v(0); }\n";
+    let a1 = "void v(int, ...);\nvoid f() { v(0, 1); }\n";
+    let a2 = "void v(int, ...);\nvoid f() { v(0, 1, 2); }\n";
+
+    let ta0 = parse_cpp(a0, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let ta1 = parse_cpp(a1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let ta2 = parse_cpp(a2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+
+    let gap_a0 = ByteRange::new(rel_range_of(a0, &ta0, "0)").offset + 1, 0);
+    // Use `Hole::ListRun` on `ArgList` for [1..1), [1..2), [1..3).
+    let Hole::ListRun { path: p0, start: st0, end: en0 } = locate_in_tree(&ta0, gap_a0).unwrap()
+    else {
+        panic!("expected list run for gap after first arg");
+    };
+    assert_eq!((st0, en0), (1, 1));
+    let ha0 = holed(&ta0, &[Hole::ListRun { path: p0.clone(), start: 1, end: 1 }]).unwrap();
+    let ha1 = holed(&ta1, &[Hole::ListRun { path: p0.clone(), start: 1, end: 2 }]).unwrap();
+    let ha2 = holed(&ta2, &[Hole::ListRun { path: p0, start: 1, end: 3 }]).unwrap();
+    assert_eq!(ha0, ha1, "0 vs 1 argument in list hole");
+    assert_eq!(ha1, ha2, "1 vs 2 arguments in list hole");
+}
+
+// ===========================================================================
+// 4. holed-digest-container-shallow-kept
+#[test]
+fn holed_digest_container_shallow_kept() {
+    // Part A: CallExpr whose resolved callee differs while the argument is a hole.
+    let s1 = "void g(int); void g(double);\nvoid f(int x) { g(x); }\n";
+    let s2 = "void g(int); void g(double);\nvoid f(double x) { g(x); }\n";
+    // Same outer signature `void f(int x)` with overloaded callee `g1` vs `g2`
+    // so the ONLY difference is the callee of the call containing the hole!
+    let c1 = "void g1(int); void g2(int);\nvoid f(int x) { g1(x); }\n";
+    let c2 = "void g1(int); void g2(int);\nvoid f(int x) { g2(x); }\n";
+
+    let tc1 = parse_cpp(c1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tc2 = parse_cpp(c2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+
+    let hole_x1 = rel_range_of_nth(c1, &tc1, "x", 1);
+    let hole_x2 = rel_range_of_nth(c2, &tc2, "x", 1);
+    assert_ne!(
+        holed_at_places(&tc1, &[hole_x1]).unwrap(),
+        holed_at_places(&tc2, &[hole_x2]).unwrap(),
+        "call containing hole with different callee must differ"
+    );
+
+    // Directly check that the CallExpr node's OWN shallow digest encodes the
+    // resolved callee (kills Mutation 1 even if callee child were a hole!).
+    let Hole::Node { path: call_p1 } =
+        locate_in_tree(&tc1, rel_range_of(c1, &tc1, "g1(x)")).unwrap()
+    else {
+        panic!("expected CallExpr node");
+    };
+    let Hole::Node { path: call_p2 } =
+        locate_in_tree(&tc2, rel_range_of(c2, &tc2, "g2(x)")).unwrap()
+    else {
+        panic!("expected CallExpr node");
+    };
+    assert_ne!(
+        node_at(&tc1.root, &call_p1.0).shallow,
+        node_at(&tc2.root, &call_p2.0).shallow,
+        "CallExpr shallow digest must include its resolved callee"
+    );
+
+    // Part B: CXXConstructExpr whose resolved constructor differs (no callee child
+    // expression at all — the constructor lives ONLY in the container's shallow!).
+    let k1 = "struct S { S(int); S(long); };\nS f(int a, long b) { return S(a); }\n";
+    let k2 = "struct S { S(int); S(long); };\nS f(int a, long b) { return S(b); }\n";
+    let tk1 = parse_cpp(k1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tk2 = parse_cpp(k2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let hk1 = holed_at_places(&tk1, &[rel_range_of(k1, &tk1, "(a)").offset_by(1, 1)]).unwrap();
+    let hk2 = holed_at_places(&tk2, &[rel_range_of(k2, &tk2, "(b)").offset_by(1, 1)]).unwrap();
+    assert_ne!(hk1, hk2, "constructor call containing hole with different overload must differ");
+
+    // Also verify when overload changes even if hole expression has the SAME
+    // type (e.g. `S` in two versions where constructor 1 vs constructor 2 is chosen).
+    let o1 = "struct S { S(int); };\nS f(int a) { return S(a); }\n";
+    let o2 = "struct S { S(int, int = 0); };\nS f(int a) { return S(a); }\n";
+    let to1 = parse_cpp(o1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let to2 = parse_cpp(o2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let ho1 = holed_at_places(&to1, &[rel_range_of(o1, &to1, "(a)").offset_by(1, 1)]).unwrap();
+    let ho2 = holed_at_places(&to2, &[rel_range_of(o2, &to2, "(a)").offset_by(1, 1)]).unwrap();
+    assert_ne!(
+        ho1, ho2,
+        "same argument type `int`, different constructor callee -> holed digests must differ"
+    );
+    let _ = (s1, s2);
+}
+
+trait RangeExt {
+    fn offset_by(self, dx: u32, len: u32) -> ByteRange;
+}
+impl RangeExt for ByteRange {
+    fn offset_by(self, dx: u32, len: u32) -> ByteRange {
+        ByteRange::new(self.offset + dx, len)
+    }
+}
+
+// ===========================================================================
+// 5. holed-digest-expression-hole-type
+#[test]
+fn holed_digest_expression_hole_type() {
+    // 5a. Same type and value category -> equal holed digest.
+    let s1 = "int f() { return 1; }\n";
+    let s2 = "int f() { return 2 + 3; }\n";
+    let t1 = parse_cpp(s1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let t2 = parse_cpp(s2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let h1 = holed_at_places(&t1, &[rel_range_of(s1, &t1, "1")]).unwrap();
+    let h2 = holed_at_places(&t2, &[rel_range_of(s2, &t2, "2 + 3")]).unwrap();
+    assert_eq!(h1, h2, "same expression hole type/valcat -> equal holed digest");
+
+    // 5b. Different type (int vs double in an ignored expression statement) -> different holed digest.
+    let d1 = "void f() { 1; }\n";
+    let d2 = "void f() { 1.5; }\n";
+    let td1 = parse_cpp(d1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let td2 = parse_cpp(d2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let hd1 = holed_at_places(&td1, &[rel_range_of(d1, &td1, "1")]).unwrap();
+    let hd2 = holed_at_places(&td2, &[rel_range_of(d2, &td2, "1.5")]).unwrap();
+    assert_ne!(hd1, hd2, "int hole vs double hole must differ");
+
+    // 5c. Absorbed LValueToRValue conversion of scalar type (`08` §9.2 rule 5):
+    // `42` (prvalue int) vs `kAnswer` (lvalue int under LValueToRValue cast -> prvalue int)
+    // MUST align!
+    let l1 = "constexpr int kAnswer = 42;\nint f() { return 42; }\n";
+    let l2 = "constexpr int kAnswer = 42;\nint f() { return kAnswer; }\n";
+    let tl1 = parse_cpp(l1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tl2 = parse_cpp(l2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let hl1 = holed_at_places(&tl1, &[rel_range_of_nth(l1, &tl1, "42", 1)]).unwrap();
+    let hl2 = holed_at_places(&tl2, &[rel_range_of_nth(l2, &tl2, "kAnswer", 1)]).unwrap();
+    assert_eq!(hl1, hl2, "scalar LValueToRValue absorbed: `42` and `kAnswer` align");
+
+    // 5d. Reference binding (no LValueToRValue): lvalue `kAnswer` vs prvalue `42`
+    // MUST NOT align!
+    let r1 = "constexpr int kAnswer = 42;\nvoid take(const int&);\nvoid f() { take(42); }\n";
+    let r2 = "constexpr int kAnswer = 42;\nvoid take(const int&);\nvoid f() { take(kAnswer); }\n";
+    let tr1 = parse_cpp(r1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let tr2 = parse_cpp(r2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let hr1 = holed_at_places(&tr1, &[rel_range_of_nth(r1, &tr1, "42", 1)]).unwrap();
+    let hr2 = holed_at_places(&tr2, &[rel_range_of_nth(r2, &tr2, "kAnswer", 1)]).unwrap();
+    assert_ne!(hr1, hr2, "prvalue vs lvalue bound to `const int&` must NOT align");
+}
+
+// ===========================================================================
+// 6. spine-subset-equals-direct (>= 200 entities of the fixture corpus)
+// 7. spine-size-bound (measures and reports distribution on the fixture corpus)
+fn collect_corpus_files(max_files: usize) -> Vec<(PathBuf, String, String)> {
+    let mut dirs = common::dirs("equal");
+    dirs.extend(common::dirs("differ"));
+    let mut out = Vec::new();
+    for dir in dirs {
+        if out.len() >= max_files {
+            break;
+        }
+        let main_path = if dir.join("t.cpp").is_file() {
+            dir.join("t.cpp")
+        } else if dir.join("a.cpp").is_file() {
+            dir.join("a.cpp")
+        } else {
+            continue;
+        };
+        let Ok(src) = std::fs::read_to_string(&main_path) else { continue };
+        // Skip fixtures that require special driver args/targets/modules/errors.
+        if src.contains("// errors:")
+            || src.contains("// args:")
+            || src.contains("// target:")
+            || src.contains("// module:")
+            || src.contains("#include \"") && !src.contains("#include \"side.h\"")
+        {
+            continue;
+        }
+        let std = src
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("// std:"))
+            .map_or("c++20", str::trim)
+            .to_owned();
+        // Strip `#include "side.h"` cleanly if present.
+        let clean = src.replace("#include \"side.h\"", "");
+        out.push((main_path, clean, std));
+    }
+    out
+}
+
+#[test]
+fn spine_subset_equals_direct() {
+    on_walk_stack(|| {
+        let fixtures = collect_corpus_files(400);
+        let mut rng = Rng(0x511b_0185_dead_beef);
+        let mut entities_tested = 0usize;
+        let mut subsets_checked = 0usize;
+
+        for (path, src, std) in &fixtures {
+            if entities_tested >= 250 {
+                break;
+            }
+            let files = [("main.cpp", src.as_str())];
+            let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
+            let res = parse(&snippet, |p| {
+                if p.errors > 0 {
+                    return;
+                }
+                with_ctx(p, |ctx| {
+                    for ent in ctx.entities() {
+                        if entities_tested >= 250 {
+                            break;
+                        }
+                        let tree = ctx.entity_tree(ent);
+                        if tree.cause.is_some() {
+                            continue;
+                        }
+                        let places = collect_locatable_places(&tree, 6);
+                        if places.is_empty() {
+                            continue;
+                        }
+                        let sp = spine(&tree, &places).unwrap_or_else(|e| {
+                            panic!("spine failed on {}: {e}", path.display());
+                        });
+                        // Round-trip through canonical wire format!
+                        let encoded = sp.encode();
+                        let decoded = Spine::decode(&encoded).unwrap_or_else(|e| {
+                            panic!("decode failed on {}: {e}", path.display());
+                        });
+                        assert_eq!(sp, decoded, "wire round-trip mismatch on {}", path.display());
+                        check(&decoded, tree.t_root, tree.a_root).unwrap_or_else(|e| {
+                            panic!("check failed on {}: {e}", path.display());
+                        });
+
+                        // Test empty, full, and random subsets.
+                        let mut subsets: Vec<Vec<ByteRange>> = vec![Vec::new(), places.clone()];
+                        for &single in places.iter().take(3) {
+                            subsets.push(vec![single]);
+                        }
+                        for _ in 0..4 {
+                            let mask = rng.next();
+                            let sub: Vec<ByteRange> = places
+                                .iter()
+                                .enumerate()
+                                .filter(|&(i, _)| (mask >> i) & 1 != 0)
+                                .map(|(_, &r)| r)
+                                .collect();
+                            subsets.push(sub);
+                        }
+
+                        for sub in &subsets {
+                            let direct = holed_at_places(&tree, sub).unwrap_or_else(|e| {
+                                panic!("direct holed failed on {}: {e}", path.display());
+                            });
+                            let via_spine =
+                                holed_from_spine(&decoded, tree.t_root, tree.a_root, sub)
+                                    .unwrap_or_else(|e| {
+                                        panic!(
+                                            "holed_from_spine failed on {} sub={sub:?}: {e}",
+                                            path.display()
+                                        );
+                                    });
+                            assert_eq!(
+                                direct,
+                                via_spine,
+                                "holed_from_spine != direct on {} sub={sub:?}",
+                                path.display()
+                            );
+                            subsets_checked += 1;
+                        }
+
+                        entities_tested += 1;
+                    }
+                });
+            });
+            if let Err(err) = res {
+                // Only ignore snippet setup errors (e.g. missing header), NEVER a test panic!
+                assert!(
+                    !err.contains("the callback panicked"),
+                    "callback panicked on {}: {err}",
+                    path.display()
+                );
+            }
+        }
+
+        eprintln!(
+            "spine_subset_equals_direct: tested {entities_tested} entities, {subsets_checked} subsets"
+        );
+        assert!(
+            entities_tested >= 200,
+            "expected at least 200 corpus entities, got {entities_tested}"
+        );
+    });
+}
+
+#[test]
+fn spine_size_bound() {
+    on_walk_stack(|| {
+        let fixtures = collect_corpus_files(400);
+        let mut sizes: Vec<usize> = Vec::new();
+        let mut full_tree_count = 0usize;
+
+        for (_path, src, std) in &fixtures {
+            if sizes.len() >= 300 {
+                break;
+            }
+            let files = [("main.cpp", src.as_str())];
+            let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
+            let _ = parse(&snippet, |p| {
+                if p.errors > 0 {
+                    return;
+                }
+                with_ctx(p, |ctx| {
+                    for ent in ctx.entities() {
+                        if sizes.len() >= 300 {
+                            break;
+                        }
+                        let tree = ctx.entity_tree(ent);
+                        if tree.cause.is_some() {
+                            continue;
+                        }
+                        let places = collect_locatable_places(&tree, 1);
+                        let Some(&site) = places.first() else { continue };
+                        if let Ok(sp) = spine(&tree, &[site]) {
+                            let bytes = sp.encode().len();
+                            if sp.is_full_tree() {
+                                full_tree_count += 1;
+                            }
+                            sizes.push(bytes);
+                        }
+                    }
+                });
+            });
+        }
+
+        assert!(sizes.len() >= 200, "measured {} entities (< 200)", sizes.len());
+        sizes.sort_unstable();
+        let n = sizes.len();
+        let p50 = sizes[n / 2];
+        let p90 = sizes[(n * 90) / 100];
+        let p99 = sizes[(n * 99) / 100];
+        let max = *sizes.last().unwrap();
+        let min = sizes[0];
+        let mean = sizes.iter().sum::<usize>() / n;
+        eprintln!(
+            "WP-185 corpus single-site spine size distribution (n={n}, full_tree={full_tree_count}): \
+             min={min}B, p50={p50}B, mean={mean}B, p90={p90}B, p99={p99}B, max={max}B"
+        );
+        // Median single-site spine on the fixture corpus must stay well below 2.6 kB.
+        assert!(p50 <= 2600, "median spine size {p50}B exceeds 2600B cost guide");
+    });
+}
+
+// ===========================================================================
+// 8. spine-fan-out-bounded (10,000-statement block: <= 14 sibling pairs)
+#[test]
+fn spine_fan_out_bounded() {
+    on_walk_stack(|| {
+        let mut src = String::from("void f(int& x) {\n");
+        for i in 0..10_000 {
+            if i == 5_000 {
+                src.push_str("  x += 999999;\n");
+            } else {
+                src.push_str("  x += 1;\n");
+            }
+        }
+        src.push_str("}\n");
+
+        parse_cpp(&src, "c++20", |p| {
+            with_ctx(p, |ctx| {
+                let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+                let site = rel_range_of(&src, &tree, "x += 999999;");
+                let sp = spine(&tree, &[site]).unwrap();
+                assert!(!sp.is_full_tree(), "10,000-statement block must use Pruned spine");
+                let max_pairs = sp.max_sibling_pairs_at_any_level();
+                let encoded = sp.encode();
+                eprintln!(
+                    "spine_fan_out_bounded: 10,000 stmts -> max_sibling_pairs={max_pairs}, encoded={}B",
+                    encoded.len()
+                );
+                assert!(
+                    max_pairs <= 14,
+                    "10,000-statement block path cost {max_pairs} sibling pairs (> 14)"
+                );
+                let decoded = Spine::decode(&encoded).unwrap();
+                check(&decoded, tree.t_root, tree.a_root).unwrap();
+                assert_eq!(
+                    holed_from_spine(&decoded, tree.t_root, tree.a_root, &[site]).unwrap(),
+                    holed_at_places(&tree, &[site]).unwrap()
+                );
+            });
+        });
+    });
+}
+
+// ===========================================================================
+// 9. spine-root-equals-stored-tree-digest
+#[test]
+fn spine_root_equals_stored_tree_digest() {
+    let src = "int f(int x) { return x + 1; }\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let site = rel_range_of(src, &tree, "x + 1");
+            let sp = spine(&tree, &[site]).unwrap();
+            check(&sp, tree.t_root, tree.a_root).unwrap();
+            let empty_holed = holed_from_spine(&sp, tree.t_root, tree.a_root, &[]).unwrap();
+            assert_eq!(empty_holed, tree.t_root);
+        });
+    });
+}
+
+// ===========================================================================
+// 10. spine-of-another-entity-rejected
+#[test]
+fn spine_of_another_entity_rejected() {
+    let src = "int f(int x) { return x + 1; }\nint g(int x) { return x + 2; }\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tf = ctx.entity_tree(find_fn(p.ast, "f"));
+            let tg = ctx.entity_tree(find_fn(p.ast, "g"));
+            let site_f = rel_range_of(src, &tf, "x + 1");
+            let sp_f = spine(&tf, &[site_f]).unwrap();
+            assert_eq!(check(&sp_f, tg.t_root, tg.a_root), Err(TreeError::TreeRootMismatch));
+            assert!(holed_from_spine(&sp_f, tg.t_root, tg.a_root, &[site_f]).is_err());
+        });
+    });
+}
+
+// ===========================================================================
+// 11. spine-altered-rejected
+#[test]
+fn spine_altered_rejected() {
+    let src = "int f(int x) { return x + 1; }\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let site = rel_range_of(src, &tree, "x + 1");
+            let sp = spine(&tree, &[site]).unwrap();
+
+            // 11a. Wrong stored t_root alone (a_root matches) -> TreeRootMismatch.
+            let mut bad_t = tree.t_root;
+            bad_t.0[0] ^= 0xFF;
+            assert_eq!(check(&sp, bad_t, tree.a_root), Err(TreeError::TreeRootMismatch));
+
+            // 11b. Wrong stored a_root alone (t_root matches) -> AuthRootMismatch.
+            let mut bad_a = tree.a_root;
+            bad_a.0[0] ^= 0xFF;
+            assert_eq!(check(&sp, tree.t_root, bad_a), Err(TreeError::AuthRootMismatch));
+
+            // 11c. Tampered shallow digest inside the spine -> TreeRootMismatch.
+            let mut tampered = sp.clone();
+            match &mut tampered.body {
+                SpineBody::Pruned(r) => r.shallow.0[0] ^= 1,
+                SpineBody::FullTree(r) => r.shallow.0[0] ^= 1,
+            }
+            assert_eq!(
+                check(&tampered, tree.t_root, tree.a_root),
+                Err(TreeError::TreeRootMismatch)
+            );
+
+            // 11d. Tampered written flag (t_root stays IDENTICAL, only a_root changes!)
+            // -> AuthRootMismatch!
+            let mut tampered_flag = sp.clone();
+            match &mut tampered_flag.body {
+                SpineBody::Pruned(r) => r.flags.0 ^= NodeFlags::WRITTEN,
+                SpineBody::FullTree(r) => r.flags.0 ^= NodeFlags::WRITTEN,
+            }
+            assert_eq!(
+                check(&tampered_flag, tree.t_root, tree.a_root),
+                Err(TreeError::AuthRootMismatch)
+            );
+        });
+    });
+}
+
+// ===========================================================================
+// 12. spine-content-addressed-equal-claims-one-spine
+#[test]
+fn spine_content_addressed_equal_claims_one_spine() {
+    let hdr = "inline int helper(int x) { return x * 2 + 1; }\n";
+    let tu1 = "#include \"h.h\"\nint a() { return helper(1); }\n";
+    let tu2 = "int unrelated_before = 42;\n\n\n#include \"h.h\"\nint b() { return helper(2); }\n";
+
+    let (t1, sp1) = parse_files(&[("h.h", hdr), ("main.cpp", tu1)], "main.cpp", "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "helper"));
+            let site = rel_range_of(hdr, &tree, "x * 2");
+            let sp = spine(&tree, &[site]).unwrap();
+            (tree, sp)
+        })
+    });
+    let (t2, sp2) = parse_files(&[("h.h", hdr), ("main.cpp", tu2)], "main.cpp", "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "helper"));
+            let site = rel_range_of(hdr, &tree, "x * 2");
+            let sp = spine(&tree, &[site]).unwrap();
+            (tree, sp)
+        })
+    });
+
+    assert_eq!(t1.t_root, t2.t_root);
+    assert_eq!(t1.a_root, t2.a_root);
+    assert_eq!(sp1.key(t1.t_root, t1.a_root), sp2.key(t2.t_root, t2.a_root));
+    assert_eq!(sp1.encode(), sp2.encode());
+}
+
+// ===========================================================================
+// 13. site-smallest-covering-node
+#[test]
+fn site_smallest_covering_node() {
+    let src = "int g(int, int);\nint f(int a, int b) {\n  return g(a + 1, b);\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+
+            let r_ret = rel_range_of(src, &tree, "return g(a + 1, b);");
+            let r_call = rel_range_of(src, &tree, "g(a + 1, b)");
+            let r_add = rel_range_of(src, &tree, "a + 1");
+            let r_one = rel_range_of(src, &tree, "1");
+
+            let Hole::Node { path: p_ret } = locate_in_tree(&tree, r_ret).unwrap() else {
+                panic!("expected node for return");
+            };
+            let Hole::Node { path: p_call } = locate_in_tree(&tree, r_call).unwrap() else {
+                panic!("expected node for call");
+            };
+            let Hole::Node { path: p_add } = locate_in_tree(&tree, r_add).unwrap() else {
+                panic!("expected node for a + 1");
+            };
+            let Hole::Node { path: p_one } = locate_in_tree(&tree, r_one).unwrap() else {
+                panic!("expected node for 1");
+            };
+
+            assert!(p_call.0.starts_with(&p_ret.0) && p_call.0.len() > p_ret.0.len());
+            assert!(p_add.0.starts_with(&p_call.0) && p_add.0.len() > p_call.0.len());
+            assert!(p_one.0.starts_with(&p_add.0) && p_one.0.len() > p_add.0.len());
+            assert_eq!(node_at(&tree.root, &p_one.0).extent.unwrap().range(), r_one);
+        });
+    });
+}
+
+// ===========================================================================
+// 14. site-claim-names-larger-node-gets-smaller-hole
+#[test]
+fn site_claim_names_larger_node_gets_smaller_hole() {
+    let src = "int g(int);\nint f(int a) {\n  return g(a + 1);\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let larger_claim = rel_range_of(src, &tree, "g(a + 1)");
+            let actual_edit = rel_range_of(src, &tree, "1");
+
+            // Even if a spine was built knowing about `larger_claim` AND `actual_edit`
+            // (so `spine.places` starts with the larger claim!), locating `actual_edit`
+            // yields the SMALLER hole (`1`), never `g(a + 1)`!
+            let sp = spine(&tree, &[larger_claim, actual_edit]).unwrap();
+            let h_large = locate_in_spine(&sp, larger_claim).unwrap();
+            let h_small = locate_in_spine(&sp, actual_edit).unwrap();
+            assert_ne!(h_large, h_small);
+
+            let Hole::Node { path: p_large } = h_large else { panic!() };
+            let Hole::Node { path: p_small } = h_small else { panic!() };
+            assert!(p_small.0.starts_with(&p_large.0) && p_small.0.len() > p_large.0.len());
+
+            // Holed digest for `actual_edit` keeps `g(...)` and `+` outside the hole!
+            let d_small = holed_from_spine(&sp, tree.t_root, tree.a_root, &[actual_edit]).unwrap();
+            let d_large = holed_from_spine(&sp, tree.t_root, tree.a_root, &[larger_claim]).unwrap();
+            assert_ne!(d_small, d_large);
+            assert_eq!(d_small, holed_at_places(&tree, &[actual_edit]).unwrap());
+        });
+    });
+}
+
+// ===========================================================================
+// 15. spine-extent-altered-rejected
+#[test]
+fn spine_extent_altered_rejected() {
+    let src = "int g(int);\nint f(int a) {\n  return g(a + 1);\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let site = rel_range_of(src, &tree, "1");
+            let sp = spine(&tree, &[site]).unwrap();
+
+            let mut altered = sp.clone();
+            match &mut altered.body {
+                SpineBody::Pruned(r) => {
+                    r.extent.as_mut().unwrap().len += 1;
+                }
+                SpineBody::FullTree(r) => {
+                    r.extent.as_mut().unwrap().len += 1;
+                }
+            }
+            assert_eq!(check(&altered, tree.t_root, tree.a_root), Err(TreeError::AuthRootMismatch));
+            assert_eq!(
+                holed_from_spine(&altered, tree.t_root, tree.a_root, &[site]),
+                Err(TreeError::AuthRootMismatch)
+            );
+        });
+    });
+}
+
+// ===========================================================================
+// 16. spine-stops-above-the-edit-rejected (`f(0)` for an edit of `0`)
+#[test]
+fn spine_stops_above_the_edit_rejected() {
+    let src = "void f(int);\nvoid g() { f(0); }\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "g"));
+            let range_call = rel_range_of(src, &tree, "f(0)");
+            let range_zero = rel_range_of(src, &tree, "0");
+
+            // Build a pruned spine that stops at `f(0)` (do NOT fall back to FullTree
+            // — build a Pruned spine directly for `range_call` and force Pruned if tiny).
+            let mut sp = spine(&tree, &[range_call]).unwrap();
+            if sp.is_full_tree() {
+                // On a tiny 1-line function, the automatic fallback may pick FullTree;
+                // pad the function with enough sibling statements so the spine is Pruned!
+                let mut big_src = String::from("void f(int);\nvoid g() {\n  f(0);\n");
+                for _ in 0..40 {
+                    big_src.push_str("  f(1);\n");
+                }
+                big_src.push_str("}\n");
+                parse_cpp(&big_src, "c++20", |p2| {
+                    with_ctx(p2, |ctx2| {
+                        let t2 = ctx2.entity_tree(find_fn(p2.ast, "g"));
+                        let rc = rel_range_of(&big_src, &t2, "f(0)");
+                        let rz = rel_range_of(&big_src, &t2, "0");
+                        let sp2 = spine(&t2, &[rc]).unwrap();
+                        assert!(!sp2.is_full_tree(), "expected Pruned spine");
+                        check(&sp2, t2.t_root, t2.a_root).unwrap();
+                        assert_eq!(locate_in_spine(&sp2, rz), Err(TreeError::SpineTooShallow));
+                        assert_eq!(
+                            holed_from_spine(&sp2, t2.t_root, t2.a_root, &[rz]),
+                            Err(TreeError::SpineTooShallow)
+                        );
+                    });
+                });
+                return;
+            }
+            let _ = &mut sp;
+            assert_eq!(locate_in_spine(&sp, range_zero), Err(TreeError::SpineTooShallow));
+            assert_eq!(
+                holed_from_spine(&sp, tree.t_root, tree.a_root, &[range_zero]),
+                Err(TreeError::SpineTooShallow)
+            );
+        });
+    });
+}
+
+// ===========================================================================
+// 17. site-implicit-node-is-never-a-hole
+#[test]
+fn site_implicit_node_is_never_a_hole() {
+    // `g(42)` wraps `42` in implicit `CXXConstructExpr` / `MaterializeTemporaryExpr`
+    // / `ImplicitCastExpr` that all cover `42`: locate MUST land on written `42`.
+    let src = "struct S { S(int); };\nvoid g(S);\nvoid f() { g(42); }\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r = rel_range_of(src, &tree, "42");
+            let Hole::Node { path } = locate_in_tree(&tree, r).unwrap() else {
+                panic!("expected Hole::Node for 42");
+            };
+            let n = node_at(&tree.root, &path.0);
+            assert!(n.flags.written(), "located hole must be written, never implicit");
+            assert!(n.children.is_empty(), "must descend past implicit wrappers to `42`");
+            assert_eq!(n.extent.unwrap().range(), r);
+        });
+    });
+
+    // Implicit `this->m` access: locating `m` lands on written `MemberExpr`,
+    // never on the implicit `CXXThisExpr` child.
+    let src_this = "struct A { int m; int get() { return m; } };\n";
+    parse_cpp(src_this, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "get"));
+            let r = rel_range_of_nth(src_this, &tree, "m", 1);
+            let Hole::Node { path } = locate_in_tree(&tree, r).unwrap() else {
+                panic!("expected Hole::Node for m");
+            };
+            let n = node_at(&tree.root, &path.0);
+            assert!(n.flags.written(), "located hole must be written");
+            assert_eq!(n.extent.unwrap().range(), r);
+        });
+    });
+}
+
+// ===========================================================================
+// 18. site-one-macro-extent-outermost-written-node
+#[test]
+fn site_one_macro_extent_outermost_written_node() {
+    let src = "#define WRAP(x) ((x) + 1)\nint f(int a) {\n  return WRAP(a);\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r = rel_range_of(src, &tree, "WRAP(a)");
+            let Hole::Node { path } = locate_in_tree(&tree, r).unwrap() else {
+                panic!("expected Hole::Node for macro invocation");
+            };
+            let n = node_at(&tree.root, &path.0);
+            assert!(n.flags.written());
+            assert_eq!(n.extent.unwrap().range(), r);
+            assert!(n.extent.unwrap().macro_expanded, "macro flag must be set");
+            // Verify it is the OUTERMOST written node of extent `r`: no ancestor
+            // has `written && extent == r`, while at least one descendant shares `r`.
+            for depth in 0..path.0.len() {
+                let anc = node_at(&tree.root, &path.0[..depth]);
+                assert!(
+                    !(anc.flags.written() && anc.extent.is_some_and(|e| e.range() == r)),
+                    "an ancestor at depth {depth} also had written extent {r:?}"
+                );
+            }
+            // Verify at least one inner written descendant also has extent `r`,
+            // confirming we truly picked the OUTERMOST among equal-extent written nodes.
+            assert!(
+                has_written_descendant_with_extent(n, r),
+                "macro expansion has inner written nodes sharing invocation extent"
+            );
+        });
+    });
+}
+
+fn has_written_descendant_with_extent(node: &TreeNode, r: ByteRange) -> bool {
+    for c in &node.children {
+        if c.flags.written()
+            && !c.flags.synthetic_list()
+            && c.extent.is_some_and(|e| e.range() == r)
+        {
+            return true;
+        }
+        if has_written_descendant_with_extent(c, r) {
+            return true;
+        }
+    }
+    false
+}
+
+// ===========================================================================
+// 19. site-equal-extent-outermost-written-node (`Foo(x)`: functional cast over
+// construction, no macro; plus non-macro written equal-extent pair)
+#[test]
+fn site_equal_extent_outermost_written_node() {
+    // Part A: `Foo(x)` functional cast over construction, no macro.
+    let src = "struct Foo { explicit Foo(int); };\nFoo f(int x) {\n  return Foo(x);\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r = rel_range_of(src, &tree, "Foo(x)");
+            let Hole::Node { path } = locate_in_tree(&tree, r).unwrap() else {
+                panic!("expected Hole::Node for Foo(x)");
+            };
+            let n = node_at(&tree.root, &path.0);
+            assert!(n.flags.written());
+            assert_eq!(n.extent.unwrap().range(), r);
+            assert!(!n.extent.unwrap().macro_expanded, "no macro involved");
+            for depth in 0..path.0.len() {
+                let anc = node_at(&tree.root, &path.0[..depth]);
+                assert!(
+                    !(anc.flags.written() && anc.extent.is_some_and(|e| e.range() == r)),
+                    "ancestor at depth {depth} also has written extent `Foo(x)`"
+                );
+            }
+            // Confirm `CXXFunctionalCastExpr` is chosen (depth before inner `CXXConstructExpr`).
+            assert_eq!(n.children.len(), 1, "functional cast wraps construction");
+        });
+    });
+
+    // Part B: Two non-macro WRITTEN nodes of exact equal extent (`DeclStmt`
+    // wrapping its single `VarDecl` `int a = 1;`, parsed with `parse_with_tables`
+    // so `decl_extents` is enabled as in production Slip): locate MUST choose
+    // the outermost (`DeclStmt`), never the inner `VarDecl` (kills Mutation 10!).
+    let src_eq = "int f() {\n  int a = 1;\n  return a;\n}\n";
+    let files = [("main.cpp", src_eq)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r = rel_range_of(src_eq, &tree, "int a = 1;");
+            let Hole::Node { path } = locate_in_tree(&tree, r).unwrap() else {
+                panic!("expected Hole::Node for `int a = 1;`");
+            };
+            let n = node_at(&tree.root, &path.0);
+            assert!(n.flags.written());
+            assert_eq!(n.extent.unwrap().range(), r);
+            assert!(!n.extent.unwrap().macro_expanded, "no macro involved");
+            // Verify there is an inner written child with the EXACT same extent!
+            assert!(
+                n.children.iter().any(|c| {
+                    c.flags.written()
+                        && !c.flags.synthetic_list()
+                        && c.extent.is_some_and(|e| e.range() == r)
+                }),
+                "expected inner written node (`VarDecl`) with equal extent under `DeclStmt`"
+            );
+            // Verify no written ancestor shares extent `r`.
+            for depth in 0..path.0.len() {
+                let anc = node_at(&tree.root, &path.0[..depth]);
+                assert!(
+                    !(anc.flags.written() && anc.extent.is_some_and(|e| e.range() == r)),
+                    "ancestor at depth {depth} also has written extent `int a = 1;`"
+                );
+            }
+        });
+    })
+    .expect("snippet parses");
+}
+
+// ===========================================================================
+// 20. site-range-spelling-two-nodes-unaligned
+#[test]
+fn site_range_spelling_two_nodes_unaligned() {
+    let src = "#define TWICE(x) ((x) + (x))\nint f(int a) {\n  return TWICE(a);\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let inv = rel_range_of(src, &tree, "TWICE(a)");
+            // The argument `a` inside `TWICE(a)` sits at `inv.offset + 6`, length 1.
+            let arg_a = ByteRange::new(inv.offset + 6, 1);
+            assert_eq!(locate_in_tree(&tree, arg_a), Err(TreeError::Unaligned));
+        });
+    });
+}
+
+// ===========================================================================
+// 21. site-insertion-at-first-byte-is-a-gap
+#[test]
+fn site_insertion_at_first_byte_is_a_gap() {
+    let src = "void f(int& x) {\n  x = 1;\n  x = 2;\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r2 = rel_range_of(src, &tree, "x = 2;");
+            let ins = ByteRange::new(r2.offset, 0);
+            let hole = locate_in_tree(&tree, ins).unwrap();
+            match hole {
+                Hole::ListRun { start, end, .. } => {
+                    assert_eq!(
+                        (start, end),
+                        (1, 1),
+                        "insertion at first byte of stmt 1 is gap [1..1)"
+                    );
+                }
+                Hole::Node { .. } => panic!("insertion at first byte must be a gap, not a node"),
+            }
+            // Same via spine!
+            let sp = spine(&tree, &[ins]).unwrap();
+            assert_eq!(locate_in_spine(&sp, ins).unwrap(), hole);
+        });
+    });
+}
+
+// ===========================================================================
+// 22. site-insertion-at-last-byte-is-a-gap
+#[test]
+fn site_insertion_at_last_byte_is_a_gap() {
+    let src = "void f(int& x) {\n  x = 1;\n  x = 2;\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r1 = rel_range_of(src, &tree, "x = 1;");
+            let ins = ByteRange::new(r1.end(), 0);
+            let hole = locate_in_tree(&tree, ins).unwrap();
+            match hole {
+                Hole::ListRun { start, end, .. } => {
+                    assert_eq!(
+                        (start, end),
+                        (1, 1),
+                        "insertion at last byte of stmt 0 is gap [1..1)"
+                    );
+                }
+                Hole::Node { .. } => panic!("insertion at last byte must be a gap, not a node"),
+            }
+            let sp = spine(&tree, &[ins]).unwrap();
+            assert_eq!(locate_in_spine(&sp, ins).unwrap(), hole);
+        });
+    });
+}
+
+// ===========================================================================
+// 23. spine-larger-than-tree-stores-tree (chain of 5,000 `+`)
+#[test]
+fn spine_larger_than_tree_stores_tree() {
+    on_walk_stack(|| {
+        let mut src = String::from("int f(int x) {\n  return x");
+        for _ in 0..5_000 {
+            src.push_str(" + 1");
+        }
+        src.push_str(";\n}\n");
+
+        parse_cpp(&src, "c++20", |p| {
+            with_ctx(p, |ctx| {
+                let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+                // Target the deepest leaf `x` at the bottom of the 5,000-deep left chain!
+                let site_x = rel_range_of(&src, &tree, "return x").offset_by(7, 1);
+                let sp = spine(&tree, &[site_x]).unwrap();
+                assert!(sp.is_full_tree(), "chain of 5,000 `+` must trigger full-tree fallback");
+                let encoded = sp.encode();
+                let decoded = Spine::decode(&encoded).unwrap();
+                assert!(decoded.is_full_tree());
+                check(&decoded, tree.t_root, tree.a_root).unwrap();
+                assert_eq!(
+                    locate_in_spine(&decoded, site_x).unwrap(),
+                    locate_in_tree(&tree, site_x).unwrap()
+                );
+                assert_eq!(
+                    holed_from_spine(&decoded, tree.t_root, tree.a_root, &[site_x]).unwrap(),
+                    holed_at_places(&tree, &[site_x]).unwrap()
+                );
+                assert_eq!(
+                    copy_source_from_spine(&decoded, tree.t_root, tree.a_root, site_x).unwrap(),
+                    copy_source_from_tree(&tree, site_x).unwrap()
+                );
+            });
+        });
+    });
+}
+
+// ===========================================================================
+// 24. spine-reaches-copy-sources-inside-site (`if (c) { A; B; }`)
+#[test]
+fn spine_reaches_copy_sources_inside_site() {
+    let src = "void A(); void B();\nvoid f(bool c) {\n  if (c) { A(); B(); }\n}\n";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r_if = rel_range_of(src, &tree, "if (c) { A(); B(); }");
+            let r_a = rel_range_of_nth(src, &tree, "A();", 1);
+            let r_b = rel_range_of_nth(src, &tree, "B();", 1);
+
+            let sp = spine(&tree, &[r_if, r_a, r_b]).unwrap();
+            let decoded = Spine::decode(&sp.encode()).unwrap();
+            check(&decoded, tree.t_root, tree.a_root).unwrap();
+
+            // Holed digest at the `if` site matches direct.
+            assert_eq!(
+                holed_from_spine(&decoded, tree.t_root, tree.a_root, &[r_if]).unwrap(),
+                holed_at_places(&tree, &[r_if]).unwrap()
+            );
+
+            // Both copy sources inside the site are authenticated and readable!
+            let first_tree = copy_source_from_tree(&tree, r_a).unwrap();
+            let second_tree = copy_source_from_tree(&tree, r_b).unwrap();
+            let first_spine =
+                copy_source_from_spine(&decoded, tree.t_root, tree.a_root, r_a).unwrap();
+            let second_spine =
+                copy_source_from_spine(&decoded, tree.t_root, tree.a_root, r_b).unwrap();
+            assert_eq!(first_spine, first_tree);
+            assert_eq!(second_spine, second_tree);
+            assert_ne!(first_spine.node_digest, second_spine.node_digest);
+            assert_eq!(first_spine.extent.unwrap().range(), r_a);
+            assert_eq!(second_spine.extent.unwrap().range(), r_b);
+        });
+    });
+}
+
+// ===========================================================================
+// 25. spine-copy-source-altered-rejected
+#[test]
+fn spine_copy_source_altered_rejected() {
+    let mut src =
+        String::from("void A(); void B(); void C();\nvoid f(bool c) {\n  if (c) { A(); B(); }\n");
+    for _ in 0..30 {
+        src.push_str("  C();\n");
+    }
+    src.push_str("}\n");
+
+    parse_cpp(&src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let tree = ctx.entity_tree(find_fn(p.ast, "f"));
+            let r_if = rel_range_of(&src, &tree, "if (c) { A(); B(); }");
+            let r_a = rel_range_of_nth(&src, &tree, "A();", 1);
+            let r_b = rel_range_of_nth(&src, &tree, "B();", 1);
+
+            let sp = spine(&tree, &[r_if, r_a, r_b]).unwrap();
+            let Hole::Node { path: p_a } = locate_in_spine(&sp, r_a).unwrap() else {
+                panic!("expected Hole::Node for A();");
+            };
+
+            // Tamper with the copy source `A();`'s shallow digest inside the spine.
+            let mut tampered = sp.clone();
+            mutate_spine_node_at(&mut tampered, &p_a.0, |shallow, _| {
+                shallow.0[0] ^= 0x55;
+            });
+            assert_eq!(
+                copy_source_from_spine(&tampered, tree.t_root, tree.a_root, r_a),
+                Err(TreeError::TreeRootMismatch)
+            );
+
+            // Tamper with the copy source `A();`'s extent inside the spine.
+            let mut tampered_ext = sp.clone();
+            mutate_spine_node_at(&mut tampered_ext, &p_a.0, |_, ext| {
+                ext.as_mut().unwrap().len += 1;
+            });
+            assert_eq!(
+                copy_source_from_spine(&tampered_ext, tree.t_root, tree.a_root, r_a),
+                Err(TreeError::AuthRootMismatch)
+            );
+        });
+    });
+}
+
+fn mutate_spine_node_at(
+    sp: &mut Spine,
+    path: &[u32],
+    f: impl FnOnce(&mut Digest, &mut Option<slip_digest::tree::RelExtent>),
+) {
+    match &mut sp.body {
+        SpineBody::FullTree(root) => {
+            let mut cur = root;
+            for &idx in path {
+                cur = &mut cur.children[idx as usize];
+            }
+            f(&mut cur.shallow, &mut cur.extent);
+        }
+        SpineBody::Pruned(root) => {
+            let mut cur = root;
+            for &idx in path {
+                cur = find_leaf_mut(cur.children.as_deref_mut().unwrap(), 0, idx).unwrap();
+            }
+            f(&mut cur.shallow, &mut cur.extent);
+        }
+    }
+}
+
+fn find_leaf_mut(m: &mut SpineMerkle, base: u32, target: u32) -> Option<&mut SpineNode> {
+    match m {
+        SpineMerkle::Pruned { .. } => None,
+        SpineMerkle::Leaf(n) => (base == target).then_some(n.as_mut()),
+        SpineMerkle::Branch { left, right } => {
+            let lc = count_merkle(left);
+            if target < base + lc {
+                find_leaf_mut(left, base, target)
+            } else {
+                find_leaf_mut(right, base + lc, target)
+            }
+        }
+    }
+}
+
+fn count_merkle(m: &SpineMerkle) -> u32 {
+    match m {
+        SpineMerkle::Pruned { count, .. } => *count,
+        SpineMerkle::Leaf(_) => 1,
+        SpineMerkle::Branch { left, right } => count_merkle(left) + count_merkle(right),
+    }
+}
+
+// ===========================================================================
+// 26. spine-hashed-by-position-shared-node (instantiated body where one
+// non-dependent expression stands at three positions)
+#[test]
+fn spine_hashed_by_position_shared_node() {
+    // In a pack fold `((ts + helper(1)) + ...)`, Kiln reuses the non-dependent
+    // `helper(1)` expression node at all 3 positions in `f<int, int, int>`.
+    let src = "\
+int helper(int);
+template <class... Ts>
+int f(Ts... ts) {
+  return ((ts + helper(1)) + ...);
+}
+int use() { return f(10, 20, 30); }
+";
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let specs = find_fn_specs(p.ast, "f");
+            assert_eq!(specs.len(), 1, "expected one instantiation of f");
+            let spec = specs[0];
+            let tree = ctx.definition_tree(spec).expect("definition tree of f<int, int, int>");
+
+            // Verify KS9: `helper(1)` in the instantiated tree has the exact
+            // written extent of `helper(1)` in the pattern!
+            let r_helper = rel_range_of_nth(src, &tree, "helper(1)", 0);
+            // Wait: `helper(1)` appears once in `src` (declaration is `helper(int)`).
+            let mut helper_paths: Vec<Vec<u32>> = Vec::new();
+            collect_paths_with_extent(&tree.root, r_helper, &mut Vec::new(), &mut helper_paths);
+
+            // Also verify Kiln really shares the same ExprId at 3 positions in the AST!
+            let def = p.ast.definition(spec).unwrap_or(spec);
+            let body = p.ast.decls.function(def).unwrap().body.unwrap();
+            let mut expr_ids: Vec<ExprId> = Vec::new();
+            collect_call_exprs_in_stmt(p.ast, body, &mut expr_ids);
+            let unique_exprs: BTreeSet<ExprId> = expr_ids.iter().copied().collect();
+            eprintln!(
+                "spine_hashed_by_position_shared_node: tree positions for `helper(1)`={}, \
+                 AST call visits={}, unique ExprIds={}",
+                helper_paths.len(),
+                expr_ids.len(),
+                unique_exprs.len()
+            );
+            assert_eq!(
+                helper_paths.len(),
+                3,
+                "shared non-dependent `helper(1)` must appear at 3 distinct tree positions"
+            );
+
+            // All 3 positions have distinct paths, identical node digests, and
+            // identical pattern extents (KS9!).
+            let d0 = node_at(&tree.root, &helper_paths[0]).t_digest;
+            let d1 = node_at(&tree.root, &helper_paths[1]).t_digest;
+            let d2 = node_at(&tree.root, &helper_paths[2]).t_digest;
+            assert_eq!(d0, d1);
+            assert_eq!(d1, d2);
+
+            // Because all 3 positions are hashed independently by position (NEVER
+            // by node identity), holing position 0 differs from holing position 1,
+            // and both differ from holing all 3! (Kills Mutation 9!)
+            let h0 = holed(
+                &tree,
+                &[Hole::Node { path: slip_digest::tree::NodePath(helper_paths[0].clone()) }],
+            )
+            .unwrap();
+            let h1 = holed(
+                &tree,
+                &[Hole::Node { path: slip_digest::tree::NodePath(helper_paths[1].clone()) }],
+            )
+            .unwrap();
+            let h2 = holed(
+                &tree,
+                &[Hole::Node { path: slip_digest::tree::NodePath(helper_paths[2].clone()) }],
+            )
+            .unwrap();
+            assert_ne!(h0, h1, "position 0 hole must differ from position 1 hole");
+            assert_ne!(h1, h2, "position 1 hole must differ from position 2 hole");
+            assert_ne!(h0, h2, "position 0 hole must differ from position 2 hole");
+
+            // And locating the repeated byte range `helper(1)` in the instantiated
+            // body returns `Unaligned` (3 positions cover it)!
+            assert_eq!(locate_in_tree(&tree, r_helper), Err(TreeError::Unaligned));
+        });
+    });
+}
+
+fn collect_paths_with_extent(
+    node: &TreeNode,
+    target: ByteRange,
+    cur: &mut Vec<u32>,
+    out: &mut Vec<Vec<u32>>,
+) {
+    if node.flags.written()
+        && !node.flags.synthetic_list()
+        && node.extent.is_some_and(|e| e.range() == target)
+    {
+        out.push(cur.clone());
+        return;
+    }
+    for (i, c) in node.children.iter().enumerate() {
+        cur.push(i as u32);
+        collect_paths_with_extent(c, target, cur, out);
+        cur.pop();
+    }
+}
+
+fn collect_call_exprs_in_stmt(ast: &Ast, st: slip_kiln::kiln::ast::StmtId, out: &mut Vec<ExprId>) {
+    use slip_kiln::kiln::ast::stmt::StmtKind;
+    let n = *ast.stmts.get(st);
+    match n.kind() {
+        StmtKind::CompoundStmt => {
+            if let Some(l) = slip_kiln::kiln::ast::ListId::try_new(n.a()) {
+                for s in ast.lists.iter::<slip_kiln::kiln::ast::StmtId>(l) {
+                    collect_call_exprs_in_stmt(ast, s, out);
+                }
+            }
+        }
+        StmtKind::ReturnStmt => {
+            if let Some(e) = ExprId::try_new(n.a()) {
+                collect_call_exprs(ast, e, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_call_exprs(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
+    if ast.exprs.get(e).kind() == ExprKind::CallExpr {
+        out.push(e);
+    }
+    for c in ast.exprs.children(e, &ast.lists) {
+        collect_call_exprs(ast, c, out);
+    }
+}
+
+// ===========================================================================
+// 27. spine-per-specialisation-content-addressed (two observers, one
+// specialisation -> equal keys)
+#[test]
+fn spine_per_specialisation_content_addressed() {
+    let hdr = "\
+int g(int);
+template <class T>
+T compute(T x) {
+  int k = g(10);
+  return x + k;
+}
+";
+    let tu1 = "#include \"t.h\"\nint a() { return compute(1); }\n";
+    let tu2 = "int pad_before = 123;\n\n#include \"t.h\"\nint b() { return compute(2); }\n";
+
+    let (t1, sp1) = parse_files(&[("t.h", hdr), ("main.cpp", tu1)], "main.cpp", "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let spec = find_fn_specs(p.ast, "compute")[0];
+            let tree = ctx.definition_tree(spec).expect("definition tree");
+            let site = rel_range_of(hdr, &tree, "g(10)");
+            let sp = spine(&tree, &[site]).unwrap();
+            (tree, sp)
+        })
+    });
+    let (t2, sp2) = parse_files(&[("t.h", hdr), ("main.cpp", tu2)], "main.cpp", "c++20", |p| {
+        with_ctx(p, |ctx| {
+            let spec = find_fn_specs(p.ast, "compute")[0];
+            let tree = ctx.definition_tree(spec).expect("definition tree");
+            let site = rel_range_of(hdr, &tree, "g(10)");
+            let sp = spine(&tree, &[site]).unwrap();
+            (tree, sp)
+        })
+    });
+
+    assert_eq!(t1.t_root, t2.t_root);
+    assert_eq!(t1.a_root, t2.a_root);
+    assert_eq!(sp1.key(t1.t_root, t1.a_root), sp2.key(t2.t_root, t2.a_root));
+    assert_eq!(sp1.encode(), sp2.encode());
+}

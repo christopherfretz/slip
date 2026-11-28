@@ -362,14 +362,25 @@ fn s8_5_cause_word() {
     }
 }
 
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
 /// Every string literal `"…"` right after `Unsupported(` or
 /// `Unaccounted(` in `src/` (the texts written in place; the others come
 /// from the tables, which the pair tests reach).
 fn literal_texts() -> Vec<String> {
     let mut out = Vec::new();
     let src = common::manifest().join("src");
-    let mut files: Vec<PathBuf> =
-        std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files);
     files.sort();
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
