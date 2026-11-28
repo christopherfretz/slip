@@ -1,0 +1,7 @@
+# Probe abort on an `existing_local` entity (`static` `f`) when `acme` has `owned = true`, `stays = false`:
+# propagates to `acme`, `acme::g()`, and `u()`, while `other` and `other::s()` are unaffected.
+indeterminate acme
+indeterminate acme::g()
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate u()

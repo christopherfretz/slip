@@ -1414,6 +1414,8 @@ mod tests {
                             detail: Detail::None,
                             names: false,
                             rule_use: false,
+                            existing: &[],
+                            existing_local: &[],
                         };
                         let collect = |reverse: bool| {
                             let mut w = Walk::new(&input, &rules);
