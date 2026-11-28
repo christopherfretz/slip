@@ -240,6 +240,9 @@ pub(crate) fn var_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     if definition_class {
         s.opt(false);
     } else {
+        if let Some(x) = init {
+            w.hold_expr(x);
+        }
         crate::expr::child_opt(w, s, init);
     }
     // spec: record VarSpec. A declaration directly in a linkage
@@ -392,6 +395,8 @@ fn rebuild_var_spec(spec: VarSpec) -> VarSpec {
         .with_exception_var(spec.is_exception_var())
         .with_cxx_for_range(spec.is_cxx_for_range())
         .with_inline_implied(spec.is_inline_implied())
+        // `0-placeholder` (`out`, Kiln WP-3583): accounted for, not written.
+        .with_placeholder(spec.placeholder())
 }
 
 /// `ParamData` (§5.4) of the parameter `d`.
@@ -416,6 +421,9 @@ pub(crate) fn param_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     // declaration of the function that is not instantiated and not at
     // block scope gives (§2.3).
     let (instantiated, default) = written_default(w, d);
+    if let Some(x) = default {
+        w.hold_expr(x);
+    }
     if !instantiated && default.is_none() && flags & ParamData::DEFAULT_ARG_PENDING != 0 {
         s.indeterminate(DEFAULT_ARG_MISSING);
     }
@@ -603,6 +611,9 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
     // written (§11.9).
     let (init, style) =
         if crate::demand::pattern_has_init(w, e) { (init, style) } else { (None, InitStyle::C) };
+    if let Some(x) = init {
+        w.hold_expr(x);
+    }
     crate::expr::child_opt(w, s, init);
     s.tag(init_style::row(&style));
     let mut specs: Vec<VarSpec> =
@@ -636,6 +647,7 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
 fn write_body(w: &mut Walk<'_>, s: &mut Stream, body: Option<StmtId>) {
     s.opt(body.is_some());
     if let Some(b) = body {
+        w.hold_body(b);
         crate::stmt::child(w, s, b);
     }
 }
@@ -765,7 +777,8 @@ pub(crate) mod tests {
             .with_nrvo(true)
             .with_exception_var(true)
             .with_cxx_for_range(true)
-            .with_inline_implied(true);
+            .with_inline_implied(true)
+            .with_placeholder(slip_kiln::kiln::ast::decl::VarPlaceholder::GnuAutoType);
         assert_eq!(super::rebuild_var_spec(v).bits(), v.bits());
     }
 

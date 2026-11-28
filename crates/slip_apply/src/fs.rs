@@ -4,9 +4,11 @@
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+
+use slip_spelling::Lookup;
 
 use crate::journal::parent;
 use crate::write::{Stat, Tree};
@@ -35,6 +37,7 @@ impl Tree for DiskTree {
             Err(e) => return Err(e),
         };
         let dir = parent(p);
+        // canonicalize: link check only; apply walks spelling afresh (spec/edits.md §2.1, §7.3)
         let real_dir = fs::canonicalize(path(dir))?;
         let regular = m.file_type().is_file() && real_dir.as_os_str().as_bytes() == dir;
         let dir_writable = !fs::metadata(path(dir))?.permissions().readonly();
@@ -106,6 +109,32 @@ impl Tree for DiskTree {
             names.push(entry?.file_name().as_bytes().to_vec());
         }
         Ok(Some(names))
+    }
+
+    fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        Ok(slip_spelling::disk().lookup().lstat(p)?.map(|id| (id.dev, id.ino)))
+    }
+
+    /// `canonicalize`: `None` when the path, or a directory on it, is not
+    /// there.
+    fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        // canonicalize: first half of apply's real-path check (spec/edits.md §2.1, WP-151)
+        match fs::canonicalize(path(p)) {
+            Ok(r) => Ok(Some(r.into_os_string().into_vec())),
+            Err(e)
+                if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `slip_spelling::Disk`: the mount that holds the directory is of its
+    /// device and of a type whose lookups are trusted, as is every mount of
+    /// the device (`slip_spelling::Mounts::consistent`).
+    fn consistent(&self, dir: &[u8], dev: u64) -> bool {
+        slip_spelling::disk().lookup().consistent(dir, dev)
     }
 }
 

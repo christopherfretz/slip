@@ -130,6 +130,68 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Creates the test's declared symbolic links (`spec/harness.md` §6.2) in
+/// `root`, creating any missing parent directories. No hard link is made.
+pub fn apply_symlinks(root: &Path, symlinks: &[super::test_file::Symlink]) -> io::Result<()> {
+    for s in symlinks {
+        let p = root.join(&s.link);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(&s.target, &p)?;
+    }
+    Ok(())
+}
+
+/// `pre` with the test's declared symbolic links (and any parent directories
+/// they need) added.
+pub fn with_symlinks(pre: &Files, symlinks: &[super::test_file::Symlink]) -> Files {
+    let mut out = pre.clone();
+    for s in symlinks {
+        if let Some((dir, _)) = s.link.rsplit_once('/') {
+            let mut prefix = String::new();
+            for part in dir.split('/') {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                out.entry(prefix.clone()).or_insert(Entry::Dir);
+            }
+        }
+        out.insert(s.link.clone(), Entry::Symlink(PathBuf::from(&s.target)));
+    }
+    out
+}
+
+/// Whether the volume holding `dir` folds ASCII case: probes `dir` if it
+/// exists, else its deepest existing ancestor (without creating `dir`), by
+/// creating a uniquely-named file, checking whether the upper-case spelling
+/// names the same `(dev, ino)`, and removing the file by explicit path.
+pub fn folds_case(dir: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let probe_dir = dir
+        .ancestors()
+        .find(|p| p.is_dir())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no existing ancestor directory"))?;
+    let tag =
+        format!(".slip-case-probe.{}.{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+    let lower = probe_dir.join(format!("{tag}.a"));
+    let upper = probe_dir.join(format!("{tag}.A"));
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&lower)?;
+    let res = (|| -> io::Result<bool> {
+        let ml = std::fs::symlink_metadata(&lower)?;
+        match std::fs::symlink_metadata(&upper) {
+            Ok(mu) => Ok(ml.dev() == mu.dev() && ml.ino() == mu.ino()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    })();
+    let _ = std::fs::remove_file(&lower);
+    res
+}
+
 /// The first difference of `actual` from `expected`, in byte order of
 /// paths: `file <p> differs (first at byte <k>)`, `file <p> mode <m>,
 /// expected <m>`, `<kind> <p> added`, `<kind> <p> missing`, `<kind> <p> is
@@ -189,10 +251,12 @@ pub fn changed_files(before: &Files, after: &Files) -> Vec<String> {
 }
 
 /// Checks that `work` is a test's own work directory,
-/// `<target>/transform/<area>/<name>` (absolute, no `.` or `..` component,
-/// its last three components `transform`, `area` and `name`), and that it
-/// neither holds nor lies inside `test_dir`. The work directory is removed
-/// by this path, so nothing else may pass.
+/// `<target>/transform/<area>/<name>` or
+/// `$SLIP_TEST_ROOT/transform/<checkout>/<area>/<name>` (absolute, no `.`
+/// or `..` component, its last two components `area` and `name` and the
+/// third or fourth from the end `transform`; [`crate::transform::work_base`]),
+/// and that it neither holds nor lies inside `test_dir`. The work directory
+/// is removed by this path, so nothing else may pass.
 pub fn check_work_dir(work: &Path, area: &str, name: &str, test_dir: &Path) -> Result<(), String> {
     let shown = work.display();
     if !work.is_absolute() {
@@ -206,10 +270,15 @@ pub fn check_work_dir(work: &Path, area: &str, name: &str, test_dir: &Path) -> R
         .iter()
         .filter_map(|c| if let Component::Normal(n) = c { Some(*n) } else { None })
         .collect();
-    let tail = names.len().checked_sub(3).map(|i| &names[i..]);
-    if tail != Some(&["transform".as_ref(), area.as_ref(), name.as_ref()][..]) || names.len() < 4 {
+    let n = names.len();
+    let ours = n >= 4
+        && names[n - 2] == std::ffi::OsStr::new(area)
+        && names[n - 1] == std::ffi::OsStr::new(name)
+        && (names[n - 3] == "transform" || (n >= 5 && names[n - 4] == "transform"));
+    if !ours {
         return Err(format!(
-            "the work directory {shown} is not under <target>/transform/{area}/{name}"
+            "the work directory {shown} is not under <target>/transform/{area}/{name} \
+             or $SLIP_TEST_ROOT/transform/<checkout>/{area}/{name}"
         ));
     }
     let test_abs = std::path::absolute(test_dir).unwrap_or_else(|_| test_dir.to_owned());

@@ -4,7 +4,8 @@
 //! request: `spec:` lines naming what it covers, `from: a::b::f`, `to:
 //! g`, `kind: function|variable|any`, an optional `args:` line of extra
 //! front-end words), the files of a small tree (`slip_kiln::tree`; the
-//! main file is `main.cpp`; everything under `dep/` is read-only), and
+//! main file is `main.cpp`; everything under `dep/` is read-only, and
+//! everything under `gen/` rebuilt, WP-118), and
 //! `expect.txt`, a text rendering of the `Edits`:
 //!
 //! ```text
@@ -32,6 +33,8 @@
 //!
 //! Keys are computed with subject paths relative to the tree's root, so
 //! that they do not depend on where the tree is written.
+
+mod common;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -170,6 +173,13 @@ fn transform(case: &Case, root: &str) -> Transform {
         ownership: Ownership {
             owned: vec![root.as_bytes().to_vec()],
             readonly: vec![format!("{root}/dep").into_bytes()],
+            // WP-118: `gen/` is rebuilt in a case that has it; no list
+            // otherwise, so every other case keeps its request.
+            rebuilt: if case.files.iter().any(|(p, _)| p.starts_with("gen/")) {
+                vec![format!("{root}/gen").into_bytes()]
+            } else {
+                Vec::new()
+            },
         },
         indivisible: true,
         rename: Some(Rename {
@@ -198,7 +208,7 @@ fn with_unit<R: Send>(
     f: impl FnOnce(&Unit<'_>, &mut Keys<'_>, &str) -> R + Send,
 ) -> Option<R> {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
-    let tree = Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), name, &refs).unwrap();
+    let tree = Tree::new(&common::work_root(), name, &refs).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let obs = tree.observer("main.cpp", "c++20", &args);
@@ -256,7 +266,21 @@ impl Validate for Edits {
         e.normalise();
         assert_eq!(&e, self, "{name}: the section is not normalised");
         assert!(self.failure.is_none() && self.groups.is_empty(), "{name}");
-        assert!(self.reports.is_empty() && self.renamed.is_empty(), "{name}");
+        assert!(self.renamed.is_empty(), "{name}");
+        let has_capture = self
+            .claims
+            .iter()
+            .any(|c| c.stance == Stance::Refuse && c.reason == Reason::CapturedAtInstance);
+        assert!(
+            self.reports.is_empty()
+                || (has_capture
+                    && self
+                        .reports
+                        .iter()
+                        .all(|r| r.severity == slip_model::edits::Severity::Note)),
+            "{name}: unexpected reports {:?}",
+            self.reports
+        );
         let ids: BTreeSet<Digest> = self.subjects.iter().map(|s| s.id).collect();
         for c in &self.claims {
             for s in &c.subjects {
@@ -646,12 +670,14 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::Crossing => "crossing",
         Reason::NotAFile => "not_a_file",
         Reason::NotOwned => "not_owned",
+        Reason::Rebuilt => "rebuilt",
         Reason::FileRecoded => "file_recoded",
         Reason::NotPlain => "not_plain",
         Reason::MixedSet => "mixed_set",
         Reason::MixedInstances => "mixed_instances",
         Reason::Directive => "directive",
         Reason::Instantiated => "instantiated",
+        Reason::CapturedAtInstance => "captured_at_instance",
     }
 }
 
@@ -729,7 +755,7 @@ fn post_image(case: &Case, e: &Edits) -> Vec<(String, Vec<u8>)> {
 fn run_on_a_diagnosed_unit_does_not_panic() {
     let files =
         [("main.cpp", &b"namespace n { void f(); }\nvoid g() { n::f(); undeclared(); }\n"[..])];
-    let tree = Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "diagnosed-run", &files).unwrap();
+    let tree = Tree::new(&common::work_root(), "diagnosed-run", &files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let case = Case {
@@ -766,7 +792,7 @@ fn run_on_a_diagnosed_unit_does_not_panic() {
 #[test]
 fn requests_the_rename_does_not_run() {
     let files = [("main.cpp", &b"namespace n { void f(); }\n"[..])];
-    let tree = Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "requests", &files).unwrap();
+    let tree = Tree::new(&common::work_root(), "requests", &files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let case = |new: &[u8]| Case {
@@ -1042,7 +1068,20 @@ fn map_shards(
     std: &str,
     t: &dyn Fn(&str) -> Transform,
 ) -> (Transform, Vec<slip_model::Shard>) {
-    let tree = Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), name, files).unwrap();
+    map_shards_in(&common::work_root(), name, files, mains, std, t)
+}
+
+/// `map_shards` with the tree under `base`: the folding root for a test
+/// about spelling on a volume that folds (`common::folding_root`).
+fn map_shards_in(
+    base: &Path,
+    name: &str,
+    files: &[(&str, &[u8])],
+    mains: &[&str],
+    std: &str,
+    t: &dyn Fn(&str) -> Transform,
+) -> (Transform, Vec<slip_model::Shard>) {
+    let tree = Tree::new(base, name, files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let t = t(&root);
     let mut shards = Vec::new();
@@ -1086,7 +1125,7 @@ impl slip_reduce::Shards for Plan {
 /// Reduces the shards of `t`.
 fn reduced(name: &str, t: &Transform, shards: Vec<slip_model::Shard>) -> slip_reduce::Reduced {
     let id = slip_model::formats::content_id(&t.to_bytes()).unwrap();
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-scratch"));
+    let scratch = common::work_root().join(format!("{name}-scratch"));
     std::fs::create_dir_all(&scratch).unwrap();
     let options = slip_reduce::Options::new(scratch.clone());
     let r = slip_reduce::reduce(t, id, Digest([0x50; 32]), 1, &Plan(shards), &options)
@@ -1212,6 +1251,9 @@ struct EndToEnd {
     kept: usize,
     unresolved: usize,
     instances: Vec<String>,
+    /// The set's reports (`<severity>: <message>`, WP-152: naming the
+    /// specialisation and declaration found for `captured_at_instance`).
+    reports: Vec<String>,
     /// The keys of the units the set exempts (its `changed` in force).
     /// No row of §9.4 exempts a unit since WP-139's second review: always
     /// 0, asserted where a dependent name is edited.
@@ -1320,6 +1362,13 @@ fn end_to_end_with(
             )
         })
         .collect();
+    let reports: Vec<String> = set
+        .reports
+        .iter()
+        .map(|x| {
+            format!("{}: {}", x.report.severity.name(), String::from_utf8_lossy(&x.report.message))
+        })
+        .collect();
     let exempt: BTreeSet<Digest> =
         set.changed.iter().filter(|c| c.in_force).map(|c| c.key).collect();
     let mut out = EndToEnd {
@@ -1329,6 +1378,7 @@ fn end_to_end_with(
         kept: set.kept.len(),
         unresolved: set.unresolved.len(),
         instances,
+        reports,
         exempt: exempt.len(),
     };
     if set.state != slip_model::editset::SetState::Accepted {
@@ -1388,7 +1438,7 @@ fn digest_units(
     rules: &RuleTable,
 ) -> (Units, Vec<slip_model::agreement::Use>) {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
-    let tree = Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), name, &refs).unwrap();
+    let tree = Tree::new(&common::work_root(), name, &refs).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer(main, std, &[]);
     let (_, r) = tree
@@ -1798,7 +1848,11 @@ fn wp119_friend_over_two_observers_end_to_end() {
             edit_back(post, "b.cpp", "return g(s);", "return f(s);");
         })
     }));
-    assert!(failed.is_err(), "the post-image with the call left as `f` compiles");
+    let Err(e) = failed else {
+        panic!("the post-image with the call left as `f` compiles: {:?}", failed.unwrap());
+    };
+    let m = e.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(m.contains("b.cpp has errors"), "{m}");
 }
 
 /// `docs/wp/WP-119.md` item 6 under WP-120's N4: an instantiated
@@ -2060,7 +2114,11 @@ fn wp139_an_instantiation_left_behind_is_not_verified() {
             edit_back(post, "main.cpp", "int g() { return 1; }", "int f() { return 1; }");
         })
     }));
-    assert!(failed.is_err(), "the post-image with `S::f` left compiles");
+    let Err(e) = failed else {
+        panic!("the post-image with `S::f` left compiles: {:?}", failed.unwrap());
+    };
+    let m = e.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(m.contains("main.cpp has errors"), "{m}");
 }
 
 /// `docs/wp/WP-127.md` item 1 (was WP-119's known mismatch F2): the
@@ -2299,12 +2357,16 @@ fn wp127_named_set_two_observers() {
 
 /// F1's family with `C : B2, B1` (the first base gives `A::f()`, the
 /// second `B1::f()`) and `B1` declaring `f()` only, hidden by `D::f()`:
-/// member first Kiln makes no shadow at all, so what `using C::f;` names
-/// is empty and cannot be told. From `n::D::f` it is refused in both
-/// orders (`unsupported` member first: the follower's `of` is `D::f()`
-/// alone, renamed; `mixed_follower` using first, the hidden shadow of the
-/// kept `B1::f()`). From `n::A::f` nothing of the rename is near it: it is
-/// kept, and the rename verifies in both orders.
+/// what `using C::f;` names is unknown (the bases give different sets).
+/// From `n::D::f` it is refused in both orders, `mixed_follower`: the
+/// follower's `of` is its shadows' targets and `D::f()` (`spec/edits.md`
+/// "What a using-declaration names"), and the hidden shadow of the kept
+/// `B1::f()` is in it. (Until WP-163 member first was `unsupported`:
+/// Kiln made no shadow at all there, so the `of` was `D::f()` alone,
+/// renamed; since Kiln WP-3145 (`690711450`) it makes the hidden shadow in
+/// either order, and the spec's rule gives `mixed_follower`.) From
+/// `n::A::f` nothing of the rename is near it: it is kept, and the rename
+/// verifies in both orders.
 #[test]
 fn wp127_unknown_named_set_nothing_shadowed() {
     let text = |d: &str| {
@@ -2314,7 +2376,7 @@ fn wp127_unknown_named_set_nothing_shadowed() {
     };
     let mf = text("void f(); using C::f;");
     let uf = text("using C::f; void f();");
-    for (tag, src, want) in [("mf", &mf, "SubjectUnsupported"), ("uf", &uf, "MixedFollower")] {
+    for (tag, src, want) in [("mf", &mf, "MixedFollower"), ("uf", &uf, "MixedFollower")] {
         let files: [(&str, &[u8]); 1] = [("main.cpp", src.as_bytes())];
         let n = format!("wp127-unknown-empty-{tag}");
         let r = end_to_end(&n, &files, &["main.cpp"], &["n", "D", "f"], "g", &right);
@@ -2585,9 +2647,11 @@ fn wp139_template_name_is_refused_at_the_target() {
     assert_eq!(r.refusals, ["SubjectUnsupported n::S::t"], "{r:?}");
 }
 
-/// Item 6, where Kiln's table has no row: a dependent name in a default
-/// template argument (`template <class T, int = sizeof(T::s())>`), which
-/// the call `call<n::R>()` substitutes. The name is `unresolved` (and
+/// Item 6, where the rename is given no row: a dependent name in a
+/// default template argument (`template <class T, int = sizeof(T::s())>`),
+/// which the call `call<n::R>()` substitutes. (Kiln records the row since
+/// WP-3520; `slip_kiln::written::instances` leaves it out since WP-163,
+/// parity, so this guard stays tested.) The name is `unresolved` (and
 /// residue `dependent`); the rename is accepted, and the post-image, whose
 /// `T::s` names nothing in `R`, does not compile: verification fails
 /// loudly, never `verified` (the harness's post-image parse asserts no
@@ -2608,8 +2672,8 @@ fn wp139_no_row_fails_verification_loudly() {
     assert!(m.contains("main.cpp has errors"), "{m}");
 }
 
-/// The shape with no row in Kiln's table, where the old name has a
-/// fallback. With `n::S<int>` (whose base `Base` declares a static `s`),
+/// The shape with no row given (left out at the boundary since WP-163, as
+/// above), where the old name has a fallback. With `n::S<int>` (whose base `Base` declares a static `s`),
 /// renaming `n::S::s` leaves `T::s` in the default template argument
 /// `unresolved` (no evidence: the right claim), and in the post-image it
 /// binds `Base::s`. This helper runs the rename and the digest only: the
@@ -2632,12 +2696,12 @@ fn wp139_no_row_with_a_fallback_is_residue() {
     assert_eq!(r.unresolved, 1, "{r:?}");
 }
 
-/// FINDING (Handback): the new name captured at an instantiation. In
+/// WP-139 finding 1, resolved by WP-152 (`spec/edits.md` §9.4): the new
+/// name captured at an instantiation. In
 /// `template <class T> struct D : T { int g() { return this->f(); } }`,
-/// renaming `n::S::f` to `g` edits `this->f()` (every instantiation binds
-/// it to the subject), and in the post-image `this->g()` finds `D::g`
-/// itself. The rename does not check what the new name finds in the
-/// instantiation; verification does, and the run is not verified.
+/// renaming `n::S::f` to `g` would write `this->g()`, which finds `D::g`.
+/// The per-instance capture check refuses it (`captured_at_instance`),
+/// naming the specialisation and the declaration found.
 #[test]
 fn wp139_new_name_captured_in_an_instantiation_is_not_verified() {
     let text = format!(
@@ -2645,8 +2709,722 @@ fn wp139_new_name_captured_in_an_instantiation_is_not_verified() {
     );
     let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
     let r = end_to_end("wp139-captured", &files, &["main.cpp"], &["n", "S", "f"], "g", &right);
-    assert!(r.refusals.is_empty(), "{r:?}");
-    assert!(!r.differences.is_empty(), "the captured name verified: {r:?}");
+    assert_eq!(causes(&r), ["SiteRefused"], "{r:?}");
+    assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r:?}");
+    assert!(
+        r.instances
+            .iter()
+            .any(|i| i.starts_with("refused main.cpp:") && i.contains("D<n::S<int>>::g()")),
+        "{r:?}"
+    );
+    assert!(
+        r.reports.iter().any(|m| {
+            m.contains("D<n::S<int>>::g()") && m.contains("new name 'g' finds D<n::S<int>>::g()")
+        }),
+        "{r:?}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// WP-152 (`spec/edits.md` §9.4, §9.5): per-instance capture check for
+// every row-2 `replace`.
+
+/// WP-152 item 1 (`spec/edits.md` §9.4): member access (`t.f()`,
+/// `(&t)->f()`, `t->f()` via `operator->`, `this->f()` with an inherited
+/// capture, and a sibling base in multiple inheritance). Each pattern's
+/// own context has no `g`, so checking the pattern's context instead of
+/// the instance's misses all of them.
+#[test]
+fn wp152_member_access_capture_refused() {
+    let defs = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ int g() {{ return 9; }} }};\n\
+template <class T> struct Other {{ int g() {{ return 8; }} }};\n"
+    );
+    let cases: [(&str, &str, &str, &str); 5] = [
+        (
+            "dot",
+            "template <class T> int call(T t) { return t.f(); }\nint u() { return call(Der<n::S<int>>()); }\n",
+            "call<Der<n::S<int>>>",
+            "Der<n::S<int>>::g()",
+        ),
+        (
+            "arrow",
+            "template <class T> int call(T t) { return (&t)->f(); }\nint u() { return call(Der<n::S<int>>()); }\n",
+            "call<Der<n::S<int>>>",
+            "Der<n::S<int>>::g()",
+        ),
+        (
+            "smart-arrow",
+            "struct PP { Der<n::S<int>> d; Der<n::S<int>>* operator->() { return &d; } };\ntemplate <class T> int call(T t) { return t->f(); }\nint u() { return call(PP()); }\n",
+            "call<PP>",
+            "Der<n::S<int>>::g()",
+        ),
+        (
+            "this-inherited-capture",
+            "template <class T> struct Wrap : T { int run() { return this->f(); } };\nint u() { return Wrap<Der<n::S<int>>>().run(); }\n",
+            "Wrap<Der<n::S<int>>>::run()",
+            "Der<n::S<int>>::g()",
+        ),
+        (
+            "sibling-base",
+            "template <class T, class U> struct Mix : T, U { int run() { return this->f(); } };\nint u() { return Mix<n::S<int>, Other<int>>().run(); }\n",
+            "Mix<n::S<int>, Other<int>>::run()",
+            "Other<int>::g()",
+        ),
+    ];
+    for (tag, body, want_spec, want_decl) in cases {
+        let text = format!("{defs}{body}");
+        let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
+        let n = format!("wp152-member-{tag}");
+        let r = end_to_end(&n, &files, &["main.cpp"], &["n", "S", "f"], "g", &right);
+        assert_eq!(causes(&r), ["SiteRefused"], "{n}: {r:?}");
+        assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{n}: {r:?}");
+        assert!(
+            r.instances.iter().any(|i| i.starts_with("refused ") && i.contains(want_spec)),
+            "{n}: {r:?}"
+        );
+        assert!(
+            r.reports.iter().any(|m| m.contains(want_spec) && m.contains(want_decl)),
+            "{n}: expected spec `{want_spec}` and decl `{want_decl}` in {:?}",
+            r.reports
+        );
+    }
+}
+
+/// WP-152 item 1 (`spec/edits.md` §9.4): qualified name (`T::s()`,
+/// `&T::f`, `D::f()`, constructor mem-initializer and default member
+/// initializer).
+#[test]
+fn wp152_qualified_name_capture_refused() {
+    let defs = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ int g() {{ return 9; }} static int sg() {{ return 9; }} }};\n"
+    );
+    let cases: [(&str, &str, &str, &str, &str, &str); 5] = [
+        (
+            "static-qual",
+            "s",
+            "sg",
+            "template <class T> int call() { return T::s(); }\nint u() { return call<Der<n::S<int>>>(); }\n",
+            "call<Der<n::S<int>>>()",
+            "Der<n::S<int>>::sg()",
+        ),
+        (
+            "ptr-to-member",
+            "f",
+            "g",
+            "template <class T> int call(T t) { int (T::*p)() = &T::f; return (t.*p)(); }\nint u() { return call(Der<n::S<int>>()); }\n",
+            "call<Der<n::S<int>>>",
+            "Der<n::S<int>>::g()",
+        ),
+        (
+            "derived-qual",
+            "f",
+            "g",
+            "template <class T> struct D : T { int g() { return 9; } int run() { return D::f(); } };\nint u() { return D<n::S<int>>().run(); }\n",
+            "D<n::S<int>>::run()",
+            "D<n::S<int>>::g()",
+        ),
+        (
+            "mem-init",
+            "s",
+            "sg",
+            "template <class T> struct M { int x; M() : x(T::s()) {} };\nint u() { M<Der<n::S<int>>> m; return m.x; }\n",
+            "M<Der<n::S<int>>>::M()",
+            "Der<n::S<int>>::sg()",
+        ),
+        (
+            "default-member-init",
+            "s",
+            "sg",
+            "template <class T> struct M { int x = T::s(); };\nint u() { M<Der<n::S<int>>> m; return m.x; }\n",
+            "M<Der<n::S<int>>>::x",
+            "Der<n::S<int>>::sg()",
+        ),
+    ];
+    for (tag, member, new, body, want_spec, want_decl) in cases {
+        let text = format!("{defs}{body}");
+        let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
+        let n = format!("wp152-qual-{tag}");
+        let r = end_to_end(&n, &files, &["main.cpp"], &["n", "S", member], new, &right);
+        assert_eq!(causes(&r), ["SiteRefused"], "{n}: {r:?}");
+        assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{n}: {r:?}");
+        assert!(
+            r.instances.iter().any(|i| i.starts_with("refused ") && i.contains(want_spec)),
+            "{n}: {r:?}"
+        );
+        assert!(
+            r.reports.iter().any(|m| m.contains(want_spec) && m.contains(want_decl)),
+            "{n}: expected spec `{want_spec}` and decl `{want_decl}` in {:?}",
+            r.reports
+        );
+    }
+}
+
+/// WP-152 item 1 (`spec/edits.md` §9.4): argument-dependent lookup
+/// (`RefLookup::Adl`, read directly from `SpecRef::adl`). Captures: a
+/// function in another associated namespace (via a base class or a second
+/// argument), and a hidden friend of an associated class. Non-captures: a
+/// hidden friend of a non-associated class in an associated namespace, and
+/// a non-function type named `new_name` in an associated namespace.
+#[test]
+fn wp152_adl_capture_refused_and_non_captures_accepted() {
+    let run = |tag: &str, src: &str| {
+        end_to_end(tag, &[("main.cpp", src.as_bytes())], &["main.cpp"], &["m", "f"], "g", &right)
+    };
+    let refused: [(&str, &str, &str, &str); 4] = [
+        (
+            "wp152-adl-base-ns",
+            "namespace other { struct Base {}; int g(Base) { return 2; } }\n\
+             namespace m { struct A : other::Base {}; int f(A) { return 1; } }\n\
+             template <class T> int call(T t) { return f(t); }\n\
+             int u() { return call(m::A()); }\n",
+            "call<m::A>",
+            "other::g(other::Base)",
+        ),
+        (
+            "wp152-adl-two-arg",
+            "namespace other { struct B {}; int g(B, B) { return 2; } }\n\
+             namespace m { struct A {}; int f(A, other::B) { return 1; } }\n\
+             template <class T, class U> int call(T t, U u) { return f(t, u); }\n\
+             int u() { return call(m::A(), other::B()); }\n",
+            "call<m::A, other::B>",
+            "other::g(",
+        ),
+        (
+            "wp152-adl-hidden-friend",
+            "namespace other { struct Base { friend int g(Base) { return 2; } }; }\n\
+             namespace m { struct A : other::Base {}; int f(A) { return 1; } }\n\
+             template <class T> int call(T t) { return f(t); }\n\
+             int u() { return call(m::A()); }\n",
+            "call<m::A>",
+            "other::g(other::Base)",
+        ),
+        (
+            "wp152-adl-both",
+            "namespace other { struct Base {}; int g(Base) { return 2; } }\n\
+             namespace m { struct A : other::Base {}; int f(A) { return 1; }\n\
+             template <class T> int call(T t) { return f(t); } }\n\
+             int u() { return m::call(m::A()); }\n",
+            "m::call<m::A>",
+            "other::g(other::Base)",
+        ),
+    ];
+    for (tag, src, want_spec, want_decl) in refused {
+        let r = run(tag, src);
+        assert_eq!(causes(&r), ["SiteRefused"], "{tag}: {r:?}");
+        assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{tag}: {r:?}");
+        assert!(
+            r.reports.iter().any(|m| m.contains(want_spec) && m.contains(want_decl)),
+            "{tag}: {r:?}"
+        );
+    }
+
+    // Non-captures: hidden friend of a non-associated class, and a non-function type.
+    for (tag, src) in [
+        (
+            "wp152-adl-unassoc-friend",
+            "namespace other { struct Base {}; struct Unrelated { friend int g(Unrelated) { return 2; } }; }\n\
+             namespace m { struct A : other::Base {}; int f(A) { return 1; } }\n\
+             template <class T> int call(T t) { return f(t); }\n\
+             int u() { return call(m::A()); }\n",
+        ),
+        (
+            "wp152-adl-non-fn",
+            "namespace other { struct Base {}; struct g {}; }\n\
+             namespace m { struct A : other::Base {}; int f(A) { return 1; } }\n\
+             template <class T> int call(T t) { return f(t); }\n\
+             int u() { return call(m::A()); }\n",
+        ),
+    ] {
+        let r = run(tag, src);
+        assert!(holder_differs(&r), "{tag} falsely refused: {r:?}");
+        assert!(r.differences.iter().all(|d| !d.contains("call<m::A>")), "{tag}: {r:?}");
+    }
+}
+
+/// WP-152 across two observers: observer A instantiates without capture
+/// (`replace`), observer B instantiates with capture (`refuse(captured_at_instance)`).
+/// Reduce refuses in both plan orders and keeps both specialisations and
+/// the capture note report.
+#[test]
+fn wp152_capture_in_one_of_two_observers_refuses() {
+    let header = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ int g() {{ return 9; }} }};\n\
+template <class T> int call(T t) {{ return t.f(); }}\n"
+    );
+    let files: [(&str, &[u8]); 3] = [
+        ("t.h", header.as_bytes()),
+        ("clean.cpp", b"#include \"t.h\"\nint uc() { return call(n::S<int>()); }\n"),
+        ("cap.cpp", b"#include \"t.h\"\nint ucap() { return call(Der<n::S<int>>()); }\n"),
+    ];
+    for mains in [["clean.cpp", "cap.cpp"], ["cap.cpp", "clean.cpp"]] {
+        let n = format!("wp152-two-obs-{}", mains[0].trim_end_matches(".cpp"));
+        let r = end_to_end(&n, &files, &mains, &["n", "S", "f"], "g", &right);
+        assert_eq!(causes(&r), ["SiteRefused"], "{n}: {r:?}");
+        assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{n}: {r:?}");
+        assert_eq!(r.instances.len(), 2, "{n}: {r:?}");
+        assert!(
+            r.reports
+                .iter()
+                .any(|m| m.contains("call<Der<n::S<int>>>") && m.contains("Der<n::S<int>>::g()")),
+            "{n}: {r:?}"
+        );
+    }
+}
+
+/// WP-152 item 2 (`spec/edits.md` §9.4): a declaration named `new_name`
+/// that is directly hidden by the renamed entity (in a proper base of the
+/// renamed entity's class), or in an unrelated enclosing class (`W::g`
+/// beside `t.f()`), or bypassed by a qualified member access
+/// (`this->T::f()`), is NOT a capture: it is edited, every instantiation
+/// compares equal (only the pattern differs until WP-154), and a
+/// non-dependent call verifies with zero differences. Both virtual and
+/// non-virtual diamonds where another base path reaches `V::g` are refused
+/// `captured_at_instance` (virtual-base dominance removed in fix round 1).
+#[test]
+fn wp152_hidden_new_name_is_not_a_capture() {
+    let run = |tag: &str, src: &str, target: &[&str], new: &str| {
+        end_to_end(tag, &[("main.cpp", src.as_bytes())], &["main.cpp"], target, new, &right)
+    };
+    // Base-class `g` / `sg` hidden by `S::f` / `S::s`, plus a non-dependent call.
+    let base_hidden = "\
+namespace n {\n\
+template <class U> struct Base { int g() { return 10; } static int sg() { return 10; } };\n\
+template <class U> struct S : Base<U> { int f() { return 1; } static int s() { return 1; } };\n\
+}\n\
+template <class T> struct D : T { int run() { return this->f(); } };\n\
+template <class T> int call_mem(T t) { return t.f(); }\n\
+template <class T> int call_qual() { return T::s(); }\n\
+int u() { return D<n::S<int>>().run() + call_mem(n::S<int>()) + call_qual<n::S<int>>() + n::S<int>().f(); }\n";
+    for (tag, member, new) in
+        [("wp152-hidden-base-member", "f", "g"), ("wp152-hidden-base-qual", "s", "sg")]
+    {
+        let r = run(tag, base_hidden, &["n", "S", member], new);
+        assert!(holder_differs(&r), "{tag}: hidden base falsely refused: {r:?}");
+        assert!(
+            r.differences.iter().all(|d| !d.contains("<n::S<int>>") && !d.contains(" u()")),
+            "{tag}: an instantiation or non-dependent caller differed: {r:?}"
+        );
+    }
+
+    // Non-dependent caller alone with hidden `Base<int>::g` verifies completely.
+    let non_dep = "\
+namespace n {\n\
+template <class U> struct Base { int g() { return 10; } };\n\
+template <class U> struct S : Base<U> { int f() { return 1; } };\n\
+}\n\
+int u() { return n::S<int>().f(); }\n";
+    let plain = run("wp152-hidden-base-nondep-verifies", non_dep, &["n", "S", "f"], "g");
+    assert!(plain.refusals.is_empty() && plain.differences.is_empty(), "{plain:?}");
+
+    // Enclosing `W::g` beside `t.f()` and qualified `this->T::f()` beside `D::g`:
+    // neither is in the class searched by the dependent lookup.
+    for (tag, pat) in [
+        (
+            "wp152-enclosing-class-not-object",
+            "template <class T> struct W { T t; int g() { return t.f(); } };\nint u() { return W<n::S<int>>().g(); }\n",
+        ),
+        (
+            "wp152-qualified-member-bypasses-derived",
+            "template <class T> struct D : T { int g() { return this->T::f(); } };\nint u() { return D<n::S<int>>().g(); }\n",
+        ),
+    ] {
+        let src = format!("{WP139_CLASSES}{pat}");
+        let r = run(tag, &src, &["n", "S", "f"], "g");
+        assert!(holder_differs(&r), "{tag} falsely refused: {r:?}");
+        assert!(r.differences.iter().all(|d| !d.contains("<n::S<int>>")), "{tag}: {r:?}");
+    }
+
+    // Virtual diamond and non-virtual diamond: virtual-base dominance was
+    // removed in WP-152 fix round 1 (any non-subject provider reached
+    // through any virtual base counts as a capture and refuses).
+    let virt_diamond = "\
+namespace n {\n\
+template <class U> struct V { int g() { return 10; } };\n\
+template <class U> struct L : virtual V<U> { int f() { return 1; } };\n\
+template <class U> struct R : virtual V<U> {};\n\
+template <class U> struct Diamond : L<U>, R<U> {};\n\
+}\n\
+template <class T> int call(T t) { return t.f(); }\n\
+int u() { return call(n::Diamond<int>()); }\n";
+    let virt = run("wp152-virtual-diamond-refused", virt_diamond, &["n", "L", "f"], "g");
+    assert_eq!(causes(&virt), ["SiteRefused"], "{virt:?}");
+    assert!(virt.refusals[0].starts_with("SiteRefused captured_at_instance "), "{virt:?}");
+    assert!(virt.reports.iter().any(|m| m.contains("n::V<int>::g()")), "{virt:?}");
+
+    let nonvirt_diamond = virt_diamond.replace("virtual ", "");
+    let nonvirt =
+        run("wp152-nonvirtual-diamond-ambiguous", &nonvirt_diamond, &["n", "L", "f"], "g");
+    assert_eq!(causes(&nonvirt), ["SiteRefused"], "{nonvirt:?}");
+    assert!(nonvirt.refusals[0].starts_with("SiteRefused captured_at_instance "), "{nonvirt:?}");
+}
+
+/// WP-152 fix round 1 item 1 (and mutants O6, O14): virtual-base dominance
+/// is removed; any non-subject provider reached through a virtual base
+/// refuses `captured_at_instance` (probes `d1`, `d5`, and a direct virtual
+/// base provider).
+#[test]
+fn wp152_virtual_base_providers_refused() {
+    let run = |tag: &str, src: &str, target: &[&str]| {
+        end_to_end(tag, &[("main.cpp", src.as_bytes())], &["main.cpp"], target, "g", &right)
+    };
+    let cases: [(&str, &str, &[&str], &str); 3] = [
+        (
+            "wp152-probe-d1",
+            "namespace n {\n\
+             template <class U> struct V { int g() { return 10; } };\n\
+             template <class U> struct X : V<U> {};\n\
+             template <class U> struct L : virtual V<U> { int f() { return 1; } };\n\
+             template <class U> struct D : virtual X<U>, L<U> {};\n\
+             }\n\
+             template <class T> int call(T t) { return t.f(); }\n\
+             int u() { return call(n::D<int>()); }\n",
+            &["n", "L", "f"],
+            "n::V<int>::g()",
+        ),
+        (
+            "wp152-probe-d5",
+            "namespace n {\n\
+             template <class U> struct V { int g() { return 10; } };\n\
+             template <class U> struct M : virtual V<U> { using V<U>::g; };\n\
+             template <class U> struct L : virtual V<U> { int f() { return 1; } };\n\
+             template <class U> struct D : L<U>, M<U> {};\n\
+             }\n\
+             template <class T> int call(T t) { return t.f(); }\n\
+             int u() { return call(n::D<int>()); }\n",
+            &["n", "L", "f"],
+            "n::V<int>::g()",
+        ),
+        (
+            "wp152-direct-virtual-base-provider",
+            "namespace n {\n\
+             template <class U> struct V { int g() { return 10; } };\n\
+             template <class U> struct S { int f() { return 1; } };\n\
+             template <class U> struct D : virtual V<U>, S<U> {};\n\
+             }\n\
+             template <class T> int call(T t) { return t.f(); }\n\
+             int u() { return call(n::D<int>()); }\n",
+            &["n", "S", "f"],
+            "n::V<int>::g()",
+        ),
+    ];
+    for (tag, src, target, want_decl) in cases {
+        let r = run(tag, src, target);
+        assert_eq!(causes(&r), ["SiteRefused"], "{tag}: {r:?}");
+        assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{tag}: {r:?}");
+        assert!(
+            r.reports.iter().any(|m| m.contains(want_decl)),
+            "{tag}: expected `{want_decl}` in {:?}",
+            r.reports
+        );
+    }
+}
+
+/// WP-152 fix round 1 item 2 (probe `a2`, mutant `M_icn`): a class on the
+/// lookup path whose own name is `new_name` (injected-class-name) is a
+/// non-subject provider and refuses `captured_at_instance` naming that class;
+/// a non-matching new name still accepts.
+#[test]
+fn wp152_injected_class_name_refused() {
+    let text = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ int run() {{ return this->f(); }} }};\n\
+int u() {{ return Der<n::S<int>>().run(); }}\n"
+    );
+    let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
+    let r = end_to_end("wp152-icn-refused", &files, &["main.cpp"], &["n", "S", "f"], "Der", &right);
+    assert_eq!(causes(&r), ["SiteRefused"], "{r:?}");
+    assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r:?}");
+    assert!(
+        r.reports.iter().any(|m| {
+            m.contains("Der<n::S<int>>::run()")
+                && m.contains("injected-class-name")
+                && m.contains("Der<n::S<int>>")
+        }),
+        "{r:?}"
+    );
+
+    // Non-matching new name still accepts.
+    let ok = end_to_end("wp152-icn-ok", &files, &["main.cpp"], &["n", "S", "f"], "h", &right);
+    assert!(holder_differs(&ok), "non-matching class name falsely refused: {ok:?}");
+    assert!(ok.differences.iter().all(|d| !d.contains("Der<n::S<int>>::run()")), "{ok:?}");
+}
+
+/// WP-152 fix round 1 item 3 (probes `a3`, `a4`, mutants `M_unrec`, `M_limit`):
+/// when no lookup class is recovered or `BASE_DEPTH_LIMIT` is hit, the
+/// rename refuses `captured_at_instance` with a note — with the one
+/// exception that if no class in the TU declares a member named `new_name`
+/// and no class is itself named `new_name`, it accepts.
+#[test]
+fn wp152_unrecovered_context_and_limits_refuse() {
+    // Probe a3: default argument `int x = T::s()` when `Der::sg` exists -> REFUSED.
+    let a3_refuse = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ static int sg() {{ return 9; }} }};\n\
+template <class T> int call(int x = T::s()) {{ return x; }}\n\
+int u() {{ return call<Der<n::S<int>>>(); }}\n"
+    );
+    let r_a3 = end_to_end(
+        "wp152-a3-default-arg-refuse",
+        &[("main.cpp", a3_refuse.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "s"],
+        "sg",
+        &right,
+    );
+    assert_eq!(causes(&r_a3), ["SiteRefused"], "{r_a3:?}");
+    assert!(r_a3.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_a3:?}");
+    assert!(r_a3.reports.iter().any(|m| m.contains("context was not recovered")), "{r_a3:?}");
+
+    // Probe a3 under the one exception: `sg` is interned (a free function),
+    // but no class in the TU has a member named `sg` or is named `sg` -> ACCEPTED.
+    let a3_accept = format!(
+        "{WP139_CLASSES}\
+int sg() {{ return 9; }}\n\
+template <class T> struct Der : T {{}};\n\
+template <class T> int call(int x = T::s()) {{ return x; }}\n\
+int u() {{ return call<Der<n::S<int>>>(); }}\n"
+    );
+    let r_a3_ok = end_to_end(
+        "wp152-a3-default-arg-exception",
+        &[("main.cpp", a3_accept.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "s"],
+        "sg",
+        &right,
+    );
+    assert!(holder_differs(&r_a3_ok), "one-exception case falsely refused: {r_a3_ok:?}");
+
+    // Injected-class-name safety for the one exception: a class named `sg`
+    // in the TU (even with no member `sg`) still causes refusal.
+    let a3_class_named = format!(
+        "{WP139_CLASSES}\
+struct sg {{}};\n\
+template <class T> struct Der : T {{}};\n\
+template <class T> int call(int x = T::s()) {{ return x; }}\n\
+int u() {{ return call<Der<n::S<int>>>(); }}\n"
+    );
+    let r_a3_cls = end_to_end(
+        "wp152-a3-default-arg-class-named",
+        &[("main.cpp", a3_class_named.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "s"],
+        "sg",
+        &right,
+    );
+    assert_eq!(causes(&r_a3_cls), ["SiteRefused"], "{r_a3_cls:?}");
+    assert!(r_a3_cls.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_a3_cls:?}");
+
+    // Probe a4: `using R = decltype(T::s());` in a body -> REFUSED.
+    let a4 = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ static long sg() {{ return 9; }} }};\n\
+template <class T> int call() {{ using R = decltype(T::s()); return (int)sizeof(R); }}\n\
+int u() {{ return call<Der<n::S<int>>>(); }}\n"
+    );
+    let r_a4 = end_to_end(
+        "wp152-a4-decltype-alias-in-body",
+        &[("main.cpp", a4.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "s"],
+        "sg",
+        &right,
+    );
+    assert_eq!(causes(&r_a4), ["SiteRefused"], "{r_a4:?}");
+    assert!(r_a4.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_a4:?}");
+    assert!(r_a4.reports.iter().any(|m| m.contains("context was not recovered")), "{r_a4:?}");
+
+    // `BASE_DEPTH_LIMIT` (64) exceeded -> REFUSED with limit note.
+    let mut deep = String::from("namespace n {\nstruct B0 { int f() { return 1; } };\n");
+    for i in 1..=65 {
+        use std::fmt::Write as _;
+        let _ = writeln!(deep, "struct B{i} : B{} {{}};", i - 1);
+    }
+    deep.push_str(
+        "}\nstruct Other { int g() { return 9; } };\n\
+         template <class T> int call(T t) { return t.f(); }\n\
+         int u() { return call(n::B65()); }\n",
+    );
+    let r_depth = end_to_end(
+        "wp152-base-depth-limit",
+        &[("main.cpp", deep.as_bytes())],
+        &["main.cpp"],
+        &["n", "B0", "f"],
+        "g",
+        &right,
+    );
+    assert_eq!(causes(&r_depth), ["SiteRefused"], "{r_depth:?}");
+    assert!(r_depth.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_depth:?}");
+    assert!(r_depth.reports.iter().any(|m| m.contains("base-class depth limit")), "{r_depth:?}");
+}
+
+/// WP-152 fix round 1 item 5 (probe `b1`): a non-viable ADL candidate
+/// (`o::g(int)` cannot take `(m::A, o::X)`) is deliberately refused
+/// `captured_at_instance` (no overload resolution in Slip, pending Kiln's
+/// overload facts), with a note naming `o::g`.
+#[test]
+fn wp152_adl_non_viable_candidate_refused() {
+    let b1 = "\
+namespace o { struct X {}; int g(int) { return 2; } }\n\
+namespace m { struct A {}; int f(A, o::X) { return 1; } }\n\
+template <class T, class U> int call(T t, U x) { return f(t, x); }\n\
+int u() { return call(m::A(), o::X()); }\n";
+    let r = end_to_end(
+        "wp152-probe-b1",
+        &[("main.cpp", b1.as_bytes())],
+        &["main.cpp"],
+        &["m", "f"],
+        "g",
+        &right,
+    );
+    assert_eq!(causes(&r), ["SiteRefused"], "{r:?}");
+    assert!(r.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r:?}");
+    assert!(r.reports.iter().any(|m| m.contains("o::g(int)")), "{r:?}");
+}
+
+/// WP-152 fix round 1 item 6 (probes `c7` and `c16`, mutant O2):
+/// `unpeel_object_base` peels implicit derived-to-base casts only, never
+/// explicit casts: `static_cast<B&>(t).f()` where `B = n::S<int>` accepts
+/// (`c7`), while `static_cast<M&>(t).f()` where `M = Mid<n::S<int>>`
+/// declares `g()` refuses (`c16`).
+#[test]
+fn wp152_explicit_cast_not_peeled() {
+    let c7 = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ int g() {{ return 9; }} }};\n\
+template <class T, class B> int call(T t) {{ return static_cast<B&>(t).f(); }}\n\
+int u() {{ return call<Der<n::S<int>>, n::S<int>>(Der<n::S<int>>()); }}\n"
+    );
+    let r_c7 = end_to_end(
+        "wp152-probe-c7",
+        &[("main.cpp", c7.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "f"],
+        "g",
+        &right,
+    );
+    assert!(holder_differs(&r_c7), "c7 falsely refused: {r_c7:?}");
+    assert!(
+        r_c7.differences.iter().all(|d| !d.contains("<Der<n::S<int>>, n::S<int>>")),
+        "{r_c7:?}"
+    );
+
+    let c16 = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Mid : T {{ int g() {{ return 9; }} }};\n\
+template <class T> struct Der : Mid<T> {{}};\n\
+template <class T, class M> int call(T t) {{ return static_cast<M&>(t).f(); }}\n\
+int u() {{ return call<Der<n::S<int>>, Mid<n::S<int>>>(Der<n::S<int>>()); }}\n"
+    );
+    let r_c16 = end_to_end(
+        "wp152-probe-c16",
+        &[("main.cpp", c16.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "f"],
+        "g",
+        &right,
+    );
+    assert_eq!(causes(&r_c16), ["SiteRefused"], "{r_c16:?}");
+    assert!(r_c16.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_c16:?}");
+    assert!(r_c16.reports.iter().any(|m| m.contains("Mid<n::S<int>>::g()")), "{r_c16:?}");
+}
+
+/// WP-152 fix round 1 item 4 (mutant `M_gap2`): both Kiln gaps now fail
+/// closed (`SiteRefused captured_at_instance`):
+/// 1. `Member` / `Qualified` whose substituted expression is not kept in
+///    `spec` (alias templates, substituted signatures) refuse when `new_name`
+///    is declared as a member or name of any class in the TU.
+/// 2. Ordinary unqualified lookup along the pattern's enclosing scopes
+///    refuses when a non-subject `new_name` is found (`::g(m::A)` in the
+///    global namespace, or a local variable `g` in the pattern).
+#[test]
+fn wp152_kiln_gaps_fail_closed() {
+    // Gap 1a: alias template `using A = decltype(T::s());` where `Der::sg()`
+    // exists in TU -> context not recovered -> REFUSED.
+    let alias_gap = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ static long sg() {{ return 0; }} }};\n\
+template <class T> using A = decltype(T::s());\n\
+int u() {{ A<Der<n::S<int>>> x = 0; return (int)sizeof(x); }}\n"
+    );
+    let r_alias = end_to_end(
+        "wp152-gap-alias",
+        &[("main.cpp", alias_gap.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "s"],
+        "sg",
+        &right,
+    );
+    assert_eq!(causes(&r_alias), ["SiteRefused"], "{r_alias:?}");
+    assert!(r_alias.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_alias:?}");
+    assert!(
+        r_alias
+            .reports
+            .iter()
+            .any(|m| m.contains("in A:") && m.contains("context was not recovered")),
+        "{r_alias:?}"
+    );
+
+    // Gap 1b: substituted signature `auto call() -> decltype(T::s())` where
+    // the rebuilt expression is not kept in `spec` -> REFUSED.
+    let sig_gap = format!(
+        "{WP139_CLASSES}\
+template <class T> struct Der : T {{ static long sg() {{ return 0; }} }};\n\
+template <class T> auto call() -> decltype(T::s()) {{ return 0; }}\n\
+int u() {{ return (int)sizeof(call<Der<n::S<int>>>()); }}\n"
+    );
+    let r_sig = end_to_end(
+        "wp152-gap-signature",
+        &[("main.cpp", sig_gap.as_bytes())],
+        &["main.cpp"],
+        &["n", "S", "s"],
+        "sg",
+        &right,
+    );
+    assert_eq!(causes(&r_sig), ["SiteRefused"], "{r_sig:?}");
+    assert!(r_sig.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_sig:?}");
+    assert!(r_sig.reports.iter().any(|m| m.contains("context was not recovered")), "{r_sig:?}");
+
+    // Gap 2a: ordinary unqualified lookup at the pattern's definition finds
+    // `::g(m::A)` in the global namespace (outside `m::A`'s associated set) -> REFUSED.
+    let unqual_gap = "\
+namespace m { struct A {}; int f(A) { return 1; } }\n\
+int g(m::A) { return 2; }\n\
+template <class T> int call(T t) { return f(t); }\n\
+int u() { return call(m::A()); }\n";
+    let r_unqual = end_to_end(
+        "wp152-gap-unqual-def",
+        &[("main.cpp", unqual_gap.as_bytes())],
+        &["main.cpp"],
+        &["m", "f"],
+        "g",
+        &right,
+    );
+    assert_eq!(causes(&r_unqual), ["SiteRefused"], "{r_unqual:?}");
+    assert!(r_unqual.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_unqual:?}");
+    assert!(
+        r_unqual.reports.iter().any(|m| m.contains("call<m::A>") && m.contains("g(m::A)")),
+        "{r_unqual:?}"
+    );
+
+    // Gap 2b: block-scope local variable `g` in the pattern -> REFUSED.
+    let local_gap = "\
+namespace m { struct A {}; int f(A) { return 1; } }\n\
+template <class T> int call(T t) { int g = 2; return f(t) + g; }\n\
+int u() { return call(m::A()); }\n";
+    let r_local = end_to_end(
+        "wp152-gap-unqual-local",
+        &[("main.cpp", local_gap.as_bytes())],
+        &["main.cpp"],
+        &["m", "f"],
+        "g",
+        &right,
+    );
+    assert_eq!(causes(&r_local), ["SiteRefused"], "{r_local:?}");
+    assert!(r_local.refusals[0].starts_with("SiteRefused captured_at_instance "), "{r_local:?}");
 }
 
 /// A dependent name whose enclosing declaration the front end records as
@@ -2944,8 +3722,7 @@ fn wp139_row_with_no_entity_is_no_evidence() {
     );
     let at = u64::try_from(text.find("t.f()").unwrap() + 2).unwrap();
     let files = [("main.cpp", text.as_bytes())];
-    let tree =
-        Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "wp139-no-entity", &files).unwrap();
+    let tree = Tree::new(&common::work_root(), "wp139-no-entity", &files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let case = Case {
@@ -2974,4 +3751,146 @@ fn wp139_row_with_no_entity_is_no_evidence() {
     let claims = r.expect("parsed").expect("with_input").expect("run");
     let here: Vec<_> = claims.iter().filter(|(lo, _)| *lo == at).map(|(_, s)| *s).collect();
     assert_eq!(here, [Stance::Replace], "{claims:?}");
+}
+
+// ---------------------------------------------------------------------
+// WP-147 item 1 (`spec/landed/edits/WP-147.md`, rows R1 and R2): the
+// package's end-to-end case through the map phase's rename and reduce,
+// on this workspace's volume, which finds a name in any case and keeps
+// the spelling it was asked with. Apply's half is
+// `crates/slip_cli/tests/stages.rs`
+// `s2_1_another_case_of_a_readonly_directory_refused` (it refuses,
+// `not_canonical`).
+
+/// Whether the tests below run: through `common::folding_volume`, which
+/// panics on the gate's host when the folding root does not fold and says
+/// when a test skips.
+fn volume_folds(test: &str) -> bool {
+    common::folding_volume(test).is_some()
+}
+
+/// `n::f` renamed to `h` under a request owning the tree with `dep/`
+/// read-only; `f` is declared in `dep/x.h`, which `a.cpp` includes as
+/// `include`.
+fn rename_of_a_dependency(name: &str, include: &str) -> (String, slip_reduce::Reduced) {
+    let main = format!("#include \"{include}\"\nvoid g() {{ n::f(); }}\n");
+    let files: [(&str, &[u8]); 2] =
+        [("dep/x.h", b"namespace n { void f(); }\n"), ("a.cpp", main.as_bytes())];
+    let root = std::cell::RefCell::new(String::new());
+    let t = |r: &str| {
+        r.clone_into(&mut root.borrow_mut());
+        Transform {
+            kind: TransformKind::Rename,
+            ownership: Ownership {
+                owned: vec![r.as_bytes().to_vec()],
+                readonly: vec![format!("{r}/dep").into_bytes()],
+                rebuilt: Vec::new(),
+            },
+            indivisible: true,
+            rename: Some(Rename {
+                target: vec![b"n".to_vec(), b"f".to_vec()],
+                kind: TargetKind::Function,
+                new_name: b"h".to_vec(),
+                dependent: Dependent::default(),
+            }),
+            script: None,
+        }
+    };
+    let (t, shards) = map_shards_in(&common::folding_root(), name, &files, &["a.cpp"], "c++20", &t);
+    let r = reduced(name, &t, shards);
+    (root.into_inner(), r)
+}
+
+/// The edit set's files under `<root>/dep`, in any case (on this volume,
+/// files the request makes read-only).
+fn read_only_edited(root: &str, r: &slip_reduce::Reduced) -> Vec<String> {
+    let dep = format!("{root}/dep/");
+    let set = &r.edits;
+    set.edits
+        .iter()
+        .map(|e| String::from_utf8_lossy(&set.files[e.file as usize].path).into_owned())
+        .filter(|p| p.len() > dep.len() && p[..dep.len()].eq_ignore_ascii_case(&dep))
+        .collect()
+}
+
+/// `spec/edits.md` §2.1, §9.5 (the control): `f` is declared in a file the
+/// request makes read-only, and no edit of the edit set is in one.
+#[test]
+fn s2_1_rename_of_a_dependency_by_its_spelling() {
+    if !volume_folds("s2_1_rename_of_a_dependency_by_its_spelling") {
+        return;
+    }
+    let (root, r) = rename_of_a_dependency("one-spelling-dep", "dep/x.h");
+    assert_eq!(read_only_edited(&root, &r), Vec::<String>::new(), "{:?}", r.edits.refusals);
+}
+
+/// `spec/edits.md` §2.1 (row R1): the same with `#include "Dep/x.h"`. Before WP-147
+/// the rename claims `f` in `<root>/Dep/x.h` as owned (its real path is
+/// not under `<root>/dep`), reduce accepts the edit set, and it edits the
+/// dependency's header; only apply refuses it (`not_canonical`).
+#[test]
+fn s2_1_rename_of_a_dependency_through_another_case() {
+    if !volume_folds("s2_1_rename_of_a_dependency_through_another_case") {
+        return;
+    }
+    let (root, r) = rename_of_a_dependency("one-spelling-dep-case", "Dep/x.h");
+    assert_eq!(read_only_edited(&root, &r), Vec::<String>::new(), "{:?}", r.edits.state);
+}
+
+/// `spec/edits.md` §5.1 (row R2): one owned header reached by two
+/// observers under two spellings is one file of the edit set. Before WP-147 it was
+/// two (`<root>/h.h` and `<root>/H.h`, the same edits in each): reduce
+/// compares bytes, so the two are never checked against each other, the
+/// overlay holds one file twice (Kiln refuses such an overlay: two
+/// entries of one file), and apply refuses the second spelling.
+#[test]
+fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
+    if !volume_folds("s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set") {
+        return;
+    }
+    let files: [(&str, &[u8]); 3] = [
+        ("h.h", b"namespace n { void f(); }\n"),
+        ("a.cpp", b"#include \"h.h\"\nvoid ga() { n::f(); }\n"),
+        ("b.cpp", b"#include \"H.h\"\nvoid gb() { n::f(); }\n"),
+    ];
+    let t = |r: &str| Transform {
+        kind: TransformKind::Rename,
+        ownership: Ownership {
+            owned: vec![r.as_bytes().to_vec()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        },
+        indivisible: true,
+        rename: Some(Rename {
+            target: vec![b"n".to_vec(), b"f".to_vec()],
+            kind: TargetKind::Function,
+            new_name: b"h".to_vec(),
+            dependent: Dependent::default(),
+        }),
+        script: None,
+    };
+    let name = "one-spelling-two";
+    let (t, shards) =
+        map_shards_in(&common::folding_root(), name, &files, &["a.cpp", "b.cpp"], "c++20", &t);
+    let r = reduced(name, &t, shards);
+    let files: Vec<String> =
+        r.edits.files.iter().map(|f| String::from_utf8_lossy(&f.path).into_owned()).collect();
+    let headers: Vec<&String> =
+        files.iter().filter(|p| p.to_ascii_lowercase().ends_with("/h.h")).collect();
+    assert_eq!(headers.len(), 1, "one name for the header: {files:?}");
+}
+
+// spec/harness.md §11.5: this crate's work directories follow the rule.
+#[test]
+fn s11_5_work_root() {
+    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+}
+
+/// The folding tests' guard (WP-151, `spec/harness.md` §11.5): fails when
+/// the source tree's volume folds and the folding root's does not, so
+/// that every test about a volume that folds skipping cannot pass unseen;
+/// says which kind each root is.
+#[test]
+fn s11_5_folding_root() {
+    common::work_root::folding_guard(env!("CARGO_TARGET_TMPDIR"));
 }

@@ -3,23 +3,18 @@
 //! `spec/verify.md` §5.3 reads it. Each test names a form and the place
 //! it must show; a form the log does not hold is pinned as such, so that
 //! the day Kiln records it the test says so.
-//!
-//! The parse changes the process's current directory: every test holds
-//! [`LOCK`] and uses absolute paths only.
+
+mod common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use slip_kiln::{Lookups, ParseOptions, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
-static LOCK: Mutex<()> = Mutex::new(());
-
 struct Dir {
     root: PathBuf,
-    _lock: MutexGuard<'static, ()>,
 }
 
 impl Drop for Dir {
@@ -31,14 +26,13 @@ impl Drop for Dir {
 impl Dir {
     fn new(name: &str) -> Dir {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp052-lookups-{name}-{}-{n}", std::process::id()));
+        let root =
+            common::work_root().join(format!("wp052-lookups-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let root = std::fs::canonicalize(&root).unwrap();
-        Dir { root, _lock: lock }
+        Dir { root }
     }
 
     fn write(&self, rel: &str, text: &str) {
@@ -224,17 +218,43 @@ fn dash_include() {
     assert!(tried(&l, ".", "pre.h") && tried(&l, &inc, "pre.h"), "{l:?}");
 }
 
-// `-imacros`: Kiln's driver does not accept it, so the unit is not parsed
-// and nothing is looked up (no `verified` can come of it: the post-image
-// is `not_parsed`).
+// `-imacros`, `-iprefix`, `-iwithprefix`: Kiln's driver accepts them since
+// Kiln WP-2822 (`c52c27ba8`), Slip does not pass them (WP-163,
+// `slip_kiln::check::not_modelled`): the unit is `rejected` and nothing is
+// looked up, as before (no `verified` can come of it: the post-image is
+// `not_parsed`). A file read by a flag Slip does not model would be a hole
+// in the guards.
 #[test]
-fn dash_imacros_is_not_accepted() {
+fn dash_imacros_kiln_accepts_slip_does_not_pass() {
     let d = Dir::new("imacros");
     d.write("a.cpp", "int x;\n");
     d.write("m.h", "#define M 1\n");
-    let m = d.at("m.h");
-    let (status, l) = d.parse("", &["-imacros", &m]);
-    assert_eq!((status, l), (Status::Rejected, None));
+    d.write("inc/i.h", "");
+    let (m, inc) = (d.at("m.h"), d.at("inc"));
+    let prefix = format!("{}/", d.at(""));
+    for flags in [
+        vec!["-working-directory=sub"],
+        vec!["-working-directory", "sub"],
+        vec!["-imacros", &m],
+        vec!["-iprefix", &prefix, "-iwithprefix", "inc"],
+        vec!["-iwithprefixbefore", &inc],
+        vec!["--imacros", &m],
+        vec!["--include-prefix", &prefix, "--include-with-prefix", "inc"],
+        vec!["--include-with-prefix-after", &inc],
+        vec!["--include-with-prefix-before", &inc],
+        // The tables, checks and dumps of `not_modelled` (WP-163 fix round 1;
+        // `-fkiln-static-init-facts`, WP-173 / Kiln WP-3650).
+        vec!["-fkiln-written-ref-keys"],
+        vec!["-fkiln-static-init-facts"],
+        vec!["-fkiln-fn-names"],
+        vec!["-fkiln-builtin-literals"],
+        vec!["-fkiln-verify-subst-failed"],
+        vec!["-fkiln-dump-friend-forms"],
+        vec!["-fkiln-dump-fn-names"],
+    ] {
+        let (status, l) = d.parse("", &flags);
+        assert_eq!((status, l), (Status::Rejected, None), "{flags:?}");
+    }
 }
 
 // An absolute name is recorded since Kiln WP-2620 (`Found::Absolute`,
@@ -249,6 +269,23 @@ fn absolute_name_recorded() {
     let (status, l) = d.lookups("", &[]);
     assert_eq!(status, Status::Ok);
     assert!(l.tried.iter().any(|(at, n)| at == "/" && *n == gone), "{l:?}");
+}
+
+// A module probe of `import` (Kiln WP-3276, `LookupForm::Module`, in the
+// pin since WP-163) is recorded as an absolute name: tried where it is,
+// missed when absent, never placed in a directory of the search list.
+#[test]
+fn module_probe_is_absolute() {
+    let d = Dir::new("module-probe");
+    d.write("a.cpp", "import m;\n");
+    let pre = d.at("pre");
+    std::fs::create_dir_all(&pre).unwrap();
+    let flag = format!("-fprebuilt-module-path={pre}");
+    let (_, l) = d.lookups("", &["-std=c++20", &flag]);
+    let pcm = format!("{pre}/m.pcm");
+    assert!(tried(&l, "/", &pcm), "{l:?}");
+    assert!(l.missed.iter().any(|(at, n)| at == "/" && *n == pcm), "{l:?}");
+    assert!(l.tried.iter().all(|(at, n)| !n.ends_with("m.pcm") || at == "/"), "{l:?}");
 }
 
 // A lookup after the first few thousand is recorded (the log is not cut).

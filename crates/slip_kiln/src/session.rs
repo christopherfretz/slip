@@ -26,7 +26,8 @@ use kiln_driver::session::{SessionFrontEnd, SessionRefused, with_eval_session};
 use kiln_driver::{Io, SharedWriter};
 use kiln_oven::{HostCalls, HostError, HostOut};
 use kiln_sema::session::{
-    CancelToken, Entry as KilnEntry, EntryError as KilnEntryError, RunBudget, RunError, RunValue,
+    CancelToken, Entry as KilnEntry, EntryError as KilnEntryError, FieldKind, IntValue, RunBudget,
+    RunError, RunValue,
 };
 use kiln_sema::stack_guard::StackGuard;
 use kiln_source::{FileOrigin, SourceManager};
@@ -242,7 +243,9 @@ pub enum CompileError {
     Embed { path: Vec<u8>, line: u32 },
 }
 
-/// One file the transform unit read: path as given, content digest.
+/// One file the transform unit read: path as given (spelled as its
+/// directories list it when it is a real path, `slip_spelling::respelled`),
+/// content digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadFile {
     pub path: Vec<u8>,
@@ -333,6 +336,34 @@ pub enum EntryError {
     Undefined,
 }
 
+/// A class or struct entity of a transform unit, identified by its first
+/// declaration in that session (Kiln WP-2480). Names no Kiln type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Class {
+    decl: u32,
+    session: u64,
+}
+
+impl Class {
+    /// Constructs a synthetic [`Class`] for unit tests that do not run a
+    /// session.
+    #[doc(hidden)]
+    pub const fn for_test(decl: u32, session: u64) -> Class {
+        Class { decl, session }
+    }
+}
+
+/// A class or struct subobject of an uncaught exception's value (Kiln
+/// WP-2480): its entity (when the class existed when the session opened),
+/// its direct and virtual base subobjects, and its named integral or
+/// enumeration members (unsigned values).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThrownRecord {
+    pub class: Option<Class>,
+    pub bases: Vec<ThrownRecord>,
+    pub members: Vec<(String, u128)>,
+}
+
 /// How a run failed (`spec/api.md` §2.8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunFailure {
@@ -346,6 +377,9 @@ pub enum RunFailure {
     Host(String),
     Uncaught {
         type_name: String,
+        /// The thrown object when it is a class or struct whose value Kiln
+        /// froze and decoded (Kiln WP-2480).
+        record: Option<ThrownRecord>,
     },
     /// An earlier run's handler panicked: the session is unusable (Kiln
     /// did not put its state back), and this run did not reach Kiln. A
@@ -500,6 +534,13 @@ impl Session<'_> {
         Ok(Entry { entry, session: self.id })
     }
 
+    /// Finds the unique class or struct entity named `name` inside the
+    /// nested namespaces `namespaces` (e.g. `&["slip", "v0"]`), optionally
+    /// requiring its first declaration to lie under `in_dir`.
+    pub fn class(&self, namespaces: &[&str], name: &str, in_dir: Option<&Path>) -> Option<Class> {
+        self.engine.class(namespaces, name, in_dir).map(|decl| Class { decl, session: self.id })
+    }
+
     /// Runs `entry` once: host calls reach `handler`; the run stops at
     /// `budget` or when `cancel` is cancelled. The session is usable after
     /// any outcome of the run itself.
@@ -539,7 +580,7 @@ impl Session<'_> {
             return refused(RunFailure::Poisoned);
         }
         self.in_run = true;
-        let (report, tripped) = self.engine.run(entry.entry, handler, budget, &cancel.0);
+        let (report, tripped) = self.engine.run(entry.entry, handler, budget, &cancel.0, self.id);
         self.in_run = false;
         self.tripped |= tripped;
         report
@@ -566,6 +607,9 @@ pub fn with_transform<R>(
     stack: usize,
     f: impl FnOnce(Result<Session<'_>, CompileError>) -> R,
 ) -> R {
+    if let Some(var) = crate::check::kiln_switch_in_environment() {
+        return f(Err(CompileError::CommandLine(crate::parse::switch_message(var))));
+    }
     StackGuard::install(stack);
     let buffer = SharedBuffer::new();
     let io = Io {
@@ -719,7 +763,10 @@ fn read_files(sm: &SourceManager) -> (Vec<ReadFile>, Option<(Vec<u8>, u32)>) {
                 }
             }
         };
-        let path = sm.file_name(id).as_bytes().to_vec();
+        // The path as given, spelled as its directories list it when it
+        // is a real path (`spec/edits.md` §2.1, "One spelling"): one name
+        // for a file whatever case an `#include` wrote it in.
+        let path = slip_spelling::respelled(sm.file_name(id).as_bytes());
         if embed.is_none()
             && let Some(line) = embed_line(&bytes)
         {
@@ -815,12 +862,14 @@ trait Engine: Send {
     fn declares(&self, name: &str) -> bool;
     fn stack_exhausted(&self) -> bool;
     fn entry(&self, name: &str) -> Result<KilnEntry, EntryError>;
+    fn class(&self, namespaces: &[&str], name: &str, in_dir: Option<&Path>) -> Option<u32>;
     fn run(
         &mut self,
         entry: KilnEntry,
         handler: &mut dyn Handler,
         budget: Budget,
         cancel: &CancelToken,
+        session_id: u64,
     ) -> (RunReport, bool);
 }
 
@@ -946,16 +995,21 @@ impl Engine for SessionFrontEnd<'_, '_> {
         }
     }
 
+    fn class(&self, namespaces: &[&str], name: &str, in_dir: Option<&Path>) -> Option<u32> {
+        let ast = &self.session.sema().ast;
+        find_class(ast, self.sources, namespaces, name, in_dir).map(DeclId::index)
+    }
+
     fn run(
         &mut self,
         entry: KilnEntry,
         handler: &mut dyn Handler,
         budget: Budget,
         cancel: &CancelToken,
+        session_id: u64,
     ) -> (RunReport, bool) {
         // `result_bytes` (Kiln WP-2502) bounds a result's tree and an
-        // uncaught exception's value, neither of which Slip reads: Kiln's
-        // program profile.
+        // uncaught exception's value: Kiln's program profile.
         let budget = RunBudget {
             steps: budget.steps,
             bytes: budget.bytes,
@@ -984,11 +1038,11 @@ impl Engine for SessionFrontEnd<'_, '_> {
                 RunError::Host { message } | RunError::HostArgument { message } => {
                     RunFailure::Host(message)
                 }
-                // The type as `display_string_of` spells it, qualified
-                // (Kiln WP-2480; written and unqualified before).
-                RunError::Uncaught { ty, .. } => {
-                    RunFailure::Uncaught { type_name: ty.display.to_string() }
-                }
+                // The thrown object's type and frozen value (Kiln WP-2480).
+                RunError::Uncaught { ty, value, .. } => RunFailure::Uncaught {
+                    type_name: ty.display.to_string(),
+                    record: value.ok().and_then(|tree| thrown_record(&tree.root, session_id)),
+                },
                 // A kind Kiln adds (`#[non_exhaustive]`): the host cannot
                 // say what it means.
                 other => RunFailure::Unknown(format!("{other:?}")),
@@ -1003,6 +1057,123 @@ impl Engine for SessionFrontEnd<'_, '_> {
             diagnostics: report.diagnostics.iter().map(|d| diagnostic(self.sources, d)).collect(),
         };
         (report, tripped)
+    }
+}
+
+/// Extracts a [`ThrownRecord`] from a Kiln [`RunValue`] when it is a
+/// class or struct value (Kiln WP-2480). Direct and virtual base
+/// subobjects go into `bases`; named non-static data members with an
+/// integral or enumeration value go into `members`.
+fn thrown_record(v: &RunValue, session: u64) -> Option<ThrownRecord> {
+    let RunValue::Record(r) = v else { return None };
+    let class = r.ty.decl.map(|d| Class { decl: d.index(), session });
+    let mut bases = Vec::new();
+    let mut members = Vec::new();
+    for f in &r.fields {
+        match f.kind {
+            FieldKind::Base => {
+                if let Some(base) = thrown_record(&f.value, session) {
+                    bases.push(base);
+                }
+            }
+            FieldKind::Member => {
+                let val = match &f.value {
+                    RunValue::Bool(b) => Some(u128::from(*b)),
+                    RunValue::Unsigned(u) => Some(*u),
+                    RunValue::Signed(s) => u128::try_from(*s).ok(),
+                    RunValue::Enum(e) => match e.value {
+                        IntValue::Unsigned(u) => Some(u),
+                        IntValue::Signed(s) => u128::try_from(s).ok(),
+                    },
+                    _ => None,
+                };
+                if let Some(u) = val {
+                    members.push((f.name.to_string(), u));
+                }
+            }
+            FieldKind::Anonymous => {}
+        }
+    }
+    for vb in &r.virtual_bases {
+        if let Some(base) = thrown_record(&vb.value, session) {
+            bases.push(base);
+        }
+    }
+    Some(ThrownRecord { class, bases, members })
+}
+
+/// Finds the unique class or struct entity named `name` inside the nested
+/// namespaces `namespaces`, optionally requiring its first declaration to
+/// be in a file under `in_dir`.
+fn find_class(
+    ast: &Ast,
+    sm: &SourceManager,
+    namespaces: &[&str],
+    name: &str,
+    in_dir: Option<&Path>,
+) -> Option<DeclId> {
+    fn collect_ns(ast: &Ast, ctx: DeclId, target: &str, out: &mut Vec<DeclId>) {
+        for d in ast.members(ctx) {
+            let node = ast.decls.get(d);
+            match node.kind() {
+                DeclKind::LinkageSpec | DeclKind::Export => collect_ns(ast, d, target, out),
+                DeclKind::Namespace => {
+                    let is_target =
+                        node.name().as_ident().is_some_and(|n| n.as_str(ast.symbols()) == target);
+                    if is_target {
+                        out.push(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn collect_records(ast: &Ast, ctx: DeclId, target: &str, out: &mut Vec<DeclId>) {
+        for d in ast.members(ctx) {
+            let node = ast.decls.get(d);
+            match node.kind() {
+                DeclKind::LinkageSpec | DeclKind::Export => collect_records(ast, d, target, out),
+                DeclKind::CXXRecord => {
+                    if node.name().as_ident().is_some_and(|n| n.as_str(ast.symbols()) == target) {
+                        let first = ast.first(d);
+                        if !out.contains(&first) {
+                            out.push(first);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !identifier(name) || namespaces.iter().any(|n| !identifier(n)) {
+        return None;
+    }
+    let mut ctxs = vec![ast.tu];
+    for &ns in namespaces {
+        let mut next = Vec::new();
+        for ctx in ctxs {
+            collect_ns(ast, ctx, ns, &mut next);
+        }
+        if next.is_empty() {
+            return None;
+        }
+        ctxs = next;
+    }
+    let mut found = Vec::new();
+    for ctx in ctxs {
+        collect_records(ast, ctx, name, &mut found);
+    }
+    if let Some(dir) = in_dir {
+        found.retain(|&d| {
+            let loc = ast.decls.get(d).loc();
+            sm.offset_of(sm.spelling_loc(loc))
+                .is_some_and(|(f, _)| Path::new(sm.file_name(f)).starts_with(dir))
+        });
+    }
+    match found.as_slice() {
+        [only] => Some(*only),
+        _ => None,
     }
 }
 
@@ -1200,5 +1371,71 @@ mod tests {
             "{} files, {bytes} bytes, {hits} hits, scan {took:?}; `embed` in {found}, a substring search alone {substring:?}",
             texts.len()
         );
+    }
+
+    // WP-173 fix round 1 (item 2): the transform-session path refuses
+    // `-fkiln-static-init-facts` in `TransformCommand::new` and keeps
+    // `Ast::static_init_facts` off when compiling a transform unit through
+    // `with_eval_session`.
+    #[test]
+    fn wp173_session_static_init_facts_is_off_and_flag_refused() {
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let root = std::env::var_os("SLIP_TEST_ROOT")
+            .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+        let dir = root.join(format!("slip-kiln-session-wp173-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let guard = Guard(std::fs::canonicalize(&dir).unwrap());
+        let file = guard.0.join("t.cpp");
+        std::fs::write(
+            &file,
+            "static int g = 42;\nint helper() { static int s = g; return s; }\nconsteval void transform() {}\n",
+        )
+        .unwrap();
+        let resource = std::fs::canonicalize(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/include"),
+        )
+        .unwrap();
+
+        let refused = super::TransformCommand::new(
+            resource.clone(),
+            &["-fkiln-static-init-facts".to_owned()],
+            file.clone(),
+        )
+        .expect_err("TransformCommand::new must refuse -fkiln-static-init-facts");
+        assert_eq!(refused.word, "-fkiln-static-init-facts");
+
+        let cmd = super::TransformCommand::new(resource, &[], file).expect("valid command");
+        let line = cmd.command_line();
+        let (flag, any_fact) = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(s, || {
+                    kiln_sema::stack_guard::StackGuard::install(63 << 20);
+                    let io = kiln_driver::Io {
+                        stdout: Box::new(std::io::sink()),
+                        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+                        stdin: Box::new(std::io::empty()),
+                    };
+                    kiln_driver::session::with_eval_session("kiln", &line, io, |opened| {
+                        let fe = opened.expect("transform compiles");
+                        let ast = &fe.session.sema().ast;
+                        let any_fact = (1..=ast.decls.len() as u32)
+                            .map(kiln_ast::DeclId::new)
+                            .any(|d| ast.static_init_fact(d).is_some());
+                        (ast.static_init_facts, any_fact)
+                    })
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+        assert_eq!((flag, any_fact), (false, false));
     }
 }

@@ -3,9 +3,9 @@
 //! test is named after the item of the package it covers (`t1` … `t8`).
 //!
 //! The transforms are written to a directory of their own under Cargo's
-//! temporary directory and named by absolute path. One test runs
-//! `parse_observer_with`, which changes the process's current directory;
-//! nothing here depends on it.
+//! temporary directory and named by absolute path.
+
+mod common;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use slip_kiln::kiln::oven::{HostCalls, HostError, HostOut};
 use slip_kiln::kiln::source::SourceManager;
 use slip_kiln::session::{
     Budget, Cancel, CompileError, EntryError, Handler, Out, RunFailure, RunReport, Session,
-    TransformCommand, with_transform,
+    ThrownRecord, TransformCommand, with_transform,
 };
 use slip_kiln::snippet::{Snippet, parse};
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
@@ -40,8 +40,7 @@ fn resource_include() -> PathBuf {
 fn scratch(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("session-{}-{n}-{name}", std::process::id()));
+    let dir = common::work_root().join(format!("session-{}-{n}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(&dir).unwrap()
@@ -502,7 +501,8 @@ fn t5_each_run_failure_then_a_normal_run() {
          consteval void uncaught() { raise(); }
          consteval void fine() { spin(10); }",
     );
-    let results = with(&cmd, |s| {
+    let (thrown, results) = with(&cmd, |s| {
+        let thrown = s.class(&[], "Thrown", None).expect("Thrown class");
         let fine = s.entry("fine").unwrap();
         let mut out = Vec::new();
         for (name, budget, cancelled) in [
@@ -523,7 +523,7 @@ fn t5_each_run_failure_then_a_normal_run() {
             let after = s.run(fine, &mut Failing, BUDGET, &Cancel::new());
             out.push((name, r.result, r.rendered, after.result, after.rendered));
         }
-        out
+        (thrown, out)
     });
     let expected = [
         RunFailure::NotConstant,
@@ -532,7 +532,14 @@ fn t5_each_run_failure_then_a_normal_run() {
         RunFailure::DepthLimit,
         RunFailure::Cancelled,
         RunFailure::Host("the handler refuses".into()),
-        RunFailure::Uncaught { type_name: "Thrown".into() },
+        RunFailure::Uncaught {
+            type_name: "Thrown".into(),
+            record: Some(ThrownRecord {
+                class: Some(thrown),
+                bases: Vec::new(),
+                members: vec![("code".into(), 3)],
+            }),
+        },
     ];
     // The note that places the failure: the call to the function the entry
     // called (to the entry itself for a run cancelled before its first
@@ -853,6 +860,7 @@ fn s2_a_handler_panic_poisons_the_session() {
     let (panicked, after, fine) = with(&cmd, |s| {
         let entry = s.entry("transform").unwrap();
         let fine = s.entry("fine").unwrap();
+        // Deliberate catch: tests that a handler panic poisons the session.
         let panicked = catch_unwind(AssertUnwindSafe(|| {
             s.run(entry, &mut Panicking, BUDGET, &Cancel::new());
         }))
@@ -1310,4 +1318,40 @@ fn kn1_an_instantiation_at_run_time_away_completes() {
     let guard = STACK - (1 << 20);
     assert_eq!(kn1(false, guard), ((true, false), (true, false), false), "at home");
     assert_eq!(kn1(true, guard), ((true, false), (true, false), false), "away, then home");
+}
+
+// WP-163 fix round 1 (F3): a transform's compile is refused while the
+// process environment turns on a Kiln check Slip does not model
+// (`slip_kiln::check::kiln_switch_in_environment`), as a parse is
+// (`tests/parse.rs` `wp163_kiln_switch_in_environment_is_refused`). In a
+// child: this binary again with the variable set and only this test
+// selected.
+#[test]
+fn wp163_kiln_switch_in_environment_refuses_the_compile() {
+    const CHILD: &str = "SLIP_KILN_SESSION_SWITCH_CHILD";
+    if let Some(var) = std::env::var_os(CHILD) {
+        let var = var.to_str().unwrap().to_owned();
+        let cmd = transform("wp163_switch", "consteval void transform() {}");
+        let got = on_stack(&cmd, |opened| match opened {
+            Err(CompileError::CommandLine(m)) => Some(m),
+            _ => None,
+        });
+        assert!(got.as_ref().is_some_and(|m| m.contains(&var)), "{got:?}");
+        return;
+    }
+    for var in ["KILN_VERIFY_SUBST_FAILED", "KILN_FN_NAMES_VERIFY"] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["wp163_kiln_switch_in_environment_refuses_the_compile", "--exact"])
+            .args(["--test-threads=1", "--nocapture"])
+            .env(CHILD, var)
+            .env(var, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{var}: the child failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

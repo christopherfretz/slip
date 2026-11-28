@@ -2,7 +2,7 @@
 //! fails, or loses power, at the n-th operation, for every n, over a
 //! three-file overlay; the same sweep over `recover`; the refusals; the
 //! journal's record; and the disk implementation over a directory under
-//! the target directory.
+//! the work root (`common::work_root()`).
 
 #![allow(
     clippy::many_single_char_names,
@@ -18,13 +18,31 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
 
-use slip_apply::journal::{Journal, JournalEntry, staged_name};
-use slip_apply::{Blobs, JournalStore, Recovered, Refused, Stat, Tree, WriteError, recover, write};
+use slip_apply::journal::{HEAD_LEN, Journal, JournalEntry, Read, frame, staged_name};
+use slip_apply::{
+    Blobs, JournalStore, Recovered, Refused, Stat, Tree, WriteError, discard_interrupted, recover,
+    write,
+};
 use slip_model::Digest;
+use slip_model::container::Writer;
 use slip_model::formats;
 use slip_model::hash::content_digest;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::transform::Ownership;
+
+/// A made-up inode for a fake tree's file or directory: its spelling's
+/// hash, so that each is its own.
+fn ino_of(p: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    p.hash(&mut h);
+    h.finish()
+}
+
+/// Whether `p` is `/` or a directory on the path of one of `files`.
+fn is_dir_of<'a>(p: &[u8], mut files: impl Iterator<Item = &'a [u8]>) -> bool {
+    p == b"/" || files.any(|f| f.starts_with(p) && f.get(p.len()) == Some(&b'/'))
+}
 
 // ---------------------------------------------------------------------------
 // A world in memory: the tree, the blobs and the journal, with one count
@@ -81,6 +99,12 @@ struct State {
     creator: (u32, u32),
     /// The inode the next create gives.
     next_ino: u64,
+    /// A publish writes this many bytes of the journal, then power is
+    /// lost (a crash before the publish returned).
+    torn: Option<usize>,
+    /// The journal reads as absent this many times (the hazard of
+    /// `spec/harness.md` §11 for a name just created).
+    journal_lies: u32,
 }
 
 #[derive(Clone)]
@@ -238,6 +262,15 @@ impl Tree for World {
         }
         Ok(if names.is_empty() { None } else { Some(names.into_iter().collect()) })
     }
+    /// No links: the path as given (the walk decides whether it is there).
+    fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(p.to_vec()))
+    }
+    fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        let s = self.0.borrow();
+        let there = s.files.contains_key(p) || is_dir_of(p, s.files.keys().map(Vec::as_slice));
+        Ok(there.then(|| (7, ino_of(p))))
+    }
 }
 
 impl Blobs for World {
@@ -261,12 +294,23 @@ impl JournalStore for World {
             if s.journal.is_some() {
                 return Err(err(io::ErrorKind::AlreadyExists, "a journal exists"));
             }
+            if let Some(n) = s.torn {
+                s.journal = Some(bytes[..n.min(bytes.len())].to_vec());
+                s.dead = true;
+                return Err(err(io::ErrorKind::Other, "no power"));
+            }
             s.journal = Some(bytes.to_vec());
             Ok(())
         })
     }
     fn read(&self) -> io::Result<Option<Vec<u8>>> {
-        self.op("journal", b"", |s| Ok(s.journal.clone()))
+        self.op("journal", b"", |s| {
+            if s.journal_lies > 0 {
+                s.journal_lies -= 1;
+                return Ok(None);
+            }
+            Ok(s.journal.clone())
+        })
     }
     fn remove(&self) -> io::Result<()> {
         self.op("unjournal", b"", |s| {
@@ -336,7 +380,11 @@ fn case() -> Case {
 }
 
 fn owned(entries: &[&str]) -> Ownership {
-    Ownership { owned: entries.iter().map(|e| e.as_bytes().to_vec()).collect(), readonly: vec![] }
+    Ownership {
+        owned: entries.iter().map(|e| e.as_bytes().to_vec()).collect(),
+        readonly: vec![],
+        rebuilt: Vec::new(),
+    }
 }
 
 /// The ownership of the in-memory tree's writes.
@@ -602,10 +650,33 @@ fn s7_3_refusals_touch_nothing() {
     // A readonly entry carves a file out of an owned directory.
     let c = case();
     let w = c.world.healthy();
-    let own = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/b.h".to_vec()] };
+    let own = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![b"/w/b.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    assert_eq!(
+        write(&c.overlay, c.id, &own, &w, &w, &w),
+        Err(WriteError::Refused(Refused::NotOwned(b.clone())))
+    );
+    // WP-118 A10: a rebuilt entry is not owned either: an edit in a
+    // rebuilt file is refused `not_owned`, and nothing is touched.
+    let c = case();
+    let w = c.world.healthy();
+    let own = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![b"/w/b.h".to_vec()],
+    };
     assert_eq!(
         write(&c.overlay, c.id, &own, &w, &w, &w),
         Err(WriteError::Refused(Refused::NotOwned(b)))
+    );
+    untouched(&c, &w);
+    let log = w.0.borrow().log.clone();
+    assert!(
+        log.iter().all(|(op, _)| matches!(*op, "read" | "stat" | "get" | "journal")),
+        "{log:?}"
     );
 }
 
@@ -678,6 +749,7 @@ fn s7_3_file_changed_after_the_commit_is_reported_and_left() {
         restored: vec![b"/w/a.cc".to_vec(), b"/w/sub/c.sh".to_vec()],
         left: vec![],
         reported: vec![b"/w/b.h".to_vec()],
+        interrupted: None,
     };
     assert_eq!(recover(&own_w(), &w, &w, &w), Ok(Some(want)));
     assert!(w.0.borrow().journal.is_some());
@@ -1203,7 +1275,11 @@ fn s7_3_recover_refuses_a_journal_outside_its_ownership() {
     let c = case();
     let start = after_commit(&c);
     let narrow = owned(&["/w/sub"]);
-    let carved = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/b.h".to_vec()] };
+    let carved = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![b"/w/b.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
     for (own, path) in [(narrow, b"/w/a.cc".to_vec()), (carved, b"/w/b.h".to_vec())] {
         let w = start.healthy();
         assert_eq!(
@@ -1222,12 +1298,29 @@ fn s7_3_recover_refuses_a_journal_outside_its_ownership() {
 fn s7_3_ownership_is_validated() {
     let c = case();
     let bad = [
-        Ownership { owned: vec![b"".to_vec()], readonly: vec![] },
-        Ownership { owned: vec![b"w".to_vec()], readonly: vec![] },
-        Ownership { owned: vec![b"/w/".to_vec()], readonly: vec![] },
-        Ownership { owned: vec![], readonly: vec![] },
-        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/../x".to_vec()] },
-        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w".to_vec()] },
+        Ownership { owned: vec![b"".to_vec()], readonly: vec![], rebuilt: Vec::new() },
+        Ownership { owned: vec![b"w".to_vec()], readonly: vec![], rebuilt: Vec::new() },
+        Ownership { owned: vec![b"/w/".to_vec()], readonly: vec![], rebuilt: Vec::new() },
+        Ownership { owned: vec![], readonly: vec![], rebuilt: Vec::new() },
+        Ownership {
+            owned: vec![b"/w".to_vec()],
+            readonly: vec![b"/w/../x".to_vec()],
+            rebuilt: Vec::new(),
+        },
+        Ownership {
+            owned: vec![b"/w".to_vec()],
+            readonly: vec![b"/w".to_vec()],
+            rebuilt: Vec::new(),
+        },
+        // WP-118: the third list is checked as the other two are.
+        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"w/b".to_vec()] },
+        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"/".to_vec()] },
+        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"/w".to_vec()] },
+        Ownership {
+            owned: vec![b"/w".to_vec()],
+            readonly: vec![b"/w/b".to_vec()],
+            rebuilt: vec![b"/w/b".to_vec()],
+        },
     ];
     for own in bad {
         let w = c.world.healthy();
@@ -1280,16 +1373,206 @@ fn s7_3_write_refuses_bad_input() {
     assert_eq!(w.0.borrow().ops, 0);
 }
 
-// §7.3: `recover` refuses a malformed journal and touches nothing.
+/// The damages of a whole journal `whole` of record `record` that leave it
+/// at its declared length or longer, by name: every one is malformed
+/// (§7.3 step 2), never interrupted.
+fn damaged(whole: &[u8], record: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    let at = |i: usize| {
+        let mut x = whole.to_vec();
+        x[i] ^= 1;
+        x
+    };
+    let n = whole.len();
+    // The `end` byte made a section id, the trailer made again: framing
+    // that a crash cannot make, behind a valid trailer.
+    let framing = {
+        let mut x = whole[..n - 32].to_vec();
+        x[n - 33] = 5;
+        let t = content_digest(&x);
+        x.extend_from_slice(&t.0);
+        x
+    };
+    let mut zero_tail = whole.to_vec();
+    zero_tail[n - 48..].fill(0);
+    // The review's crafted case for J5: the framing `01 11`, a total above
+    // the file's length, the check made again over them. Only the framing
+    // check keeps it malformed (it would read as cut short).
+    let framing_head = {
+        let mut x = whole.to_vec();
+        x[17] = 0x11;
+        x[18..26].copy_from_slice(&(n as u64 + 1).to_le_bytes());
+        let c = content_digest(&x[..26]);
+        x[26..34].copy_from_slice(&c.0[..8]);
+        x
+    };
+    // A valid container, its head's check valid, whose head declares one
+    // byte fewer than the file holds: only the comparison with the length
+    // finds it.
+    let declared_less = {
+        let mut head = whole[..18].to_vec();
+        head.extend_from_slice(&(n as u64 - 1).to_le_bytes());
+        let mut payload = head[18..].to_vec();
+        payload.extend_from_slice(&content_digest(&head).0[..8]);
+        let mut w = Writer::new(*b"JRNL", 1);
+        w.section(1, &payload);
+        w.section(2, record);
+        w.finish()
+    };
+    vec![
+        ("a bit in the record", at(HEAD_LEN + 4)),
+        ("a bit in the trailer", at(n - 1)),
+        ("a bit in the magic", at(0)),
+        ("a bit in the kind", at(9)),
+        ("a bit in the version", at(12)),
+        ("a bit in the section framing of the head", at(17)),
+        ("a bit in the declared total", at(18)),
+        ("a bit in the declared total's top byte", at(25)),
+        ("a bit in the head's check", at(26)),
+        ("4 bytes appended", [whole, &[0, 0, 0, 0][..]].concat()),
+        ("1 byte appended", [whole, &[0x5a][..]].concat()),
+        ("the tail zeroed", zero_tail),
+        ("all zero", vec![0; n]),
+        ("a whole container declaring one byte fewer", declared_less),
+        ("framing 01 11 under a recomputed check, declaring more", framing_head),
+        ("seven bytes of no journal", b"garbage".to_vec()),
+        ("33 zeros", vec![0; HEAD_LEN - 1]),
+        ("one ff", vec![0xff]),
+        ("a head's prefix, its version byte wrong", {
+            let mut x = whole[..14].to_vec();
+            x[12] = 2;
+            x
+        }),
+        ("framing behind a valid trailer", framing),
+        ("of version 2", frame(2, &[(2, record)])),
+        ("an unknown critical section", frame(1, &[(2, record), (3, b"?")])),
+        ("no record section", frame(1, &[(3, record)])),
+        ("a record that does not decode", frame(1, &[(2, &record[..record.len() - 1])])),
+        ("an earlier Slip's record alone", record.to_vec()),
+    ]
+}
+
+// §7.3: `recover` refuses a malformed journal (at its declared length or
+// longer, and damaged: the reviewer's five damages and the others of
+// [`damaged`]; whole, but its record breaking a rule; of a newer version),
+// names it, keeps it, and touches nothing.
 #[test]
 fn s7_3_recover_refuses_a_malformed_journal() {
     let c = case();
-    let w = c.world.healthy();
-    for bytes in [&b""[..], b"garbage", &[0u8; 33]] {
-        w.0.borrow_mut().journal = Some(bytes.to_vec());
-        assert!(matches!(recover(&own_w(), &w, &w, &w), Err(WriteError::Journal(_))));
+    let mut empty = Journal::of_write(&c.overlay, c.id);
+    empty.files.clear();
+    let j = Journal::of_write(&c.overlay, c.id);
+    let record = j.record();
+    let whole = j.to_bytes();
+    assert!(record.len() >= HEAD_LEN, "the case's record holds a head");
+    let mut cases = damaged(&whole, &record);
+    cases.push(("a record that breaks a rule", empty.to_bytes()));
+    for (what, bytes) in cases {
+        assert!(Journal::read(&bytes).is_err(), "{what}");
+        let w = c.world.healthy();
+        w.0.borrow_mut().journal = Some(bytes.clone());
+        assert!(matches!(recover(&own_w(), &w, &w, &w), Err(WriteError::Journal(_))), "{what}");
+        assert!(matches!(discard_interrupted(&w), Err(WriteError::Journal(_))), "{what}");
+        assert_eq!(w.0.borrow().journal.as_ref(), Some(&bytes), "kept: {what}");
+        assert!(w.0.borrow().log.iter().all(|(op, _)| *op == "journal"), "{what}");
     }
-    assert!(w.0.borrow().log.iter().all(|(op, _)| *op == "journal"));
+}
+
+// §7.3 step 2: a journal shorter than its head, or than the total its head
+// declares, was cut short before its publish returned: `recover` removes
+// it, says so and why, and touches nothing else. Kills "recover reads a
+// short journal as nothing to recover and leaves it".
+#[test]
+fn s7_3_recover_removes_an_interrupted_journal() {
+    let c = case();
+    let whole = Journal::of_write(&c.overlay, c.id).to_bytes();
+    // Every true prefix, from empty (a crash between the creation and the
+    // first write) through every length shorter than the head (0 to 33)
+    // to one byte short. Short bytes that are no head's start are
+    // malformed (`damaged`).
+    let cut: Vec<Vec<u8>> = (0..whole.len()).map(|n| whole[..n].to_vec()).collect();
+    assert!(whole.len() > HEAD_LEN);
+    for bytes in cut {
+        let n = bytes.len();
+        let w = c.world.healthy();
+        w.0.borrow_mut().journal = Some(bytes.clone());
+        let r = recover(&own_w(), &w, &w, &w).unwrap().unwrap();
+        let why = r.interrupted.clone().unwrap_or_else(|| panic!("{n} bytes: {r:?}"));
+        assert!(why.starts_with(&format!("the journal is {n} bytes, shorter than ")), "{why}");
+        assert_eq!(r, Recovered { interrupted: Some(why), ..Recovered::default() });
+        assert_eq!(w.0.borrow().journal, None, "{n} bytes");
+        assert!(w.0.borrow().log.iter().all(|(op, _)| matches!(*op, "journal" | "unjournal")));
+        assert!(!image(&c, &w));
+        // The same through discard_interrupted.
+        let w = c.world.healthy();
+        w.0.borrow_mut().journal = Some(bytes.clone());
+        assert!(discard_interrupted(&w).unwrap().is_some());
+        assert_eq!(w.0.borrow().journal, None);
+        assert_eq!(discard_interrupted(&w), Ok(None));
+    }
+    // A whole journal is not discarded.
+    let w = c.world.healthy();
+    w.0.borrow_mut().journal = Some(whole.clone());
+    assert_eq!(discard_interrupted(&w), Ok(None));
+    assert_eq!(w.0.borrow().journal, Some(whole));
+    recover_fully(&c, &w);
+}
+
+// §7.3 step 2: power lost during the publish, after any number of the
+// journal's bytes: no file of the tree was touched (the publish returns
+// before step 3), the journal left is interrupted, `recover` removes it,
+// and a write then succeeds.
+#[test]
+fn s7_3_a_torn_publish_leaves_an_interrupted_journal() {
+    let c = case();
+    let len = Journal::of_write(&c.overlay, c.id).to_bytes().len();
+    for n in 0..len {
+        let w = c.world.healthy();
+        w.0.borrow_mut().torn = Some(n);
+        assert!(run_write(&c, &w).is_err());
+        let publish = w.0.borrow().log.iter().position(|(op, _)| *op == "publish").unwrap();
+        assert!(
+            w.0.borrow().log[..publish]
+                .iter()
+                .all(|(op, _)| !matches!(*op, "create" | "rename" | "remove")),
+            "a tree operation before the publish"
+        );
+        assert_eq!(w.0.borrow().log.len(), publish + 1, "nothing after the lost power");
+        let w = w.healthy();
+        w.0.borrow_mut().torn = None;
+        let r = recover(&own_w(), &w, &w, &w).unwrap().unwrap();
+        assert!(r.interrupted.is_some(), "{n} bytes");
+        assert_eq!(w.0.borrow().journal, None);
+        assert!(!image(&c, &w));
+        assert_eq!(run_write(&c, &w), Ok(3));
+        assert!(image(&c, &w));
+    }
+}
+
+// The hazard of `spec/harness.md` §11 on the journal: a journal that reads
+// as absent for a while. `write` still refuses (its publish is exclusive)
+// and touches nothing; `recover` finds nothing while it reads as absent,
+// then recovers.
+#[test]
+fn s7_3_a_journal_read_as_absent() {
+    let c = case();
+    for lies in 1..4 {
+        let w = c.world.healthy();
+        {
+            let mut s = w.0.borrow_mut();
+            s.journal = Some(Journal::of_write(&c.overlay, c.id).to_bytes());
+            s.journal_lies = lies;
+        }
+        assert!(matches!(run_write(&c, &w), Err(WriteError::Journal(_))));
+        assert!(
+            w.0.borrow().log.iter().all(|(op, _)| !matches!(*op, "create" | "rename" | "remove")),
+            "lies {lies}"
+        );
+        assert!(w.0.borrow().journal.is_some());
+        for _ in 1..lies {
+            assert_eq!(recover(&own_w(), &w, &w, &w), Ok(None));
+        }
+        recover_fully(&c, &w);
+    }
 }
 
 // The journal's record (§7.3 step 2): round trip, and every rule of its
@@ -1307,7 +1590,26 @@ fn s7_3_journal_record() {
     };
     let j = Journal { overlay: id, files: vec![entry(b"/a/b"), entry(b"/a/c")] };
     let bytes = j.to_bytes();
+    // A JRNL container, version 1: section 1 the head (the total length,
+    // then the first 8 bytes of the digest of the 26 bytes before them),
+    // section 2 the record.
+    assert_eq!(&bytes[..8], &slip_model::container::MAGIC);
+    assert_eq!(&bytes[8..16], b"JRNL\x01\0\0\0");
+    assert_eq!(&bytes[16..18], &[1, 16]);
+    assert_eq!(&bytes[18..26], &(bytes.len() as u64).to_le_bytes());
+    assert_eq!(&bytes[26..34], &content_digest(&bytes[..26]).0[..8]);
+    assert_eq!(HEAD_LEN, 34);
+    let r = slip_model::container::Reader::open(&bytes, *b"JRNL", 1).unwrap();
+    assert_eq!(r.section(2), Some(&j.record()[..]));
     assert_eq!(Journal::from_bytes(&bytes), Ok(j.clone()));
+    assert_eq!(Journal::read(&bytes), Ok(Read::Whole(j.clone())));
+    for n in 0..bytes.len() {
+        assert!(matches!(Journal::read(&bytes[..n]), Ok(Read::Interrupted(_))), "{n}");
+    }
+    // Damaged at its length or longer: malformed, never interrupted.
+    for (what, x) in damaged(&bytes, &j.record()) {
+        assert!(Journal::read(&x).is_err(), "{what}");
+    }
     assert!(Journal::from_bytes(&bytes[..bytes.len() - 1]).is_err());
     assert!(Journal::from_bytes(&[bytes.clone(), vec![0]].concat()).is_err());
     let bad = |f: &dyn Fn(&mut Journal), what: &str| {
@@ -1365,13 +1667,16 @@ mod disk {
 
     impl JournalStore for Store {
         fn publish(&self, bytes: &[u8]) -> io::Result<()> {
-            // Exclusive: a hard link fails if the journal exists.
-            let tmp = self.0.join("write.journal.tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::File::open(&tmp)?.sync_all()?;
-            let linked = std::fs::hard_link(&tmp, self.0.join("write.journal"));
-            std::fs::remove_file(&tmp)?;
-            linked?;
+            // As the store does (spec/exec.md §2.1 "The journal"):
+            // created exclusively in place, written, synced, the directory
+            // synced.
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(self.0.join("write.journal"))?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
             std::fs::File::open(&self.0)?.sync_all()
         }
         fn read(&self) -> io::Result<Option<Vec<u8>>> {
@@ -1428,11 +1733,25 @@ mod disk {
         fn names(&self, d: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
             DiskTree.names(d)
         }
+        fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+            DiskTree.identity(p)
+        }
+        fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+            DiskTree.real_path(p)
+        }
+        fn consistent(&self, dir: &[u8], dev: u64) -> bool {
+            DiskTree.consistent(dir, dev)
+        }
     }
 
     pub fn root(name: &str) -> PathBuf {
-        let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp063-write-{name}-{}", std::process::id()));
+        root_in(&common::work_root(), name)
+    }
+
+    /// `root` under `base`: the folding root for a test about spelling on
+    /// a volume that folds (`common::folding_root`).
+    pub fn root_in(base: &Path, name: &str) -> PathBuf {
+        let d = base.join(format!("wp063-write-{name}-{}", std::process::id()));
         if d.exists() {
             common::remove_tree(&d);
         }
@@ -1470,7 +1789,7 @@ mod disk {
     }
 
     pub fn own(r: &Path) -> Ownership {
-        Ownership { owned: vec![bytes(&r.join("tree"))], readonly: vec![] }
+        Ownership { owned: vec![bytes(&r.join("tree"))], readonly: vec![], rebuilt: Vec::new() }
     }
 
     pub fn mode(p: &Path) -> u32 {
@@ -1537,6 +1856,15 @@ mod disk {
         }
         fn names(&self, d: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
             DiskTree.names(d)
+        }
+        fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+            DiskTree.identity(p)
+        }
+        fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+            DiskTree.real_path(p)
+        }
+        fn consistent(&self, dir: &[u8], dev: u64) -> bool {
+            DiskTree.consistent(dir, dev)
         }
     }
 
@@ -1625,7 +1953,8 @@ fn s7_3_disk_refusals() {
     let tree = slip_apply::fs::DiskTree;
     let try_write = || write(&o, id, &disk::own(&r), &tree, &store, &store);
     let a = r.join("tree/a.cc");
-    // A hard link.
+    // A hard link: the refusal is by identity. It is removed before any
+    // write, so no name of a linked file is replaced (spec/harness.md §11.4).
     std::fs::hard_link(&a, r.join("tree/a2.cc")).unwrap();
     assert_eq!(try_write(), Err(WriteError::Refused(Refused::HardLinked(disk::bytes(&a)))));
     std::fs::remove_file(r.join("tree/a2.cc")).unwrap();
@@ -1643,7 +1972,7 @@ fn s7_3_disk_refusals() {
     assert_eq!(try_write(), Err(WriteError::Refused(Refused::NotRegular(c.clone()))));
     std::fs::remove_file(&sub).unwrap();
     std::fs::rename(r.join("sub.real"), &sub).unwrap();
-    // A read-only directory (our own, under the target directory).
+    // A read-only directory (our own, under the work root).
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o555)).unwrap();
     assert_eq!(try_write(), Err(WriteError::Refused(Refused::NotWritable(c))));
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1866,6 +2195,18 @@ impl Tree for Folding {
         }
         Ok(if names.is_empty() { None } else { Some(names.into_iter().collect()) })
     }
+    /// No links: the path as given (the walk decides whether it is there).
+    fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(p.to_vec()))
+    }
+    /// A file or directory is found in any case; its identity is that of
+    /// its folded spelling.
+    fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        let folded = p.to_ascii_lowercase();
+        let there =
+            self.0.contains_key(&folded) || is_dir_of(&folded, self.0.keys().map(Vec::as_slice));
+        Ok(there.then(|| (1, ino_of(&folded))))
+    }
 }
 
 fn one_file(path: &str, pre: &[u8], post: &[u8]) -> (Overlay, Digest) {
@@ -1883,7 +2224,11 @@ fn c(b: &[u8]) -> Content {
 }
 
 fn vendor_ownership() -> Ownership {
-    Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/vendor".to_vec()] }
+    Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![b"/w/vendor".to_vec()],
+        rebuilt: Vec::new(),
+    }
 }
 
 /// The reviewer's case: `/w` owned, `/w/vendor` read-only, the overlay
@@ -1943,10 +2288,11 @@ fn s2_1_another_case_is_not_canonical() {
 }
 
 /// A path that finds nothing is not a spelling question: the checks
-/// after the spelling find it missing (`StaleFile`).
+/// after the spelling find it missing (`StaleFile`). (The ownership's
+/// entries exist: WP-147 refuses an ownership whose entry is missing.)
 #[test]
 fn s2_1_a_missing_path_is_left_to_the_checks_after() {
-    let tree = Folding::new(&[("/w/a.cc", b"a")]);
+    let tree = Folding::new(&[("/w/a.cc", b"a"), ("/w/vendor/x.h", b"int v;\n")]);
     let w = World(Rc::new(RefCell::new(State::default())));
     let (o, id) = one_file("/w/sub/b.cc", b"a", b"b");
     assert!(matches!(
@@ -1966,10 +2312,12 @@ fn s2_1_a_missing_path_is_left_to_the_checks_after() {
 /// write is `StaleFile`. Either way nothing is written.
 #[test]
 fn s2_1_disk_another_case() {
-    let r = disk::root("case");
+    let (base, folds) = common::folding_checked("s2_1_disk_another_case");
+    let r = disk::root_in(&base, "case");
     std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
     std::fs::write(r.join("tree/vendor/x.h"), "int v;\n").unwrap();
     let insensitive = r.join("tree/VENDOR/x.h").exists();
+    assert_eq!(insensitive, folds, "{} and the probe disagree", r.display());
     let other = disk::bytes(&r.join("tree/Vendor/x.h"));
     let mut o = Overlay {
         edits: Digest([1; 32]),
@@ -1981,6 +2329,7 @@ fn s2_1_disk_another_case() {
     let own = Ownership {
         owned: vec![disk::bytes(&r.join("tree"))],
         readonly: vec![disk::bytes(&r.join("tree/vendor"))],
+        rebuilt: Vec::new(),
     };
     let store = disk::Store(r.join("store"));
     let got = write(&o, id, &own, &slip_apply::fs::DiskTree, &store, &store);
@@ -1993,11 +2342,542 @@ fn s2_1_disk_another_case() {
             }))
         );
     } else {
-        eprintln!(
-            "s2_1_disk_another_case: {} is case-sensitive: the other case finds nothing",
-            r.display()
-        );
         assert_eq!(got, Err(WriteError::Refused(Refused::StaleFile(other))));
     }
     assert_eq!(std::fs::read(r.join("tree/vendor/x.h")).unwrap(), b"int v;\n");
+}
+
+/// Review B1 on disk (the reviewer's probe): `tree/vendor/x.h` written,
+/// the overlay naming it as on disk, and the request's `readonly` entry
+/// `tree/VENDOR`. On a volume that folds case the entry finds the
+/// directory under another spelling, which covers nothing of the
+/// overlay's paths: refused, `Invalid` naming the spelling on disk; on
+/// one that does not, it finds nothing: refused, `Invalid`, "does not
+/// exist". Never `Ok`, and nothing written.
+#[test]
+fn s2_1_disk_readonly_entry_in_another_case() {
+    let (base, probed) = common::folding_checked("s2_1_disk_readonly_entry_in_another_case");
+    let r = disk::root_in(&base, "entry");
+    std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
+    std::fs::write(r.join("tree/vendor/x.h"), "int v;\n").unwrap();
+    let folds = r.join("tree/VENDOR/x.h").exists();
+    assert_eq!(folds, probed, "{} and the probe disagree", r.display());
+    let (o, id) = one_file(r.join("tree/vendor/x.h").to_str().unwrap(), b"int v;\n", b"int w;\n");
+    let own = Ownership {
+        owned: vec![disk::bytes(&r.join("tree"))],
+        readonly: vec![disk::bytes(&r.join("tree/VENDOR"))],
+        rebuilt: Vec::new(),
+    };
+    let got = slip_apply::check_owned(&o, &own, &slip_apply::fs::DiskTree);
+    let store = disk::Store(r.join("store"));
+    let written = write(&o, id, &own, &slip_apply::fs::DiskTree, &store, &store);
+    let want = if folds {
+        format!("is not spelled as on disk ({:?})", r.join("tree/vendor").to_string_lossy())
+    } else {
+        "does not exist".to_string()
+    };
+    for got in [got, written.map(|_| ())] {
+        assert!(matches!(&got, Err(WriteError::Invalid(m)) if m.ends_with(&want)), "{got:?}");
+    }
+    assert_eq!(std::fs::read(r.join("tree/vendor/x.h")).unwrap(), b"int v;\n");
+    common::remove_tree(&r);
+}
+
+/// WP-151 review N1 (`spec/edits.md` §2.1): an ownership entry reached
+/// through a symbolic link (`tree/vlink` to `tree/vendor`) is not its own
+/// real path, so a read-only one would protect nothing (the overlay's
+/// paths are real paths). `slip_apply` refuses it alone, without the
+/// CLI's check: `check_owned` and `write` (`recover` asks the same
+/// function), `Invalid` naming the entry and its real path; nothing
+/// written. The
+/// control: the entry by its real path is `not_owned`. Under the work
+/// root.
+#[test]
+fn s2_1_disk_entry_through_a_link() {
+    let r = disk::root("entry-link");
+    std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
+    std::fs::write(r.join("tree/vendor/x.h"), "int v;\n").unwrap();
+    std::os::unix::fs::symlink(r.join("tree/vendor"), r.join("tree/vlink")).unwrap();
+    let x = r.join("tree/vendor/x.h");
+    let (o, id) = one_file(x.to_str().unwrap(), b"int v;\n", b"int w;\n");
+    let own = |readonly: &str| Ownership {
+        owned: vec![disk::bytes(&r.join("tree"))],
+        readonly: vec![disk::bytes(&r.join(readonly))],
+        rebuilt: Vec::new(),
+    };
+    let tree = slip_apply::fs::DiskTree;
+    let store = disk::Store(r.join("store"));
+    let want = format!(
+        "ownership: the readonly entry {:?} is not spelled as on disk ({:?})",
+        r.join("tree/vlink").to_string_lossy(),
+        r.join("tree/vendor").to_string_lossy()
+    );
+    let link = own("tree/vlink");
+    for got in [
+        slip_apply::check_owned(&o, &link, &tree),
+        write(&o, id, &link, &tree, &store, &store).map(|_| ()),
+    ] {
+        assert_eq!(got, Err(WriteError::Invalid(want.clone())));
+    }
+    assert_eq!(std::fs::read(&x).unwrap(), b"int v;\n");
+    let real = own("tree/vendor");
+    let got = slip_apply::check_owned(&o, &real, &tree);
+    assert!(matches!(&got, Err(WriteError::Refused(_))), "the control is not_owned: {got:?}");
+    // WP-118 review S4: a rebuilt entry through the link is refused the
+    // same way, before anything is checked against the ownership.
+    let rebuilt = Ownership {
+        owned: vec![disk::bytes(&r.join("tree"))],
+        readonly: vec![],
+        rebuilt: vec![disk::bytes(&r.join("tree/vlink"))],
+    };
+    let want = want.replace("the readonly entry", "the rebuilt entry");
+    for got in [
+        slip_apply::check_owned(&o, &rebuilt, &tree),
+        write(&o, id, &rebuilt, &tree, &store, &store).map(|_| ()),
+    ] {
+        assert_eq!(got, Err(WriteError::Invalid(want.clone())));
+    }
+    assert_eq!(std::fs::read(&x).unwrap(), b"int v;\n");
+    common::remove_tree(&r);
+}
+
+// ---------------------------------------------------------------------------
+// WP-147 item 1, the inventory (`spec/landed/edits/WP-147.md`, rows A1–A3):
+// what the one-spelling check of WP-075 does with another Unicode
+// normalisation, with a volume that answers lookups inconsistently, and
+// with a directory that cannot be listed.
+
+/// Row A1, on disk: the file is written `café.h` in NFC (`c3 a9`) and the
+/// overlay names it in NFD (`65 cc 81`), which this workspace's volume
+/// finds (it folds normalisation as it folds case). The listing has the
+/// NFC bytes, the NFD component is not listed, and `lstat` finds it the
+/// NFC file: refused, `NotCanonical`, naming the NFC spelling (WP-147:
+/// `slip_spelling` finds the listed name by identity), nothing written.
+/// On a volume that does not fold, the path finds nothing: `StaleFile`.
+#[test]
+fn s2_1_disk_another_normalisation() {
+    let (base, probed) = common::folding_checked("s2_1_disk_another_normalisation");
+    let r = disk::root_in(&base, "nfd");
+    let (nfc, nfd) = ("tree/caf\u{e9}.h", "tree/cafe\u{301}.h");
+    std::fs::write(r.join(nfc), "int v;\n").unwrap();
+    let folds = std::fs::symlink_metadata(r.join(nfd)).is_ok();
+    // The folding root folds case; on this project's host, normalisation
+    // too, so the folding half must run where the case half does.
+    assert!(
+        folds || !probed || !common::work_root::source_folds(),
+        "{} does not fold NFD",
+        r.display()
+    );
+    let (o, id) = one_file(r.join(nfd).to_str().unwrap(), b"int v;\n", b"int w;\n");
+    let own = Ownership {
+        owned: vec![disk::bytes(&r.join("tree"))],
+        readonly: vec![],
+        rebuilt: Vec::new(),
+    };
+    let store = disk::Store(r.join("store"));
+    let got = write(&o, id, &own, &slip_apply::fs::DiskTree, &store, &store);
+    if folds {
+        assert!(
+            matches!(&got, Err(WriteError::Refused(Refused::NotCanonical { path, on_disk }))
+                if *path == disk::bytes(&r.join(nfd))
+                    && on_disk.as_deref() == Some(disk::bytes(&r.join(nfc)).as_slice())),
+            "{got:?}"
+        );
+    } else {
+        eprintln!("s2_1_disk_another_normalisation: {} does not fold normalisation", r.display());
+        assert_eq!(got, Err(WriteError::Refused(Refused::StaleFile(disk::bytes(&r.join(nfd))))));
+    }
+    assert_eq!(std::fs::read(r.join(nfc)).unwrap(), b"int v;\n");
+    common::remove_tree(&r);
+}
+
+/// A tree that folds Unicode normalisation (`é` written NFC or NFD is
+/// one name) and answers a lookup of a spelling that is not its
+/// listing's "nothing" the first time and finds it after, as this
+/// workspace's host mount was seen to do for case (WP-075 decision 14).
+/// `names` lists the names as made.
+struct Inconsistent {
+    /// `(path as made, bytes)`.
+    files: Vec<(Vec<u8>, Vec<u8>)>,
+    asked: RefCell<BTreeSet<Vec<u8>>>,
+}
+
+/// `p` with the NFD `ö` (`o` and a combining diaeresis) made NFC.
+fn nfc(p: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(p).replace("o\u{308}", "\u{f6}").into_bytes()
+}
+
+impl Inconsistent {
+    fn get(&self, p: &[u8]) -> Option<&Vec<u8>> {
+        let exact = self.files.iter().any(|(f, _)| f == p);
+        if !exact && self.asked.borrow_mut().insert(p.to_vec()) {
+            return None; // the first lookup of another spelling misses
+        }
+        self.files.iter().find(|(f, _)| nfc(f) == nfc(p)).map(|(_, b)| b)
+    }
+}
+
+impl Tree for Inconsistent {
+    fn stat(&self, p: &[u8]) -> io::Result<Option<Stat>> {
+        Ok(self.get(p).map(|b| Stat {
+            regular: true,
+            links: 1,
+            mode: 0o644,
+            dir_writable: true,
+            uid: 0,
+            gid: 0,
+            dev: 1,
+            ino: 1,
+            size: b.len() as u64,
+            mtime: (1, 1),
+            ctime: (1, 1),
+        }))
+    }
+    fn read(&self, p: &[u8]) -> io::Result<Vec<u8>> {
+        self.get(p).cloned().ok_or_else(|| err(io::ErrorKind::NotFound, "none"))
+    }
+    fn create(&self, _: &[u8], _: u32, _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn rename(&self, _: &[u8], _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn remove(&self, _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn sync_dir(&self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+    fn names(&self, d: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
+        let prefix = if d == b"/" { b"/".to_vec() } else { [d, b"/"].concat() };
+        let mut names = BTreeSet::new();
+        for (p, _) in &self.files {
+            if let Some(rest) = p.strip_prefix(prefix.as_slice()) {
+                let end = rest.iter().position(|&b| b == b'/').unwrap_or(rest.len());
+                names.insert(rest[..end].to_vec());
+            }
+        }
+        Ok(if names.is_empty() { None } else { Some(names.into_iter().collect()) })
+    }
+    /// No links: the path as given (the walk decides whether it is there).
+    fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(p.to_vec()))
+    }
+    /// As `get`: another spelling misses the first time it is asked.
+    fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        let exact = self.files.iter().any(|(f, _)| f == p)
+            || is_dir_of(p, self.files.iter().map(|(f, _)| f.as_slice()));
+        if !exact && self.asked.borrow_mut().insert(p.to_vec()) {
+            return Ok(None);
+        }
+        let folded: Vec<Vec<u8>> = self.files.iter().map(|(f, _)| nfc(f)).collect();
+        let n = nfc(p);
+        let there = folded.contains(&n) || is_dir_of(&n, folded.iter().map(Vec::as_slice));
+        Ok(there.then(|| (1, ino_of(&n))))
+    }
+}
+
+/// Row A2: `/w` owned, `/w/vendör` (NFC) read-only, and the overlay names
+/// `/w/vendör/x.h` with the `ö` in NFD. No listed name differs from the
+/// NFD one in ASCII case, and the one `lstat` the check makes misses, so
+/// the check passes it; `NFD` bytes are not under the `readonly` entry,
+/// so WP-075's `check_owned` (what `--patch` asks) said owned, `Ok(())`.
+/// A component that is not, byte for byte, a name of its directory's
+/// listing never passes, whatever a lookup answers: the miss is
+/// `StaleFile` (WP-147).
+#[test]
+fn s2_1_another_normalisation_on_a_volume_that_answers_inconsistently() {
+    let tree = Inconsistent {
+        files: vec![
+            ("/w/vend\u{f6}r/x.h".as_bytes().to_vec(), b"int v;\n".to_vec()),
+            (b"/w/a.cc".to_vec(), b"a".to_vec()),
+        ],
+        asked: RefCell::new(BTreeSet::new()),
+    };
+    let own = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec!["/w/vend\u{f6}r".as_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let (o, _) = one_file("/w/vendo\u{308}r/x.h", b"int v;\n", b"int w;\n");
+    let got = slip_apply::check_owned(&o, &own, &tree);
+    let asked = "/w/vendo\u{308}r/x.h".as_bytes().to_vec();
+    assert_eq!(got, Err(WriteError::Refused(Refused::StaleFile(asked))));
+}
+
+/// A case-sensitive tree (a name is found only as made) in which `/home`
+/// can be searched but not listed, as a shared `/home` is for a user (here
+/// `/srv`). The flag: whether its lookups are trusted (a local volume).
+struct Unlistable(Vec<(Vec<u8>, Vec<u8>)>, bool);
+
+impl Tree for Unlistable {
+    fn stat(&self, p: &[u8]) -> io::Result<Option<Stat>> {
+        let exists = self
+            .0
+            .iter()
+            .any(|(f, _)| f == p || (f.starts_with(p) && f.get(p.len()) == Some(&b'/')));
+        Ok(exists.then_some(Stat {
+            regular: true,
+            links: 1,
+            mode: 0o644,
+            dir_writable: true,
+            uid: 0,
+            gid: 0,
+            dev: 1,
+            ino: 2,
+            size: 1,
+            mtime: (1, 1),
+            ctime: (1, 1),
+        }))
+    }
+    fn read(&self, p: &[u8]) -> io::Result<Vec<u8>> {
+        let f = self.0.iter().find(|(f, _)| f == p);
+        f.map(|(_, b)| b.clone()).ok_or_else(|| err(io::ErrorKind::NotFound, "none"))
+    }
+    fn create(&self, _: &[u8], _: u32, _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn rename(&self, _: &[u8], _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn remove(&self, _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn sync_dir(&self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+    fn names(&self, d: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
+        if d == b"/srv" {
+            return Err(err(io::ErrorKind::PermissionDenied, "Permission denied"));
+        }
+        let prefix = if d == b"/" { b"/".to_vec() } else { [d, b"/"].concat() };
+        let mut names = BTreeSet::new();
+        for (p, _) in &self.0 {
+            if let Some(rest) = p.strip_prefix(prefix.as_slice()) {
+                let end = rest.iter().position(|&b| b == b'/').unwrap_or(rest.len());
+                names.insert(rest[..end].to_vec());
+            }
+        }
+        Ok(if names.is_empty() { None } else { Some(names.into_iter().collect()) })
+    }
+    /// No links: the path as given (the walk decides whether it is there).
+    fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(p.to_vec()))
+    }
+    fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        let there = self.0.iter().any(|(f, _)| f == p)
+            || is_dir_of(p, self.0.iter().map(|(f, _)| f.as_slice()));
+        Ok(there.then(|| (1, ino_of(p))))
+    }
+    fn consistent(&self, _: &[u8], _: u64) -> bool {
+        self.1
+    }
+}
+
+/// Row A3 (the package's sixth bullet): on a volume that does not fold,
+/// a tree under a directory that can be searched but not listed is
+/// checked without listing it: `alice` in another case reaches nothing,
+/// so the name needs no listing. WP-075's check gave `Err(Io)` naming
+/// `/home` (status 3 from `apply`), on any volume, because it listed every
+/// directory from `/` down. The tree's device is trusted (`consistent`);
+/// one that is not still lists `/home` and fails, `Io` naming it, never
+/// `Ok` (review S5, A5): for an ownership entry under it and for a path
+/// under it.
+#[test]
+fn s2_1_a_directory_that_cannot_be_listed() {
+    let files = vec![(b"/srv/alice/w/a.cc".to_vec(), b"a".to_vec())];
+    let own =
+        Ownership { owned: vec![b"/srv/alice/w".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let (o, _) = one_file("/srv/alice/w/a.cc", b"a", b"b");
+    assert_eq!(slip_apply::check_owned(&o, &own, &Unlistable(files.clone(), true)), Ok(()));
+    let untrusted = Unlistable(files, false);
+    let io_at_srv = |got: Result<(), WriteError>| {
+        assert!(matches!(&got, Err(WriteError::Io { path, .. }) if path == b"/srv"), "{got:?}");
+    };
+    io_at_srv(slip_apply::check_owned(&o, &own, &untrusted));
+    let root = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    io_at_srv(slip_apply::check_owned(&o, &root, &untrusted));
+    // An ownership entry under the directory, the overlay's path not:
+    // the entry's check lists `/srv` and fails there.
+    let files =
+        vec![(b"/w/a.cc".to_vec(), b"a".to_vec()), (b"/srv/bob/v.h".to_vec(), b"v".to_vec())];
+    let (o, _) = one_file("/w/a.cc", b"a", b"b");
+    let entry = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![b"/srv/bob".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    assert_eq!(slip_apply::check_owned(&o, &entry, &Unlistable(files.clone(), true)), Ok(()));
+    io_at_srv(slip_apply::check_owned(&o, &entry, &Unlistable(files, false)));
+}
+
+/// Two listed names of one file (hard links), the path asked by a third
+/// spelling that the volume finds: no one name is it, `NotCanonical`
+/// naming none (review S5, A2).
+struct TwoNames;
+
+impl Tree for TwoNames {
+    fn stat(&self, _: &[u8]) -> io::Result<Option<Stat>> {
+        Err(err(io::ErrorKind::Unsupported, "not asked"))
+    }
+    fn read(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+        Err(err(io::ErrorKind::Unsupported, "not asked"))
+    }
+    fn create(&self, _: &[u8], _: u32, _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn rename(&self, _: &[u8], _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn remove(&self, _: &[u8]) -> io::Result<()> {
+        Err(err(io::ErrorKind::Unsupported, "read only"))
+    }
+    fn sync_dir(&self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+    fn names(&self, d: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
+        Ok(match d {
+            b"/" => Some(vec![b"w".to_vec()]),
+            b"/w" => Some(vec![b"X.h".to_vec(), b"x.h".to_vec()]),
+            _ => None,
+        })
+    }
+    /// No links: the path as given (the walk decides whether it is there).
+    fn real_path(&self, p: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(p.to_vec()))
+    }
+    fn identity(&self, p: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        Ok(match p.to_ascii_lowercase().as_slice() {
+            b"/" => Some((1, 1)),
+            b"/w" => Some((1, 2)),
+            b"/w/x.h" => Some((1, 7)),
+            _ => None,
+        })
+    }
+}
+
+#[test]
+fn s2_1_two_names_of_one_file_are_not_canonical() {
+    let own = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let (o, _) = one_file("/w/x.H", b"a", b"b");
+    assert_eq!(
+        slip_apply::check_owned(&o, &own, &TwoNames),
+        Err(WriteError::Refused(Refused::NotCanonical { path: b"/w/x.H".to_vec(), on_disk: None }))
+    );
+}
+
+/// Review B1 (T1 at apply): an ownership entry in another case than the
+/// tree's covers nothing of the overlay's paths, which are spelled on
+/// disk, so a read-only one would protect nothing: `write`, `check_owned`
+/// (`--patch`) and `recover` refuse the ownership, `Invalid` naming the
+/// entry and its spelling on disk (status 3), before any path is checked
+/// and with nothing journaled. A missing entry is refused too.
+#[test]
+fn s2_1_an_ownership_entry_not_spelled_on_disk() {
+    let tree = Folding::new(&[("/w/vendor/x.h", b"int v;\n"), ("/w/a.cc", b"a")]);
+    let w = World(Rc::new(RefCell::new(State::default())));
+    let (o, id) = one_file("/w/vendor/x.h", b"int v;\n", b"int w;\n");
+    let own = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![b"/w/Vendor".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let invalid = |got: Result<(), WriteError>| match got {
+        Err(WriteError::Invalid(m)) => assert_eq!(
+            m,
+            "ownership: the readonly entry \"/w/Vendor\" is not spelled as on disk (\"/w/vendor\")"
+        ),
+        other => panic!("{other:?}"),
+    };
+    invalid(slip_apply::check_owned(&o, &own, &tree));
+    invalid(write(&o, id, &own, &tree, &w, &w).map(|_| ()));
+    assert_eq!(w.0.borrow().journal, None, "nothing journaled");
+    w.0.borrow_mut().journal = Some(Journal::of_write(&o, id).to_bytes());
+    invalid(recover(&own, &tree, &w, &w).map(|_| ()));
+    assert!(w.0.borrow().journal.is_some(), "the journal is kept");
+    let owned = Ownership { owned: vec![b"/W".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let got = slip_apply::check_owned(&o, &owned, &tree);
+    assert!(
+        matches!(&got, Err(WriteError::Invalid(m)) if m.contains("owned entry \"/W\"")),
+        "{got:?}"
+    );
+    let gone = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![b"/w/gone".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    assert_eq!(
+        slip_apply::check_owned(&o, &gone, &tree),
+        Err(WriteError::Invalid(
+            "ownership: the readonly entry \"/w/gone\" does not exist".to_string()
+        ))
+    );
+    // WP-118 review S4: the rebuilt list is checked as the other two are,
+    // in another case and missing; `write` and `recover` refuse it too.
+    let rebuilt = |e: &[u8]| Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![e.to_vec()],
+    };
+    for (e, want) in [
+        (
+            &b"/w/Vendor/x.h"[..],
+            "ownership: the rebuilt entry \"/w/Vendor/x.h\" is not spelled as on disk \
+             (\"/w/vendor/x.h\")",
+        ),
+        (&b"/w/gone.h"[..], "ownership: the rebuilt entry \"/w/gone.h\" does not exist"),
+    ] {
+        let own = rebuilt(e);
+        let want = Err(WriteError::Invalid(want.to_string()));
+        w.0.borrow_mut().journal = None;
+        assert_eq!(slip_apply::check_owned(&o, &own, &tree), want);
+        assert_eq!(write(&o, id, &own, &tree, &w, &w).map(|_| ()), want);
+        assert_eq!(w.0.borrow().journal, None, "nothing journaled");
+        w.0.borrow_mut().journal = Some(Journal::of_write(&o, id).to_bytes());
+        assert_eq!(recover(&own, &tree, &w, &w).map(|_| ()), want);
+        assert!(w.0.borrow().journal.is_some(), "the journal is kept");
+    }
+}
+
+/// Review S1: `--recover` on a volume that answers a lookup
+/// inconsistently. The journal names the read-only `/w/vendör/x.h` with
+/// the `ö` in NFD (edited by hand, or the tree renamed since the write):
+/// the walk's lookup misses, so the path is missing; it is reported, and
+/// never handed to the restoring, which would look it up again (and find
+/// it this time), decide its ownership on the NFD bytes and create the
+/// staged pre-image beside it. Nothing is created; the journal is kept.
+#[test]
+fn s7_3_recover_reports_a_path_the_walk_finds_missing() {
+    let tree = Inconsistent {
+        files: vec![
+            ("/w/vend\u{f6}r/x.h".as_bytes().to_vec(), b"int w;\n".to_vec()),
+            (b"/w/a.cc".to_vec(), b"a".to_vec()),
+        ],
+        asked: RefCell::new(BTreeSet::from(["/w/vendo\u{308}r/x.h".as_bytes().to_vec()])),
+    };
+    let own = Ownership {
+        owned: vec![b"/w".to_vec()],
+        readonly: vec!["/w/vend\u{f6}r".as_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let asked = "/w/vendo\u{308}r/x.h";
+    let (o, id) = one_file(asked, b"int v;\n", b"int w;\n");
+    let w = World(Rc::new(RefCell::new(State::default())));
+    w.0.borrow_mut().blobs.insert(content_digest(b"int v;\n"), b"int v;\n".to_vec());
+    w.0.borrow_mut().journal = Some(Journal::of_write(&o, id).to_bytes());
+    let got = recover(&own, &tree, &w, &w);
+    assert_eq!(
+        got,
+        Ok(Some(Recovered { reported: vec![asked.as_bytes().to_vec()], ..Recovered::default() }))
+    );
+    assert!(w.0.borrow().journal.is_some(), "the journal is kept");
+}
+
+/// The folding tests' guard (WP-151, `spec/harness.md` §11.5): fails when
+/// the source tree's volume folds and the folding root's does not, so
+/// that every test about a volume that folds skipping cannot pass unseen;
+/// says which kind each root is.
+#[test]
+fn s11_5_folding_root() {
+    common::work_root::folding_guard(env!("CARGO_TARGET_TMPDIR"));
 }

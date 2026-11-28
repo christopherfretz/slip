@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use slip_apply::{ApplyError, Refused, WriteError};
+use slip_apply::{ApplyError, Recovered, Refused, WriteError};
 use slip_exec::signals;
 use slip_exec::store::{self as exec_store, Object, Store};
 use slip_model::Digest;
@@ -63,7 +63,7 @@ pub fn refused_name(r: &Refused) -> (&'static str, &[u8]) {
 
 /// The text after `refused <name>: ` of a refusal: its path, and for
 /// `not_canonical` the spelling on disk.
-fn refused_detail(r: &Refused) -> Vec<u8> {
+pub(crate) fn refused_detail(r: &Refused) -> Vec<u8> {
     let (_, path) = refused_name(r);
     let mut line = path.to_vec();
     if let Refused::NotCanonical { on_disk, .. } = r {
@@ -103,10 +103,11 @@ fn load_overlay(store: &Store, id: Digest, edits: Digest) -> Result<Overlay, Com
     Ok(overlay)
 }
 
-/// The ownership of request `id` (§2.1).
+/// The ownership of request `id` (§2.1), its entries checked to exist
+/// and be spelled on disk ([`super::read_request`]) before anything is
+/// checked against it or written.
 fn ownership_of(store: &Store, id: Digest) -> Result<Ownership, CommandError> {
-    let t = read_checked(store, Object::Transform, &id, "the request", Transform::from_bytes)?;
-    Ok(t.ownership)
+    Ok(super::read_request(store, &id)?.ownership)
 }
 
 /// §7.2 or §7.3 for the published result `result_id`, once
@@ -212,7 +213,7 @@ static PATCH_TMP: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// The signal path's part for the patch: removes its temporary, if one is
 /// being written. Never blocks on the lock (the main thread holds it only
 /// to set or clear the name).
-fn remove_patch_tmp() {
+pub(crate) fn remove_patch_tmp() {
     if let Ok(mut slot) = PATCH_TMP.try_lock()
         && let Some(p) = slot.take()
     {
@@ -238,7 +239,7 @@ fn patch_tmp(file: &Path, pid: u32) -> Option<PathBuf> {
 /// The temporaries of patches to `file` that another process left beside
 /// it (killed by SIGKILL, or still running): reported by the command, not
 /// removed (whether their process is alive cannot be told portably).
-fn patch_leftovers(file: &Path) -> Vec<PathBuf> {
+pub(crate) fn patch_leftovers(file: &Path) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     let (Some(name), Some(mine)) = (file.file_name(), patch_tmp(file, std::process::id())) else {
         return Vec::new();
@@ -279,8 +280,10 @@ fn write_patch(
     let dir = match relative_to {
         None => None,
         Some(d) => Some(
-            fs::canonicalize(d)
-                .map_err(|e| CommandError::Input(format!("{}: {e}", d.display())))?,
+            // The real path spelled as on disk (`spec/edits.md` §2.1), as
+            // the overlay's paths are.
+            slip_spelling::real_path(d)
+                .map_err(|e| CommandError::Input(format!("{}: {}", d.display(), e.detail())))?,
         ),
     };
     let dir_bytes = dir.as_ref().map(|d| d.as_os_str().as_bytes().to_vec());
@@ -446,8 +449,9 @@ fn find_result(store: &Store, prefix: &str) -> commands::Result<Digest> {
 /// `post` and staged names): a journal naming a file its overlay does not
 /// change would have `recover` write a blob the write never replaced.
 ///
-/// `Err(Ok(m))`: the journal is not its overlay's; `Err(Err(e))`: a link
-/// cannot be read.
+/// `Err(Ok(m))`: the journal is not its overlay's, or an entry of the
+/// request's ownership does not exist or is not spelled on disk (the line
+/// says what ends it); `Err(Err(e))`: a link cannot be read.
 fn ownership_of_journal(
     store: &Store,
     j: &slip_apply::journal::Journal,
@@ -476,7 +480,29 @@ fn ownership_of_journal(
         EditSet::from_bytes,
     )
     .map_err(Err)?;
-    ownership_of(store, set.transform).map_err(Err)
+    // The request read and its entries checked apart, so that an entry
+    // refused (`spec/edits.md` §2.1) is told from a request not found:
+    // the first ends when the entry is there again (§7.3).
+    let id = set.transform;
+    let t = read_checked(store, Object::Transform, &id, "the request", Transform::from_bytes)
+        .map_err(Err)?;
+    commands::entries_on_disk(&t.ownership).map_err(|e| {
+        Ok(format!(
+            "{}: {e}; nothing was changed, the journal is kept: --recover decides by the \
+             write's request, which refuses this entry. Make the entry exist again, spelled as \
+             the request records it, then run `slip apply --recover` again (spec/edits.md §7.3)",
+            store.object_path(Object::Transform, &id).display()
+        ))
+    })?;
+    Ok(t.ownership)
+}
+
+/// What `--recover` says of a journal cut short (§7.3 step 2).
+fn interrupted_line(why: &str) -> String {
+    format!(
+        "recovered: the write was interrupted before any file was touched ({why}); the journal is \
+         removed"
+    )
 }
 
 /// `slip apply --recover` (§7.3): status 0 when the tree is the
@@ -492,8 +518,34 @@ fn recover(dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> commands::Re
         let _ = writeln!(out, "recovered: no unfinished write");
         return Ok(status::OK);
     };
-    let j = slip_apply::journal::Journal::from_bytes(&bytes)
-        .map_err(|m| Failure::Input(format!("{}: {m}", store.journal_path().display())))?;
+    let read = slip_apply::journal::Journal::read(&bytes).map_err(|m| {
+        Failure::Input(format!(
+            "{}: {m}; the journal is damaged, not cut short: it is kept and nothing was changed \
+             (spec/edits.md §10.4)",
+            store.journal_path().display()
+        ))
+    })?;
+    let j = match read {
+        slip_apply::journal::Read::Whole(j) => j,
+        slip_apply::journal::Read::Interrupted(_) => {
+            // Cut short before its publish returned: no file was touched
+            // (§7.3 step 2). Read again by `discard_interrupted`, which
+            // removes it only if it is still interrupted.
+            match slip_apply::discard_interrupted(&journal) {
+                Ok(Some(why)) => {
+                    let _ = writeln!(out, "{}", interrupted_line(&why));
+                    return Ok(status::OK);
+                }
+                Ok(None) => {
+                    return Err(Failure::Input(format!(
+                        "{}: the journal changed while it was read; run --recover again",
+                        store.journal_path().display()
+                    )));
+                }
+                Err(e) => return Err(failure(write_error(&store, e))),
+            }
+        }
+    };
     let ownership = ownership_of_journal(&store, &j).map_err(|e| match e {
         Ok(m) => Failure::Input(m),
         Err(CommandError::Input(m)) => Failure::Input(format!(
@@ -504,6 +556,11 @@ fn recover(dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> commands::Re
     let recovered =
         slip_apply::recover(&ownership, &slip_apply::fs::DiskTree, &StoreBlobs(&store), &journal);
     let r = match recovered {
+        Ok(Some(Recovered { interrupted: Some(why), .. })) => {
+            // Not reached: the journal read above was whole.
+            let _ = writeln!(out, "{}", interrupted_line(&why));
+            return Ok(status::OK);
+        }
         Ok(None) => {
             let _ = writeln!(out, "recovered: no unfinished write");
             return Ok(status::OK);

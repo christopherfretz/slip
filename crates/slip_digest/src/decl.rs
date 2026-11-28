@@ -69,6 +69,9 @@ impl Walk<'_> {
         let mut s = Stream::new();
         self.decl_stream(&mut s, read, e);
         crate::own_spelling::write_unit_list(self, &mut s);
+        // What rule 1 of the mark met, read when the unit is written
+        // (`units::write`).
+        let emits = std::mem::take(&mut self.unit.emits);
         self.keys_in_progress = keys;
         self.in_key = in_key;
         self.restore_types(types);
@@ -78,6 +81,9 @@ impl Walk<'_> {
         self.content_in_progress.remove(&e);
         if self.aborts == aborts {
             self.content.insert(e, h);
+        }
+        if !emits.is_empty() {
+            self.content_emits.insert(e, emits);
         }
         h
     }
@@ -102,8 +108,13 @@ impl Walk<'_> {
             s.indeterminate(Cause::Unaccounted("redecls/limit"));
         }
         // flags: record DeclFlags.
-        if redecls.iter().any(|&x| ast.decls.get(x).has(DeclFlags::INVALID)) {
-            s.indeterminate(Cause::Error);
+        for &x in &redecls {
+            if let Some(c) = crate::units::invalid_cause(ast, x) {
+                s.indeterminate(c);
+            }
+            if crate::units::failed_substitution(ast, x) == crate::units::FailedSubst::DepthLimit {
+                s.indeterminate(Cause::Unaccounted("decl/subst-failed-depth"));
+            }
         }
         let implicit = redecls.iter().all(|&x| ast.decls.get(x).has(DeclFlags::IMPLICIT));
         s.flags(FlagWord::new().bit(implicit).bit(n.has(DeclFlags::INJECTED)));
@@ -153,6 +164,9 @@ impl Walk<'_> {
         // Arguments written in a template's explicit specialisation
         // (digest-kinds §4.4 "Spellings", rule 11).
         crate::own_spelling::explicit_specialisation(self, s, d);
+        // An out-of-line member of a partial specialisation whose
+        // qualifier's arguments Kiln does not keep (rule 12).
+        crate::own_spelling::out_of_line_member(self, s, d);
         self.decl_data(s, d, kind);
     }
 

@@ -58,7 +58,10 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         Invocation::Verify(a) => return crate::verify_cmd::main(&a, out, err),
         Invocation::Declare(a) => return crate::declare::main(&a, out, err),
         Invocation::Units(a) => return crate::units::main(&a, out, err),
+        Invocation::Map(a) => crate::transform::map::main(&a, out, err),
+        Invocation::Rename(a) => crate::transform::rename::main(&a, out, err),
         Invocation::Reduce(a) => crate::transform::reduce::main(&a, out, err),
+        Invocation::Check(a) => crate::transform::check::main(&a, out, err),
         Invocation::Apply(a) => crate::transform::apply::main(&a, out, err),
         Invocation::Panic => panic!("slip __panic: a deliberate panic"),
         Invocation::Worker(_) => unreachable!("the worker is run by `run`, not dispatched"),
@@ -119,7 +122,7 @@ fn sources(dbs: &[Db]) -> Vec<Source> {
 /// on the threads whose CPU tokens can be had without waiting (§8.1), and
 /// publishes it. Prints the three kinds of line of §8.1; returns the plan,
 /// its id and the status of `plan`.
-fn build_and_publish(
+pub(crate) fn build_and_publish(
     dbs: &[Db],
     jobs: Option<usize>,
     store: &Store,
@@ -183,7 +186,7 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
     let (plan, id, plan_code) = match &a.source {
         PlanSource::Db(dbs) => build_and_publish(dbs, a.run.jobs, &store, out)?,
         PlanSource::Plan(x) => {
-            let (plan, id) = load_plan(&store, x)?;
+            let (plan, id) = load_plan_for_kiln(&store, x)?;
             let _ = writeln!(out, "plan {id}");
             (plan, id, status::OK)
         }
@@ -311,7 +314,7 @@ pub(crate) fn wall_and_peak<'a>(
 /// One line on standard error per observer whose shard is not `ok`, in
 /// plan order (§8.2), from the pool's outcomes. Returns whether every one
 /// is `ok`.
-fn report_not_ok(summary: &Summary, selected: &[Observer], err: &mut dyn Write) -> bool {
+pub(crate) fn report_not_ok(summary: &Summary, selected: &[Observer], err: &mut dyn Write) -> bool {
     debug_assert_eq!(summary.outcomes.len(), selected.len(), "one outcome per observer run");
     let mut all_ok = summary.outcomes.len() == selected.len();
     for (o, outcome) in selected.iter().zip(&summary.outcomes) {
@@ -360,6 +363,14 @@ pub(crate) fn load_plan(store: &Store, x: &OsString) -> Result<(Plan, Digest)> {
             .ok_or_else(|| Failure::Input(format!("{}: the plan has gone", path.display())))?;
         let plan = Plan::from_bytes(&bytes)
             .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+        // A plan stored under another plan's id (`spec/exec.md` §2.1
+        // "Which reads are checked").
+        if formats::content_id(&bytes).ok() != Some(id) {
+            return Err(Failure::Input(format!(
+                "{}: the file's content id is not its name",
+                path.display()
+            )));
+        }
         return Ok((plan, id));
     }
     let path = PathBuf::from(x);
@@ -368,6 +379,28 @@ pub(crate) fn load_plan(store: &Store, x: &OsString) -> Result<(Plan, Digest)> {
     let plan =
         Plan::from_bytes(&bytes).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
     let id = store.publish_plan(&bytes).map_err(|e| store_failure(store.root(), &e))?;
+    Ok((plan, id))
+}
+
+/// Checks that `recorded` (a stored plan's or map run record's `tool_kiln`)
+/// matches this binary's [`slip_kiln::kiln_version`], refusing with an input
+/// error that names both Kiln identities when they differ.
+pub(crate) fn check_kiln_version(what: &str, recorded: &str) -> Result<()> {
+    let current = slip_kiln::kiln_version();
+    if recorded != current {
+        return Err(Failure::Input(format!(
+            "{what} was made with kiln {recorded}, but this slip links kiln {current}; \
+             rebuild the plan and map run with this slip"
+        )));
+    }
+    Ok(())
+}
+
+/// [`load_plan`], refusing any plan whose `tool_kiln` does not match the Kiln
+/// front end linked into this binary (naming both Kiln identities).
+pub(crate) fn load_plan_for_kiln(store: &Store, x: &OsString) -> Result<(Plan, Digest)> {
+    let (plan, id) = load_plan(store, x)?;
+    check_kiln_version(&format!("plan {id}"), &plan.tool_kiln)?;
     Ok((plan, id))
 }
 
@@ -390,17 +423,20 @@ pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     needle.is_empty() || haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The run's files from `--owned` and `--readonly` (`spec/edits.md` §2.1,
+/// The run's files from `--owned`, `--readonly` and `--rebuilt` (`spec/edits.md` §2.1,
 /// §10.1 step 2: "made real paths"; `spec/verify.md` §2.1: ownership is
 /// of real paths, which are the subject paths). Each entry is made a real
-/// path (`std::fs::canonicalize`, so a symbolic link is resolved and the
-/// result is canonical); an entry that does not exist, or one that is
-/// both owned and read-only once resolved, is an input error. Sorted, no
-/// two equal. `None` when neither option is given; the caller has
-/// refused `--readonly` without `--owned` (a usage error).
+/// path (`slip_spelling::real_path`: a symbolic link is resolved, the
+/// result is canonical and spelled as its directories list it, §2.1 "One
+/// spelling"); an entry that does not exist, one that is in two lists
+/// once resolved, or a rebuilt entry that is `/` (WP-118 R5.3), is an
+/// input error. Sorted, no two equal. `None` when no option is given; the
+/// caller has refused `--readonly` or `--rebuilt` without `--owned` (a
+/// usage error).
 pub(crate) fn ownership(
     owned: &[PathBuf],
     readonly: &[PathBuf],
+    rebuilt: &[PathBuf],
 ) -> Result<Option<slip_model::transform::Ownership>> {
     use std::os::unix::ffi::OsStrExt;
     if owned.is_empty() {
@@ -410,23 +446,75 @@ pub(crate) fn ownership(
         let mut v = list
             .iter()
             .map(|p| {
-                std::fs::canonicalize(p)
+                slip_spelling::real_path(p)
                     .map(|r| r.as_os_str().as_bytes().to_vec())
-                    .map_err(|e| Failure::Input(format!("{}: {e}", p.display())))
+                    .map_err(|e| Failure::Input(format!("{}: {}", p.display(), e.detail())))
             })
             .collect::<Result<Vec<_>>>()?;
         v.sort();
         v.dedup();
         Ok(v)
     };
-    let (owned, readonly) = (real(owned)?, real(readonly)?);
-    if let Some(both) = readonly.iter().find(|r| owned.binary_search(r).is_ok()) {
-        return Err(Failure::Input(format!(
-            "{}: given as --owned and as --readonly",
-            String::from_utf8_lossy(both)
-        )));
+    let (owned, readonly, rebuilt) = (real(owned)?, real(readonly)?, real(rebuilt)?);
+    let both = |list: &[Vec<u8>], other: &[Vec<u8>], a: &str, b: &str| -> Result<()> {
+        match list.iter().find(|r| other.binary_search(r).is_ok()) {
+            Some(e) => Err(Failure::Input(format!(
+                "{}: given as --{a} and as --{b}",
+                String::from_utf8_lossy(e)
+            ))),
+            None => Ok(()),
+        }
+    };
+    both(&readonly, &owned, "owned", "readonly")?;
+    both(&rebuilt, &owned, "owned", "rebuilt")?;
+    both(&rebuilt, &readonly, "readonly", "rebuilt")?;
+    if rebuilt.iter().any(|e| e.as_slice() == b"/") {
+        // R5.3: `/` would make every file no other entry covers rebuilt,
+        // system headers included.
+        return Err(Failure::Input("--rebuilt /: a rebuilt entry is /".to_owned()));
     }
-    Ok(Some(slip_model::transform::Ownership { owned, readonly }))
+    Ok(Some(slip_model::transform::Ownership { owned, readonly, rebuilt }))
+}
+
+/// The check of a record's ownership entries where they are read for a
+/// run (`spec/edits.md` §2.1 "One spelling": a `TRFM`'s `ownership`, a
+/// `DECL`'s `files`; `docs/wp/WP-151.md` item 1): every entry, owned and
+/// read-only and rebuilt, must exist and be its own real path, the spelling
+/// [`ownership`] gives a command line's (`slip_spelling::real_path`: a
+/// symbolic link resolved, each component spelled as its directory lists
+/// it). An entry spelled otherwise covers none of the paths it means,
+/// which are real paths, so a read-only one would protect nothing. The
+/// one function every reader calls; `Err` is the line of an input error
+/// (status 3) or of a failed job, naming the entry and, when it has one,
+/// its spelling on disk. An entry that finds nothing is refused, never
+/// passed: on a volume that answers lookups inconsistently, "missing" is
+/// the answer that would let it carve nothing.
+pub fn entries_on_disk(o: &slip_model::transform::Ownership) -> std::result::Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    for (list, name) in [(&o.owned, "owned"), (&o.readonly, "readonly"), (&o.rebuilt, "rebuilt")] {
+        for e in list {
+            let entry = String::from_utf8_lossy(e);
+            match slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(e))) {
+                Ok(real) if real.as_os_str().as_bytes() == e.as_slice() => {}
+                Ok(real) => {
+                    return Err(format!(
+                        "ownership: the {name} entry {entry} is not spelled as on disk ({})",
+                        real.display()
+                    ));
+                }
+                Err(err) if err.is_not_found() => {
+                    return Err(format!("ownership: the {name} entry {entry} does not exist"));
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "ownership: the {name} entry {entry} has no spelling on disk: {}",
+                        err.detail()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The worker command (§8.2): this executable, `__worker` with the same

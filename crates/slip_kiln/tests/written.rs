@@ -4,23 +4,20 @@
 //! read from Kiln's written-reference table (Kiln `spec/ast.md` §18) and
 //! declaration-extent table (§19).
 //!
-//! Every unit is a tree written under the target directory and parsed by
+//! Every unit is a tree written under the work root (`common::work_root()`) and parsed by
 //! the production parse (`parse_observer_with`, `ParseOptions::written`):
 //! the snippet front end records neither table. Every span a test looks at
 //! is mapped to bytes of the file and compared byte for byte with the
 //! source at the place the test expects.
 //!
-//! The parse changes the process's current directory, so every test
-//! holds [`LOCK`]; the pair-test sweep parses on several threads, all
-//! with one directory.
-//!
 //! A test named `kiln_hole_…` pins what Kiln's tables lack at this pin
 //! (a finding for Kiln, in the package's handback): it asserts the hole,
 //! so that it fails, and is turned around, the day Kiln fills it.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::{DeclNameKind as NameKind, DeclNameView};
@@ -34,15 +31,9 @@ use slip_kiln::written::{
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
-static LOCK: Mutex<()> = Mutex::new(());
-
-fn lock() -> MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A directory under the target directory, emptied first.
+/// A directory under the work root, emptied first.
 fn tree(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("written").join(name);
+    let dir = common::work_root().join("written").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(&dir).unwrap()
@@ -72,7 +63,6 @@ fn options(written: bool) -> ParseOptions<'static> {
 /// Parses `src` as `main.cpp` (C++20) with `written` on, expects no error,
 /// and calls `f` on the unit.
 fn with_unit<R: Send>(name: &str, src: &str, f: impl FnOnce(&Unit<'_>) -> R + Send) -> R {
-    let _l = lock();
     let dir = tree(name);
     std::fs::write(dir.join("main.cpp"), src).unwrap();
     let argv: Vec<String> =
@@ -793,7 +783,6 @@ void use() {
 
 #[test]
 fn s8_4_written_off_records_nothing_and_changes_no_shard() {
-    let _l = lock();
     let dir = tree("off");
     std::fs::write(dir.join("main.cpp"), CALLS).unwrap();
     let argv: Vec<String> =
@@ -1077,7 +1066,6 @@ fn sweep_one(line: &[String], root: &Path, label: &str) -> Tally {
 
 #[test]
 fn wp085_9_every_reference_of_every_pair_test_names_its_referent() {
-    let _l = lock();
     let digest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../slip_digest/tests");
     let mut support = Vec::new();
     for e in std::fs::read_dir(digest.join("support")).unwrap().flatten() {
@@ -1725,7 +1713,6 @@ template <> struct Q<int> {};
 // same (`crates/slip_digest/tests/written_on_off.rs` compares the digest).
 #[test]
 fn s8_4_written_changes_nothing_the_digest_reads() {
-    let _l = lock();
     let dir = tree("on-off-std");
     std::fs::write(dir.join("h.h"), ON_OFF_HEADER).unwrap();
     std::fs::write(dir.join("main.cpp"), ON_OFF_MAIN).unwrap();
@@ -1766,7 +1753,6 @@ v.push_back(\"x\"); Der d(1); return M(b.t); }
 // record (they are the command's), and the lists are the same.
 #[test]
 fn s8_4_command_already_carrying_the_words() {
-    let _l = lock();
     let dir = tree("carrying");
     std::fs::write(dir.join("main.cpp"), CALLS).unwrap();
     let run = |extra: &[&str], written: bool| {
@@ -1854,5 +1840,197 @@ void h() { n::f(1); }
             r.iter().find(|x| bytes(u, x.name) == at(src, "n::f(1)", "f")).expect("the call");
         let friend = decl_at(u, at(src, "friend void f(int) {}", "f").0);
         assert_eq!(origin(u, call.referent), friend, "the defined friend is followed");
+    });
+}
+
+// WP-160 item 1 (`spec/edits.md` §4.2): what the front end records for a
+// label's declaration (`f:`, GNU `__label__ f;`) and for its uses (`goto f`,
+// GNU `&&f`, and a label in a function that does not mention the subject).
+// Declarations have rows in `decl_extents` (`DeclKind::Label`), so rename
+// claims `keep` for them; uses are recorded in neither `written_refs` nor
+// `decl_extents`, so rename cannot claim `keep` for them without Kiln
+// recording them.
+#[test]
+fn wp160_label_recording() {
+    let src = "\
+namespace a {
+int f(int x) { return x; }
+int u(int n) {
+  int r = 0;
+f:
+  r += f(1);
+  if (r < n)
+    goto f;
+  return r;
+}
+int addr(int n) {
+  void *p = &&f;
+  int r = 0;
+f:
+  r += f(1);
+  if (r < n)
+    goto *p;
+  return r;
+}
+int other(int n) {
+  __label__ f;
+  int r = 0;
+f:
+  if (r < n) {
+    ++r;
+    goto f;
+  }
+  return r;
+}
+}
+";
+    with_unit("wp160-labels", src, |u| {
+        // Declarations: every `f:` and `__label__ f;` is in `decl_extents`
+        // with `DeclKind::Label` and returned by `decl_names`.
+        for ctx in [
+            "\nf:\n  r += f(1);\n  if (r < n)\n    goto f;",
+            "\nf:\n  r += f(1);\n  if (r < n)\n    goto *p;",
+            "__label__ f;",
+            "\nf:\n  if (r < n)",
+        ] {
+            assert_eq!(
+                names_at(u, src, ctx, "f"),
+                [(DeclNameKind::Declaration, DeclKind::Label)],
+                "label declaration `{ctx}`"
+            );
+        }
+        // Uses: `goto f` (in both `u` and `other`) and `&&f` (in `addr`) are
+        // recorded in neither `written_refs` nor `decl_extents`.
+        for ctx in ["goto f;\n  return r;", "&&f;", "goto f;\n  }\n  return r;"] {
+            nothing_at(u, src, ctx, "f");
+            assert!(
+                names_at(u, src, ctx, "f").is_empty(),
+                "label use `{ctx}` has no decl_extents row"
+            );
+            let want = at(src, ctx, "f");
+            assert!(
+                u.ast().written_refs.iter().all(|(_, r)| bytes(u, r.range) != want),
+                "raw ast.written_refs has no entry for `{ctx}`"
+            );
+        }
+    });
+}
+
+// WP-160 item 3 (`spec/edits.md` §9.5): probe of attribute arguments at this
+// Kiln pin — which forms record written references and which do not.
+#[test]
+fn wp160_attribute_arguments_probe() {
+    let src = "\
+namespace a {
+void f(int *p) { *p = 0; }
+constexpr bool pred(int x) { return x > 0; }
+constexpr int N = 16;
+struct T {};
+template <class X> struct Pref;
+using PrefT = Pref<T>;
+template <class X> struct [[clang::preferred_name(PrefT)]] Pref {};
+struct [[gsl::Owner(T)]] Own {};
+struct __attribute__((capability(\"mutex\"))) M {};
+M mu;
+M *pmu = &mu;
+int g_var __attribute__((guarded_by(mu))) = 0;
+int g_var2 [[clang::guarded_by(mu)]] = 0;
+int *g_ptr __attribute__((pt_guarded_by(pmu))) = nullptr;
+void req() __attribute__((requires_capability(mu))) {}
+int en(int x) __attribute__((enable_if(pred(x), \"pos\"))) { return x; }
+int dg(int x) __attribute__((diagnose_if(pred(x), \"pos\", \"warning\"))) { return x; }
+alignas(N) int al1 = 0;
+int al2 __attribute__((aligned(N))) = 0;
+int al3 [[gnu::aligned(N)]] = 0;
+int ann __attribute__((annotate(\"tag\", N))) = 0;
+void *aa() __attribute__((assume_aligned(N)));
+int unk_gnu1 __attribute__((unknown_gnu_attr(N))) = 0;
+int unk_gnu2 __attribute__((unknown_gnu_attr(first_id, N))) = 0;
+int unk_cxx [[unknown_cxx_attr(N)]] = 0;
+void cb(void (*fn)(int *), int *p) __attribute__((callback(fn, p)));
+int use(int x) {
+  [[assume(pred(x))]];
+  int a __attribute__((cleanup(f))) = 1;
+  int b [[gnu::cleanup(f)]] = 1;
+  return a + b;
+}
+}
+extern \"C\" void aliased_target() {}
+extern \"C\" void alias_fn() __attribute__((alias(\"aliased_target\")));
+extern \"C\" void (*ifunc_resolver())() { return aliased_target; }
+extern \"C\" void ifunc_fn() __attribute__((ifunc(\"ifunc_resolver\")));
+static void weakref_fn() __attribute__((weakref(\"aliased_target\")));
+";
+    with_unit("wp160-attrs", src, |u| {
+        // Expression arguments of known GNU/Clang/standard attributes: recorded (Expr).
+        assert_eq!(refs_at(u, src, "((cleanup(f)))", "f"), [(Role::Expr, DeclKind::Function)]);
+        assert_eq!(refs_at(u, src, "[[gnu::cleanup(f)]]", "f"), [(Role::Expr, DeclKind::Function)]);
+        assert_eq!(
+            refs_at(u, src, "enable_if(pred(x)", "pred"),
+            [(Role::Expr, DeclKind::Function)]
+        );
+        assert_eq!(
+            refs_at(u, src, "diagnose_if(pred(x)", "pred"),
+            [(Role::Expr, DeclKind::Function)]
+        );
+        assert_eq!(refs_at(u, src, "alignas(N)", "N"), [(Role::Expr, DeclKind::Var)]);
+        assert_eq!(refs_at(u, src, "((aligned(N)))", "N"), [(Role::Expr, DeclKind::Var)]);
+        assert_eq!(refs_at(u, src, "[[gnu::aligned(N)]]", "N"), [(Role::Expr, DeclKind::Var)]);
+        assert_eq!(refs_at(u, src, "annotate(\"tag\", N)", "N"), [(Role::Expr, DeclKind::Var)]);
+        assert_eq!(refs_at(u, src, "assume_aligned(N)", "N"), [(Role::Expr, DeclKind::Var)]);
+        assert_eq!(
+            refs_at(u, src, "[[assume(pred(x))]]", "pred"),
+            [(Role::Expr, DeclKind::Function)]
+        );
+        // Type arguments of known attributes (`preferred_name`, `gsl::Owner`): recorded (Type).
+        assert_eq!(
+            refs_at(u, src, "preferred_name(PrefT)", "PrefT"),
+            [(Role::Type, DeclKind::TypeAlias)]
+        );
+        assert_eq!(refs_at(u, src, "gsl::Owner(T)", "T"), [(Role::Type, DeclKind::CXXRecord)]);
+        // Thread-safety attribute arguments (Kiln WP-2170): GNU spelling recorded (Expr);
+        // C++11 `[[clang::guarded_by(...)]]` is treated as unknown and skipped unparsed.
+        assert_eq!(refs_at(u, src, "((guarded_by(mu)))", "mu"), [(Role::Expr, DeclKind::Var)]);
+        nothing_at(u, src, "[[clang::guarded_by(mu)]]", "mu");
+        assert_eq!(refs_at(u, src, "pt_guarded_by(pmu)", "pmu"), [(Role::Expr, DeclKind::Var)]);
+        assert_eq!(refs_at(u, src, "requires_capability(mu)", "mu"), [(Role::Expr, DeclKind::Var)]);
+        // Unknown GNU attribute: 1st lone identifier is not looked up; 2nd+ expression arg IS recorded.
+        nothing_at(u, src, "unknown_gnu_attr(N)", "N");
+        assert_eq!(
+            refs_at(u, src, "unknown_gnu_attr(first_id, N)", "N"),
+            [(Role::Expr, DeclKind::Var)]
+        );
+        // Unknown C++11 attribute: tokens skipped unparsed, not recorded.
+        nothing_at(u, src, "unknown_cxx_attr(N)", "N");
+        // Identifier-argument attribute (`callback(fn, p)`): parameter names taken as identifiers, not recorded.
+        nothing_at(u, src, "callback(fn, p)", "fn");
+        nothing_at(u, src, "callback(fn, p)", "p");
+        // String-literal linker-name attributes: string literals, not name tokens, not recorded.
+        nothing_at(u, src, "alias(\"aliased_target\")", "aliased_target");
+        nothing_at(u, src, "ifunc(\"ifunc_resolver\")", "ifunc_resolver");
+        nothing_at(u, src, "weakref(\"aliased_target\")", "aliased_target");
+    });
+}
+
+// WP-163: the rows Kiln records since WP-3520 (`4401d1644`) for a name in
+// a function template's default template argument, substituted by a
+// deduction, are left out by `instances` (`written::in_template_head`):
+// the name stays without a row, as at the pin before. A name of the
+// template's body keeps its rows.
+#[test]
+fn wp163_default_template_argument_rows_are_left_out() {
+    let src = "struct R { static int s(); };\ntemplate <class T, int = sizeof(T::s())> int call() { return T::s(); }\nint u() { return call<R>(); }\n";
+    with_unit("wp163-head-rows", src, |u| {
+        let table = &u.ast().written_refs;
+        // Each name by the end of `s` (the entry's range ends there).
+        let head = at(src, "sizeof(T::s())", "s").1;
+        let body = at(src, "return T::s();", "s").1;
+        let raw: Vec<usize> =
+            table.specs().map(|(_, r)| bytes(u, table.get(r.entry).range).1).collect();
+        assert!(raw.contains(&head) && raw.contains(&body), "Kiln's rows: {raw:?}");
+        let kept: Vec<usize> =
+            slip_kiln::written::instances(u).keys().map(|s| bytes(u, *s).1).collect();
+        assert!(!kept.contains(&head), "{kept:?}");
+        assert!(kept.contains(&body), "{kept:?}");
     });
 }

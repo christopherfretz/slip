@@ -14,7 +14,9 @@ use slip_model::{Digest, Plan};
 use slip_reduce::{Options, ReduceError};
 
 use super::lines::{edit_set_details, edit_set_summary};
-use super::store::{DiskFiles, StoreShards, request_of_round, selected_of_round};
+use super::store::{
+    DiskFiles, StoreShards, map_phase_finished, request_of_round, selected_of_round,
+};
 use super::{CommandError, failure, store_error};
 use crate::args::{DEFAULT_STORE, PlanSource, ReduceArgs};
 use crate::commands::{self, Failure, load_plan, open_store, token_pool};
@@ -35,7 +37,10 @@ pub type Reduced = (Digest, EditSet, Option<(Digest, Declared)>);
 /// edit set depends on neither `threads` nor the scratch directory (§5.3).
 ///
 /// A shard reduce refuses, a shard of another request included (§5.7), is
-/// an `Input` error naming the observer, its main file and its shard.
+/// an `Input` error naming the observer, its main file and its shard; two
+/// files of the edit set that are one file now
+/// (`slip_apply::one_name_per_file`) are an `Input` error naming both,
+/// before the set is published.
 pub fn reduce_round(
     store: &Store,
     plan_id: Digest,
@@ -66,6 +71,25 @@ pub fn reduce_round(
                 CommandError::Input(e.to_string())
             }
         })?;
+    // An overlay names a file once (`spec/edits.md` §7.1; WP-151 item 3):
+    // two files of the set that are one file (two hard links) are refused
+    // before anything of the set is published.
+    slip_apply::one_name_per_file(&reduced.edits, &DiskFiles).map_err(|e| {
+        let path = |p: &[u8]| String::from_utf8_lossy(p).into_owned();
+        let why = match e {
+            slip_apply::ApplyError::Io(p, why) => format!("{}: {why}", path(&p)),
+            slip_apply::ApplyError::Invalid(why) => why,
+            // Not returned by `one_name_per_file`; worded as `check` words them.
+            slip_apply::ApplyError::StaleFile(p) => {
+                format!("{}: stale file: not the file the edit set names", path(&p))
+            }
+            slip_apply::ApplyError::TooLarge(p) => {
+                format!("{}: the post-image is too large", path(&p))
+            }
+            slip_apply::ApplyError::NotAccepted => "the edit set is refused".to_owned(),
+        };
+        CommandError::Input(format!("plan {plan_id} round {round}: the edit set: {why}"))
+    })?;
     let set_id = store
         .publish_object(Object::EditSet, &reduced.edits.to_bytes())
         .map_err(|e| store_error(store, &e))?;
@@ -97,9 +121,6 @@ pub(crate) fn main(
     };
     let (plan, plan_id) = load_plan(&store, x)?;
     let selected = selected_of_round(&store, plan_id, &plan, a.round).map_err(failure)?;
-    let shards = StoreShards::new(&store, plan_id, &plan, a.round, &selected);
-    let (request_id, request) =
-        request_of_round(&store, plan_id, a.round, &shards).map_err(failure)?;
 
     // The CPU tokens that can be had without waiting, at least one thread
     // (as `plan` hashes, §8.1).
@@ -112,10 +133,30 @@ pub(crate) fn main(
         }
     }
     let threads = held.len().max(1);
-    let reduced =
-        reduce_round(&store, plan_id, &plan, a.round, &selected, (request_id, &request), threads);
+    // WP-157: an edit set is of a finished map phase (`spec/edits.md`
+    // §10.2). A selected observer with no map shard of the round, or an
+    // unusable one, refuses the round before anything is read for the
+    // request or folded: `slip_reduce` would take it for an unparsed
+    // observer. `rename` reaches `reduce_round` only after a map phase
+    // that finished (`pool::run_with` returns a summary only when every
+    // observer has its shard), so the check is here, not there.
+    let finished = map_phase_finished(&store, plan_id, &plan, a.round, &selected, threads);
+    let reduced = finished.and_then(|()| {
+        let shards = StoreShards::new(&store, plan_id, &plan, a.round, &selected);
+        let (request_id, request) = request_of_round(&store, plan_id, a.round, &shards)?;
+        let reduced = reduce_round(
+            &store,
+            plan_id,
+            &plan,
+            a.round,
+            &selected,
+            (request_id, &request),
+            threads,
+        )?;
+        Ok((reduced, request))
+    });
     drop(held);
-    let (set_id, set, declared) = reduced.map_err(failure)?;
+    let ((set_id, set, declared), request) = reduced.map_err(failure)?;
 
     edit_set_summary(
         set_id,

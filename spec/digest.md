@@ -94,6 +94,22 @@ specialisation that was only named (a class template specialisation used
 as an incomplete type) is not a unit either: nothing is known of it but
 its key.
 
+A specialisation whose substitution failed silently (Kiln's
+`DeclArena::subst_failed`, kinds 1, 2, 3 and 5; §8, WP-136) is not an
+entity of the program ([temp.deduct]/8: deduction fails; no
+specialisation is formed). It is **no unit**, nothing lists it, and
+nothing of its partly built declaration (nor of any parameter, local or
+closure owned by it) is read. What a failed candidate decides is recorded
+where it is decided and is already digested there: the callee an overload
+resolution chose, the declaration the address of an overload set resolved
+to, the partial specialisation an instantiation was made from, the value
+of a requires-expression or a concept-id, the guide class template
+argument deduction chose. A candidate that fails before and after changes
+nothing; one that begins to succeed and wins changes the use's unit; one
+that begins to succeed and loses changes no meaning. Leaving it out loses
+no difference and removes a dependence of a translation unit's units on
+which candidates were tried.
+
 Entities declared inside a function body, a default argument, an
 initialiser or a lambda are **local**: they are digested inside the unit
 that contains them (§4.3) and are not units.
@@ -197,6 +213,52 @@ entity that also has written declarations (a friend's definition) is the
 class specialisation's: its friend unit refers to the entity, and the
 definition is the entity's resolved unit `definition`.
 
+**Every instantiation has a unit** (WP-158). Every function body and
+every default argument or default member initialiser that Kiln
+instantiated in this parse is in the stream of a derived unit, whatever
+made the front end instantiate it: a call, an unevaluated operand
+(`decltype`, `sizeof`, `noexcept`, a requires-expression), a conversion
+(a closure to a function pointer), a deduced return type, an address
+taken. Its key, group and cause are those above: the body is the
+`definition` of its specialisation, or written in place in the unit of
+the local type's owner; the default is a `default_argument` unit
+(§4.3). The rule is checked against what Kiln instantiated, not against
+the units the walk chose: the counter `digest.instantiated.unheld`
+(§12) counts
+
+- the bodies of the functions in Kiln's list of instantiated function
+  definitions (`DeclArena::fn_def_insts`), and of every function
+  declaration with a body that an instantiation made (its own
+  specialisation or member-specialisation kind, else the kind of the
+  context it is declared in: a local class's member, a lambda's call
+  operator in an instantiated body);
+- the default arguments of the parameters of those function
+  declarations, and the default member initialisers of fields an
+  instantiation made;
+- the initialiser of every variable an instantiation made that is not
+  local to a function: a variable template specialisation, a static
+  data member of a class template specialisation (also a member of a
+  local class in an instantiated body). A variable declared in a
+  function body is not one: its initialiser is a statement of that
+  body and is held with it;
+
+that no kept unit's own stream wrote, leaving out a declaration in a dependent
+context (a pattern, written as one) and one inside a local type that a
+stream met and could not number (§4.3 "What these rules do not yet
+show": the unit that holds it is indeterminate, unequal to everything).
+It is 0 over every fixture (§13 item 7) and is reported on the corpus.
+
+"Wrote" is exact: a body, a default or an initialiser counts as held
+only when it is written where the unit's own stream is being written
+(the unit's level, not in a profile, not detached, not a numbering
+walk: the condition under which the emitted mark is recorded in place,
+§11). A walk whose stream is dropped holds nothing: the second walk of
+a default argument's immediate invocations, and the streams of the
+candidates the canonical candidate of a friend is chosen from (§2.2
+above). The counter reads what Kiln instantiated, so it cannot see a
+definition Kiln never made: see the limit of §2.3 "a friend definition
+not instantiated".
+
 An implicit member that Kiln has declared but nothing references is not a
 unit: whether Kiln declared it depends on which lookups happened. What such
 a member would be is determined by its class, whose unit holds the facts
@@ -207,14 +269,15 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`4a83f6e3c` (WP-066) it
+`040bc36bf` (WP-173; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066) it
 still holds: what Kiln added since (the definition-context operator sets,
 the names of an overloaded member access, the shadows of a
 using-declaration, the owner of a closure, the checked mark of an
-attribute) is recorded where the source is parsed, whatever the unit
-uses, and the written-reference and declaration-extent tables exist only
-when a client turns them on, as does the preprocessing record, which is
-the preprocessor's and not the AST's.
+attribute, `ColdDeclData::written_decl_type` for deduced placeholders) is
+recorded where the source is parsed, whatever the unit uses, and the
+written-reference, declaration-extent and static-initialization-fact
+tables exist only when a client turns them on, as does the preprocessing
+record, which is the preprocessor's and not the AST's.
 
 | State | In the digest as |
 |---|---|
@@ -246,7 +309,10 @@ them.
 Derived units are compared when both parses have them. A derived unit that
 only one parse has is not by itself a difference (`verify.md` says when it
 is reported): the reference that demanded it is in some unit, and that
-unit's digest differs.
+unit's digest differs, except where the demand is recorded in no unit (a
+substitution whose result is not kept, a candidate no longer considered);
+a one-sided derived unit marked emitted unreferenced (§11) is therefore a
+finding of its own (`verify.md` §4 step 3, WP-155).
 
 **A limit: names bound in a substitution whose expression is not kept**
 (WP-153; found by WP-139, `spec/landed/edits/WP-139.md` finding 3). A
@@ -296,8 +362,11 @@ initialiser or destructor runs, or a function with the attribute
 `constructor`, `destructor` or `used`. Such a demand is written in no
 unit, so the argument of the paragraph above does not hold for it: the
 derived units it made are on one side only and no unit both sides have
-differs, and `spec/verify.md` §4 step 3 reports nothing. It holds
-whether the substitution succeeded or failed after the name bound.
+differs. Since WP-155 such a definition's unit carries the mark
+emitted unreferenced (§11), and `spec/verify.md` §4 step 3 reports the
+one-sided marked unit as `derived_only_pre` or `derived_only_post`. It
+holds whether the substitution succeeded or failed after the name
+bound.
 
 The same behaviour changes with no name bound to another entity, when
 a candidate is no longer considered:
@@ -321,11 +390,11 @@ Write the call `::f(lib::X(), 0)`: the callee is the same function,
 argument-dependent lookup no longer supplies `lib::f`, its default
 template argument is not substituted, `Tr<lib::X>::r` is not
 instantiated, and the program no longer prints. No record of what
-names bound can see this. Only WP-155 closes it: a derived unit that
-is emitted whether or not it is referenced, and that one image only
-has, is a finding. WP-155 is a package of its own and comes first.
+names bound can see this. WP-155 closes it: a derived unit that is
+marked emitted unreferenced, and that one image only has, is a finding
+(here `derived_only_pre Tr<lib::X>::r::<definition>`; pitfall row E24).
 `spec/landed/digest/WP-153.md` §1 has the programs and what closes
-each.
+each; `spec/landed/verify/WP-155.md` has the mark and the rule.
 
 The limit of names is the same, outside any template, for a name in
 an operand that is not dependent and that only a type or a value holds
@@ -338,6 +407,48 @@ made from a partial specialisation) is true of every specialisation of
 a standard container (`spec/landed/digest/WP-153.md` §12). The design
 that removes the limit is `spec/landed/digest/WP-153.md`; what it needs
 of Kiln is `docs/requests/KR9-substitution-bindings.md`.
+
+**A limit: a friend definition not instantiated** (found by the review
+of WP-158, its finding F1). A friend function defined in a class
+template, and declared again by another declaration that an
+instantiation also makes, is called; Kiln does not instantiate its
+definition when the redeclaration instantiated *later* is the one the
+call names:
+
+```cpp
+struct D;
+template <class T> struct B { friend int fr(X u, D*) { return static_cast<T&>(u).mf(1L); } };
+template <class T> struct A { friend int fr(X u, D*); };
+struct D : B<X>, A<X> {};
+int w() { return fr(X(), (D*)nullptr); }
+```
+
+Rename `X::mf(long)`: the call in the body keeps the old name and now
+binds `X::mf(int)`. No digest differs, the counter
+`digest.instantiated.unheld` is 0 (Kiln made no body to count), and the
+verdict is `verified`; clang 19 runs the pre-image with status 0 and
+the edited tree with status 1. The orders:
+
+| Order | Outcome |
+|---|---|
+| two classes, the definition's (`B`) instantiated first, the redeclaration's (`A`) second | **wrong `verified`**: no definition, the pair is equal |
+| one class, the definition first, the redeclaration after it | Kiln makes no definition either; the digest fails closed: the two friend declarations collide (`digest.collisions 1`), the friend's unit is indeterminate on both sides |
+| two classes, the redeclaration's class first (`D : A<X>, B<X>`) | works: the definition is instantiated, `fr(X, D *)::<definition>` differs |
+| one class, the redeclaration first | fails closed, as the other one-class order |
+
+The cause, as far as read at Kiln `4a83f6e3c`:
+`instantiate_function_definition` (`kiln_sema/src/templ/class.rs:1626`)
+starts from `member_redecl_instance` (`:2318`), which returns the
+declaration itself whenever it was instantiated from a pattern; the
+search for the redeclaration whose pattern has a body (`:2329`) is
+reached only for a declaration that was not, so the later friend's
+pattern, which has no body, is the one instantiated, and nothing is.
+The request to Kiln is in `docs/wp/WP-158.md` ("Fix round 1", "For
+Kiln"). Nothing guards it in Slip (Kiln is parked, and the guard the
+review sketched would read the same missing definition). The rules
+pairs `rules/wp158/friend-two-classes-rev` (equal today: the limit) and
+`friend-twice-one-class-rev` (the collision) and the pitfall row R26
+pin it; each changes when Kiln instantiates the definition.
 
 ## 3. Keys
 
@@ -559,7 +670,10 @@ include chain passes through a read-only file; a
 specialisation of such a template; an implicit member of such a class)
 keeps its own name and its namespaces theirs, with only what its
 discriminators mention mapped. The definition and the reason are
-`verify.md` §2.1 "Rules rename owned entities only". "Map its parent"
+`verify.md` §2.1 "Rules rename owned entities only". A file may also be
+**rebuilt** (`verify.md` §2.1, WP-118): for everything in this section
+it is read as an owned file, except that an entity with C language
+linkage declared in one is a dependency entity. "Map its parent"
 above is therefore: a parent that is not a namespace has its own key; a
 namespace parent is mapped from the point of view of the entity being
 keyed: the same namespace can have two keys in one walk, one for its
@@ -817,7 +931,18 @@ is the owner of what its own body or initialiser declares.
   operator or conversion function, an implicit member defined on use.
   Such a unit is keyed under the local type and is no part of the
   stream that holds the type, so a use never changes a declared unit
-  (§1 rule 5).
+  (§1 rule 5). A specialisation is one whatever made Kiln instantiate it
+  (§2.2 "Every instantiation has a unit"): a call, a conversion of the
+  closure to a function pointer, an unevaluated operand (WP-158).
+- An instantiated default argument of a local function that is no unit
+  (a local class's member, the call operator of a lambda that is not
+  generic, in an instantiated body) is a `default_argument` unit
+  (`digest-kinds.md` §11.4), keyed `parameter(i)` under the function's
+  key (the members of a local type have ordinary keys), derived, origin
+  file the function's (WP-158). The function's own stream, written in
+  place, writes the parameter's default as absent, as for every
+  instantiated declaration; without the unit the expression would be in
+  no stream.
 - A local alias or typedef is not digested: the types it names appear
   canonically wherever it is used.
 
@@ -1121,6 +1246,30 @@ object is unspecified by the language and is not digested.
   that of the instantiated declaration, exactly as for a non-template.
   Dependent lookups resolve at instantiation, so this is where a change in
   what an unqualified call inside a template finds becomes visible.
+- **A specialisation whose substitution failed** (WP-136, Kiln WP-3281).
+  Kiln keeps some failed candidates as `DeclFlags::INVALID` declarations
+  and marks them in `DeclArena::subst_failed(d)` with a `SubstFailedKind`
+  when every error forming them was trapped (a SFINAE context or a
+  discarded diagnostic capture) and printed no error. The walk treats each
+  kind as follows:
+
+  | Kind | `SubstFailedKind` | In the digest |
+  |---|---|---|
+  | 1 | `FunctionSignature` (deduction, explicit arguments, a guide) | no entity: no unit (§2.1), nothing lists it, nothing of it is read |
+  | 2 | `ExplicitSpecifier` (`explicit(expr)` failed) | no entity: no unit |
+  | 3 | `VariablePartialAmbiguity` | no entity: no unit |
+  | 4 | `ClassPartialAmbiguity` | a nameable incomplete type (`X<int>*`), never complete: written exactly as a specialisation that was never instantiated (not a unit when `Undeclared`, and determinate when named); if a later explicit specialisation gives that same declaration a definition, members or bases while `ClassPartialAmbiguity` remains set, it fails closed with `Unaccounted("decl/class-partial-ambiguity")` |
+  | 5 | `LocalOfFailedSignature` (and any valid closure or local owned by a kind 1 or 2 specialisation) | part of a declaration that is no entity: never reached |
+  | 6 | `OtherTrapped` | indeterminate, `Unaccounted("decl/trapped")` |
+  | unmarked | `None` on an `INVALID` declaration | a real error: indeterminate, `Cause::Error` (§10) |
+
+  Any `Ref` that reaches a declaration of kind 1, 2, 3 or 5 (or owned by
+  one through `closure_owner` / `ctx`) makes the referring unit
+  indeterminate with `Unaccounted("ref/failed-substitution")` and does not
+  queue the target. If the `closure_owner` / `ctx` walk exceeds its
+  256-step bound (on a unit whose `subst_failed` table is non-empty), the
+  walk fails closed with `Unaccounted("decl/subst-failed-depth")` rather
+  than silently dropping or accepting the declaration.
 - A specialisation records the template or partial specialisation it was
   instantiated from, as a `Ref`.
 - The guarantee for templates rests on the instantiations. A pattern's
@@ -1173,10 +1322,14 @@ definitions: the body, a function-try-block's handlers, a constructor's
 mem-initializers, and through the `#include` of a body that comes from
 an included file.
 
-Kiln makes **one source-location string object per content**, so the
-`"get"` of `a::get()` and of `b::get()` is one object. Such a string is
-written as the context of its uses only where **every use** of the object
-in the translation unit is of one kind and in **one entity** (a lambda or
+The uses of a source-location string are taken **by content**: every use
+of a string of these bytes, so the `"get"` of `a::get()` and of
+`b::get()` is one string (Kiln made one object per content until Kiln
+WP-3000, `50ee80489`; it makes one per content, kind and declaration
+since, in the pin since WP-163, and the rule reads the content as
+before). Such a string is written as the context of its uses only where
+**every use** of a string of its bytes in the translation unit is of one
+kind and in **one entity** (a lambda or
 a local class of a function is another entity) whose name of that kind
 the bytes are; otherwise by its bytes. **What equal means for a name
 string**: two are equal when their bytes are equal, or when their bytes
@@ -1372,8 +1525,14 @@ decision are in `spec/landed/verify/WP-112.md`.
 A unit is **indeterminate** when its digest cannot be trusted to mean what
 this spec says:
 
-- it contains an invalid declaration, an error-recovery expression or a
-  type that contains an error;
+- it contains an invalid declaration (other than a silent substitution
+  failure classified by `DeclArena::subst_failed`, §8, WP-136: kind 4
+  `ClassPartialAmbiguity` is written as a never-instantiated
+  specialisation, kind 6 `OtherTrapped` is `Unaccounted("decl/trapped")`,
+  and an unmarked `INVALID` declaration is `Cause::Error`), an
+  error-recovery expression or a type that contains an error;
+- a `Ref` reaches a declaration that failed substitution and is no entity
+  (`Unaccounted("ref/failed-substitution")`, §8, WP-136);
 - it contains a kind or a value that `digest-kinds.md` marks `unsupported`;
 - it holds a type whose sugar meets a typedef whose declarations do not
   all carry the same alignment, or it is that typedef
@@ -1439,7 +1598,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 19 of the shard (`spec/model.md` §8).
 
 ```
-Digests := scheme: uv              2; changes whenever any stream, key or table of this spec changes (rule below)
+Digests := scheme: uv              3; changes whenever any stream, key or table of this spec changes (rule below)
            tu:     digest          H("slip.tu.v1", list<GroupSum>), groups in the order below
            groups: list<Group>     sorted by (class, file)
 
@@ -1447,13 +1606,15 @@ Group   := class:  GroupClass
            file:   bytes           the subject path of a file; empty for class `tu`
            count:  uv              units in the group
            indeterminate: uv       units in the group with the indeterminate flag
-           digest: digest          H("slip.group.v1", list<Unit>) over the group's units
+           digest: digest          H("slip.group.v1", list<Unit>) over the group's units,
+                                   each unit's flags without bit 1
            units:  opt<list<Unit>> sorted by (key, digest); present when detail was asked for
 
 GroupSum   := class, file, count, indeterminate, digest
 GroupClass := declared = 0 | derived = 1 | tu = 2
 
-Unit    := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; other bits must be 0
+Unit    := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
+                                                         unreferenced (WP-155, below); other bits must be 0
 ```
 
 From the first release, `scheme` changes with every change to a stream,
@@ -1484,6 +1645,165 @@ whose key is another unit's with a different digest is a collision,
 indeterminate (fails closed). No comparison goes from a difference of a
 member to equal. No baseline of scheme 2 is recorded, so it shares the
 number.
+
+It is 3 since WP-155: a unit carries flag bit 1, **emitted unreferenced**,
+when it holds the definition of an entity the translation unit emits
+whether or not anything refers to it (the rule, and the Kiln fields it
+reads, are `spec/landed/verify/WP-155.md` §1): the resolved unit
+`definition` of an entity of the definition class (`digest-kinds.md`
+§11.9), else the entity's own unit. The flag is part of no unit's digest
+(no stream, key or table row changes: every unit digest is what it was
+under scheme 2), nor of the group's: `group_digest` hashes a unit's
+flags without bit 1, so every group digest and `tu` is what it was under
+scheme 2 too. The scheme moves because a shard of scheme 2 holds no
+mark: compared with one of scheme 3, a one-sided marked unit would be
+read as unmarked, a wrong `verified` (`verify.md` §4 step 3). The move
+voids every recorded baseline of scheme 2 (its digests stay valid, its
+marks are missing): the shard goldens of `crates/slip_model` are blessed
+again with the package; `bench/baselines` and the corpus invariants are
+the supervisor's to record again. WP-155's fix round changed which units
+are marked (below), not the format; no baseline of scheme 3 was recorded,
+so it shares the number. WP-141 landed beside it saying "`scheme` stays
+2" (`spec/landed/digest/WP-141.md`): written before this move, it reads
+as "no move of its own"; its changes are under 3 for the same reason.
+WP-158 (§2.2 "Every instantiation has a unit") changes no existing
+unit's stream, key or table row; it adds units (a local specialisation
+reached without a call, an instantiated default argument of a local
+function) that the stream of no unit held before. That closes wrong
+equals (an instantiation that binds otherwise and that no unit held
+compared equal), the case this rule moves the number for; but no
+baseline of scheme 3 is recorded (the shard goldens of `crates/slip_model`
+are unchanged by it, `bench/baselines` was last recorded under WP-050,
+and the corpus invariants are recorded by the supervisor at the merge,
+who confirms none was), so it shares the number 3.
+WP-163 (the Kiln pin `60fb5ab9d`) adds rows, all `out` or `unsupported`
+(no stream reads them), and changes streams only where Kiln's facts
+changed or where Slip reads them again in the old way
+(`spec/landed/digest-kinds/WP-163.md`). Two changes close wrong equals:
+an instantiation's parameter attributes now include the ones it
+inherits from a later declaration (Kiln WP-3407), and a class's hidden
+using-shadow is made in either member order (Kiln WP-3145). No baseline
+of scheme 3 is recorded since WP-158, so it shares the number 3. The
+supervisor confirms that at the merge.
+WP-173 (the Kiln pin `040bc36bf`) adds two rows, `ColdDeclData`
+`written_decl_type` (`unsupported`, WP-156) and `VarSpec`
+`0-static-init-fact` (`out`, off by default); no stream reads either,
+and no existing determinate unit's stream, key or tag changes
+(`spec/landed/digest-kinds/WP-173.md`). `scheme` stays 3 (confirmed by
+the supervisor at the merge).
+
+**The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
+either of two ways; the mark is their union.
+
+**In place.** A unit is marked when its own stream writes in place, in
+the full walk, the definition of a function with the attribute
+`constructor`, `destructor` or `used`: a member of a local type written
+where the type is declared (a local class's member function, at any
+depth, also inside a lambda's body; a closure type's call operator), the
+function itself in a dependent context or not. That holds whatever the
+unit's kind: an entity's own unit, a resolved unit `definition`, a
+`default_argument` unit (the initialiser of a field an instantiation
+made), a content-keyed unit; except a unit whose entity is a template, a
+template's pattern, a partial specialisation or in a dependent context,
+which is never marked. The walk records the function in the state of the
+unit being written (§4.3), which a key, a content digest, a candidate
+stream (§2.2) and any other stream written with a fresh unit state put
+aside and restore with the rest; nothing is recorded while an owner is
+numbered (§4.3), inside a key, a type digest or a profile, or in a stream
+whose local state is put aside. So the initialiser of a variable, of a
+static data member or of a field, and the body of a function, mark the
+unit that holds them, wherever the lambda in them is.
+
+**By entity.** The entities read are the variables (`DeclKind::Var`) and
+functions that are not local (a block-scope `extern` declaration is the
+namespace's) and not a template's pattern, a partial specialisation or in
+a dependent context. The unit marked is the entity's resolved unit
+`definition` when there is one, else its own unit when the entity is
+defined. One is marked when any of these holds:
+
+1. It, or its defining declaration, has the attribute `used`.
+2. Its body or initialiser declares, at any depth, a function with the
+   attribute `constructor`, `destructor` or `used`: a member function of
+   a local class (also nested, also inside a lambda's body), or a
+   lambda's call operator (Kiln accepts `[]() __attribute__((used)) {}`
+   and puts the attribute on the call operator). The declaration's
+   enclosing declarations are climbed through `ctx`; a closure type also
+   counts the variable its name is prefixed by
+   (`LambdaMangling::context`). A static local with `used` does not mark
+   its function: clang emits it only where the function is emitted.
+3. It is a function with `constructor` or `destructor`.
+4. It is a variable whose type, through arrays and references, is a class
+   whose definition is missing or whose destructor is not trivial
+   (`DefinitionBits::TRIVIAL_DTOR`), or a chain of more than 256 such
+   steps.
+5. It is a variable that is not **constant-initialised**. It is when one
+   of these holds: its evaluated state (`VarData::eval`, read in
+   definition mode over every declaration) is `Value`; no declaration has
+   an initialiser and its type is not a class, or is a class, or an array
+   of one, whose default constructor is trivial (`TRIVIAL_DEFAULT_CTOR`
+   set and `NONTRIVIAL_DEFAULT_CTOR` clear); its initialiser is the call
+   of a trivial constructor with no argument
+   (`Ast::is_trivial_default_construction`: Kiln's form of `K k;`); or
+   its type is arithmetic, enumeration, pointer or reference and its
+   initialiser is **plainly constant**.
+
+Thread-local variables follow the same rules as variables of static
+storage duration.
+
+A **plainly constant** initialiser is one of this grammar, read on Kiln's
+expression nodes; anything else is not (a call, a read of a variable's
+value, a binary or conditional operator, a temporary, a cast written in
+the source, a member access, a compound literal), nor is a tree of more
+than 64 nodes:
+
+```text
+plain   := literal | enumerator | sizeof | address
+         | ( plain )                        ParenExpr
+         | { } | { plain }                  InitListExpr, at most one element
+         | + plain | - plain                UnaryOperator Plus, Minus
+         | conversion of plain              ImplicitCastExpr: IntegralCast,
+                                            IntegralToFloating, FloatingToIntegral,
+                                            FloatingCast, IntegralToBoolean,
+                                            FloatingToBoolean, BooleanToSignedIntegral,
+                                            NullToPointer, NoOp
+literal := IntegerLiteral | FloatingLiteral | CharacterLiteral
+         | CXXBoolLiteralExpr | CXXNullPtrLiteralExpr | GNUNullExpr | StringLiteral
+enumerator := DeclRefExpr naming an EnumConstant
+sizeof  := UnaryExprOrTypeTraitExpr: sizeof, alignof, __alignof
+address := & designator                     UnaryOperator AddrOf
+         | decay of designator              ImplicitCastExpr ArrayToPointerDecay,
+                                            FunctionToPointerDecay
+         | designator                       a DeclRefExpr bound as it is: see below
+designator := ( designator ) | StringLiteral
+         | DeclRefExpr naming a function
+         | DeclRefExpr naming a variable (DeclKind::Var) that is not
+           thread-local, not of reference type, and of static storage
+           duration (not local, or a static local)
+```
+
+A bare designator (a `DeclRefExpr` that names no enumerator) is `plain`
+only where it is bound as it is: the declared type is a reference, and the
+`DeclRefExpr` is the root of the initialiser or is reached from the root
+through parentheses, lists of one element and `NoOp` conversions alone.
+Anywhere else (under a sign, under another conversion, or for a declared
+type that is not a reference) a `DeclRefExpr` is an enumerator or the
+initialiser is not plain. The grammar does not rest on Kiln placing an
+lvalue-to-rvalue conversion on a read. `designator` reads the declaration
+kind `DeclKind::Var` exactly: a binding, a parameter or a declaration of
+any other kind is refused.
+
+**What neither way placed.** The counter `digest.emitted.unplaced` (§12)
+is the number of local functions that are not in a dependent context,
+have a definition and have `constructor`, `destructor` or `used`, which
+neither way placed: the first did not meet them in a unit's own stream,
+and no declaration around them (rule 2's climb) is one the second way
+marked an entity for. It is zero over every fixture; a shape that makes
+it non-zero is a mark too few the walk can see, and is listed in
+`spec/landed/verify/WP-155.md`.
+
+A mark too many is a finding too many; a mark too few a wrong `verified`.
+The marks too many that remain are listed in `spec/landed/verify/WP-155.md`
+§1 (a class initialised by a constexpr constructor is the known one).
 
 - A declared unit belongs to the group of the file that holds the entity's
   first declaration in the translation unit that has a location (below). A derived unit belongs to the
@@ -1545,6 +1865,10 @@ comparison of unit sets (`verify.md`).
 |---|---|
 | `digest.units` | units, declared and derived |
 | `digest.units.derived` | derived units |
+| `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
+| `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
+| `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
+| `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
 | `digest.indeterminate` | indeterminate units |
 | `digest.collisions` | keys shared by different entities; a key shared only by parts is counted unless every two of its parts are parts of two different owners whose shared key collides (§3.4) |
@@ -1624,6 +1948,15 @@ true by mechanism, not by review alone.
    invisible to 3 and 4. Mutation tests (§14) and, when Kiln provides it, a
    public table of operand roles (`docs/design/05-kiln-interface.md` KR5)
    cover it; until then every such word is listed in "Open questions".
+7. **Every instantiation has a unit.** The counter
+   `digest.instantiated.unheld` (§2.2, §12) is 0 for both sides of every
+   fixture the digest's tests parse (`tests/common`, beside
+   `digest.emitted.unplaced`): what Kiln instantiated is read from Kiln,
+   so a route by which an instantiation gets no unit fails the suite on
+   the first fixture that takes it. A unit test
+   (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
+   count reads Kiln's facts: with no unit written, it counts every
+   instantiated body and default argument of the four shapes of WP-158.
 
 ## 14. What the tests must show
 

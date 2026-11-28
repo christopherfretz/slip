@@ -37,9 +37,10 @@ use xtask::transform::run::{
     Bounded, Lines, check_output, cmdline, first_line_difference, normalise, read_commands,
     run_bounded_with,
 };
+use xtask::transform::tree;
 use xtask::transform::{
-    Allow, Expected, Note, Oracle, Outcome, Report, Test, discover, find_clang, parse_args,
-    parse_test, run_one, run_test,
+    Allow, Capability, Expected, Note, Oracle, Outcome, Report, Symlink, Test, discover,
+    find_clang, parse_args, parse_test, run_one, run_test,
 };
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-slip");
@@ -96,13 +97,20 @@ struct Case {
     name: String,
     /// The fixture's root, canonical.
     root: PathBuf,
+    /// `$SLIP_TEST_ROOT` of the run, if set: the work directory is then
+    /// under it (spec/harness.md §11.5), not under the fixture's target.
+    test_root: Option<PathBuf>,
 }
 
 impl Case {
     fn new(name: &str) -> Case {
         let f = Fixture::empty(&format!("transform-{name}"));
         let root = f.root().canonicalize().unwrap();
-        Case { _fixture: f, name: name.to_owned(), root }
+        Case { _fixture: f, name: name.to_owned(), root, test_root: None }
+    }
+    /// [`Case::new`], run with `$SLIP_TEST_ROOT` set to `test_root`.
+    fn under(name: &str, test_root: &Path) -> Case {
+        Case { test_root: Some(test_root.to_owned()), ..Case::new(name) }
     }
     fn dir(&self) -> PathBuf {
         self.root.join("tests/transform/rename").join(&self.name)
@@ -116,7 +124,11 @@ impl Case {
         std::fs::read_to_string(self.dir().join(rel)).ok()
     }
     fn work(&self) -> PathBuf {
-        self.root.join("target/transform/rename").join(&self.name)
+        let base = match &self.test_root {
+            None => self.root.join("target/transform"),
+            Some(t) => t.join("transform").join(self.root.file_name().unwrap()),
+        };
+        base.join("rename").join(&self.name)
     }
     fn tree(&self) -> PathBuf {
         self.work().join("tree")
@@ -451,7 +463,16 @@ fn standard_ov(
     files: &[(&str, &str, &str)],
     edit: impl FnOnce(String) -> String,
 ) -> (Case, Records) {
-    let c = Case::new(name);
+    standard_in(Case::new(name), test_txt, files, edit)
+}
+
+/// [`standard_ov`] for the case `c`.
+fn standard_in(
+    c: Case,
+    test_txt: &str,
+    files: &[(&str, &str, &str)],
+    edit: impl FnOnce(String) -> String,
+) -> (Case, Records) {
     let set = tree_set(&c);
     let r = c.records_ov("run", &set, State::Verified, |_| {}, &overlay_with(&c, &set, files));
     let script = edit(good_script(&r));
@@ -492,6 +513,7 @@ fn refuse(s: &mut EditSet) {
         hi: 0,
         reason: Reason::None,
         subject: None,
+        display: None,
         macro_site: None,
         other: None,
         observers: 0,
@@ -634,11 +656,50 @@ fn s6_2_parse_malformed() {
         ("timeout: +5\n", "test.txt:4: timeout: `+5` is not a number of seconds"),
         ("timeout: 9999999999999999999999\n", "test.txt:4: timeout: `9999999999999999999999`"),
         ("timeout: 5\ntimeout: 5\n", "test.txt:5: `timeout` given twice"),
+        ("require: magic\n", "test.txt:4: require: `magic` is not `case-insensitive`"),
+        (
+            "require: case-insensitive\nrequire: case-insensitive\n",
+            "test.txt:5: require: `case-insensitive` given twice",
+        ),
+        ("symlink: noarrow\n", "test.txt:4: symlink: `noarrow` is not `<link> -> <target>`"),
+        ("symlink: a -> b c\n", "test.txt:4: symlink: `a -> b c` is not `<link> -> <target>`"),
+        ("symlink: /abs -> a.cpp\n", "test.txt:4: `/abs` is not a path relative to the tree"),
+        ("symlink: ../up -> a.cpp\n", "test.txt:4: `../up` is not a path relative to the tree"),
+        ("symlink: a.cpp -> b.cpp\n", "test.txt:4: symlink: `a.cpp` is already in pre/"),
+        ("symlink: l -> a.cpp\nsymlink: l -> a.cpp\n", "test.txt:5: symlink: `l` given twice"),
+        (
+            "symlink: a.cpp/x -> ../a.cpp\n",
+            "test.txt:4: symlink: `a.cpp/x` sits under file `a.cpp` of pre/",
+        ),
+        (
+            "symlink: l -> a.cpp\nsymlink: l/x -> ../a.cpp\n",
+            "test.txt:5: symlink: `l/x` sits under symlink `l`",
+        ),
+        (
+            "symlink: l/x -> ../a.cpp\nsymlink: l -> a.cpp\n",
+            "test.txt:5: symlink: `l` is a prefix of another symlink",
+        ),
+        ("symlink: l -> /abs\n", "test.txt:4: symlink: target `/abs` is not a relative path"),
+        ("symlink: l -> ../out\n", "test.txt:4: symlink: target `../out` escapes the tree"),
+        ("symlink: l -> .\n", "test.txt:4: symlink: target `.` names the tree root"),
+        (
+            "symlink: a/b/up -> ../../c\nsymlink: z -> a/b/up/../..\n",
+            "test.txt:5: symlink: target `a/b/up/../..` passes through declared symlink `a/b/up`",
+        ),
+        (
+            "symlink: z -> a/b/up/../..\nsymlink: a/b/up -> ../../c\n",
+            "test.txt:4: symlink: target `a/b/up/../..` passes through declared symlink `a/b/up`",
+        ),
+        (
+            "symlink: l -> l\n",
+            "test.txt:4: symlink: target `l` passes through declared symlink `l`",
+        ),
     ];
     for (extra, want) in cases {
         let c = Case::new("malformed");
         c.write("test.txt", &format!("{base}{extra}"));
         c.write("pre/a.cpp", "");
+        c.write("pre/c/x.h", "");
         let e = parse_test(&c.dir()).unwrap_err();
         assert!(e.starts_with(want), "{extra:?}: {e}");
     }
@@ -2273,6 +2334,54 @@ fn s6_4_back() {
         cmdline::inverse(&["rename", "--from", "f", "--to", "g", "--to", "h"].map(String::from)),
         None
     );
+
+    // WP-160 item 3: back accepts verified <-> verified_with_residue modulo
+    // residue on one side, and still rejects not_verified / refused.
+    let (c, _) = standard("back-res-reverse", TEST_TXT, |g| {
+        g.replacen("out state verified\n", "out state verified_with_residue\n", 1)
+    });
+    assert_eq!(c.run(), Outcome::Pass, "forward verified + backward verified_with_residue passes");
+
+    let res_txt = "spec: harness §6.4\nrun: rename --from a::f --to g\n\
+                   state: verified_with_residue\nallow: residue\n\
+                   oracle: no-mutation the case answers no mutated check\n";
+    let c = Case::new("back-res-forward");
+    let set = tree_set(&c);
+    let r = c.records_ov(
+        "run",
+        &set,
+        State::VerifiedWithResidue,
+        |res| {
+            res.residue.push(Residue {
+                category: Category::NotCompiled,
+                file: c.tree().join("a.cpp").to_str().unwrap().as_bytes().to_vec(),
+                lo: 0,
+                hi: 1,
+                line: 1,
+                column: 1,
+            });
+        },
+        &overlay_with(&c, &set, &[("a.cpp", PRE, POST)]),
+    );
+    // Forward is verified_with_residue (exit 1); inverse (`--from a::g`) ends verified (exit 0).
+    let script = good_script(&r)
+        .replacen("out state verified_with_residue\n", "out state verified\n", 1)
+        .replacen("== check 0\n", "exit 1\n== check 0\n", 1);
+    c.write("test.txt", res_txt);
+    c.write("pre/a.cpp", PRE);
+    c.write("pre/fake.txt", &script);
+    c.write("post/a.cpp", POST);
+    c.write("expect.txt", &golden(&main_out(&r)));
+    assert_eq!(c.run(), Outcome::Pass, "forward verified_with_residue + backward verified passes");
+
+    // Still fails if backward is refused.
+    let (c, _) = standard("back-refused", TEST_TXT, |g| {
+        g.replacen("out state verified\n", "out state refused\n", 1)
+    });
+    assert_eq!(
+        fail_message(&c.run()),
+        "back: `rename --from a::g --to f` ends in state refused, the run in verified"
+    );
 }
 
 /// A stand-in clang that logs `<dir> <args>`, rejects a main file that
@@ -2311,7 +2420,8 @@ fn s6_4_clang() {
     assert!(!r.clang_skipped && skips(&r).is_empty(), "{r:?}");
     let (t, w) = (c.tree(), c.work());
     let (t, w) = (t.display(), w.display());
-    let line = format!("{t} -std=c++20 -I{t} -I{t}/dep -c a.cpp -fsyntax-only");
+    let line =
+        format!("{t} -std=c++20 -I{t} -I{t}/dep -c a.cpp -fsyntax-only -fno-crash-diagnostics");
     assert_eq!(
         std::fs::read_to_string(c.root.join("clang.log")).unwrap(),
         format!("{line}\n{line} -MD -MF {w}/clang/0.d -MT dep\n")
@@ -2374,6 +2484,125 @@ fn s6_4_clang() {
     assert!(!r.clang_skipped);
     assert!(!c.root.join("clang.log").exists());
     assert!(r.notes.iter().any(|n| n.oracle == Oracle::Clang && n.off));
+}
+
+// §6.4 / §11.5 / WP-167: clang invocations isolate TMPDIR inside `<work>/clang/tmp`
+// (cleaned up with the case) and pass `-fno-crash-diagnostics`; a crashing clang
+// is reported as ERROR (pre-image) or FAIL (post-image) and leaves zero entries in
+// the inherited TMPDIR given to `cargo xtask transform`.
+#[test]
+fn s6_4_clang_tmp_isolated_and_crash_reported() {
+    let (c, _) = standard("clang-tmp-pass", TEST_TXT, |g| g);
+    let isolated_tmp = c.root.join("isolated-tmp");
+    std::fs::create_dir_all(&isolated_tmp).unwrap();
+
+    // Stand-in clang that requires `-fno-crash-diagnostics`, writes a marker
+    // file into `$TMPDIR`, and succeeds normally.
+    let clang_ok = c.root.join("bin/clang-tmp");
+    std::fs::create_dir_all(clang_ok.parent().unwrap()).unwrap();
+    std::fs::write(
+        &clang_ok,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         no_crash=; prev=; mf=; f=\n\
+         for a in \"$@\"; do\n\
+           [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1\n\
+           [ \"$prev\" = -c ] && f=$a\n\
+           [ \"$prev\" = -MF ] && mf=$a\n\
+           prev=$a\n\
+         done\n\
+         [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 99; }\n\
+         : > \"$TMPDIR/main-deadbe.cpp\"\n\
+         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&clang_ok, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&clang_ok);
+
+    let (code, out, err) = xtask_env(
+        &c.root,
+        &["--slip", FAKE],
+        &[("TMPDIR", isolated_tmp.to_str().unwrap()), ("SLIP_CLANG", clang_ok.to_str().unwrap())],
+    );
+    assert_eq!(code, Some(0), "stdout:\n{out}\nstderr:\n{err}");
+    let leaked: Vec<_> = std::fs::read_dir(&isolated_tmp)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name()))
+        .collect();
+    assert!(leaked.is_empty(), "xtask transform leaked into inherited TMPDIR: {leaked:?}");
+    assert!(!c.work().exists(), "passing test work dir should be removed");
+
+    // Stand-in clang that simulates a crash (exit 139) and writes to `$TMPDIR`
+    // when triggered by `CLANG_CRASH` in the source file.
+    let make_crash_clang = |case: &Case| -> PathBuf {
+        let p = case.root.join("bin/clang-crash");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(
+            &p,
+            "#!/bin/sh\n\
+             [ \"$1\" = --probe ] && exit 0\n\
+             prev=; mf=; f=\n\
+             for a in \"$@\"; do\n\
+               [ \"$prev\" = -c ] && f=$a\n\
+               [ \"$prev\" = -MF ] && mf=$a\n\
+               prev=$a\n\
+             done\n\
+             crash=\n\
+             while IFS= read -r line; do\n\
+               case \"$line\" in *CLANG_CRASH*) crash=1 ;; esac\n\
+             done < \"$f\"\n\
+             if [ -n \"$crash\" ]; then\n\
+               : > \"$TMPDIR/main-crash0.cpp\"\n\
+               echo 'clang++-19: error: clang frontend command failed with exit code 139' >&2\n\
+               exit 139\n\
+             fi\n\
+             [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+             exit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(&p);
+        p
+    };
+
+    // Crash on pre-image -> ERROR with exit 139 + stderr, nothing in isolated TMPDIR.
+    let (c_pre, _) = standard("clang-crash-pre", TEST_TXT, |g| g);
+    c_pre.write("pre/a.cpp", &format!("{PRE}// CLANG_CRASH\n"));
+    c_pre.write("post/a.cpp", &format!("{POST}// x\n"));
+    let crash_pre = make_crash_clang(&c_pre);
+    let iso_pre = c_pre.root.join("isolated-tmp");
+    std::fs::create_dir_all(&iso_pre).unwrap();
+    let (code, out, _) = xtask_env(
+        &c_pre.root,
+        &["--slip", FAKE],
+        &[("TMPDIR", iso_pre.to_str().unwrap()), ("SLIP_CLANG", crash_pre.to_str().unwrap())],
+    );
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("ERROR rename/clang-crash-pre:"), "{out}");
+    assert!(out.contains("exit 139"), "{out}");
+    assert!(out.contains("clang frontend command failed"), "{out}");
+    assert!(std::fs::read_dir(&iso_pre).unwrap().next().is_none());
+
+    // Crash on post-image -> FAIL with exit 139 + stderr, nothing in isolated TMPDIR.
+    let post = format!("{POST}// CLANG_CRASH\n");
+    let (c_post, _) = standard_ov("clang-crash-post", TEST_TXT, &[("a.cpp", PRE, &post)], |g| {
+        g.replace(&esc(POST), &esc(&post))
+    });
+    c_post.write("post/a.cpp", &post);
+    let crash_post = make_crash_clang(&c_post);
+    let iso_post = c_post.root.join("isolated-tmp");
+    std::fs::create_dir_all(&iso_post).unwrap();
+    let (code, out, _) = xtask_env(
+        &c_post.root,
+        &["--slip", FAKE],
+        &[("TMPDIR", iso_post.to_str().unwrap()), ("SLIP_CLANG", crash_post.to_str().unwrap())],
+    );
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("FAIL rename/clang-crash-post:"), "{out}");
+    assert!(out.contains("exit 139"), "{out}");
+    assert!(out.contains("clang frontend command failed"), "{out}");
+    assert!(std::fs::read_dir(&iso_post).unwrap().next().is_none());
 }
 
 // §6.4: the compiler is $SLIP_CLANG, else clang++-19, else clang++ on PATH.
@@ -2937,6 +3166,7 @@ fn xtask_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, 
         .env("CARGO_MANIFEST_DIR", root.join("xtask"))
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("PATH", root.join("no-such-bin"))
+        .env_remove("SLIP_TEST_ROOT")
         .env_remove("SLIP_CLANG")
         .env_remove("SLIP_REQUIRE_ALL");
     for (k, v) in env {
@@ -2965,8 +3195,12 @@ fn s6_3_the_command() {
     // More tests in the same fixture: the same tree path is not theirs,
     // so each has records of its own.
     let add = |name: &str, txt: &str, edit: &dyn Fn(String) -> String| {
-        let c =
-            Case { _fixture: Fixture::empty("unused"), name: name.to_owned(), root: root.clone() };
+        let c = Case {
+            _fixture: Fixture::empty("unused"),
+            name: name.to_owned(),
+            root: root.clone(),
+            test_root: None,
+        };
         let r = c.records(name, &tree_set(&c), State::Verified, |_| {});
         c.write("test.txt", txt);
         c.write("pre/a.cpp", PRE);
@@ -3168,4 +3402,158 @@ fn s6_3_usage() {
         ),
         "{err}"
     );
+}
+
+// ---------------------------------------------------------------- work directories (§11.5)
+
+// §11.5: the base of the work directories: `$SLIP_TEST_ROOT/transform/
+// <checkout>` when set and not empty, else `<target>/transform`; a
+// relative value is refused.
+#[test]
+fn s11_5_work_base() {
+    use std::ffi::OsStr;
+    use xtask::transform::{target_dir, work_base};
+    let root = Path::new("/r/checkout-a");
+    let target = target_dir(root).join("transform");
+    assert_eq!(work_base(root, None), Ok(target.clone()));
+    assert_eq!(work_base(root, Some(OsStr::new(""))), Ok(target));
+    assert_eq!(
+        work_base(root, Some(OsStr::new("/t"))),
+        Ok(PathBuf::from("/t/transform/checkout-a"))
+    );
+    assert_eq!(
+        work_base(root, Some(OsStr::new("t"))),
+        Err("SLIP_TEST_ROOT=t: not an absolute path".to_owned())
+    );
+}
+
+// §11.5: with SLIP_TEST_ROOT set, every work directory is under
+// `$SLIP_TEST_ROOT/transform/<checkout>/`, nothing is made under the
+// target directory, a passing test's is removed and a failing one's kept
+// and printed at that path; unset, they are under the target directory
+// (`s6_3_the_command`).
+#[test]
+fn s11_5_work_directories_under_slip_test_root() {
+    let t = Fixture::empty("transform-test-root");
+    let test_root = t.root().canonicalize().unwrap();
+    let (a, _) = standard_in(
+        Case::under("a-pass", &test_root),
+        &format!("{TEST_TXT}oracle: no-clang none\n"),
+        &[("a.cpp", PRE, POST)],
+        |g| g,
+    );
+    let root = a.root.clone();
+    // A second test in the same fixture.
+    let b = Case {
+        _fixture: Fixture::empty("unused"),
+        name: "b-fail".into(),
+        root: root.clone(),
+        test_root: Some(test_root.clone()),
+    };
+    let r = b.records("b-fail", &tree_set(&b), State::Verified, |_| {});
+    b.write("test.txt", &format!("{TEST_TXT}oracle: no-clang none\n"));
+    b.write("pre/a.cpp", PRE);
+    b.write("pre/fake.txt", &good_script(&r).replace("out map: selected 1", "out map: selected 2"));
+    b.write("post/a.cpp", POST);
+    b.write("expect.txt", &golden(&main_out(&r)));
+
+    let env = [("SLIP_TEST_ROOT", test_root.to_str().unwrap())];
+    let (code, out, _) = xtask_env(&root, &["--slip", FAKE, "--no-clang"], &env);
+    let base = test_root.join("transform").join(root.file_name().unwrap()).join("rename");
+    assert_eq!(a.work(), base.join("a-pass"));
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.starts_with(&format!(
+            "FAIL rename/b-fail: output line 4: expected `map: selected 1, ok 1, not ok 0, \
+             failed runs 0`, got `map: selected 2, ok 1, not ok 0, failed runs 0`\n  kept {}\n\
+             transform: 1 passed, 1 failed\n",
+            base.join("b-fail").display()
+        )),
+        "{out}"
+    );
+    assert!(base.join("b-fail/tree/a.cpp").is_file());
+    assert!(!base.join("a-pass").exists(), "a passing test's directory is removed");
+    assert!(!root.join("target").exists(), "nothing under the target directory");
+    let (code, out, _) = xtask_env(&root, &["--slip", FAKE, "--no-clang", "--only", "a-"], &env);
+    assert_eq!(code, Some(0), "{out}");
+    // A relative value is refused before any test runs.
+    let (code, out, _) = xtask_env(&root, &["--slip", FAKE], &[("SLIP_TEST_ROOT", "rel")]);
+    assert_eq!(
+        (code, out.as_str()),
+        (Some(1), "transform: SLIP_TEST_ROOT=rel: not an absolute path\n")
+    );
+    assert!(!root.join("target").exists() && !root.join("rel").exists());
+}
+
+// §6.2 (WP-160): `symlink: <link> -> <target>` creates symbolic links in the
+// work tree (never stored in git), keeps them across `restore_tree` and
+// `--bless`, and fails if `slip` removes or alters one.
+#[test]
+fn s6_2_symlink_directive() {
+    let txt = format!("{TEST_TXT}symlink: sub/link.h -> ../h.h\nsymlink: link.h -> h.h\n");
+    let (c, _) = standard("sym-ok", &txt, |g| g);
+    c.write("pre/h.h", "int h();\n");
+    let t = c.test();
+    assert_eq!(
+        t.symlinks,
+        [
+            Symlink { link: "link.h".into(), target: "h.h".into() },
+            Symlink { link: "sub/link.h".into(), target: "../h.h".into() },
+        ]
+    );
+    assert_eq!(c.run(), Outcome::Pass);
+    // `--bless` succeeds with unchanged runner-made symlinks.
+    assert_eq!(c.run_with(None, true), Outcome::Pass);
+    // If `slip` removes a runner-made symlink, the test fails naming it.
+    let (c, _) =
+        standard("sym-broken", &txt, |g| g.replace("write a.cpp ", "remove link.h\nwrite a.cpp "));
+    c.write("pre/h.h", "int h();\n");
+    assert!(fail_message(&c.run()).contains("link.h"), "removing a runner-made symlink must fail");
+}
+
+// §6.2 & §6.3 (WP-160): `require: case-insensitive` skips on a case-sensitive
+// work directory (exit 0, counted as skipped), and becomes ERROR under
+// `SLIP_REQUIRE_ALL=1` (exit 1).
+#[test]
+fn s6_2_require_case_insensitive() {
+    let t = Fixture::empty("transform-req-ci");
+    let test_root = t.root().canonicalize().unwrap();
+    let folds = tree::folds_case(&test_root).unwrap();
+    let txt = format!("{TEST_TXT}require: case-insensitive\noracle: no-clang none\n");
+    let (c, _) =
+        standard_in(Case::under("req-ci", &test_root), &txt, &[("a.cpp", PRE, POST)], |g| g);
+    assert_eq!(c.test().require, [Capability::CaseInsensitive]);
+    let env = [("SLIP_TEST_ROOT", test_root.to_str().unwrap())];
+    if folds {
+        // On a case-folding volume the test runs and passes.
+        assert_eq!(c.run(), Outcome::Pass);
+        let (code, out, _) = xtask_env(&c.root, &["--slip", FAKE, "--no-clang"], &env);
+        assert_eq!(
+            (code, out.as_str()),
+            (
+                Some(0),
+                "transform: 1 passed, 0 failed\noracles: 2 off, 0 skipped (--verbose names them)\n"
+            )
+        );
+    } else {
+        // On a case-sensitive volume the test is SKIP (gate passes), and
+        // ERROR under SLIP_REQUIRE_ALL=1 (gate fails).
+        assert!(matches!(c.run(), Outcome::Skip(_)));
+        let (code, out, _) = xtask_env(&c.root, &["--slip", FAKE, "--no-clang"], &env);
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains("SKIP rename/req-ci:"), "{out}");
+        assert!(out.contains("transform: 0 passed, 0 failed, 1 skipped\n"), "{out}");
+        assert!(!c.work().exists(), "a skipped test's work dir is removed");
+        let (code, out, _) = xtask_env(
+            &c.root,
+            &["--slip", FAKE, "--no-clang"],
+            &[("SLIP_TEST_ROOT", test_root.to_str().unwrap()), ("SLIP_REQUIRE_ALL", "1")],
+        );
+        assert_eq!(code, Some(1), "{out}");
+        assert!(
+            out.contains("ERROR rename/req-ci:") && out.contains("(SLIP_REQUIRE_ALL=1)"),
+            "{out}"
+        );
+        assert!(out.contains("transform: 0 passed, 0 failed, 1 error\n"), "{out}");
+    }
 }

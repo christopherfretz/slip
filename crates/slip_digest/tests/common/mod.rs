@@ -13,6 +13,16 @@
 
 #![allow(dead_code, reason = "each runner uses a part")]
 
+#[path = "../../../slip_kiln/tests/common/work_root.rs"]
+pub mod work_root;
+
+/// The directory under which a test makes the trees a front end, `slip`
+/// or `slip_apply` reads: under `$SLIP_TEST_ROOT` when set, else
+/// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5).
+pub fn work_root() -> PathBuf {
+    work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+}
+
 pub mod pairs;
 pub mod rules;
 
@@ -467,6 +477,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
             head.line()
         ));
     }
+    check_invariant_counters(side, errors, &output)?;
     let units = index(&output);
     if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
         eprintln!("--- {} side {side:?}: kiln {}", rel(dir), head.line());
@@ -491,6 +502,35 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         }
     }
     Ok(Digested { output, units, errors, diagnostics })
+}
+
+fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<(), String> {
+    // WP-155 (second fix round, rule 3): every local function with
+    // `constructor`, `destructor` or `used` the mark could place, it
+    // placed, in every fixture of every runner.
+    let unplaced = output.counters.iter().find(|c| c.name == "digest.emitted.unplaced");
+    if unplaced.is_none_or(|c| c.value != 0) {
+        return Err(format!("side {side:?}: digest.emitted.unplaced is {unplaced:?}, not 0"));
+    }
+    // WP-158 (`spec/digest.md` §13): every function body and default
+    // argument Kiln instantiated is held by a unit, in every fixture of
+    // every runner.
+    let unheld = output.counters.iter().find(|c| c.name == "digest.instantiated.unheld");
+    if unheld.is_none_or(|c| c.value != 0) {
+        return Err(format!("side {side:?}: digest.instantiated.unheld is {unheld:?}, not 0"));
+    }
+    // WP-136 (`spec/digest.md` §10, §12): an observer with no error
+    // diagnostic must have no invalid declaration without Kiln's
+    // `subst_failed` mark.
+    if errors == 0 {
+        let unmarked = output.counters.iter().find(|c| c.name == "digest.invalid.unmarked");
+        if unmarked.is_none_or(|c| c.value != 0) {
+            return Err(format!(
+                "side {side:?}: digest.invalid.unmarked is {unmarked:?}, not 0 (with 0 errors)"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Parses one side of the test in `dir` as [`digest_side_with`] does and
@@ -536,6 +576,18 @@ pub fn with_side<R: Send>(
         ));
     }
     Ok(r)
+}
+
+/// Unwraps a side-helper `Result` for tests that intentionally skip sides the
+/// snippet front end cannot parse: returns `Ok(Some(v))` on `Ok(v)`, `Ok(None)`
+/// on a parse refusal, and `Err(e)` when the callback or front end panicked.
+#[allow(dead_code, reason = "used by tests that tolerate unparsed sides")]
+pub fn skip_unparsed<T>(r: Result<T, String>) -> Result<Option<T>, String> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.contains("panicked:") => Err(e),
+        Err(_) => Ok(None),
+    }
 }
 
 /// A side as [`digest_side_with`] gives it, from an `Output` a caller of
@@ -934,6 +986,8 @@ pub fn pool_map_timed<T: Sync, R: Send>(
                         let n = next.fetch_add(1, Ordering::Relaxed);
                         let Some(item) = items.get(n) else { break };
                         let start = std::time::Instant::now();
+                        // Deliberate catch: callers propagate `Err` into test
+                        // failures so other pool items still run and report.
                         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item)))
                             .map_err(|p| panic_text(&*p));
                         if tx.send((n, (r, start.elapsed()))).is_err() {

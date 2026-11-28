@@ -39,27 +39,44 @@ fn input(message: impl std::fmt::Display) -> Failure {
     Failure::Input(format!("verify: {message}"))
 }
 
+/// Checks that `plan_id` has a map run record in `store` and that its
+/// `tool_kiln` matches this binary's [`slip_kiln::kiln_version`] (naming both
+/// Kiln identities on mismatch).
+fn check_map_run(store: &Store, plan_id: &Digest) -> Result<()> {
+    let Some(map_bytes) = store
+        .latest_run(plan_id, Phase::Map)
+        .map_err(|e| commands::store_failure(store.root(), &e))?
+    else {
+        return Err(input(format!(
+            "plan {plan_id} has no map run in the store {}; run slip parse first",
+            store.root().display()
+        )));
+    };
+    let map_run = RunRecord::from_bytes(&map_bytes)
+        .map_err(|e| input(format!("plan {plan_id}'s latest map run record: {e}")))?;
+    let current_kiln = slip_kiln::kiln_version();
+    if map_run.run.tool_kiln != current_kiln {
+        return Err(input(format!(
+            "plan {plan_id}'s latest map run was made with kiln {}, but this slip links \
+             kiln {current_kiln}; run slip parse again with this slip",
+            map_run.run.tool_kiln,
+        )));
+    }
+    Ok(())
+}
+
 fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
     // The store, exclusively, and at once the signal handling (§8.2).
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
 
-    let (plan, plan_id) = commands::load_plan(&store, &a.plan)?;
+    let (plan, plan_id) = commands::load_plan_for_kiln(&store, &a.plan)?;
 
     let (declared_id, declared) = publish_declared(&store, a.declared.as_deref())?;
 
     let image = Image::from_args(&a.image).map_err(input)?;
 
-    if store
-        .latest_run(&plan_id, Phase::Map)
-        .map_err(|e| commands::store_failure(store.root(), &e))?
-        .is_none()
-    {
-        return Err(input(format!(
-            "plan {plan_id} has no map run in the store {}; run slip parse first",
-            store.root().display()
-        )));
-    }
+    check_map_run(&store, &plan_id)?;
     if store
         .is_transform_round(&plan_id, a.round)
         .map_err(|e| commands::store_failure(store.root(), &e))?
@@ -131,12 +148,13 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
             // `mismatch` need it as well, `state` taking either as
             // `failed` without an `ok` one.)
             Some(Status::Ok | Status::Diagnosed | Status::Rejected) => {
-                map_status(&store, &plan_id, &o.id)?
+                map_status(&store, &plan_id, 0, &o.id)?
             }
             Some(Status::Failed) | None => None,
         };
         let position = positions[&o.id];
         report.add_at(position, &o.id, &o.main.path, verify.as_ref(), map);
+        report.directory_at(position, &o.command.directory);
     }
 
     if let Some(path) = &a.report {
@@ -152,8 +170,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
 }
 
 /// The declared changes of `--declared` (or none): read, validated (a
-/// `DECL` container whose rule table holds no rule §2.1 refuses) and
-/// published to the store; their content id and their decoding.
+/// `DECL` container whose rule table holds no rule §2.1 refuses, and
+/// whose `files` exist and are spelled on disk,
+/// [`crate::commands::entries_on_disk`]) and published to the store;
+/// their content id and their decoding.
 fn publish_declared(store: &Store, path: Option<&Path>) -> Result<(Digest, Declared)> {
     let bytes = match path {
         Some(path) => {
@@ -167,6 +187,12 @@ fn publish_declared(store: &Store, path: Option<&Path>) -> Result<(Digest, Decla
             // and why, in the form of the container's own rule errors.
             if let Some((index, what)) = declared.rules().refused() {
                 return Err(Failure::Input(format!("{}: rule {index}: {what}", path.display())));
+            }
+            // `spec/edits.md` §2.1 (WP-151): the run's files exist and are
+            // spelled on disk, before the file is published or a job runs.
+            if let Some(files) = declared.files() {
+                commands::entries_on_disk(files)
+                    .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
             }
             bytes
         }
@@ -207,13 +233,13 @@ fn print(
 
 /// What `verify` appends to the worker command of `parse` (§8.7): both
 /// always passed.
-fn worker_options(findings: u64, locate: u64) -> [OsString; 4] {
+pub(crate) fn worker_options(findings: u64, locate: u64) -> [OsString; 4] {
     ["--findings".into(), findings.to_string().into(), "--locate".into(), locate.to_string().into()]
 }
 
 /// The `shard` of each observer's last `Job` entry in the run record (the
 /// entries are in completion order; `None`: the last attempt wrote none).
-fn last_shards(record: &RunRecord) -> HashMap<Digest, Option<Digest>> {
+pub(crate) fn last_shards(record: &RunRecord) -> HashMap<Digest, Option<Digest>> {
     record.jobs.iter().map(|j| (j.observer, j.shard)).collect()
 }
 
@@ -222,7 +248,7 @@ fn last_shards(record: &RunRecord) -> HashMap<Digest, Option<Digest>> {
 /// content id is the `shard` of the observer's last entry in the run
 /// record. Anything else is no shard (`Report::add` with `None`: the
 /// observer is `failed`).
-fn this_runs_shard(
+pub(crate) fn this_runs_shard(
     store: &Store,
     plan: &Digest,
     round: u64,
@@ -245,26 +271,55 @@ fn ours(bytes: &[u8], expected: &Digest) -> Option<Shard> {
     }
 }
 
-/// The observer's map shard of round 0 as the run reads it: its status and
-/// content id, from one decode (`None`: absent; `MapShard::Unusable`: bytes
-/// that are not a valid shard of phase `map`, round 0 and this observer).
-/// The id is what a `verified` or `mismatch` verdict must name as its `pre`
-/// (`spec/verify.md` §9.3, WP-114).
-fn map_status(store: &Store, plan: &Digest, observer: &Digest) -> Result<Option<MapShard>> {
+/// What is at the address of an observer's map shard of a round.
+pub(crate) enum MapRead {
+    /// A valid shard of phase `map`, that round and the observer, and its
+    /// content id.
+    Shard(Box<Shard>, Digest),
+    /// Bytes that are not that.
+    Unusable,
+}
+
+/// The observer's map shard of `round` as read from the store, from one
+/// decode (`None`: absent). Shared by `slip verify` (round 0) and `slip check` (the
+/// transform's round, WP-076).
+pub(crate) fn read_map_shard(
+    store: &Store,
+    plan: &Digest,
+    round: u64,
+    observer: &Digest,
+) -> Result<Option<MapRead>> {
     let bytes = store
-        .read_shard(plan, Phase::Map, 0, observer)
+        .read_shard(plan, Phase::Map, round, observer)
         .map_err(|e| commands::store_failure(store.root(), &e))?;
     Ok(bytes.map(|b| match Shard::from_bytes_with_id(&b) {
-        Ok((s, id)) if s.observer == *observer && s.phase == Phase::Map && s.round == 0 => {
-            MapShard::Read { status: s.outcome.status, id }
+        Ok((s, id)) if s.observer == *observer && s.phase == Phase::Map && s.round == round => {
+            MapRead::Shard(Box::new(s), id)
         }
-        _ => MapShard::Unusable,
+        _ => MapRead::Unusable,
+    }))
+}
+
+/// The observer's map shard of `round` as the run reads it: its status and
+/// content id (`None`: absent; `MapShard::Unusable`: bytes that are not a
+/// valid shard of phase `map`, that round and this observer). The id is
+/// what a `verified` or `mismatch` verdict must name as its `pre`
+/// (`spec/verify.md` §9.3, WP-114).
+pub(crate) fn map_status(
+    store: &Store,
+    plan: &Digest,
+    round: u64,
+    observer: &Digest,
+) -> Result<Option<MapShard>> {
+    Ok(read_map_shard(store, plan, round, observer)?.map(|r| match r {
+        MapRead::Shard(s, id) => MapShard::Read { status: s.outcome.status, id },
+        MapRead::Unusable => MapShard::Unusable,
     }))
 }
 
 /// The JSON report, written to a file beside `path` and renamed over it
 /// (§8.7), so that a reader sees no report or a whole one.
-fn write_report(path: &Path, report: &json::Value) -> Result<()> {
+pub(crate) fn write_report(path: &Path, report: &json::Value) -> Result<()> {
     let failure = |e: &dyn std::fmt::Display| Failure::Input(format!("{}: {e}", path.display()));
     let mut text = json::write_pretty(report).map_err(|e| failure(&e))?;
     if !text.ends_with('\n') {
@@ -351,6 +406,7 @@ mod tests {
             names: None,
             negatives: None,
             found: None,
+            rebuilt_use: None,
         }
         .to_bytes()
     }
@@ -430,11 +486,11 @@ mod tests {
             bytes.outcome.status = Status::Ok;
             bytes.to_bytes()
         };
-        assert_eq!(map_status(&store, &plan, &a).unwrap(), None, "absent");
+        assert_eq!(map_status(&store, &plan, 0, &a).unwrap(), None, "absent");
         let ok = map(a, Phase::Map, 0);
         at(&a, &ok);
         let want = MapShard::Read { status: Status::Ok, id: content_id(&ok).unwrap() };
-        assert_eq!(map_status(&store, &plan, &a).unwrap(), Some(want));
+        assert_eq!(map_status(&store, &plan, 0, &a).unwrap(), Some(want));
         for (wrong, why) in [
             (map(b, Phase::Map, 0), "another observer's"),
             (map(a, Phase::Verify, 0), "another phase's"),
@@ -442,7 +498,11 @@ mod tests {
             (b"not a shard".to_vec(), "not a shard"),
         ] {
             at(&a, &wrong);
-            assert_eq!(map_status(&store, &plan, &a).unwrap(), Some(MapShard::Unusable), "{why}");
+            assert_eq!(
+                map_status(&store, &plan, 0, &a).unwrap(),
+                Some(MapShard::Unusable),
+                "{why}"
+            );
         }
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();

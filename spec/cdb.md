@@ -209,10 +209,13 @@ decides.
 3. The input, resolved against `directory`, must exist (`missing_file`
    otherwise). Any failure to resolve its real path is `missing_file`, with
    a detail saying "does not exist" when the file is not found and giving
-   the OS error otherwise.
+   the OS error otherwise. The real path is spelled as its directories
+   list it (`edits.md` §2.1, "One spelling"), whatever case `directory`
+   and the input are written in.
 4. Its real path must equal the real path of `file` resolved against
    `directory` (`malformed_entry`, "file does not match the command",
-   otherwise). A `file` whose real path cannot be resolved does not match.
+   otherwise), both spelled on disk. A `file` whose real path cannot be
+   resolved does not match.
 
 **Result.** `Command.directory` is the entry's `directory` as given;
 `Command.argv` is `argv[0]` followed by the kept arguments in their original
@@ -343,6 +346,22 @@ In this order; the first that applies decides.
    - what it refuses with `drv_front_end_unsupported` when written on the
      command line: `-verify` (`Args::verify`), `-include-pch`
      (`pch.include`).
+   - Slip's own refusal (not the entry's): `-working-directory`
+     (`Args::working_directory`, WP-148: changing the front end's working
+     directory from the command line would make relative lookup entries
+     disagree with `Command.directory`); a flag that reads a file or
+     names a search directory Slip's lookup guards do not model
+     (`spec/verify.md` §5.3): `-imacros` (`Args::imacros`), `-iprefix`
+     (`Args::iprefix`), `-iwithprefix`, `-iwithprefixbefore`
+     (`Args::prefixed_dirs`), each with its aliases; and Kiln's
+     tooling-client recording, dump and verification flags
+     (`-fkiln-written-ref-keys`, `-fkiln-static-init-facts`,
+     `-fkiln-fn-names`, `-fkiln-dump-fn-names`, `-fkiln-builtin-literals`,
+     `-fkiln-verify-subst-failed`, `-fkiln-dump-friend-forms`;
+     `slip_kiln::check::not_modelled`). Kiln's driver refused them as
+     unknown arguments at earlier pins; Slip keeps refusing them (WP-163,
+     WP-148, WP-173), and its parse refuses them too (`rejected`, before
+     Kiln runs).
 
    `UnsupportedFlag`, detail the argument responsible: the last argument
    of the shortest prefix `argv[1..=k]` of the command that is refused (in
@@ -404,7 +423,8 @@ may use threads. The result must not depend on how many.
   <os error>`, `its real path cannot be resolved: <os error>`), as are the
   two §2 errors (their detail unchanged). The error carries the database
   path as given. The first failing database, in the order given, is
-  reported. The configuration's `FileRef` is the real path, the number of
+  reported. The configuration's `FileRef` is the real path (spelled on
+  disk, `edits.md` §2.1), the number of
   bytes read and the content digest of those bytes.
 - **Merging.** Entries are keyed by `ObserverId`. The first entry's
   normalised main path and language are kept for the observer.

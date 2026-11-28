@@ -117,6 +117,12 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
     out
 }
 
+/// The display name of one unit entity `e` of `kind` (for tests).
+#[cfg(test)]
+pub(crate) fn unit_name(w: &Walk<'_>, e: DeclId, kind: KeyKind) -> String {
+    Names::new(w).unit(e, e, kind)
+}
+
 /// The name of the entity `e` (a declaration that is its entity, as
 /// `Walk::entity` gives it) for a person: the host's `display_string_of`
 /// (`spec/api.md` §6.3 rule 2, `docs/wp/WP-083.md`). Never hashed. It is
@@ -341,7 +347,7 @@ impl<'n, 'w> Names<'n, 'w> {
         let k = ast.decls.get(d).kind();
         if k == DeclKind::Friend {
             out.push(' ');
-            match ast.decls.friend_target(d) {
+            match slip_kiln::written::friend_target(ast, d) {
                 FriendTarget::Decl(x) => out.push_str(&self.plain(x)),
                 FriendTarget::Type { ty, owned_tag: _ } => {
                     out.push_str(&print_type(&ast.types, ast, ty, PrintOptions::CANONICAL));

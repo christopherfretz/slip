@@ -1,43 +1,41 @@
 //! `spec/edits.md` §7.1, `docs/wp/WP-066.md`: `parse_observer_with` with
 //! `ParseOptions::overlay` (Kiln's overlay, its WP-2390). Each case parses
-//! a tree in a directory under the target directory with an overlay and
+//! a tree in a directory under the work root (`common::work_root()`) with an overlay and
 //! checks it against the reference: the same command without an overlay
 //! over a copy of the tree in which the overlaid files hold the overlay's
 //! bytes, the two roots made the same string.
-//!
-//! The parse changes the process's current directory, so every test here
-//! holds [`LOCK`] and uses absolute paths only.
+
+mod common;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use slip_kiln::written::written_refs;
 use slip_kiln::{ParseOptions, Unit, parse_observer, parse_observer_with};
 use slip_model::hash::content_digest;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Shard, Status};
 
-static LOCK: Mutex<()> = Mutex::new(());
-
 /// One overlay entry: a real path and its replacement bytes.
 type Entry = (Vec<u8>, Arc<[u8]>);
 
-/// A tree `a/` under the target directory and, for the reference, its copy
+/// A tree `a/` under the work root and, for the reference, its copy
 /// `b/`; removed on drop.
 struct Tree {
     base: PathBuf,
-    _lock: MutexGuard<'static, ()>,
 }
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("slip-kiln-overlay-{}-{name}", std::process::id()));
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let base = common::work_root()
+            .join(format!("slip-kiln-overlay-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("a")).unwrap();
         let base = std::fs::canonicalize(&base).unwrap();
-        Tree { base, _lock: lock }
+        Tree { base }
     }
 
     fn a(&self) -> PathBuf {
@@ -325,6 +323,8 @@ fn two_entries_of_one_file_are_err() {
     t.write("main.cpp", "#include \"h.h\"\n");
     t.write("h.h", "int h;\n");
     t.symlink("link.h", "h.h");
+    // Two names of one file (identity); the overlay is in memory and
+    // replaces neither (spec/harness.md §11.4).
     std::fs::hard_link(t.a().join("h.h"), t.a().join("hard.h")).unwrap();
     for other in ["link.h", "hard.h"] {
         let mut entries = vec![t.entry("h.h", "int a;\n"), t.entry(other, "int b;\n")];

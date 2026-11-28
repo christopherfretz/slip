@@ -3,6 +3,8 @@
 //! header check `transform-header`, and the headers under an ordinary C++26
 //! compiler. Decisions: `spec/landed/api/WP-082.md`.
 
+mod common;
+
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,8 @@ fn repository_resource() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource")
 }
 
-/// A directory of its own under the system temp directory, removed on drop.
+/// A directory of its own under the crate's work root (`common::work_root()`,
+/// `spec/harness.md` §11.5), removed on drop.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -29,7 +32,7 @@ impl Scratch {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir =
-            std::env::temp_dir().join(format!("slip-header-{}-{n}-{name}", std::process::id()));
+            common::work_root().join(format!("slip-header-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -257,6 +260,8 @@ fn on_path(name: &str) -> Option<PathBuf> {
 /// The distinct suitable compilers on `PATH`, by the file they resolve to.
 fn suitable_compilers(scratch: &Path) -> Vec<(String, String)> {
     let probe = scratch.join("probe.cpp");
+    let tmp = scratch.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(&probe, "int main() {}\n").unwrap();
     let mut seen = Vec::new();
     let mut found = Vec::new();
@@ -267,11 +272,12 @@ fn suitable_compilers(scratch: &Path) -> Vec<(String, String)> {
             continue;
         }
         seen.push(real);
-        let accepts = Command::new(name)
-            .args(["-std=c++26", "-fsyntax-only"])
-            .arg(&probe)
-            .output()
-            .is_ok_and(|o| o.status.success());
+        let mut cmd = Command::new(name);
+        cmd.args(["-std=c++26", "-fsyntax-only"]).env("TMPDIR", &tmp);
+        if name.starts_with("clang") {
+            cmd.arg("-fno-crash-diagnostics");
+        }
+        let accepts = cmd.arg(&probe).output().is_ok_and(|o| o.status.success());
         let version = Command::new(name)
             .arg("--version")
             .output()
@@ -309,15 +315,20 @@ fn s2_1_6_examples_under_another_compiler() {
     }
     let include = repository_resource().join("include");
     let examples = repository_resource().join("examples");
+    let tmp = s.0.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
     for (cxx, version) in &compilers {
         for example in ["swap_arguments.cpp", "rename_function.cpp"] {
             let file = examples.join(example);
-            let out = Command::new(cxx)
-                .args(["-std=c++26", "-fsyntax-only", "-I"])
+            let mut cmd = Command::new(cxx);
+            cmd.args(["-std=c++26", "-fsyntax-only", "-I"])
                 .arg(&include)
                 .arg(&file)
-                .output()
-                .unwrap();
+                .env("TMPDIR", &tmp);
+            if cxx.starts_with("clang") {
+                cmd.arg("-fno-crash-diagnostics");
+            }
+            let out = cmd.output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
             say(&format!(
                 "header.rs: {cxx} ({version}) -std=c++26 -fsyntax-only {example}: {}\n{stderr}",
@@ -332,4 +343,20 @@ fn s2_1_6_examples_under_another_compiler() {
             }
         }
     }
+}
+
+/// WP-171 item 6 (`spec/harness.md` §11.5): `Scratch` lives under the crate's
+/// work root (`common::work_root()`), not under `std::env::temp_dir()`.
+#[test]
+fn s11_5_scratch_is_under_work_root() {
+    let s = Scratch::new("work-root");
+    let root = common::work_root();
+    assert_eq!(
+        s.0.parent(),
+        Some(root.as_path()),
+        "Scratch directory {} must be under work_root {} (not system temp_dir {})",
+        s.0.display(),
+        root.display(),
+        std::env::temp_dir().display()
+    );
 }

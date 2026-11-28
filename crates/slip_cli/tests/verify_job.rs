@@ -2,13 +2,11 @@
 //! on trees the test writes. The map shard is made by `MapTask` and
 //! published to a store in a temporary directory under the target
 //! directory, then altered or removed as a case needs.
-//!
-//! A parse changes the process's current directory: every test that
-//! parses holds [`LOCK`], and every path is absolute.
+
+mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use slip_cli::image::{Image, RootMap};
 use slip_cli::verify_job::{Params, verify};
@@ -23,17 +21,14 @@ use slip_model::transform::Ownership;
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Shard, Status};
 
-static LOCK: Mutex<()> = Mutex::new(());
-
 /// A subject tree `s/`, a post tree `post-tree/` (a longer name, so that a
 /// path spelled in either differs in length) and a store, in a directory
-/// of their own that is removed on drop; the lock is held while it lives.
+/// of their own that is removed on drop.
 struct Tree {
     base: PathBuf,
     subject: PathBuf,
     post: PathBuf,
     store: Store,
-    _lock: MutexGuard<'static, ()>,
 }
 
 impl Drop for Tree {
@@ -54,11 +49,21 @@ impl Tree {
     /// A tree whose subject is `<base>/<subject>` and post tree
     /// `<base>/<post>`.
     fn new_in(name: &str, subject: &str, post: &str, files: &[(&str, &str)]) -> Tree {
+        Tree::new_under(&common::work_root(), name, subject, post, files)
+    }
+
+    /// `new_in` under `root`: the work root, or the folding root for a test
+    /// about spelling on a volume that folds (`common::folding_root`).
+    fn new_under(
+        root: &Path,
+        name: &str,
+        subject: &str,
+        post: &str,
+        files: &[(&str, &str)],
+    ) -> Tree {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp052-{name}-{}-{n}", std::process::id()));
+        let base = root.join(format!("wp052-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let base = std::fs::canonicalize(&base).unwrap();
@@ -71,7 +76,7 @@ impl Tree {
             write(&post.join(rel), text);
         }
         let store = Store::open(&base.join("store"), Access::Shared).unwrap();
-        Tree { base, subject, post, store, _lock: lock }
+        Tree { base, subject, post, store }
     }
 
     /// The observer compiling `s/a.cpp` from `s/`, by absolute path.
@@ -130,7 +135,7 @@ impl Tree {
     /// read-only; or, with `readonly`, these files of it read-only.
     fn files(&self, readonly: &[&str]) -> Ownership {
         let readonly = readonly.iter().map(|r| bytes(&self.subject.join(r))).collect();
-        Ownership { owned: vec![bytes(&self.subject)], readonly }
+        Ownership { owned: vec![bytes(&self.subject)], readonly, rebuilt: Vec::new() }
     }
 
     fn params(&self, declared: Declared) -> Params {
@@ -260,14 +265,18 @@ fn rename_ns(from_post: &str, to_pre: &str) -> Rule {
 }
 
 /// The §7.2 counters every verdict shard has.
-const VERIFY_COUNTERS: [&str; 12] = [
+const VERIFY_COUNTERS: [&str; 16] = [
     "verify.derived.only_post",
+    "verify.derived.only_post.emitted",
     "verify.derived.only_pre",
+    "verify.derived.only_pre.emitted",
     "verify.exemptions.used",
     "verify.findings",
     "verify.findings.changed",
     "verify.findings.derived_changed",
     "verify.findings.derived_indeterminate",
+    "verify.findings.derived_only_post",
+    "verify.findings.derived_only_pre",
     "verify.findings.added",
     "verify.findings.indeterminate",
     "verify.findings.removed",
@@ -1339,15 +1348,20 @@ fn l1_includer_directory_only() {
 // F2 (review), §5.3 G4: a response file the driver would read is a word
 // slip cannot examine; refused, the map job unchanged. Relative from a
 // directory outside the roots, and absolute in the subject.
+// Since WP-148 fix round 1 sets `FrontEndOptions::response_files = false`,
+// a bare `@file` word is rejected at parse time as an extra input; passing it
+// as a non-path option value (`-MT @...`) still parses cleanly so G4 is
+// exercised.
 #[test]
 fn g4_response_file() {
-    let tree = Tree::new("g4", &[("a.cpp", "int f() { return V; }\n"), ("flags.rsp", "-DV=1\n")]);
+    let tree = Tree::new("g4", &[("a.cpp", "int f() { return 1; }\n"), ("flags.rsp", "-DV=1\n")]);
     write(&tree.post.join("flags.rsp"), "-DV=2\n");
     for (dir, word) in [
         (tree.base.join("build"), "@../s/flags.rsp".to_owned()),
         (tree.subject.clone(), arg("@", &tree.subject.join("flags.rsp"))),
     ] {
-        let o = tree.observer_in(&dir, std::slice::from_ref(&word));
+        let flags = ["-MT".to_owned(), word.clone()];
+        let o = tree.observer_in(&dir, &flags);
         let m = tree.map(&o);
         assert_eq!(m.outcome.status, Status::Ok, "{:?}", m.outcome);
         let v = tree.verify(&o);
@@ -1373,16 +1387,19 @@ fn image_word(tree: &Tree, word: &str) -> String {
 // file system is case-sensitive.
 #[test]
 fn f3_case_insensitive_spelling() {
-    let tree = Tree::new(
+    let tree = Tree::new_under(
+        &common::folding_root(),
         "f3",
+        "s",
+        "post-tree",
         &[("a.cpp", "#include <h.h>\nint f() { return k; }\n"), ("inc/h.h", "const int k = 1;\n")],
     );
     write(&tree.post.join("inc/h.h"), "const int k = 2;\n");
     let upper = tree.base.join("S").join("inc");
-    if std::fs::metadata(&upper).is_err() {
-        eprintln!("f3_case_insensitive_spelling: SKIPPED, the file system is case-sensitive");
+    if common::folding_volume("f3_case_insensitive_spelling").is_none() {
         return;
     }
+    assert!(std::fs::metadata(&upper).is_ok(), "{} does not fold", upper.display());
     let o = tree.observer_in(&tree.subject, &[arg("-I", &upper)]);
     let m = tree.map(&o);
     let v = tree.verify(&o);
@@ -2921,6 +2938,45 @@ fn shard_view(tree: &Tree, v: &Shard, pre: Option<Digest>) -> String {
     text
 }
 
+// spec/verify.md §4 step 3, §7.2 (WP-155, fix round): a requalified call
+// that no longer considers a candidate whose default argument
+// instantiated `Tr<lib::X>::r = note()` gives `derived_only_pre`; the
+// edit the other way gives `derived_only_post`. Each kind's counter, and
+// its `.emitted` one, is exactly the side's: swapping the two fails.
+#[test]
+fn s4_3_emitted_counters_by_side() {
+    const Q4: &str = "inline int note() { return 0; }\n\
+        template <class T> struct Tr { static int r; };\n\
+        template <class T> int Tr<T>::r = note();\n\
+        namespace lib {\n\
+        struct X {};\n\
+        template <class T> auto probe() { return (void)&Tr<T>::r, 1; }\n\
+        template <class T, int = sizeof(probe<T>())> void f(T, char);\n\
+        }\n\
+        void f(lib::X, long) {}\n\
+        void use() { CALL(lib::X(), 0); }\n";
+    let cases = [
+        ("emitted-pre", "f", "::f", FindingKind::DerivedOnlyPre, [1, 0]),
+        ("emitted-post", "::f", "f", FindingKind::DerivedOnlyPost, [0, 1]),
+    ];
+    for (name, pre, post, kind, [n_pre, n_post]) in cases {
+        let tree = Tree::new(name, &[("a.cpp", &Q4.replace("CALL", pre))]);
+        write(&tree.post.join("a.cpp"), &Q4.replace("CALL", post));
+        let o = tree.observer();
+        tree.map(&o);
+        let v = tree.verify(&o);
+        let verdict = v.verdict.as_ref().unwrap();
+        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{name}");
+        let found: Vec<_> = verdict.findings.iter().filter(|f| f.kind == kind).collect();
+        assert_eq!(found.len(), 1, "{name}: {:?}", verdict.findings);
+        assert_eq!(found[0].name, "Tr<lib::X>::r::<definition>", "{name}");
+        assert_eq!(counter(&v, "verify.findings.derived_only_pre"), Some(n_pre), "{name}");
+        assert_eq!(counter(&v, "verify.findings.derived_only_post"), Some(n_post), "{name}");
+        assert_eq!(counter(&v, "verify.derived.only_pre.emitted"), Some(n_pre), "{name}");
+        assert_eq!(counter(&v, "verify.derived.only_post.emitted"), Some(n_post), "{name}");
+    }
+}
+
 // §5.4, §9.1 (WP-121 item 3, WP-114 item 2): a job whose rule table is
 // empty writes the shard it wrote before WP-121 with one section more,
 // `binding` (WP-114): no `rule_use`, for each outcome. The golden was
@@ -3463,6 +3519,8 @@ fn o2_inputs_merged_by_hard_link() {
     assert_eq!(m.found.as_ref().unwrap().classes, Vec::<Vec<u64>>::new());
     let a = tree.base.join("ext/a.h");
     std::fs::remove_file(&a).unwrap();
+    // Two names of one file (identity); neither is replaced afterwards
+    // (spec/harness.md §11.4).
     std::fs::hard_link(tree.base.join("ext/b.h"), &a).unwrap();
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
@@ -3479,6 +3537,10 @@ const CONSULT: &str =
 fn hard_linked_tree(name: &str, main: &str) -> (Tree, Observer, Shard) {
     let tree = Tree::new(name, &[("a.cpp", main)]);
     write(&tree.base.join("ext/a.h"), MERGE_HDR);
+    // Two names of one file (identity). The tests that separate them
+    // replace `ext/b.h` by a new file of the same bytes, so a read of
+    // `ext/a.h` that returns the new file's bytes on a mount that confuses
+    // the names (spec/harness.md §11.4) returns the bytes it expects.
     std::fs::hard_link(tree.base.join("ext/a.h"), tree.base.join("ext/b.h")).unwrap();
     let ext = tree.base.join("ext");
     let o = tree.observer_in(&tree.subject, &[arg("-I", &ext), arg("--embed-dir=", &ext)]);
@@ -3577,6 +3639,8 @@ fn n2_outside_input_made_one_file_with_a_subject_input() {
     assert_eq!(kind(&v), VerdictKind::Verified, "pair: {}", reason(&v));
     let y = tree.base.join("ext/y.h");
     std::fs::remove_file(&y).unwrap();
+    // Two names of one file (identity); neither is replaced afterwards
+    // (spec/harness.md §11.4).
     std::fs::hard_link(tree.subject.join("x.h"), &y).unwrap();
     let pre_now = tree.verify_with(&o, &identity_params(&tree)).unwrap();
     assert_eq!(reason(&pre_now), changed(&y));
@@ -3594,6 +3658,8 @@ fn n2_one_class_subject_and_outside_post_copy() {
     let tree = Tree::new("n2-so-class", &[("a.cpp", main), ("x.h", "abc\n")]);
     std::fs::create_dir_all(tree.base.join("ext")).unwrap();
     let y = tree.base.join("ext/y.h");
+    // Two names of one file (identity); neither is replaced afterwards
+    // (spec/harness.md §11.4).
     std::fs::hard_link(tree.subject.join("x.h"), &y).unwrap();
     let o = tree.observer_in(&tree.subject, &[arg("--embed-dir=", &tree.base.join("ext"))]);
     let m = tree.map(&o);
@@ -3624,6 +3690,8 @@ fn n2_two_subject_inputs_made_one_file() {
     assert_eq!(kind(&v), VerdictKind::Verified, "pair: {}", reason(&v));
     let (a, b) = (tree.subject.join("a.h"), tree.subject.join("b.h"));
     std::fs::remove_file(&b).unwrap();
+    // Two names of one file (identity); neither is replaced afterwards
+    // (spec/harness.md §11.4).
     std::fs::hard_link(&a, &b).unwrap();
     let pre_now = tree.verify_with(&o, &identity_params(&tree)).unwrap();
     assert_eq!(reason(&pre_now), changed(&b));
@@ -3647,6 +3715,8 @@ fn n2_outside_input_made_one_file_with_the_post_counterpart() {
     assert_eq!(map.outcome.status, Status::Ok, "{:?}", map.outcome);
     let y = tree.base.join("ext/y.h");
     std::fs::remove_file(&y).unwrap();
+    // Two names of one file (identity); neither is replaced afterwards
+    // (spec/harness.md §11.4).
     std::fs::hard_link(tree.post.join("x.h"), &y).unwrap();
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
@@ -3672,6 +3742,8 @@ fn n2_two_subject_inputs_made_one_file_in_the_post_tree() {
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Mismatch, "pair: {}", reason(&v));
     std::fs::remove_file(tree.post.join("b.h")).unwrap();
+    // Two names of one file (identity); neither is replaced afterwards
+    // (spec/harness.md §11.4).
     std::fs::hard_link(tree.post.join("a.h"), tree.post.join("b.h")).unwrap();
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
@@ -4178,4 +4250,313 @@ fn s9_3_map_shard_republished_between_job_and_report() {
     );
     tree.put_map(&o, &map);
     assert_eq!(run_report(&tree, &params, &shards).verdict(), RunVerdict::Verified);
+}
+
+// WP-163 fix round 1 (F6): an `#embed` whose resolution differs between
+// the pre- and the post-image. `--embed-dir=s/e --embed-dir=ext`: at the
+// map phase `s/e` holds no `x.bin` and the embed reads `ext/x.bin`; the
+// edit creates `e/x.bin` in the post tree, so the post parse reads it
+// through the first `--embed-dir` (Kiln's lookup log records it as
+// `Found::EmbedDir` since WP-2829, `slip_kiln::lookups::embed_read`).
+// With other bytes the embedded array differs: the digests compare
+// unequal (§5.2, the comparison of the sums), a mismatch, never
+// `verified`; the truth (the edit applied to the subject) differs too.
+// With the same bytes the program is the same and `verified` is right:
+// G6 admits `post-tree/e/x.bin` as a created path under a real directory
+// of the subject, and the comparison finds the sums equal.
+#[test]
+fn f6_embed_resolved_through_another_embed_dir() {
+    for (post_bytes, expect) in [("2\n", VerdictKind::Mismatch), ("1\n", VerdictKind::Verified)] {
+        let main = "const char a[] = {\n#embed <x.bin>\n};\nint f() { return a[0]; }\n";
+        let tree = Tree::new("f6-embed-dir", &[("a.cpp", main)]);
+        std::fs::create_dir_all(tree.subject.join("e")).unwrap();
+        std::fs::create_dir_all(tree.post.join("e")).unwrap();
+        write(&tree.base.join("ext/x.bin"), "1\n");
+        let flags = [
+            arg("--embed-dir=", &tree.subject.join("e")),
+            arg("--embed-dir=", &tree.base.join("ext")),
+        ];
+        let o = tree.observer_in(&tree.subject, &flags);
+        let m = tree.map(&o);
+        assert_eq!(m.outcome.status, Status::Ok, "{:?}", m.outcome);
+        write(&tree.post.join("e/x.bin"), post_bytes);
+        let v = tree.verify(&o);
+        assert_eq!(kind(&v), expect, "{post_bytes:?}: {}", reason(&v));
+        assert_eq!(tree.truth_differs(&o, &m), expect == VerdictKind::Mismatch, "{post_bytes:?}");
+    }
+}
+
+// §2.1 (WP-164): `still_there` and `as_recorded` resolve recorded paths
+// through `slip_spelling::real_path`, so on a folding volume a recorded
+// spelling that does not match disk is reported as moved (`still_there`) and
+// is not skipped as a subject file (`as_recorded`).
+#[test]
+fn s2_1_still_there_and_as_recorded_on_folding_volume() {
+    use slip_model::hash::content_digest;
+    let Some(root) = common::folding_volume("s2_1_still_there_and_as_recorded_on_folding_volume")
+    else {
+        return;
+    };
+    let tree = Tree::new_under(
+        &root,
+        "wp164-still-there",
+        "s",
+        "post-tree",
+        &[("a.cpp", "int f() { return 1; }\n")],
+    );
+    let o = tree.observer();
+    let (map, _) = {
+        tree.map(&o);
+        tree.stored_map(&o)
+    };
+
+    // 1. `still_there`: outside file `ext/H.h` recorded under `ext/h.h`.
+    let ext_disk = tree.base.join("ext/H.h");
+    let ext_bytes = b"int h;\n";
+    write(&ext_disk, std::str::from_utf8(ext_bytes).unwrap());
+    let ext_lower = tree.base.join("ext/h.h");
+    assert!(ext_lower.exists(), "the tree does not fold");
+    let mut pre = map.clone();
+    let inputs = pre.inputs.as_mut().unwrap();
+    inputs.push(FileRef {
+        path: bytes(&ext_lower),
+        size: ext_bytes.len() as u64,
+        content: content_digest(ext_bytes),
+    });
+    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    tree.put_map(&o, &pre);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
+    assert_eq!(reason(&v), moved(&ext_lower, &ext_disk));
+
+    // 2. `as_recorded`: subject file `s/Sub/x.h` recorded under `s/sub/x.h`.
+    // `under_subject` is true by identity, so only `as_recorded` returning
+    // false sends it to `still_there`.
+    let sub_disk = tree.subject.join("Sub/x.h");
+    let sub_bytes = b"int x;\n";
+    write(&sub_disk, std::str::from_utf8(sub_bytes).unwrap());
+    let sub_lower = tree.subject.join("sub/x.h");
+    assert!(sub_lower.exists(), "the tree does not fold");
+    let mut pre = map;
+    let inputs = pre.inputs.as_mut().unwrap();
+    inputs.push(FileRef {
+        path: bytes(&sub_lower),
+        size: sub_bytes.len() as u64,
+        content: content_digest(sub_bytes),
+    });
+    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    tree.put_map(&o, &pre);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
+    assert_eq!(reason(&v), moved(&sub_lower, &sub_disk));
+}
+
+// §2.1 (WP-164): `negatives::record` resolves places through
+// `slip_spelling::real_path`, so on a folding volume a place in another case
+// still matches the on-disk-spelled input by path rather than falling back to
+// `by_id`'s first entry.
+#[test]
+fn s2_1_negatives_record_on_folding_volume() {
+    use slip_cli::negatives::record;
+    use slip_model::hash::content_digest;
+    let Some(root) = common::folding_volume("s2_1_negatives_record_on_folding_volume") else {
+        return;
+    };
+    let tree = Tree::new_under(
+        &root,
+        "wp164-neg-record",
+        "s",
+        "post-tree",
+        &[("a.cpp", "int f() { return 0; }\n")],
+    );
+    let disk = tree.base.join("Sub/a.h");
+    write(&disk, "int a;\n");
+    let upper = tree.base.join("Sub/A.h");
+    let lower = tree.base.join("sub/a.h");
+    assert!(upper.exists() && lower.exists(), "the tree does not fold");
+    let fref = |p: &Path| FileRef { path: bytes(p), size: 7, content: content_digest(b"int a;\n") };
+    // Sorted by bytes: `Sub/A.h` (index 0) < `Sub/a.h` (index 1).
+    let inputs = vec![fref(&upper), fref(&disk)];
+    assert!(inputs[0].path < inputs[1].path);
+    let found = record(vec![bytes(&lower)], &inputs).unwrap();
+    assert_eq!(found.places.len(), 1);
+    assert_eq!(found.places[0].input, 1, "must match on-disk spelling by path, not by_id[0]");
+}
+
+// §2.1 (WP-164): `negatives::found_moved` (`walk`) resolves both existing
+// paths and deepest existing prefixes through `slip_spelling::real_path`.
+#[test]
+fn s2_1_negatives_walk_on_folding_volume() {
+    use slip_cli::negatives::found_moved;
+    use slip_model::hash::content_digest;
+    use slip_model::{Found, FoundPlace};
+    let Some(root) = common::folding_volume("s2_1_negatives_walk_on_folding_volume") else {
+        return;
+    };
+    let tree = Tree::new_under(
+        &root,
+        "wp164-neg-walk",
+        "s",
+        "post-tree",
+        &[("a.cpp", "int f() { return 0; }\n")],
+    );
+    let sub_a = tree.base.join("Sub/a.h");
+    let other_b = tree.base.join("Other/b.h");
+    write(&sub_a, "int a;\n");
+    write(&other_b, "int b;\n");
+    let other_b_lower = tree.base.join("other/b.h");
+    assert!(other_b_lower.exists(), "the tree does not fold");
+    let image =
+        Image::new(vec![RootMap { subject: bytes(&tree.subject), post: bytes(&tree.post) }])
+            .unwrap();
+
+    // 1. Existing path: `other/b.h` leads to a different file, and the
+    // refusal names its on-disk spelling `Other/b.h`.
+    let inputs =
+        vec![FileRef { path: bytes(&sub_a), size: 7, content: content_digest(b"int a;\n") }];
+    let found = Found {
+        places: vec![FoundPlace { path: bytes(&other_b_lower), input: 0 }],
+        classes: Vec::new(),
+    };
+    let reason = found_moved(&mut image.resolver(), &found, &inputs).unwrap();
+    assert!(
+        reason.contains(&format!("now leads to {},", other_b.display())),
+        "expected on-disk spelling {}: {reason}",
+        other_b.display()
+    );
+
+    // 2. Deepest existing prefix: `Sub/gone.h` does not exist, and
+    // `sub/gone.h` walks its existing prefix `Sub` to match `Sub/gone.h`.
+    let sub_gone = tree.base.join("Sub/gone.h");
+    let sub_gone_lower = tree.base.join("sub/gone.h");
+    assert!(!sub_gone.exists());
+    let inputs = vec![FileRef { path: bytes(&sub_gone), size: 0, content: content_digest(b"") }];
+    let found = Found {
+        places: vec![FoundPlace { path: bytes(&sub_gone_lower), input: 0 }],
+        classes: Vec::new(),
+    };
+    assert_eq!(found_moved(&mut image.resolver(), &found, &inputs), None);
+}
+
+// §2.1 (WP-164 fix round 1): on an unlistable directory (`chmod 0o311`, with
+// a non-ASCII file name so `slip_spelling` must list it even on a trusted
+// non-folding volume), `still_there` reports `cannot be resolved` (naming the
+// listing error, not "is gone") and `as_recorded` returns `false` so a subject
+// file in an unlistable directory is refused rather than skipped.
+#[test]
+fn s2_1_still_there_and_as_recorded_on_unlistable_dir() {
+    use slip_model::hash::content_digest;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Restore(PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let tree = Tree::new("wp164-unlistable", &[("a.cpp", "int f() { return 1; }\n")]);
+    let o = tree.observer();
+    tree.map(&o);
+    let (map, _) = tree.stored_map(&o);
+
+    // 1. Outside file in an unlistable directory: `still_there` reports the
+    // real_path error detail, not "is gone".
+    let ext_dir = tree.base.join("ext");
+    let ext_file = ext_dir.join("caf\u{e9}.h");
+    let ext_bytes = b"int h;\n";
+    write(&ext_file, std::str::from_utf8(ext_bytes).unwrap());
+    let _g1 = Restore(ext_dir.clone());
+    std::fs::set_permissions(&ext_dir, std::fs::Permissions::from_mode(0o311)).unwrap();
+    if std::fs::read_dir(&ext_dir).is_ok() {
+        eprintln!(
+            "s2_1_still_there_and_as_recorded_on_unlistable_dir: skipped: uid can list chmod 0311"
+        );
+        return;
+    }
+
+    let mut pre = map.clone();
+    let inputs = pre.inputs.as_mut().unwrap();
+    inputs.push(FileRef {
+        path: bytes(&ext_file),
+        size: ext_bytes.len() as u64,
+        content: content_digest(ext_bytes),
+    });
+    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    tree.put_map(&o, &pre);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
+    let r = reason(&v);
+    assert!(
+        r.contains("cannot be resolved:") && r.contains("cannot be listed"),
+        "expected unlistable detail, got: {r}"
+    );
+    assert!(!r.contains("is gone since the map phase"), "{r}");
+
+    // 2. Subject file in an unlistable directory: `under_subject` is true by
+    // identity, and `as_recorded` returns false on the listing error so
+    // `left_behind` checks it via `still_there` and refuses instead of
+    // skipping.
+    let sub_dir = tree.subject.join("unlisted");
+    let sub_file = sub_dir.join("caf\u{e9}.h");
+    let sub_bytes = b"int x;\n";
+    write(&sub_file, std::str::from_utf8(sub_bytes).unwrap());
+    let _g2 = Restore(sub_dir.clone());
+    std::fs::set_permissions(&sub_dir, std::fs::Permissions::from_mode(0o311)).unwrap();
+
+    let mut pre = map;
+    let inputs = pre.inputs.as_mut().unwrap();
+    inputs.push(FileRef {
+        path: bytes(&sub_file),
+        size: sub_bytes.len() as u64,
+        content: content_digest(sub_bytes),
+    });
+    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    tree.put_map(&o, &pre);
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
+    let r = reason(&v);
+    assert!(
+        r.contains("cannot be resolved:") && r.contains("cannot be listed"),
+        "expected unlistable detail, got: {r}"
+    );
+}
+
+// WP-136 fix round 1 (item 3): `digest.invalid.unmarked > 0` on the pre-image
+// map shard only (post-image = 0) is carried into the verify shard as
+// `verify.invalid.unmarked.pre` and reported in `Report`'s text and JSON.
+#[test]
+fn wp136_pre_image_unmarked_invalid_reaches_report() {
+    let tree = Tree::new("wp136_pre_unmarked", &[("a.cpp", "int f() { return 1; }\n")]);
+    let o = tree.observer();
+    tree.map(&o);
+    let (mut map, _) = tree.stored_map(&o);
+    if let Some(c) = map.counters.iter_mut().find(|c| c.name == "digest.invalid.unmarked") {
+        c.value = 2;
+    } else {
+        map.counters
+            .push(slip_model::Counter { name: "digest.invalid.unmarked".to_owned(), value: 2 });
+        map.counters.sort();
+    }
+    tree.put_map(&o, &map);
+
+    let params = tree.params(Declared::none());
+    let v = tree.verify_with(&o, &params).unwrap();
+    assert_eq!(kind(&v), VerdictKind::Verified);
+    assert_eq!(counter(&v, "digest.invalid.unmarked"), Some(0));
+    assert_eq!(counter(&v, "verify.invalid.unmarked.pre"), Some(2));
+
+    let r = run_report(&tree, &params, &[(o, v)]);
+    let text = r.to_text();
+    assert!(
+        text.contains("defect: unmarked invalid declarations: 2 in 1 observer(s)\n"),
+        "expected unmarked invalid line in text report:\n{text}"
+    );
+    let j = slip_model::json::write_pretty(&r.to_json()).unwrap();
+    assert!(
+        j.contains("\"unmarked_invalid\"")
+            && j.contains("\"observers\": 1")
+            && j.contains("\"declarations\": 2"),
+        "expected unmarked_invalid in JSON report:\n{j}"
+    );
 }

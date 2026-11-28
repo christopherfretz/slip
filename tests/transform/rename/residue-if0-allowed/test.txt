@@ -1,0 +1,6 @@
+# A use under `#if 0` is residue `not_compiled`; with `allow: residue` the run writes the rest.
+spec: edits §8.4
+spec: edits §8.5
+run: rename --from a::f --to g
+state: verified_with_residue
+allow: residue

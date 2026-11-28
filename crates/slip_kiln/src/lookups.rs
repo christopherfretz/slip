@@ -14,10 +14,12 @@ use kiln_pp::{
     SearchList, join_path,
 };
 
-use crate::kiln::source::{FileId, FileOrigin, SourceManager};
+use crate::kiln::source::{FileId, FileOrigin, SourceManager, WorkDir};
 
 /// The places one unit's front end looked at for a file, as the front end
-/// spelled them: a relative one is relative to the command's `directory`.
+/// spelled them: a relative one is relative to the front end's working
+/// directory (`fe.sm.work_dir()`, which equals `Command.directory` because
+/// `-working-directory` is refused by `slip_kiln::check::not_modelled`).
 ///
 /// Every directory here is one the front end opened a name in, or would
 /// have, for a name it was asked for: what it found there and what it did
@@ -146,7 +148,9 @@ impl Lookups {
                 absent_paths.push(d);
             }
         }
-        let absent = place_absent(&list, log.angled_start as usize, &driver.dirs, &absent_paths);
+        let work_dir = fe.sm.work_dir();
+        let absent =
+            place_absent(&list, log.angled_start as usize, &driver.dirs, &absent_paths, work_dir);
         let mut tried = Places::default();
         let mut missed = Places::default();
         let mut found = Places::default();
@@ -154,7 +158,15 @@ impl Lookups {
             // An absolute name is tried where it is, whatever the form
             // (Kiln's log records one since WP-2620: `Found::Absolute`, or
             // `Found::Embed` with the name as its path, when it is found).
-            if l.name.starts_with('/') {
+            // So is a module probe of `import` (`LookupForm::Module`, Kiln
+            // WP-3276, `fa2338ed3`, in the pin since WP-163): its name is
+            // the candidate file's path joined onto the working directory,
+            // absolute, and it uses no search list. The form is tested as
+            // well as the name, as Kiln's `LookupLog::check_absolute` does
+            // (`kiln_pp/src/lookups.rs:646`), so that a probe is never
+            // placed in a directory of the list
+            // (`tests/lookups.rs` `module_probe_is_absolute`).
+            if l.name.starts_with('/') || l.form == LookupForm::Module {
                 tried.push("/", &l.name);
                 if matches!(l.found, Found::Missing) {
                     missed.push("/", &l.name);
@@ -165,8 +177,8 @@ impl Lookups {
             }
             if l.form == LookupForm::Embed {
                 embed(l, log, &driver.embed_dirs, &mut tried, &mut missed);
-                if let Found::Embed { path } = &l.found {
-                    found.push(".", path);
+                if let Some(path) = embed_read(l, log) {
+                    found.push(".", &path);
                 }
                 continue;
             }
@@ -209,7 +221,7 @@ impl Lookups {
                 missed.push(dir(log, d), &l.name);
             }
             for a in &absent {
-                if a.searched(l.angled, start, hit) && !a.holds(&l.name) {
+                if a.searched(l.angled, start, hit) && !a.holds(&l.name, work_dir) {
                     missed.push(&a.path, &l.name);
                 }
             }
@@ -276,8 +288,10 @@ impl Absent {
     /// Whether `name` is a regular file in this directory now (only a
     /// duplicate can hold one; the file is then its twin's, which the
     /// lookup searched).
-    fn holds(&self, name: &str) -> bool {
-        self.exists && std::fs::metadata(join_path(&self.path, name)).is_ok_and(|m| m.is_file())
+    fn holds(&self, name: &str, work_dir: &WorkDir) -> bool {
+        self.exists
+            && std::fs::metadata(work_dir.join_str(&join_path(&self.path, name)))
+                .is_ok_and(|m| m.is_file())
     }
 
     /// Whether a lookup in the list, from `start`, that ended at the list's
@@ -321,8 +335,9 @@ fn place_absent(
     angled_start: usize,
     dirs: &[(DirGroup, String)],
     absent: &[&str],
+    work_dir: &WorkDir,
 ) -> Vec<Absent> {
-    let frame = Frame::of(list, angled_start, dirs);
+    let frame = Frame::of(list, angled_start, dirs, work_dir);
     absent
         .iter()
         .map(|&p| {
@@ -330,7 +345,7 @@ fn place_absent(
                 dirs.iter().filter(|(_, d)| d == p).map(|(g, _)| *g).collect();
             Absent {
                 path: p.to_owned(),
-                exists: std::fs::metadata(p).is_ok_and(|m| m.is_dir()),
+                exists: std::fs::metadata(work_dir.join_str(p)).is_ok_and(|m| m.is_dir()),
                 slots: frame.as_ref().and_then(|f| f.slots(p, &groups)),
                 quoted_only: groups.iter().all(|&g| g == DirGroup::Quoted),
                 system: groups.iter().any(|&g| Characteristic::of_group(g).is_system()),
@@ -343,6 +358,7 @@ fn place_absent(
 /// The command's own search list, and how the log's list extends it.
 struct Frame {
     specs: Vec<SearchDirSpec>,
+    work_dir: WorkDir,
     /// How many of the command's own list are before its `-idirafter`
     /// directories.
     before_after: usize,
@@ -357,14 +373,20 @@ fn paths(l: &SearchList) -> Vec<String> {
 }
 
 impl Frame {
-    fn of(list: &[String], angled_start: usize, dirs: &[(DirGroup, String)]) -> Option<Frame> {
+    fn of(
+        list: &[String],
+        angled_start: usize,
+        dirs: &[(DirGroup, String)],
+        work_dir: &WorkDir,
+    ) -> Option<Frame> {
         let specs: Vec<SearchDirSpec> =
             dirs.iter().map(|(g, d)| SearchDirSpec::new(d.clone(), *g)).collect();
-        let full = SearchList::build(&specs, true, &mut RealFs::new());
+        let full = SearchList::build(&specs, true, &mut RealFs::in_dir(work_dir.clone()));
         let own = paths(&full);
         let no_after: Vec<SearchDirSpec> =
             specs.iter().filter(|s| s.group != DirGroup::After).cloned().collect();
-        let head = paths(&SearchList::build(&no_after, true, &mut RealFs::new()));
+        let head =
+            paths(&SearchList::build(&no_after, true, &mut RealFs::in_dir(work_dir.clone())));
         let k = head.len();
         if full.angled_start() != angled_start || k > own.len() || head[..] != own[..k] {
             return None;
@@ -378,13 +400,23 @@ impl Frame {
             return None;
         }
         let user_end = full.dirs().iter().take_while(|d| !d.characteristic.is_system()).count();
-        Some(Frame { specs, before_after: k, toolchain: t, user: angled_start..user_end })
+        Some(Frame {
+            specs,
+            work_dir: work_dir.clone(),
+            before_after: k,
+            toolchain: t,
+            user: angled_start..user_end,
+        })
     }
 
     /// The places `p` (named by words of `groups`) would take in the log's
     /// list were it a directory, from the command's list built with it.
     fn slots(&self, p: &str, groups: &[DirGroup]) -> Option<Vec<Slot>> {
-        let with = SearchList::build(&self.specs, true, &mut Pretend { path: p });
+        let with = SearchList::build(
+            &self.specs,
+            true,
+            &mut Pretend { path: p, work_dir: &self.work_dir },
+        );
         let names = paths(&with);
         let has_after = groups.contains(&DirGroup::After);
         let only_after = groups.iter().all(|&g| g == DirGroup::After);
@@ -411,6 +443,7 @@ impl Frame {
 /// The disk, with `path` a directory of its own.
 struct Pretend<'a> {
     path: &'a str,
+    work_dir: &'a WorkDir,
 }
 
 impl HeaderFs for Pretend<'_> {
@@ -418,15 +451,15 @@ impl HeaderFs for Pretend<'_> {
         if path == self.path {
             return Some(format!("\0absent {path}"));
         }
-        RealFs::new().dir_identity(path)
+        RealFs::in_dir(self.work_dir.clone()).dir_identity(path)
     }
 
     fn open(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
-        RealFs::new().open(sm, path)
+        RealFs::in_dir(self.work_dir.clone()).open(sm, path)
     }
 
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
-        RealFs::new().read(path)
+        RealFs::in_dir(self.work_dir.clone()).read(path)
     }
 }
 
@@ -454,14 +487,27 @@ fn embed(
     for (d, _) in &order {
         tried.push(d, &l.name);
     }
-    let read = match &l.found {
-        Found::Embed { path } => order.iter().position(|(_, p)| p == path),
-        _ => None,
-    };
+    let read = embed_read(l, log).and_then(|path| order.iter().position(|(_, p)| *p == path));
     // A path read that is none of the tries cannot be placed: every try is
     // then missed, which refuses more, never less.
     for (d, _) in &order[..read.unwrap_or(order.len())] {
         missed.push(d, &l.name);
+    }
+}
+
+/// The path an `#embed` or `__has_embed` lookup `l` read: Kiln's
+/// `Found::Embed` path, or, since Kiln WP-2829 (`c52c27ba8`, in the pin
+/// since WP-163), the name in the `--embed-dir` `Found::EmbedDir` names
+/// (`LookupLog::embed_dirs`), which was a `Found::Embed` path before: the
+/// same path as before (parity).
+fn embed_read(l: &kiln_pp::Lookup, log: &LookupLog) -> Option<String> {
+    match &l.found {
+        Found::Embed { path } => Some(path.clone()),
+        Found::EmbedDir { index } => {
+            let d = log.embed_dirs.get(*index as usize)?;
+            Some(join_path(dir(log, *d), &l.name))
+        }
+        _ => None,
     }
 }
 

@@ -281,6 +281,7 @@ its final name.
 | `OVLY` | An overlay: the files of a post-image and its spelling obligations | yes | `edits.md` §7.1 |
 | `RSLT` | The result of one run of a transform | yes | `edits.md` §8.5 |
 | `RUNT` | A transform run record | no | `edits.md` §10.6 |
+| `JRNL` | The journal of a write of the working tree; never leaves the store | yes | `edits.md` §7.3 |
 
 ### 5.2 Interface
 
@@ -437,9 +438,12 @@ A `path` is a `bytes` holding an absolute file-system path, not necessarily
 UTF-8.
 
 A **real path** is a path with every symbolic link resolved, as the operating
-system reports it (`realpath`). Slip identifies a file by its real path: two
-spellings that reach the same file are the same file, and an edit is always
-addressed to a real path.
+system reports it (`realpath`), and spelled as its directories list it
+(`read_dir`; `edits.md` §2.1, "One spelling"): on a volume that finds a
+name in any case or normalisation, `realpath` keeps the spelling asked,
+and Slip gives it the listed one. Slip identifies a file by its real path:
+two spellings that reach the same file are the same file, and an edit is
+always addressed to a real path.
 
 ```
 FileRef := path:    path      real path
@@ -470,7 +474,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+040bc36bf`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -569,6 +573,7 @@ the same bytes.
 | 29 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` (WP-111); phase `verify` |
 | 31 | found | no | `Found` (§8.8): each place where the map parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map` |
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
+| 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -600,7 +605,7 @@ list: nothing about a failed observer is deterministic.
 A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
 reader knows: a file with one is `UnknownSection`. Ids 22, 23 and 30 are
 not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
-package WP-117, 29 by WP-111, 31 by WP-135 and 32 by WP-139, without a change of the
+package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139 and 33 by WP-118, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -610,10 +615,11 @@ section whose payload changes takes a new id and the old one is retired,
 so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 `instances`, `edits.md` §4.5). An `edits` section
-in a shard of phase `verify`, or a `binding`, `rule_use` or `spellings`
-section in a shard of phase `map`, is `Malformed` at the first byte of
-the section's payload, JSON path `sections.<name>`. So are `edits`,
-`rule_use` and `spellings` in a shard whose status is not `ok`, and
+in a shard of phase `verify`, or a `binding`, `rule_use`, `spellings`
+or `rebuilt_use` section in a shard of phase `map`, is `Malformed` at
+the first byte of the section's payload, JSON path `sections.<name>`.
+So are `edits`, `rule_use`, `spellings` and `rebuilt_use` in a shard
+whose status is not `ok`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7 and
 `verify.md` §9.1 and §10.4, checked after those of §8.1 to §8.3 in the
@@ -631,7 +637,8 @@ is: a shard with `digests` and without `names` is `Malformed` at the
 first byte of the `digests` payload, JSON path `sections.names` (a pre
 shard of an older build fails closed, not as "no note"); its own rows
 (§8.7) are checked after those of `spellings`, before `rule_use`'s and
-`negatives`'s.
+`negatives`'s. Those of `rebuilt_use` (33, `verify.md` §9.1) are
+checked after `rule_use`'s and before `negatives`'s.
 
 ### 8.1 Invariants
 
@@ -654,7 +661,7 @@ in the encodings of §2: `GroupClass` is an enumeration, `units` an `opt`. A
 group is `class`, `file`, `count`, `indeterminate` (`uv`), `digest`,
 `units`. `tu_digest` hashes the `list<GroupSum>`: the count, then per group
 `uv(class)`, `bytes(file)`, `uv(count)`, `uv(indeterminate)`, `digest`.
-`scheme` is `slip_model::digests::SCHEME`, 2.
+`scheme` is `slip_model::digests::SCHEME`, 3 (WP-155; `digest.md` §11).
 
 **Invariants.** The section's payload starts at offset `P` (the `scheme`
 field).
@@ -662,14 +669,14 @@ field).
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
 | 1 | present only if the outcome's status is `ok` | `P` | `sections.digests` |
-| 2 | `scheme` = `digests::SCHEME` (2) | `P` | `sections.digests.scheme` |
+| 2 | `scheme` = `digests::SCHEME` (3) | `P` | `sections.digests.scheme` |
 | 3 | `groups` strictly ascending by `(class, file)` | the later group's first byte | `sections.digests.groups[i]` |
 | 4 | a `tu` group's `file` is empty; a `declared` group's is not | the `file` field | `sections.digests.groups[i].file` |
 | 5a | `count` ≥ 1 | the `count` field | `sections.digests.groups[i].count` |
 | 5b | `indeterminate` ≤ `count` | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6a | `units` strictly ascending by `(key, digest)` | the later unit's first byte | `sections.digests.groups[i].units[j]` |
 | 6b | the length of `units` is `count` | the list's count (the byte after the `opt` tag) | `sections.digests.groups[i].units` |
-| 6c | every `flags` is 0 or 1 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
+| 6c | every `flags` has no bit but bits 0 (indeterminate) and 1 (emitted unreferenced, WP-155): 0 to 3 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
 | 6d | `indeterminate` is the number of `units` with flag bit 0 set | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6e | `digest` = `group_digest(units)` | the group's `digest` field | `sections.digests.groups[i].digest` |
 | 7 | `tu` = `tu_digest(groups)` | the `tu` field (`P` + 1 while `scheme` < 128, one byte) | `sections.digests.tu` |
@@ -699,8 +706,8 @@ field).
 | 2 | `reason`; each finding's `name`, then `where.pre.node`, `where.pre.what`, `where.post.node`, `where.post.what`: at most 4096 bytes | the field | `sections.verdict.reason`, `….findings[i].name`, `….findings[i].where.<pre\|post>.<node\|what>` |
 | 3 | by `kind`, checking in field order: `verified`: `pre` not all zero, `reason` empty, `total` 0, `findings` empty; `mismatch`: `pre` not all zero, `reason` empty, `total` ≥ 1; `unverifiable`: `reason` non-empty, `total` 0, `findings` empty (only `unverifiable` may have no pre shard: `pre` all zero) | the `pre` field, the `reason` field, the `total` field, the `findings` list's count | `sections.verdict.pre`, `.reason`, `.total`, `.findings` |
 | 4a | `findings` has at most `total` elements | the first finding beyond `total` | `sections.verdict.findings[total]` |
-| 4b | for each finding in turn: ascending by `(rank, file, key)`, where `rank` is that of the finding's kind (`verify.md` §6: `changed` 0, `removed` 1, `added` 2, `derived_changed` 3, `indeterminate` 4, `derived_indeterminate` 5; not the kind's number), an absent key first (not strictly: findings with no key may tie); then, if it has a key, no earlier finding has the same `(kind, key)` | that finding's first byte | `sections.verdict.findings[i]` |
-| 5 | for each finding in turn: `key` absent only for `indeterminate`; an `added` finding has no `pre`; a `removed` finding has no `post` | the `opt` tag of `key`, `pre`, `post` | `sections.verdict.findings[i].key`, `.pre`, `.post` |
+| 4b | for each finding in turn: ascending by `(rank, file, key)`, where `rank` is that of the finding's kind (`verify.md` §6: `changed` 0, `removed` 1, `added` 2, `derived_changed` 3, `derived_only_pre` 4, `derived_only_post` 5, `indeterminate` 6, `derived_indeterminate` 7; not the kind's number), an absent key first (not strictly: findings with no key may tie); then, if it has a key, no earlier finding has the same `(kind, key)` | that finding's first byte | `sections.verdict.findings[i]` |
+| 5 | for each finding in turn: `key` absent only for `indeterminate`; an `added` or `derived_only_post` finding has no `pre`; a `removed` or `derived_only_pre` finding has no `post` (the two kinds since WP-155) | the `opt` tag of `key`, `pre`, `post` | `sections.verdict.findings[i].key`, `.pre`, `.post` |
 | 6 | `used` strictly ascending | the later element | `sections.verdict.used[j]` |
 | 7 | in each `Site` (pre, then post), `line` is 0 exactly when `column` is 0 | the `line` field | `sections.verdict.findings[i].where.<pre\|post>.line` |
 
@@ -844,9 +851,12 @@ coordinator records `failed` (`spec/exec.md`). `parse_observer` is
 - A command that is not UTF-8 is `rejected` without running the front end:
   `errors` 1, `warnings` 0, `message` `` argument `<argument>` is not
   UTF-8 `` (the first such argument, decoded lossily).
-- The process's current directory is set to `Command.directory` (failing
-  that is `Err`) and not restored: Kiln has no working-directory parameter.
-  Callers that parse on several threads of one process must serialise.
+- `Command.directory` is verified to exist and be a directory (failing
+  that is `Err`) and passed per run to Kiln
+  (`FrontEndOptions::working_directory`, Kiln WP-2121;
+  `spec/landed/exec/WP-148.md`). The process's current directory is never
+  changed, so parses in different directories may run concurrently in one
+  process.
 - The command line is the one of `spec/cdb.md` §6.1, `argv[0]
   -fsyntax-only -fkiln-reproducible-time argv[1..]`, given to
   `run_front_end` with
@@ -912,23 +922,28 @@ otherwise. The list is made from the unit, without a second read of a file
 the front end read:
 
 - every buffer of the source manager (`SourceManager::file_ids`) whose
-  origin (`file_origin`) is `Disk`: its size and content digest are those
-  of `original_bytes` (the bytes as read, byte-order mark and invalid UTF-8
-  included);
+  origin (`file_origin`) is `Disk` or `Overlay`: its size and content
+  digest are those of `original_bytes` (the bytes as read, byte-order
+  mark and invalid UTF-8 included);
 - every buffer whose origin is `Lazy` (from a module file or a precompiled
   header) that has `original_bytes`; one without them (never read) is left
   out;
 - every path of `FrontEnd.consulted` (`__has_include` and `__has_embed`
   hits, `#embed` resources; Kiln lists each once and leaves out the files
-  the preprocessor entered) whose real path is not that of a buffer above:
-  read here, once, for its size and digest; failing that is `Err`. (A
-  `__has_include` hit is a buffer; an `#embed` resource is not: Kiln keeps
-  no bytes of it.)
+  the preprocessor entered): if its real path is that of a buffer above,
+  its `Consulted::content` (when present) is verified against the
+  buffer's `original_bytes`; otherwise, an overlaid path takes the
+  overlay's bytes and a disk path is read once for BLAKE3, and both are
+  verified against Kiln's recorded `Consulted::content` (size and 128-bit
+  FNV-1a digest), failing closed (`Err`, `<path> changed during the
+  parse`) on mismatch (`spec/landed/exec/WP-148.md`).
 
 `Virtual` buffers (the predefines, the command line's macros, token-paste
 results) are not inputs. Each name (`file_name`, the path as first loaded,
-or the consulted path) is resolved against `Command.directory` and to its
-real path (failing that is `Err`). The list is sorted by path bytes and
+or the consulted path) is resolved against the front end's working
+directory (`fe.sm.work_dir()`, which equals `Command.directory` because
+`-working-directory` is refused per `spec/cdb.md` §6.2) and to its
+real path, spelled on disk (failing that is `Err`). The list is sorted by path bytes and
 made unique; two entries with one real path and different sizes or digests
 are `Err` (`<path> changed during the parse: two buffers of it differ`).
 
@@ -942,6 +957,10 @@ headers included), this is the same list
 
 - `inputs.bytes`: the sum of the inputs' sizes;
 - `inputs.files`: their number;
+- `inputs.respelled`: the inputs whose name, resolved, reached the file
+  under another spelling than its own on disk (`edits.md` §2.1, "One
+  spelling"; an `#include` in another case); present only when not 0, so
+  that a shard on a volume that does not fold is what it was without it;
 - `pp.tokens`: the tokens the preprocessor delivered to the parser, the end
   of file not counted (`FrontEnd.tokens`). After a fatal error, Kiln's
   count: the tokens before it and the one returned with it.

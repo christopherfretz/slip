@@ -4,9 +4,10 @@
 //! digest's walk run on the finished unit) or the verify task
 //! (`spec/verify.md` §5, [`crate::verify_job`]).
 //!
-//! The worker changes its current directory during a parse
-//! (`slip_kiln::parse_observer`), so every path it uses is absolute: the
-//! job's store path is (§2 "Path"). Its standard output carries protocol
+//! The worker passes each observer's working directory per run to Kiln
+//! (`slip_kiln::parse_observer`, Kiln WP-2121), without changing the
+//! process's current directory; every path it uses is still absolute
+//! (`Job.store` is, §2 "Path"). Its standard output carries protocol
 //! messages only: nothing here prints there.
 
 use std::io::Write;
@@ -270,8 +271,10 @@ impl VerifyTask {
 ///
 /// # Errors
 ///
-/// The `Declared` is not in the store, is not a valid `DECL`, or has
-/// another content id than `post.declared`; the image is refused
+/// The `Declared` is not in the store, is not a valid `DECL`, has
+/// another content id than `post.declared`, or an entry of its `files`
+/// does not exist or is not spelled on disk
+/// ([`crate::commands::entries_on_disk`]); the image is refused
 /// (`Image::from_post`).
 fn make_params(
     store: &Store,
@@ -301,6 +304,11 @@ fn make_params(
         .map_err(|e| format!("{} is not a valid DECL file: {e}", path.display()))?;
     if actual != id {
         return Err(format!("{} has the content id {actual}, not {id}", path.display()));
+    }
+    // spec/edits.md §2.1 (WP-151): the run's files, as a request's
+    // ownership, exist and are spelled on disk; else the job fails.
+    if let Some(files) = declared.files() {
+        crate::commands::entries_on_disk(files).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let image = Image::from_post(store, &post.image)?;
     let params = Params { pre: post.pre, declared, declared_id: id, image, limit, locate };
@@ -381,14 +389,10 @@ mod tests {
     //! composition of the parse task and the walk.
 
     use std::path::PathBuf;
-    use std::sync::{Mutex, PoisonError};
 
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Status};
 
     use super::{checked_edits, map_observer};
-
-    /// The parse changes the current directory: one at a time.
-    static LOCK: Mutex<()> = Mutex::new(());
 
     /// Writes `files` to a directory of its own and returns the map shard
     /// of `argv` there.
@@ -397,7 +401,6 @@ mod tests {
         files: &[(&str, &str)],
         argv: &[&str],
     ) -> Result<slip_model::Shard, String> {
-        let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let dir: PathBuf =
             std::env::temp_dir().join(format!("slip-cli-map-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

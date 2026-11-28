@@ -415,6 +415,9 @@ pub(crate) fn param_templates(w: &mut Walk<'_>) {
     let mut m = HashMap::new();
     let mut blocks = HashMap::new();
     for d in ast.decls.ids() {
+        if crate::units::in_failed_substitution(ast, d) {
+            continue;
+        }
         if ast.decls.get(d).kind() == DeclKind::ConstevalBlock {
             blocks
                 .entry(ast.decls.get(d).loc())
@@ -519,6 +522,9 @@ pub(crate) fn numbering<'a>(w: &'a mut Walk<'_>, owner: DeclId) -> &'a Numbering
 pub(crate) fn number_all(w: &mut Walk<'_>) {
     let ast = w.ast;
     for d in ast.decls.ids() {
+        if crate::units::in_failed_substitution(ast, d) {
+            continue;
+        }
         // The owner of the variable a lifetime-extended temporary extends,
         // when it is in a template: Kiln shares a non-dependent temporary
         // of a pattern's body with its instantiations (a range-`for` over
@@ -958,10 +964,12 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         Err(Cause::UndeclaredLocal) => {
             // The walk declares it and its owner's numbering does not.
             s.uv(0).indeterminate(NUMBERING);
+            w.hold_type(t);
             return;
         }
         Err(c) => {
             s.uv(0).indeterminate(c);
+            w.hold_type(t);
             return;
         }
     };
@@ -1307,6 +1315,8 @@ fn member(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         Role::Entity(_) => {
             w.write_key(s, e);
             let from = stream_source(w, e);
+            // Rule 1 of the mark "emitted unreferenced" (WP-155).
+            crate::emitted::in_place(w, e);
             w.decl_stream(s, from, e);
         }
         Role::Content(_) => w.write_key(s, e),
@@ -1700,13 +1710,25 @@ mod tests {
                         };
                         Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
                     })
-                    .ok()
-                    .flatten()
                 })
                 .expect("a thread")
                 .join()
                 .expect("the walk")
+                .unwrap_or_else(|e| {
+                    assert!(!e.contains("panicked:"), "{e}");
+                    None
+                })
         })
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "the callback panicked: assertion `left == right` failed: wp168 local sentinel"
+    )]
+    fn run_files_propagates_callback_panic() {
+        let _ = run_files(&[("main.cpp", "int x = 1;\n")], "c++20", |_, _, _| {
+            assert_eq!(1, 2, "wp168 local sentinel");
+        });
     }
 
     /// [`run_files`] over one C++26 `main.cpp`; panics on errors.
@@ -2027,10 +2049,11 @@ mod tests {
         while i < w.queue.len() {
             let (e, class) = w.queue[i];
             i += 1;
-            if let Some(u) = crate::units::write(w, e, class) {
+            if let Some(mut u) = crate::units::write(w, e, class) {
                 // Its resolved units after it, as `run_with` writes them.
                 let mut resolved = Vec::new();
                 crate::demand::resolved_units(w, e, &u, &mut resolved);
+                crate::emitted::mark(w, e, &mut u, &mut resolved);
                 written.push(u);
                 written.append(&mut resolved);
             }
@@ -2219,7 +2242,7 @@ mod tests {
     fn befriended_type(w: &Walk<'_>) -> QualType {
         let ast = w.ast;
         let f = of_kind(w, DeclKind::Friend)[0];
-        match ast.decls.friend_target(f) {
+        match slip_kiln::written::friend_target(ast, f) {
             FriendTarget::Type { ty, owned_tag: _ } => ty,
             FriendTarget::Decl(d) => panic!("a declaration: {}", describe(w, d)),
         }
@@ -2586,5 +2609,47 @@ mod tests {
                 "one digest for two bodies: {shape}"
             );
         }
+    }
+
+    // WP-136 fix round 1 (M15): `number_all` skips failed substitution
+    // specialisations and closures owned by them, so nothing of their partly
+    // built declarations is numbered or read.
+    #[test]
+    fn wp136_number_all_skips_failed_substitution() {
+        use slip_kiln::kiln::ast::decl::SubstFailedKind;
+
+        let src = "template <class T> auto f(T t) -> decltype([] { return 1; }(), t.size());\n\
+                   int f(...);\n\
+                   int u() { return f(1); }\n";
+        let (has_failed, has_closure_op) = run(src, |w, _, _| {
+            let failed = w
+                .ast
+                .decls
+                .subst_failed_decls()
+                .into_iter()
+                .find(|&(_, k)| k == SubstFailedKind::FunctionSignature)
+                .map(|(d, _)| w.entity(d))
+                .expect("failed f<int>");
+            let closure = w
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    w.ast.decls.record(d).is_some_and(|r| r.lambda.is_some())
+                        && w.ast.closure_owner(d) == Some(failed)
+                })
+                .expect("closure of failed f<int>");
+            let op = w
+                .ast
+                .decls
+                .record(closure)
+                .and_then(|r| r.lambda)
+                .and_then(|l| w.ast.exprs.lambdas.get(l).call_op)
+                .map(|op| w.entity(op))
+                .expect("call_op of closure");
+            (w.local.numberings.contains_key(&failed), w.local.numberings.contains_key(&op))
+        });
+        assert!(!has_failed, "number_all must not number failed specialisation");
+        assert!(!has_closure_op, "number_all must not number closure call_op of failed signature");
     }
 }

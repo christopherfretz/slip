@@ -2,9 +2,10 @@
 //! the post command, subject paths, guard G1's test, and `__FILE__` in a
 //! real parse of a post tree.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use slip_cli::args::ImageArgs;
 use slip_cli::image::{Image, ImageError, RootMap, Side};
@@ -12,9 +13,6 @@ use slip_cli::worker::MapTask;
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, PostImage, Task};
 use slip_model::{Command, Digest, EnvVar, FileRef, Language, Observer, Origin, Phase, Status};
-
-/// A parse changes the process's current directory.
-static LOCK: Mutex<()> = Mutex::new(());
 
 fn map(subject: &str, post: &str) -> RootMap {
     RootMap { subject: subject.as_bytes().to_vec(), post: post.as_bytes().to_vec() }
@@ -30,15 +28,20 @@ fn words(list: &[&str]) -> Vec<Vec<u8>> {
     list.iter().map(|w| w.as_bytes().to_vec()).collect()
 }
 
-/// A directory of its own under the target directory, removed on drop.
+/// A directory of its own under the work root, removed on drop.
 struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Dir {
+        Dir::new_in(&common::work_root(), name)
+    }
+
+    /// A directory under `root`: the work root, or the folding root for a
+    /// test about spelling on a volume that folds (`common::folding_root`).
+    fn new_in(root: &Path, name: &str) -> Dir {
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp052-image-{name}-{}-{n}", std::process::id()));
+        let base = root.join(format!("wp052-image-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         Dir(std::fs::canonicalize(&base).unwrap())
@@ -312,7 +315,6 @@ fn job(dir: &Dir, observer: &Observer) -> Job {
 // value only for an `ok` shard.
 #[test]
 fn s5_1_file_spelling_in_a_post_root() {
-    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Dir::new("file");
     let s = dir.mkdir("s");
     let p = dir.mkdir("post-tree");
@@ -632,7 +634,7 @@ fn g5_command_prefix_maps() {
 // is not under the subject; another spelling of the subject root is.
 #[test]
 fn s5_1_under_subject_by_identity() {
-    let dir = Dir::new("identity");
+    let dir = Dir::new_in(&common::folding_root(), "identity");
     let s = dir.mkdir("s");
     let p = dir.mkdir("s/post");
     dir.mkdir("s/inc");
@@ -642,11 +644,8 @@ fn s5_1_under_subject_by_identity() {
     assert!(!image.under_subject(&bytes(&p.join("h.h"))));
     assert!(!image.under_subject(&bytes(&dir.0.join("h.h"))));
     let upper = dir.0.join("S");
-    if std::fs::metadata(&upper).is_ok() {
+    if common::folding_checked("s5_1_under_subject_by_identity").1 {
+        assert!(std::fs::metadata(&upper).is_ok(), "{} does not fold", dir.0.display());
         assert!(image.under_subject(&bytes(&upper.join("inc/h.h"))));
-    } else {
-        eprintln!(
-            "s5_1_under_subject_by_identity: case: SKIPPED, the file system is case-sensitive"
-        );
     }
 }

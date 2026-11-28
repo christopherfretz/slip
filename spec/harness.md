@@ -15,6 +15,8 @@ one rule of whether a result permits writing, §6.3), and through
 
 M0 defines the gate (§2), the lints (§3), the work-package table (§4), the
 jobserver commands (§5), performance records (§7) and corpora (§8).
+§11 is the probe of a file system that confuses the names of a
+hard-linked file, and what the harness relies on of one.
 Transform tests (§6) are outlined here and specified with M2. M1 adds the
 corpus invariants (§9) and the first demonstration (§10); the pitfall
 tests are specified in `spec/pitfalls.md` §1.
@@ -117,6 +119,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `local-paths` | No committed text file contains an absolute path into a home directory or this host's workspace (`/home/`, `/Users/`, `/root/`, `/Volumes/`). |
 | `doc-links` | Every relative Markdown link in `docs/`, `spec/` and `README.md` points at an existing file. |
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
+| `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
+| `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -209,6 +213,37 @@ in both places.
   listed files, or a path inside a submodule that exists on disk. A target
   above the root fails. Anchors are not checked. Message:
   ``link `<target>` points at no file``.
+- **`real-path`.** Every listed `.rs` file under `crates/<crate>/src/`
+  except `crates/slip_spelling/` is lexed (comments and string literals
+  skipped). An outer `#[cfg(test)]` skips its stacked outer attributes
+  and the following item, ending at a balanced `{ ... }` body, at `;` or
+  `,` at depth 0, or before an enclosing `}` at depth 0 (so a
+  `#[cfg(test)]` field, enum variant or match arm never skips past its
+  enclosing block). Any remaining `canonicalize` identifier token (call,
+  function value, or `use` import) requires the line directly above to
+  begin, after leading whitespace, with `// canonicalize: ` followed by
+  a non-empty reason. Message:
+  ``names `canonicalize`; use `slip_spelling::real_path`, or justify on the line above with `// canonicalize: <reason>` (spec/edits.md §2.1)``.
+
+- **`swallowed-result`.** Scans `.rs` files under `crates/` and `xtask/`
+  with the textual Rust tokeniser (`xtask/src/lint/rust_tokens.rs`,
+  comments and string literals skipped) for calls to
+  `snippet::parse`, `snippet::preprocess`, `parse_with`,
+  `parse_with_tables`, `parse_observer_with`, `common::with_side`,
+  `common::digest_side`, `common::digest_side_with`, and
+  `common::skip_unparsed` (a callback panic in these helpers comes back
+  as `Err`, so discarding it silently swallows test assertions). Tracks
+  unpropagated `let <var> = <call>(...);` bindings within their block
+  scope and rejects: `let _ = <call>(...)` and `let _<name> = <call>(...)`
+  without `?`, `.unwrap`, `.unwrap_err`, `.expect`, `.expect_err`, or a
+  non-discarding `.unwrap_or_else` at depth 0; `if let Ok(...) = <expr> { ... }`
+  with no `else` or an empty `else {}` (a non-empty `else` is accepted);
+  `let Ok(...) = <expr> else`; `match <expr> { ... }` with an unguarded
+  `Err(_)` / `Err(_name)` / `Err(..)` / `_` arm whose body discards the
+  error when no earlier guarded `Err(...) if ...` arm handles panics;
+  and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
+  a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
+  on the call or tracked binding.
 
 ## 4. Work packages
 
@@ -287,14 +322,16 @@ The environment is a parameter, so tests never read the host's own.
 
 A transform test is a directory: an input tree, a transform, and the
 expected result (post-image, report, exit status) as golden files; §6.2
-gives the format. Outcomes follow Kiln's model: `PASS`, `FAIL`, `XFAIL`
-(`xfail: <reason>` required), `XPASS` (fails the gate), `ERROR`
+gives the format. Outcomes follow Kiln's model: `PASS`, `FAIL`, `SKIP`
+(a test's declared `require:` host capability is unavailable; does not
+fail the gate unless `SLIP_REQUIRE_ALL=1`, which turns it into `ERROR`),
+`XFAIL` (`xfail: <reason>` required), `XPASS` (fails the gate), `ERROR`
 (the test itself is wrong: a bad directive, a pre-image the front end or
 clang rejects), `KILLED` (a run ended by a signal or its timeout, §6.3;
-fails the gate, never masked by `xfail`). There is no `SKIP` of a whole
-transform test: a test always runs, and what it cannot check for lack of
-a capability is an oracle skipped (§6.4), counted and named. Unknown
-directives are errors. Every test names the spec section it covers.
+fails the gate, never masked by `xfail`). A test without a `require:`
+directive always runs, and what it cannot check for lack of a capability
+is an oracle skipped (§6.4), counted and named. Unknown directives are
+errors. Every test names the spec section it covers.
 
 **Golden files.** A golden is the JSON rendering (`spec/model.md` §10) or the
 exact bytes of an output. `--bless` rewrites goldens and prints each path it
@@ -388,6 +425,8 @@ and lines starting with `#` are skipped:
 | `owned`, `readonly` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
 | `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
 | `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test | all on |
+| `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
+| `symlink` | `<link> -> <target>`: a symbolic link the runner creates in the work tree before each run (relative `<link>` not colliding with `pre/` or another symlink, relative `<target>` staying inside the tree and passing through no other declared symlink; never stored in git; may repeat) | none |
 | `post` | `none`: the run may write and writes nothing (below) | absent |
 | `timeout` | the seconds each invocation (of `slip`, and of clang by the clang oracle) may take, 1 to 86400 | 600 |
 | `xfail` | the reason the test is expected to fail | absent |
@@ -406,9 +445,11 @@ says `post: none` (its run writes nothing, and the expected post-image is
 `pre/`); either is required, and both are an error. `post: none` is
 checked again against the run's record (§6.3 step 4): it is for a result
 that does not permit writing, or whose overlay changes no file. A test that may not
-write has no `post/` and no `post: none`. No entry of a test, nor
-anything under `pre/` or `post/`, is a symbolic link (a `post/` that is
-one would lead `--bless` out of the test); each is an error of the test.
+write has no `post/` and no `post: none`. No entry of a test, nor anything under `pre/` or `post/`, is a symbolic
+link in git (a `post/` that is one would lead `--bless` out of the
+test); each is an error of the test. Tests that need symbolic links
+declare them with `symlink: <link> -> <target>` in `test.txt`, and the
+runner creates them in the work tree.
 
 ### 6.3 Running
 
@@ -426,9 +467,13 @@ test is an error.
 
 For each test, in byte order of paths:
 
-1. `pre/` is copied to a fresh **tree** under the target directory, and a
-   fresh store is made beside it. Nothing is written into the test's own
-   directory except by `--bless`.
+1. `pre/` is copied to a fresh **tree** under the work base (§11.5),
+   every `symlink:` directive is created inside it (and included in the
+   expected pre-image; `--bless` accepts those symlinks unchanged), and a
+   fresh store is made beside it. For a test with `require:
+   case-insensitive`, the runner probes whether the work directory's
+   volume folds case, and skips the test (`SKIP`) if it does not. Nothing
+   is written into the test's own directory except by `--bless`.
 2. `slip <run> --db <database> --owned … --readonly … --store <store>
    --relative-to <tree> --write -j 2` and the `allow` options. `--write` is
    always given: a result that does not permit it must leave the tree
@@ -493,9 +538,11 @@ names them)` when an oracle was turned off by `oracle:` or skipped.
 `--verbose` prints, under each test, `  <area>/<name>: oracle <name>
 off|skipped: <reason>` for each. Exit status 1 if the gate would fail.
 
-**`SLIP_REQUIRE_ALL=1`** (§1 principle 3): a test that passes with its
-clang oracle skipped for want of a compiler (not for `--no-clang`) is an
-`ERROR`, "the clang oracle was skipped: no compiler (SLIP_REQUIRE_ALL=1)".
+**`SLIP_REQUIRE_ALL=1`** (§1 principle 3): a test skipped for an
+unavailable `require:` capability (`SKIP`) is an `ERROR` (`<reason>
+(SLIP_REQUIRE_ALL=1)`), and a test that passes with its clang oracle
+skipped for want of a compiler (not for `--no-clang`) is an `ERROR`,
+"the clang oracle was skipped: no compiler (SLIP_REQUIRE_ALL=1)".
 It is for a host that has every capability and must show it: a release
 candidate's gate.
 
@@ -518,7 +565,7 @@ themselves.
 |---|---|---|
 | `determinism` | always | a second run in a fresh store with `-j 1` gives the same exit status, transform, edit set, declared, overlay and result ids, the same standard output, and the same written tree |
 | `verify` | the result record's state is `verified` or `verified_with_residue` | this is corpus invariant (c): the run itself verified the post-image. The oracle adds that `slip check` over the run's own edit set, in the same store, gives the same result id, whose record is the run's, with the printed state the record's |
-| `back` | the tree was written | the inverse transform (for `rename --from a::f --to g`: `rename --from a::g --to f`) on the written tree, with a fresh store, ends in the same state and leaves the tree byte-identical to `pre/` |
+| `back` | the tree was written | the inverse transform (for `rename --from a::f --to g`: `rename --from a::g --to f`) on the written tree, with a fresh store, ends in the same state modulo residue on one side (`verified` and `verified_with_residue` both accept each other) and leaves the tree byte-identical to `pre/` |
 | `clang` | the tree was written, and a clang is available | every command of the test, with the compiler replaced by clang and `-fsyntax-only`, exits 0 on the pre-image (else `ERROR`) and on the written tree; on the written tree each command also writes the files it read (`-MD -MF`), and a file the run changed that no command read is a `FAIL`, "post-image not compiled: <file>" |
 | `mutation` | the result record's state is `verified` or `verified_with_residue` | each mutated edit set, given to `slip check`, does **not** verify (below) |
 
@@ -529,6 +576,16 @@ An oracle that does not run, for any reason but `oracle: no-<name>`, is
 oracles only once it is the verified overlay's (§6.3 step 4), so `clang`,
 `back` and `determinism` (whose tree must equal it) judge the image that
 was verified.
+
+**Back.** Residue need not be symmetric between the old and new names (an
+`#if 0` branch or an uninstantiated template may spell only the old name,
+giving `verified_with_residue` forward and `verified` backward), so the
+oracle accepts `verified` and `verified_with_residue` in either direction
+while still rejecting any other state mismatch (`not_verified`, `refused`,
+`incomplete`). When `name_taken` is not symmetric (`spec/edits.md` §9.5,
+for example a derived class declaring the old name where the inverse
+rename is refused `name_taken`), a test turns the oracle off with
+`oracle: no-back <reason>` citing `spec/edits.md` §9.5.
 
 **Clang.** The compiler is `$SLIP_CLANG` if set, else `clang++-19`, else
 `clang++` on `PATH`. If there is none the oracle is skipped, the runner
@@ -571,7 +628,8 @@ nothing observable is turned off per test with `oracle: no-mutation
 
 ```
 cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
-        [--owned <path>]… [--expect <state>] [--accept] [--build] [-j <n>]
+        [--owned <path>]… [--expect <state>] [--accept] [--build] [--skip-census]
+        [-j <n>] [--slip <path>]
 ```
 
 runs `slip rename` over the corpus's database (§8) with a store under the
@@ -580,19 +638,31 @@ corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
 as fetched). `--owned` defaults to the corpus's source directory. It then
 checks, in order:
 
-1. the state is `--expect` (default `verified_with_residue` or
+1. **coverage**: every database entry excluded by the plan matches the
+   corpus's **expected excluded entries** (§8.1, empty for `llvm`), and
+   every observer of the plan has map outcome `ok`, except the corpus's
+   **expected unparsed observers** (§8.1, §8.7), which must have their
+   listed non-`ok` outcomes (read from the store's map phase run record
+   and its shards);
+2. **state**: the state is `--expect` (default `verified_with_residue` or
    `verified`);
-2. **determinism**: `slip reduce` run again over the same shards gives the
+3. **determinism**: `slip reduce` run again over the same shards gives the
    same edit set id;
-3. with `--accept`: every command of the plan, run by clang with
+4. with `--accept`: every command of the plan, run by clang with
    `-fsyntax-only` and a clang VFS overlay file that maps each overlay
-   path to its blob, exits as it does on the pre-image (the two units
-   clang rejects in `llvm`, §8.7, must be rejected the same way);
-4. with `--build`: the patch is applied to a copy of the source
+   path to its blob, exits as it does on the pre-image — only status 0
+   is acceptance and only status 1 (without clang's crash text on
+   standard error) is a rejection; any other status, a signal, a
+   timeout, or clang's crash text (`PLEASE submit a bug report`,
+   `frontend command failed due to signal`) fails the check, naming the
+   command, even when both images fail the same way (the two units
+   clang rejects in `llvm`, §8.7, must be rejected with status 1 the
+   same way);
+5. with `--build`: the patch is applied to a copy of the source
    directory under the corpus's build directory; the copy is configured
    and generated as the corpus is (§8.3) and built with clang (`all`);
    the build succeeds;
-5. with `--build`, **back**: the inverse rename over the copy's database,
+6. with `--build`, **back**: the inverse rename over the copy's database,
    with `--write`, leaves every file of the copy byte-identical to the
    corpus's source.
 
@@ -607,6 +677,183 @@ names: wall time per step, the coordinator's peak resident size per step,
 and the phases' `peak_rss_max` and `peak_rss_sum` (§7.1). Counters are
 compared exactly with the file already there, if any; times and sizes
 are reported and not gated ("Open questions").
+
+What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
+
+- **Names.** `--from` is identifiers joined by `::` (a leading `::`
+  allowed) and `--to` one identifier; anything else is a usage error
+  (status 2). `<target>` is `--from` without a leading `::`, each `::`
+  written `.`. `--expect` takes one of the five states of
+  `spec/edits.md` §8.5. `--slip <path>` names the `slip` executable, as
+  for §9 and §10; by default it is `target/release/slip`, never built by
+  xtask.
+- **Paths.** "The corpus's build directory" is the corpus directory
+  `<root>/<name>/` (§8.2): the store is `slip-store/`, the patch
+  `rename/<target>.patch`, the overlay file of check 4
+  `rename/<target>.vfs.json` (both kept), the copy `rename-copy/` and its
+  build tree `rename-build/` (with the inverse run's store,
+  `rename-build/slip-store/`, and the logs `patch.log`, `configure.log`,
+  `generate.log`, `build.log`). "The source directory" is the clone
+  `src/`, not the cmake source directory: it is `--owned`'s default and
+  `--relative-to`, so uses in projects the corpus does not configure are
+  residue. A given `--owned` must be under `src/` (real paths), or the
+  command stops before `slip` runs.
+- **Before `slip` runs.** For every run (not only `--build`), and
+  **before** the census pre-flight below or any `slip` invocation
+  (`slip plan`, `slip parse`, or `slip rename`), the compilation database
+  is read and every entry's `directory` must be a non-empty **absolute**
+  path that exists and is a directory, and its `file` (non-empty; resolved
+  against `directory` when relative) must exist as a regular file.
+  Otherwise the command stops before any `slip` invocation and before
+  writing any store (neither `stores/census` nor `slip-store`), with exit
+  status 2, naming the count and the first 10 (`xtask corpus rename: <n>
+  database entry|entries cannot run: <first>`, with entries 2 to 10 on
+  indented lines). Each entry line has one of three forms: `entry <i>:
+  <reason>` (non-object entry, missing `directory`, or empty `directory`),
+  `<dir>: <reason>` (relative, missing, or non-directory `directory`, or
+  missing/empty `file`), or `<file>: <reason>` (resolved `file` missing or
+  not a regular file).
+- **Census pre-flight.** After the compilation-database check above, every
+  run whose expected state is `verified` or `verified_with_residue` —
+  including runs with no `--expect` (whose check 2 (`state`) defaults to
+  `verified` or `verified_with_residue`) — first runs the census (§9.5)
+  into `<root>/<name>/stores/census` with the same `slip` and `-j`, prints
+  the census's last line, and refuses to start (exit status 1, one line
+  naming `cargo xtask census <corpus>`) if the census is not clean. Only
+  runs whose `--expect` names a non-verified state (`refused`,
+  `not_verified`, or `incomplete`) do not run the census — including when
+  combined with `--accept` (for example, `--accept --expect not_verified`
+  runs no census). A census error inside `corpus rename` (such as a failing
+  `slip parse` or unreadable census store) stops before `slip rename` and
+  exits **2** as a command error (`xtask corpus rename: census: …` on
+  standard error, matching standalone `cargo xtask census`). Passing
+  `--skip-census` bypasses the check, prints `census: skipped
+  (--skip-census)` up front before running `slip rename`, records
+  `options.skip_census: true` in the result file, and appends
+  ` (census skipped)` to the final `corpus rename: ok` or
+  `corpus rename: FAILED (…)` line. The census store holds transform-free
+  round-0 map shards and is not reused as `slip-store/`, which holds
+  round-1+ transform shards. Rebuilding `slip` invalidates the census store
+  and incurs one full map parse on the next verified rename, which is
+  intentional (§9.5: a census belongs to its `slip` binary).
+- **The run.** `slip rename` is given `--kind` and `-j` when the command
+  is; its lines are printed as they come. Status 2 or 3, or a run that
+  prints no `result` line or a state other than its result's, is an
+  error of the command; 0, 1 and 4 go on to the checks. The result, its
+  edit set, the latest transform run record that names the result and
+  the phase records it names (by content id) are read from the store.
+- **Checks.** They run in order and the first failure stops them; each
+  prints `check <name>: ok|FAIL|skipped|not run (<detail>)`, with
+  `<name>` one of `coverage`, `state`, `determinism`, `accept`, `build`,
+  `back`. Every
+  step prints `step <step>: started (…)` and `step <step>: done in <s>`.
+  A result with no overlay (`refused`) has no post-image: checks 4 to 6
+  are `skipped` even when asked for.
+- **1 (`coverage`).** Reads the map phase run record named by the
+  transform run record (`perf::load`, failing if none is named), checks
+  `plan.excluded` against the corpus's `expected_excluded` list (§8.1,
+  paths relative to `src/`), and verifies each plan observer's map shard
+  against the run record (`invariants::side`) and `expected_unparsed`
+  (§8.1, paths relative to `src/`). `ok` when the excluded entries match
+  `expected_excluded` with their exact reasons and the non-`ok` plan
+  observers match `expected_unparsed` with their exact outcomes
+  (`<ok> of <total> observer|observers ok`, with `(<u> expected unparsed)`
+  and/or `(<x> expected excluded)` when those lists are non-empty).
+  `FAIL` otherwise, printing up to 10 failing entries (with a trailing
+  `(+<n> more)` line when more than 10 fail) in precedence order:
+  unexpected excluded entries (`excluded <path>: <reason>[: <detail>]`),
+  mismatched or missing expected excluded entries
+  (`excluded <path>: <actual> (expected <reason>)[: <detail>]`),
+  unexpected non-`ok` observers (`<path>: <outcome>[: <first error>]`),
+  and mismatched or absent expected unparsed observers
+  (`<path>: <outcome> (expected <status>)[: <first error>]`). When more
+  than one kind fails, the check `<detail>` follows the same precedence
+  (first non-empty wins):
+  1. `<k> database entry|entries excluded beyond the expected <e>`;
+  2. `expected excluded entry <path> is <actual>` (suffixed `(+<m> more)`
+     when more than one expected excluded entry mismatches or was not
+     excluded);
+  3. `<k> observer|observers not ok beyond the expected <e>`;
+  4. `expected unparsed observer <path> is <outcome>` (suffixed
+     `(+<m> more)` when more than one expected unparsed observer parsed,
+     changed outcome, or is absent from the plan).
+- **2 (`state`)** also fails a `verified` or `verified_with_residue` run
+  that wrote no patch (its `--patch` refused at apply, `spec/edits.md`
+  §7.2).
+- **3 (`determinism`).** `slip reduce --plan <plan> --round <round> --store <store>` (and
+  `-j`); status 0 or 1 with the run's edit set id passes, its lines
+  printed after `reduce| `.
+- **4 (`accept`).** The commands are the plan's observers: the corpus's C compiler
+  (§8.1 `c_compiler`) for C and Objective-C, its C++ compiler otherwise,
+  found on `PATH`, with the observer's arguments after `argv[0]`,
+  `-fsyntax-only`, its directory and environment; once as they are and
+  once with `-ivfsoverlay <file>`. The overlay file maps every overlay
+  file whose post-image differs from its pre-image to its blob in the
+  store, `use-external-names` off. One jobserver token per command pair,
+  at most `-j` pairs at once (the jobserver's count without `-j`); a
+  pair that does not end within an hour fails the check. Only exit
+  status 0 (accepted) and exit status 1 without clang crash text on
+  standard error (rejected) may match across images; any other exit
+  status, termination by signal, timeout, or crash text on standard
+  error (`PLEASE submit a bug report`, `frontend command failed due to
+  signal`) fails the check, naming the command. Source text containing
+  a crash marker, when quoted in a compiler diagnostic, reads as a
+  crash; that direction fails loudly. Up to 20 failing
+  commands are printed with their exit description and first crash or
+  error line.
+- **5 (`build`).** Before `slip` runs (in addition to the always-on
+  database check above): the tools are found, the file system of the
+  corpus directory must have at least twice the bytes of `src/`'s
+  regular files free (`df -Pk`), and a `rename-copy/` or `rename-build/`
+  left by an earlier run is removed. The copy is of `src/` without its
+  top-level `.git`: every regular file written anew from its bytes
+  (never a hard link, a reflink or an in-kernel copy), with its mode and
+  modification time; links as links. The patch, when not empty, is
+  applied with `patch -p0 --batch --forward --no-backup-if-mismatch`.
+  cmake runs with §8.3's arguments over the copy, then `make` of the
+  `generate` entries (§8.3, without its promised-file check) and
+  `make all`, with no `-j` (the jobserver in `MAKEFLAGS` bounds them).
+- **6 (`back`).** Runs the same compilation-database pre-flight check as
+  above on `rename-build/compile_commands.json` (failing `back` with
+  `database: …` before `slip` runs if any entry cannot run), then runs
+  the inverse of §6.4 (`--from <prefix>::<to> --to <last>`) over
+  `rename-build/compile_commands.json`, `--owned` mapped into the copy,
+  `--allow-unparsed --allow-residue --write`; status 0 or 1 goes on to
+  the comparison. `back` does not run a separate `coverage` check on the
+  inverse store: the inverse run is guarded by the byte-for-byte
+  comparison of every entry of `src/` (without `.git`) and of the copy
+  (presence, kind, a regular file's bytes, a link's target; modes and
+  times are not).
+- **Removal.** `rename-copy/` and `rename-build/` are removed only by
+  their full paths and only when strictly under the corpus directory
+  (§9.1's rule); `removed <path>` or `kept <path>` is printed for each.
+- **The result file** holds `corpus`, `pin`, `from`, `to`, `kind`,
+  `options` (`owned` relative to `src/`, `expect`, `accept`, `build`,
+  `skip_census`, `jobs`), `tool_slip`, `tool_kiln`, the ids `plan`, `round`,
+  `transform`, `edits`, `declared`, `overlay` and `result`, `checks`
+  (`check`, `outcome`, `detail`, for all six checks in order: `coverage`,
+  `state`, `determinism`, `accept`, `build`, `back`), then the exact
+  members `state`,
+  `counters` (the edit set's, by name), `tally`, `agreement` (`stale`,
+  `unused_rules`), `spellings` (`obligations`, `passed`, `failed`) and
+  `residue` (a count per category) and `not_plain_at_macro` (the edit
+  set's refusals with reason `not_plain` that have a `macro`, i.e. the
+  name was read from an expansion: a whole-invocation range, or a
+  spelling that is not plain inside a macro argument), then
+  `measured`: the transform run's
+  `wall_ns`, per step `wall_ns`, `cpu_ns` and `peak_rss`, per phase
+  record §7.1's measurements, and each of the six checks' `wall_ns`
+  (`measured.checks`, in the same order). No absolute
+  path is in it. The ids are not compared: every `slip rename` takes the
+  store's next round, and the round is in every id after the plan's.
+  The exact members are compared with the file there;
+  each difference is printed `  <member>[.<name>]: <old> -> <new>`. The
+  file is written only when every check passed and nothing differs (or
+  there was none); otherwise the run's file is `<file>.new` and the file
+  stays. The last lines are `counters: …`, `result <file>` and
+  `corpus rename: ok` or `corpus rename: FAILED (<checks>[, counters])`;
+  the status is 0 when ok, 1 when a check fails, the census is not clean,
+  or counters differ, 2 for a usage or command error.
 
 ## 7. Performance records
 
@@ -885,8 +1132,8 @@ cargo xtask corpus path <name> [--db]
 ### 8.1 `bench/corpora.toml`
 
 One table per corpus; the table name is the corpus name (lower-case ASCII
-letters, digits, `-`, `_`). All keys are required; any other key is an
-error.
+letters, digits, `-`, `_`). All keys except `expected_unparsed` and
+`expected_excluded` are required; any other key is an error.
 
 | Key | Value |
 |---|---|
@@ -896,6 +1143,8 @@ error.
 | `c_compiler`, `cxx_compiler` | strings, compiler names looked up on `PATH`: non-empty, no whitespace, no `/` |
 | `configure` | array of strings, further CMake arguments, in order |
 | `generate` | non-empty array of distinct entries: a build-target name (`[A-Za-z0-9_.+-]`, not starting with `-`), or `<target>:<file>`, one generated file made by a rule of that target's `build.make` (a relative path without `.`, `..` or empty components, without whitespace or `:`, with an extension of §8.6) |
+| `expected_unparsed` | optional array of strings (default empty), each `<outcome>:<path>:<reason>`: `<outcome>` is `diagnosed`, `rejected` or `failed`; `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<reason>` is a non-empty one-line reason. Used by `corpus rename`'s `coverage` check (§6.5) |
+| `expected_excluded` | optional array of strings (default empty), each `<reason>:<path>:<note>`: `<reason>` is a plan exclusion reason (`not_a_compile`, `unsupported_language`, `unsupported_flag`, `missing_file`, `malformed_entry`, or `unsupported_compiler`); `<path>` is a unique relative path under `src/` (no `.`, `..`, empty components, whitespace or `:`); `<note>` is a non-empty one-line note. Used by `corpus rename`'s `coverage` check (§6.5) |
 
 The pin comes from the Kiln row, so Slip and Kiln measure the same code:
 its `url` (a required string: non-empty, not starting with `-`, no
@@ -933,6 +1182,9 @@ in the repository. A relative `$SLIP_CORPUS_DIR` is an error. Corpus
 | `lock` | §8.5 |
 | `stores/<name>/` | stores of the runs xtask makes over the corpus (§9, §10) |
 | `demo1/` | the trees, declared files and reports of §10 |
+| `slip-store/` | the store of `corpus rename` (§6.5) |
+| `rename/` | its patches and clang overlay files, `<target>.patch` and `<target>.vfs.json` |
+| `rename-copy/`, `rename-build/` | its patched copy of `src/` and that copy's build tree (§6.5, `--build`); kept only after a failed check |
 
 ### 8.3 Steps
 
@@ -1083,13 +1335,17 @@ What a parse of it finds, and why (`bench/baselines/llvm.json` holds the
 counts):
 
 - The database has 4069 entries and the plan 4061 observers, none
-  excluded: eight files (seven of `llvm/utils/TableGen`, and
+  excluded (`expected_excluded` is empty for `llvm`): eight files (seven
+  of `llvm/utils/TableGen`, and
   `clang/tools/clang-fuzzer/DummyClangFuzzer.cpp`) are each compiled twice
   with one command, and each pair is one observer (`spec/cdb.md` §7).
 - Two units are `diagnosed`, and clang 19 rejects them with the same
   error at the same place: `clang/tools/clang-fuzzer/ClangFuzzer.cpp` and
-  `ClangObjectiveCFuzzer.cpp` name `uint8_t` without including a header
-  that declares it (no target of the configuration builds them).
+  `clang/tools/clang-fuzzer/ClangObjectiveCFuzzer.cpp` name `uint8_t`
+  without including a header that declares it (no target of the
+  configuration builds them). These two units are `llvm`'s
+  `expected_unparsed` list in `bench/corpora.toml` for `corpus rename`'s
+  `coverage` check (§6.5).
 - With Kiln at `62d190007`, nineteen units were `failed`: the front end
   panicked in three defects of Kiln's constant evaluator. Six were the two
   of `docs/requests/KD1-oven-panics-llvm.md`; thirteen (eleven of
@@ -1099,9 +1355,14 @@ counts):
   (`docs/requests/KD2-oven-minmax-paren.md`). Kiln's `main` fixed both
   (`83566cc47`, WP-044). With Kiln at `913a490bb` (WP-101) none is
   `failed`: 4059 `ok` and the 2 `diagnosed` above.
-- Slip's Kiln pin is `4a83f6e3c` since WP-066. The numbers of this
-  section are as of `913a490bb`: no corpus run has been made at the new
-  pin, so they are not yet its numbers.
+- Slip's Kiln pin is `040bc36bf` since WP-173 (PCH format 188, module
+  image format 102; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066).
+  Since WP-173 fix round 1, `tool_kiln` embeds the 9-hex submodule pin
+  (`1.3.0+040bc36bf`), so plans produced at different Kiln pins have
+  distinct plan ids and Slip refuses plans and map runs from another pin
+  (naming both Kiln identities).
+  The numbers of this section are as of `913a490bb`: no corpus run has
+  been made at any later pin, so they are not yet its numbers.
 - The counts of `bench/baselines/llvm.json` are those of the map task
   (WP-050: the parse task and the semantic digest's walk, `spec/model.md`
   §8.5) at `913a490bb`, so they hold the `digest.*` counters of every
@@ -1283,6 +1544,115 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode;
 `compare_runs` and `check_identity` are pure, so that the tests need no
 `slip` and no corpus.
 
+### 9.5 Census: causes of indeterminate units
+
+```
+cargo xtask census <corpus> [--slip <path>] [--only <substring>]… [--limit <n>] [-j <n>] [--store <dir>]
+```
+
+Counts indeterminate keys, unparsed observers, and unclean non-`ok` shards
+over a configured corpus before a run that needs `verified`
+(`docs/demos/demo-2.md` §1, §6.5). Locating `slip`, checking that `<corpus>`
+is configured, and applying `--only`, `--limit` and `-j` follow §9.
+
+- **Store and reuse.** Default store: `<corpus dir>/stores/census` for a
+  full-corpus run, or `<corpus dir>/stores/census-<hex16>` when `--only` or
+  `--limit` is given without `--store`, where `<hex16>` is the first 16
+  lowercase hex digits of `content_digest` over the compact JSON
+  `{"only":[...],"limit":...}`. Giving a selection its own default store
+  leaves a full-corpus `<corpus dir>/stores/census` untouched and lets
+  repeated runs of the same selection reuse their own store. `--store <dir>`
+  overrides the default store for either kind of run.
+
+  The command reads `<store>/census.json` and reuses the newest round-0 map
+  run of the corpus's current plan in `<store>` without running `slip parse`
+  only when all of the following match:
+  1. `format` is `"slip.census.v1"` and `census.json` parses cleanly;
+  2. `slip_digest` equals the content digest (`slip_model::hash::content_digest`)
+     of the `slip` executable's bytes — after a `slip` rebuild, incurring
+     one extra full map parse is **correct**, because a census belongs to
+     its binary (different binary bytes can walk or classify units
+     differently even with the same `--version` string);
+  3. `tool_slip` and `tool_kiln` match `slip --version` and the run record;
+  4. `kiln_pin` matches the repository's `kiln` submodule `HEAD` (or the
+     corpus row's tag when no `kiln` git checkout exists);
+  5. `selection.only` and `selection.limit` match the current arguments;
+  6. `plan` matches `slip plan --db <database> --store <store>`;
+  7. the newest map run of `plan` in `<store>` is the exact run recorded in
+     `census.json` (`run`), is round 0, has no missing shards, and covers
+     the exact selected observer set (so a newer run written into the store
+     by another `slip` with the same `--version` string is never accepted);
+  8. every reused shard records both positive `inputs` (`Some`) and negative
+     inputs (`negatives: Some`, `spec/model.md` §8.6) — missing either fails
+     closed — every recorded positive input file still exists on disk as a
+     regular file with the exact recorded size and content digest, and every
+     recorded negative path is still confirmed absent on disk
+     (`symlink_metadata` returns `NotFound`, so any newly created file,
+     directory, dangling symlink, or unreadable entry invalidates reuse).
+  When any check fails (or when in doubt), `slip parse` runs afresh. An
+  existing non-reusable `<store>` is removed (via `slip_run::remove_tree`)
+  **only** if it is the current run's default store
+  (`<corpus dir>/stores/census` for full runs, or
+  `<corpus dir>/stores/census-<hex16>` for a selection) or a direct child
+  directory of `<corpus dir>/stores/` containing a regular `census.json`
+  file; for any other existing path (including `<corpus dir>/src`, a sibling
+  store without `census.json`, a nested subdirectory under `stores/`, or a
+  path outside `<corpus dir>`), the command refuses with exit status 2
+  without deleting anything.
+- **Aggregation.** Each selected observer's map shard is read from the store
+  through `perf::load` and verified against the run record via
+  `invariants::side`.
+  - For each `ok` shard with `digests` present: every non-zero
+    `digest.indeterminate.<cause>` counter (including `pending.<area>` and
+    any other dotted sub-cause) is summed into `causes` (keys, observers
+    with at least one, and the first 5 such observers sorted by main file
+    path bytes), and every non-zero `digest.cause.<cause>.<word>` counter
+    is summed into `cause_texts` (keys and observers). To avoid
+    double-counting dotted sub-causes alongside their top-level parent
+    (such as `pending` and `pending.<area>`), total `indeterminate_keys`
+    sums top-level `digest.indeterminate.<cause>` counters plus any dotted
+    `digest.indeterminate.<parent>.<sub>` counter whose `<parent>` is absent
+    in that shard, taking `max` with `digest.indeterminate` when present.
+  - An `ok` map shard with `digests` absent (`spec/verify.md` §5.3 P3) is
+    counted in `not_ok` under status `no_digests` and makes the census
+    unclean.
+  - `diagnosed` and `rejected` shards (unparsed observers) are counted in
+    `unparsed` and grouped in `unparsed_by_status` (`diagnosed`,
+    `rejected`); they are listed with their counts and noted in the last
+    line, but do **not** make the census unclean (`corpus rename` passes
+    `--allow-unparsed`, and unparsed coverage is a separate check).
+  - `failed` shards and missing/mismatched shards (`NoJob`, `NoShard`,
+    `Absent`, `Other`, grouped as `incomplete`) are counted in `not_ok` and
+    `not_ok_by_status` and make the census unclean.
+- **Cleanliness.** A census is clean iff `observers > 0`, `not_ok == 0`,
+  `indeterminate_keys == 0`, `indeterminate_observers == 0`, and
+  `causes.is_empty()`.
+- **Output.** Standard output prints `census <corpus>`, `plan <id>`,
+  `observers`, `omitted` (printed when `--only` or `--limit` was given: the
+  count of plan entries left out by the selection), `ok`, `unparsed` (and
+  per-status counts), `not_ok` (and per-status counts),
+  `indeterminate_keys`, `indeterminate_observers`, `causes` (sorted by keys
+  descending, name ascending; up to 5 observer paths each), `cause_texts`
+  (keys descending, name ascending), `run <path>`, `json <path>`, and the
+  last line:
+  - `census: clean (<n> observers)` when clean and `unparsed == 0`, or
+    `census: clean (<n> observers; <u> unparsed (not counted))` when clean
+    and `unparsed > 0`;
+  - `census: <k> indeterminate keys in <m> of <n> observers, <c> causes; <f> not ok`
+    when not clean (with `; <u> unparsed (not counted)` before any selection
+    suffix when `unparsed > 0`, or `(no observer selected)` when `n == 0`);
+  - suffixed with ` (selection)` when `--only` or `--limit` was given.
+- **JSON (`<store>/census.json`).** Written atomically (`census.json.tmp`
+  renamed into place) with top-level keys `format` (`"slip.census.v1"`),
+  `corpus`, `plan`, `run`, `tool_slip`, `tool_kiln`, `kiln_pin`,
+  `slip_digest`, `selection` (`only`, `limit`), `clean`, `observers`,
+  `omitted`, `ok`, `unparsed`, `unparsed_by_status`, `not_ok`,
+  `not_ok_by_status`, `indeterminate_keys`, `indeterminate_observers`,
+  `causes` (array of `{cause, keys, observers, sample_observers}`), and
+  `cause_texts` (array of `{name, keys, observers}`).
+- **Exit status:** `0` clean, `1` not clean, `2` for any command or usage
+  error.
+
 ## 10. Demo 1
 
 The first demonstration of the trusted base on real code: a correct
@@ -1421,11 +1791,13 @@ end and the reports stay):
    observer with an indeterminate unit cannot be `verified`
    (`spec/verify.md` §4.1), and the demo shows that rather than hide it.
 3. For each case, in order, with round `k` = its position:
-   - the tree `demo1/trees/<case>/<root>` is made for every root: a copy
-     of the root in which each file is a hard link to the pristine file
-     (a copy where linking fails), or of the `base` case's tree; then
-     `edit.txt` is applied, each edited file **written as a new file**
-     (the link removed first), never opened for writing in place;
+   - the tree `demo1/trees/<case>/<root>` is made for every root, from
+     the pristine root or from the `base` case's tree, as §11.3 says:
+     what `edit.txt` writes is computed first; every file it writes is
+     **created as a new file** (never a link, never opened for writing
+     in place), every other file is a hard link to the file it comes
+     from (a copy where linking fails), and every written file is read
+     back and compared;
    - if `declared.txt` has a line: `slip declare --plan <id> --from
      declared.txt --out demo1/<case>.decl --owned <src>/<root> --root
      <src>/<root> --post <tree>` (one `--owned` for every root of the
@@ -1538,8 +1910,15 @@ pub struct Config { pub corpus: String, pub roots: Vec<String>, pub only: Vec<St
 pub fn read_config(text: &str) -> Result<Config, String>;
 pub enum Entry { Replace { file: String, all: bool, old: Vec<u8>, new: Vec<u8> }, Create { file: String, content: Vec<u8> } }
 pub fn read_edit(text: &[u8]) -> Result<Vec<Entry>, String>;                 // errors name the line
-pub fn apply_edit(root: &Path, entries: &[Entry]) -> Result<Vec<PathBuf>, String>;   // the files written
-pub fn link_tree(from: &Path, to: &Path) -> Result<u64, String>;             // files linked or copied
+pub struct Written { pub path: PathBuf, pub content: Vec<u8>, pub mode: Option<u32> }
+pub fn plan_edit(from: &Path, entries: &[Entry]) -> Result<Vec<Written>, String>;   // writes nothing
+pub enum Make { Link, Copy }
+pub const TREES: Make;                                                       // §11.3
+pub trait TreeOps { /* create_dir, hard_link, copy, symlink, write_new, read */ }
+pub struct Disk;                                                             // TreeOps on the file system
+pub fn build_tree(ops: &mut dyn TreeOps, from: &Path, to: &Path, roots: &[String],
+                  written: &[Written], make: Make) -> Result<u64, String>;   // files linked, copied or symlinked
+pub fn read_back(ops: &mut dyn TreeOps, to: &Path, written: &[Written]) -> Result<(), String>;
 pub enum Expect { Verified, Mismatch(Vec<Wanted>) }
 pub struct Wanted { pub kind: String, pub name: String, pub at: Option<(String, u64)> }
 pub fn read_expect(text: &str) -> Result<Expect, String>;
@@ -1552,6 +1931,180 @@ pub fn check(expect: &Expect, report: &json::Value, src: &Path,
              pre: &BTreeSet<String>, post: &BTreeSet<String>) -> (CaseResult, Vec<Line>);
 pub fn main(repo: &Path, args: &[String]) -> ExitCode;
 ```
+
+## 11. A file system that confuses the names of a hard-linked file
+
+### 11.1 The hazard
+
+On some file systems a file with two names does not keep them apart. On
+the workspace's mount (a container bind mount over a host share), with a
+file `A` and a hard link `B` to it: unlink `B`, create a new file `B`, and
+a read of `A` now and then returns the new `B`'s bytes; rename a new file
+over `B`, and a read of `A` returns them almost every time. With `B` a
+copy, never a link, no read is wrong. The count is in
+`spec/landed/harness/WP-159.md`. The pattern is general: **a name made
+again (by create, link or rename) while another name of its old file is
+alive** can make that other name read as the new file.
+
+Slip reads what the system gives it and does not work around this in the
+product (`spec/edits.md` §10.4 says what a write promises about names).
+The harness and the store must not walk into it: Slip's validation must
+not depend on a mount behaving.
+
+### 11.2 The probe
+
+```
+cargo xtask fscheck <dir> [--rounds <n>] [--row <name>]…
+```
+
+Each row repeats a sequence `<n>` times (default 20,000) in a new
+directory `<dir>/fscheck.<pid>.<row>`, removed at the end, reusing its
+names every seven rounds as a tree made again reuses them, and reads the
+names it left with known contents. A **wrong read** is a read that
+returns other bytes or fails, or a step of the sequence that fails (a
+`create_new` of a name just unlinked that finds it still there); the row
+goes on.
+
+| Row | Sequence | Relied on by |
+|---|---|---|
+| `link-unlink-create` | `B` a link to `A`; `B` unlinked and created again | nothing (the harness's trees before WP-159) |
+| `link-rename-over` | `B` a link to `A`; a temporary renamed over `B` | nothing (`--write` refuses a linked file, §11.4) |
+| `copy-unlink-create` | `B` a copy of `A`; `B` unlinked and created again | a copied tree |
+| `copy-rename-over` | `B` a copy of `A`; a temporary renamed over `B` | the store's publish over an entry, `--write`, `--patch`, `--report` |
+| `fresh-beside-links` | a tree of links with one file created fresh in it | the harness's trees (§11.3) |
+| `link-read-both` | `B` a link to `A`, read through both | the trees' unedited files, the tests of identity |
+| `tmp-again-after-link` | `T` linked to `L` and unlinked; `T` created again | nothing (the store's lock and journal before WP-159) |
+| `tmp-again-after-rename` | `T` renamed to `D`; `T` created again | the patch's and a report's temporary, staged names |
+| `unique-tmp-link` | `T` linked to `L` and unlinked; `T`'s name never used again | nothing (the store's lock and journal before WP-161) |
+| `create-new-read` | `L` created exclusively, written and synced in place, read by name; a claim `C` created exclusively (a name never used again), listed by its directory, removed and no longer listed; `L` read again | the store's lock, its claims and the journal (`spec/exec.md` §2.1) |
+| `create-new-xproc` | a claim `C` (a name never used again) created exclusively and a file `J` created exclusively, written and synced (16 MiB every 1,000th round, round 0 among them, a journal of a write of about 100,000 files; 256 KiB every other eighth round, as a journal; else 32 bytes, as a lock), the directory synced; another process (`xtask fscheck-reader`, over a pipe) lists `C` and reads `J` whole; `C` and `J` removed; the other process no longer lists `C`. A reply other than `ok` is a wrong read | the lock's claims seen by other processes, and a journal read whole by the next process (`spec/exec.md` §2.1, `spec/edits.md` §7.3 step 2) |
+| `inode-stable` | files created fresh, their device and inode numbers read, read again at once and 2 s later | a test's work directory (§11.5) |
+
+Output: `fscheck: <dir>: <n> rounds per row`, then per row
+`<row> rounds <n> wrong <w> <seconds>s  relied on|not relied on: <sequence>`
+and, if `w` is not 0, `  first: <name> read <bytes>, not <bytes>` (or
+`a step failed: <error>`); last `fscheck: ok`, or
+`fscheck: FAILED (<rows>)` naming the relied-on rows with a wrong read
+or an error. Exit status 0 for `ok`, 1 for `FAILED` or a `<dir>` that is
+not a directory, 2 for a usage error (`--rounds` not a positive integer,
+an unknown row or option, a second directory). `--row` runs only the
+rows named, in the order of the table.
+
+`inode-stable` creates its files in batches of 1,000 (every other one
+written as a temporary and renamed to its name), reads each one's
+device and inode numbers as it is made, reads them again when the batch
+is made and 2 s later, and removes the batch; a **wrong read** is a
+file whose numbers changed (or could not be read), counted once, and
+its first is `  first: <name> was <dev>:<ino>, then <dev>:<ino> after
+<s>s`. It waits 2 s per batch: 40 s at the default rounds.
+
+The rows not relied on are there to show the hazard; their counts vary
+with the load. The second row shows within a few thousand rounds; the
+first needs a loaded host and tens of thousands.
+
+### 11.3 What the harness relies on
+
+**A harness never replaces a name that is a hard link.** A tree built from
+another (Demo 1's case trees, `crates/slip_cli/tests/names_relocation.rs`)
+knows the files its edits write before it is made: every file an edit
+writes, or creates, is created as a new file (`create_new`) and is
+never a link at any moment; every other file is a hard link to the file
+it comes from (`fresh-beside-links`, `link-read-both`), or a copy where
+linking fails. After building, every written file is read back and
+compared, a check and not the guarantee. Were `fresh-beside-links` not
+clean on the mount, the trees would be copied (`demo::Make::Copy`).
+
+### 11.4 Hard links in tests and in the store
+
+A test that needs two names of one file (identity) keeps its hard link
+if nothing replaces either name while it reads the other, or the name
+replaced gets the same bytes, and says so beside the link. A test that
+links only to save a copy copies. The store makes no name again while
+another name of its old file is alive (`spec/exec.md` §2.1 "`tmp/`
+names"); which of its reads are checked against a digest is
+`spec/exec.md` §2.1 "Which reads are checked".
+
+On the workspace mount `unique-tmp-link` is not clean (WP-159): after a
+link and the unlink of its source, the new name can read as absent for a
+while, never as other bytes. Nothing relies on it: the store's lock and
+journal are created exclusively under their own names and written there
+(WP-161, `spec/exec.md` §2.1), which is the row `create-new-read` (one
+process) and `create-new-xproc` (two), and the store makes no hard link.
+These rows are the evidence for the store's assumption (L) (`spec/exec.md`
+§2.1), which is about what the processes of one host see; an `fsync` that
+the mount does not pass through to the host's disk (a power loss of the
+host after a sync returned) is outside (L) and not addressed.
+
+### 11.5 A file system that changes the inode numbers of new files
+
+On the workspace's mount the device and inode numbers of a file just
+created change now and then, in bursts: of 4,800 fresh files about 800
+had other numbers 2 s later in one run, none in several others, none in
+files held open (`spec/landed/harness/WP-162.md`). The front end
+identifies a file by these numbers (`kiln_source`: an overlay entry is
+keyed when it is added, a file when it is loaded), so a burst between
+the two makes the entry miss and the post-image's parse reads the file
+from the disk. Slip's guards make that loud (`not_parsed`,
+`unverifiable`, `incomplete`; never a wrong `verified`), and a test
+fails at random. Row `inode-stable` (§11.2) is the probe; on this mount
+it fails now and then, and **one clean run of it does not show that a
+directory is safe**: the bursts come and go with the host.
+
+**The rule.** A test's **work directory** (the trees it writes and then
+has a front end, `slip` or `slip_apply` read, its stores and databases)
+is under `$SLIP_TEST_ROOT` when that variable is set and not empty, and
+where it was before otherwise. The value must be an absolute path to a
+directory, made if missing; nothing in the repository depends on what
+it is. Only work directories move: the build, the target directory and
+the `slip` a harness runs stay where they are, and nothing is compiled
+under `$SLIP_TEST_ROOT`. A workspace sets it to a directory on a local
+file system (its `scripts/env.sh`).
+
+- **`cargo xtask transform`**: the work base is
+  `$SLIP_TEST_ROOT/transform/<checkout>/`, `<checkout>` the last
+  component of the repository's root (two checkouts never share one),
+  else `<target>/transform/`; a test works in `<base>/<area>/<name>/`
+  (§6.3), and the line that names a kept directory prints that path.
+  A value that is not absolute is `transform: SLIP_TEST_ROOT=<value>: not
+  an absolute path`, exit status 1, before any test runs.
+- **The crates' tests**: one helper in each crate's `tests/common`
+  (`work_root()`, a single file included by each), giving
+  `$SLIP_TEST_ROOT/<package>/<test binary>.<pid>.<token>/`, one
+  directory per test binary and process, else Cargo's
+  `CARGO_TARGET_TMPDIR`. The directory holds a lock on its file `.lock`
+  for the life of the process; the first call of a later process of the
+  package removes each sibling whose lock is free and that is older than
+  10 s, so the root holds the directories of running processes and of
+  the last ended ones. Where a lock does not exclude another (the
+  workspace's mount) nothing is removed. A test removes what it made as
+  it did before; which tests use the helper, and which do not and why,
+  is the landed note's list.
+- `cargo xtask demo`, `corpus`, `invariants` and `fscheck` take their
+  directories from the corpus or the command line and do not read the
+  variable.
+
+**The folding root** (`spec/landed/edits/WP-151.md`). A test ABOUT
+spelling on a volume that folds case and Unicode normalisation (another
+case or normalisation of a path names the same file) needs such a
+volume, and `$SLIP_TEST_ROOT` is not one. Its work directory is under
+`folding_root()` (beside `work_root()` in `tests/common`, the same
+file): `<CARGO_TARGET_TMPDIR>/folding/<package>/<name>/`, `<name>` the
+work directory's own when `$SLIP_TEST_ROOT` is set (one per test binary
+and process) and swept with it by that directory's lock on the local
+file system (a lock on the mount does not exclude); without the
+variable, a lock and a sweep of its own as `work_root()`'s. On this
+project's host that is the workspace's mount, which folds, and the
+hazards above apply there: a fresh file can change inode number, and a
+hard link can read another name's content (WP-159). So only these
+tests live there, never a hard link, and a test that parses through the
+front end only with the evidence that it holds (twenty runs in a row
+with no failure of the hazard's shape, `spec/landed/edits/WP-151.md`).
+Every such test asks `folding_volume(test)` (or `folding_checked(test)`
+for one with a half that runs on either kind): it **fails** when the
+source tree's volume folds (the gate's host) and the folding root does
+not, and only where no volume folds does it skip, printing one line
+with the reason. The guard `s11_5_folding_root` of each crate with
+such tests prints which kind each root is, and fails in the same case.
 
 ## Tests
 
@@ -1590,9 +2143,17 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode;
   `SLIP_REQUIRE_ALL`.
 - `tests/transform/` — the transform tests themselves, run by the
   `transform` step of the gate.
-- `xtask/tests/corpus_rename.rs` — §6.5 over the local three-file corpus
-  of the §8 tests: the checks in order, the result file, a failing check
-  keeping the copy.
+- `xtask/tests/corpus_rename.rs` — §6.5 over a local corpus of three
+  units (a `.git`, a link and a subdirectory beside them) with stand-in
+  `slip`, clang, `cmake` and `make` and the real `patch`: a rename that
+  verifies through every check, with the calls it makes (`--patch` on
+  the corpus, `--write` only on the copy) and the steps' lines in order;
+  `--expect refused`, and a refused result without it; a `reduce` that
+  gives another edit set id; `--accept` with a unit rejected on both
+  images (passes) and one rejected only on the post-image (fails); the
+  result file's members; counters that differ fail and leave the file,
+  times do not; a failing `back` and a failing build keeping a copy that
+  is a true copy; usage errors; the copy and the tree comparison.
 - `xtask/tests/corpus.rs` — §8: rows and their Kiln pins, every
   malformed-row error, the committed `llvm` row (§8.1); root and layout
   (§8.2); `path`, `list` and usage errors through the binary (§8.3); the
@@ -1610,15 +2171,50 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode;
   output of `a` and `b` and their exit statuses; `check_identity` for
   each state; a `slip` that exits 3; a corpus that is not configured;
   `remove_tree` refusing a path outside the corpus directory.
+- `xtask/tests/census.rs` — §9.5, over stores the test writes and a fake
+  `slip` with stand-in counters (`xtask` is Kiln-free and does not run the
+  real `slip` binary): `summarize` over clean, indeterminate (including
+  `pending` + `pending.<area>` without double-counting, dotted non-pending
+  causes, total-only `digest.indeterminate`, sample observers capped at 5 by
+  path), unparsed (`diagnosed`, `rejected` listed and not counted toward
+  uncleanliness for both `u == 0` and `u > 0`), unclean shards (`failed`,
+  `no_digests`, `NoJob`, `NoShard`, `Absent`, `Other`), `is_clean` guards,
+  store reuse and invalidation (`slip_digest`, `kiln_pin`, `plan`,
+  `latest_map_run == prev.run` rejecting foreign newer runs, `selection`,
+  round 0, missing shards, observer set, positive `inputs` on disk, negative
+  inputs existence including dangling symlinks, missing `negatives` when
+  `inputs` is present, and missing `inputs`), separate deterministic default
+  stores (`stores/census-<hex16>`) for `--only`/`--limit` selections leaving
+  `stores/census` untouched, `omitted` plan-entry count in stdout and JSON,
+  `--store` deletion guard (refusing `<corpus>/src`, sibling stores without
+  `census.json`, and nested directories; allowing default store and direct
+  children of `stores/` with `census.json`), `--only` `(selection)`, binary
+  exit statuses (0, 1, 2), and usage errors.
 - `xtask/tests/demo.rs` — §10 without a corpus: `demo.toml`; every form
-  and every error of `edit.txt`; `apply_edit` and `link_tree` on a tree
-  the test makes, with the pristine file unchanged after an edit of its
-  link; `expect.txt`; `check` against report goldens: every row of the
+  and every error of `edit.txt`; `plan_edit` and `build_tree` on a tree
+  the test makes (§11.3), with the pristine file unchanged and never
+  linked by an edited name, the calls recorded to show that a written
+  name is only ever created new, and a planted difference found by the
+  read-back; `expect.txt`; `check` against report goldens: every row of the
   result table, each kind of line (found, no place, a place that is one
   line off, blocked, missing, `removed` taking the pre site, `added`
   blocked by the post-image), a `clean` run never printed as `verified`,
   an observer `not_parsed`; the table and the three last lines with a
   fake `slip`, and the three exit statuses.
+- `xtask/tests/fscheck.rs` — §11.2 over a temporary directory: the
+  command line, every row run with its line and nothing left behind,
+  status 0 where every relied-on row is clean, a wrong read planted
+  through the reader failing a relied-on row and not one that is not
+  relied on, a directory that does not exist; §11.5's `inode-stable`
+  waiting and clean here, and a change of numbers planted through the
+  reader of numbers failing it.
+- §11.5 — `xtask/tests/transform.rs`: the work base with
+  `$SLIP_TEST_ROOT` set, empty, unset and relative; a run with it set
+  works under it, makes nothing under the target directory, removes a
+  passing test's directory and prints a kept one's path there. Each
+  crate whose tests use the helper runs its `s11_5_work_root`: the
+  directory is under the variable (one per process, locked) or is the
+  fallback, and a sweep removes an ended process's directory only.
 - The corpus runs themselves (`invariants a llvm`, `invariants b llvm`,
   `demo 1`) are not in the gate: they need the corpus, and are run and
   recorded by the packages that land them and by the merge tier (§2).

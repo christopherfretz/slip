@@ -4,16 +4,14 @@
 //! overlay built by hand with `slip_apply::build` (`spec/edits.md` §7.1),
 //! and the verify task through it (`spec/verify.md` §5.1 "The overlay
 //! form", §5.3 O1 and O2, §9.1, §10.4), over a small tree and a store in a
-//! directory of their own under the target directory.
-//!
-//! A parse changes the process's current directory: every test that
-//! parses holds [`LOCK`], and every path is absolute.
+//! directory of their own under the work root (`common::work_root()`).
+
+mod common;
 
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use slip_cli::image::Image;
 use slip_cli::transform::reduce::reduce_round;
@@ -32,8 +30,6 @@ use slip_model::verdict::VerdictKind;
 use slip_model::{
     Command, Configuration, Digest, FileRef, Language, Observer, Origin, Phase, Plan, Shard, Status,
 };
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 /// The round of the transform's run: it maps and verifies in one round
 /// (`spec/edits.md` §8), so the verify job's `pre` is this round too.
@@ -76,18 +72,20 @@ impl slip_apply::Files for Disk {
     fn read(&self, path: &[u8]) -> std::io::Result<Vec<u8>> {
         std::fs::read(std::ffi::OsStr::from_bytes(path))
     }
+
+    fn identity(&self, path: &[u8]) -> std::io::Result<Option<(u64, u64)>> {
+        slip_apply::Files::identity(&slip_cli::transform::store::DiskFiles, path)
+    }
 }
 
-/// A tree `s/` and a store in a directory of their own, removed on drop;
-/// the lock is held while it lives. The plan has one observer per main
-/// file.
+/// A tree `s/` and a store in a directory of their own, removed on drop.
+/// The plan has one observer per main file.
 struct Tree {
     base: PathBuf,
     subject: PathBuf,
     store: Store,
     plan: Plan,
     plan_id: Digest,
-    _lock: MutexGuard<'static, ()>,
 }
 
 impl Drop for Tree {
@@ -106,11 +104,15 @@ const MAINS: [&str; 4] = ["a.cpp", "b.cpp", "e.cpp", "c.cpp"];
 
 impl Tree {
     fn new(name: &str) -> Tree {
+        Tree::new_in(&common::work_root(), name)
+    }
+
+    /// A tree under `root`: the work root, or the folding root for a test
+    /// about spelling on a volume that folds (`common::folding_root`).
+    fn new_in(root: &Path, name: &str) -> Tree {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp074-{name}-{}-{n}", std::process::id()));
+        let base = root.join(format!("wp074-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let base = std::fs::canonicalize(&base).unwrap();
@@ -138,7 +140,7 @@ impl Tree {
             excluded: vec![],
         };
         let plan_id = store.publish_plan(&plan.to_bytes()).unwrap();
-        Tree { base, subject, store, plan, plan_id, _lock: lock }
+        Tree { base, subject, store, plan, plan_id }
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -151,7 +153,7 @@ impl Tree {
     }
 
     fn ownership(&self) -> Ownership {
-        Ownership { owned: vec![bytes(&self.subject)], readonly: vec![] }
+        Ownership { owned: vec![bytes(&self.subject)], readonly: vec![], rebuilt: Vec::new() }
     }
 
     /// The rename of `f` to `g` over the subject, published.
@@ -860,6 +862,8 @@ fn s10_4_a_tree_image_has_no_spellings() {
 #[test]
 fn s5_1_loading_an_overlay_file_by_identity() {
     let tree = Tree::new("identity");
+    // Two names of one file (identity); neither is replaced: the post-image
+    // is the overlay's (spec/harness.md §11.4).
     std::fs::hard_link(tree.subject.join("v.h"), tree.subject.join("v2.h")).unwrap();
     let (o, _, declared) = tree.map_c();
     let c_post = "#include \"w.h\"\n#include \"v2.h\"\nint c = V;\n";
@@ -968,8 +972,8 @@ fn s5_1_a_blob_of_another_size_fails_the_job() {
 // both, whatever the observer reads. Hard links `m.h` and `m2.h`; `q.cpp`
 // reads `m2.h`. With `m.h` alone the observer is not verified (another name
 // of the overlay's file, F3); with both entries the job fails. Then the
-// same with two spellings of `w.h` on a volume that ignores case (skipped
-// on one that does not).
+// same with two spellings of `w.h`: the next test, on the folding root
+// (no hard link there; this one stays on the work root).
 #[test]
 fn s5_1_two_entries_of_one_file_fail_the_job() {
     let tree = Tree::new("two-entries");
@@ -977,6 +981,8 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
     let m1: &[u8] = b"#define M 1\n";
     let m2: &[u8] = b"#define M 2\n";
     std::fs::write(dir.join("m.h"), m1).unwrap();
+    // Two names of one file (identity); neither is replaced: the post-image
+    // is the overlay's (spec/harness.md §11.4).
     std::fs::hard_link(dir.join("m.h"), dir.join("m2.h")).unwrap();
     std::fs::write(dir.join("q.cpp"), "#include \"m2.h\"\nint q = M;\n").unwrap();
     let (q_cpp, declared) = tree.map_publish("q.cpp", 8);
@@ -1008,15 +1014,25 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
     // the observer read.
     let err = tree.verify_limit(&tree.observer("e.cpp"), both, declared, None).unwrap_err();
     assert!(err.contains("names one file twice"), "{err}");
+}
 
+// The case half of the test above (WP-151 fix round, F1): an overlay
+// naming `w.h` and `W.h`, two spellings of one file on a volume that
+// folds, fails the job. On the folding root (`common::folding_volume`).
+#[test]
+fn s5_1_two_entries_of_one_file_in_two_cases_fail_the_job() {
+    let Some(base) =
+        common::folding_volume("s5_1_two_entries_of_one_file_in_two_cases_fail_the_job")
+    else {
+        return;
+    };
+    let tree = Tree::new_in(&base, "two-entries-case");
+    let dir = tree.subject.clone();
     let upper = dir.join("W.h");
     let lower = std::fs::metadata(dir.join("w.h")).unwrap();
     let same = std::fs::metadata(&upper)
         .is_ok_and(|meta| (meta.dev(), meta.ino()) == (lower.dev(), lower.ino()));
-    if !same {
-        eprintln!("the volume tells W.h from w.h: the case half is skipped");
-        return;
-    }
+    assert!(same, "{} does not fold", dir.display());
     std::fs::write(dir.join("k.cpp"), "#include \"W.h\"\nint k = W;\n").unwrap();
     let (k_cpp, declared) = tree.map_publish("k.cpp", 9);
     let w_h = std::fs::read(dir.join("w.h")).unwrap();
@@ -1038,6 +1054,8 @@ fn s5_3_another_name_of_an_overlay_file() {
     let m1: &[u8] = b"#define M 1\n";
     let m2: &[u8] = b"#define M 2\n";
     std::fs::write(s.join("m.h"), m1).unwrap();
+    // Two names of one file (identity); neither is replaced: the post-image
+    // is the overlay's (spec/harness.md §11.4).
     std::fs::hard_link(s.join("m.h"), s.join("m2.h")).unwrap();
     std::fs::write(s.join("q.cpp"), "#include \"m2.h\"\nint q = M;\n").unwrap();
     let (o, declared) = tree.map_publish("q.cpp", 8);
@@ -1177,16 +1195,19 @@ fn s5_3_left_behind_in_the_overlay_form() {
 }
 
 // spec/verify.md §5.3 G4 in the overlay form (review R4): a command that
-// names a response file.
+// names a response file. Since WP-148 fix round 1 sets
+// `FrontEndOptions::response_files = false`, pass the `@` word as a `-MT`
+// value so the parse succeeds and G4 is exercised.
 #[test]
 fn s5_3_g4_in_the_overlay_form() {
     let tree = Tree::new("g4");
     let s = tree.subject.clone();
     std::fs::write(s.join("flags.rsp"), "-DQ=1\n").unwrap();
-    std::fs::write(s.join("r.cpp"), "int r = Q;\n").unwrap();
+    std::fs::write(s.join("r.cpp"), "int r = 1;\n").unwrap();
     let mut o = observer_of(&s, "r.cpp", 11);
     let word = format!("@{}", s.join("flags.rsp").display());
-    o.command.argv.insert(2, word.as_bytes().to_vec());
+    o.command.argv.insert(2, b"-MT".to_vec());
+    o.command.argv.insert(3, word.as_bytes().to_vec());
     o.id = o.command.observer_id();
     let shard = tree.map(&o, None).unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
@@ -1282,4 +1303,167 @@ fn s10_4_obligations_of_the_files_read() {
     let spellings = shard.spellings.as_ref().expect("the overlay has obligations");
     assert_eq!(spellings.seen, 0, "{spellings:?}");
     assert_eq!(counter(&shard, "verify.spelling.obligations"), Some(0));
+}
+
+// ----- WP-151: the request's and the declared files' entries; one file once ---
+
+/// `s/dep/x.h` and `s/café/y.h` (NFC): directories a request may carve
+/// out read-only, which the rename of `f` does not touch.
+fn with_dependencies(tree: &Tree) {
+    for (dir, file) in [("dep", "x.h"), ("caf\u{e9}", "y.h")] {
+        std::fs::create_dir_all(tree.subject.join(dir)).unwrap();
+        std::fs::write(tree.subject.join(dir).join(file), "int x;\n").unwrap();
+    }
+}
+
+/// The rename of `f` to `g` with `readonly` carved out, published as a
+/// hand-written request (the product's writer, then altered).
+fn request_with_readonly(tree: &Tree, readonly: &str) -> (Transform, Digest) {
+    let (mut t, _) = tree.rename();
+    t.ownership.readonly = vec![bytes(&tree.subject.join(readonly))];
+    let id = tree.store.publish_object(Object::Transform, &t.to_bytes()).unwrap();
+    (t, id)
+}
+
+/// The line that names a read-only entry `asked` and why it is refused.
+fn entry_line(tree: &Tree, asked: &str, why: &str) -> String {
+    format!("ownership: the readonly entry {} {why}", tree.subject.join(asked).display())
+}
+
+/// `spec/edits.md` §2.1, §8.1 (WP-151 item 1, row T1): the map job reads
+/// the request and checks that every ownership entry exists and is
+/// spelled on disk before anything is parsed; an entry that does not
+/// exist fails the job (a failure of the run, never a shard), naming it.
+/// The control: the entry as on disk maps. Any volume.
+#[test]
+fn s8_1_the_map_job_refuses_an_entry_that_does_not_exist() {
+    let tree = Tree::new("t1-map-missing");
+    with_dependencies(&tree);
+    let o = tree.observer("a.cpp");
+    let (_, id) = request_with_readonly(&tree, "nope");
+    let e = tree.map(&o, Some(id)).unwrap_err();
+    assert!(e.contains(&entry_line(&tree, "nope", "does not exist")), "{e}");
+    let (_, id) = request_with_readonly(&tree, "dep");
+    let shard = tree.map(&o, Some(id)).unwrap();
+    assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+}
+
+/// The same for an entry in another case (`s/DEP` for `s/dep`) or another
+/// Unicode normalisation (`s/café` in NFD for the NFC name on disk): the
+/// job fails naming the entry and its spelling on disk. On the folding
+/// root; skipped on a volume that does not fold.
+#[test]
+fn s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk() {
+    let Some(base) =
+        common::folding_volume("s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk")
+    else {
+        return;
+    };
+    let tree = Tree::new_in(&base, "t1-map-case");
+    with_dependencies(&tree);
+    assert!(std::fs::metadata(tree.subject.join("DEP")).is_ok(), "the folding root does not fold");
+    let o = tree.observer("a.cpp");
+    for (asked, disk) in [("DEP", "dep"), ("cafe\u{301}", "caf\u{e9}")] {
+        let (_, id) = request_with_readonly(&tree, asked);
+        let e = tree.map(&o, Some(id)).unwrap_err();
+        let why = format!("is not spelled as on disk ({})", tree.subject.join(disk).display());
+        assert!(e.contains(&entry_line(&tree, asked, &why)), "{e}");
+    }
+}
+
+/// `spec/exec.md` §8.6, `spec/verify.md` §2.1 (WP-151 item 1): the verify
+/// job reads the declared changes and checks their `files` as a request's
+/// ownership: an entry that does not exist, or (on a volume that folds)
+/// is in another case, fails the job naming it. The control: the entries
+/// as on disk verify.
+#[test]
+fn s5_1_the_verify_job_checks_the_declared_files() {
+    let (folding, folds) = common::folding_checked("s5_1_the_verify_job_checks_the_declared_files");
+    for (root, folds) in [(common::work_root(), false), (folding, folds)] {
+        let tree = Tree::new_in(&root, "t1-verify");
+        with_dependencies(&tree);
+        let r = tree.map_and_reduce();
+        let (overlay, _) = tree.publish_overlay(&r.set, r.set_id);
+        let o = tree.observer("a.cpp");
+        let with = |readonly: &str| {
+            let mut files = tree.ownership();
+            files.readonly = vec![bytes(&tree.subject.join(readonly))];
+            let d = r.declared.clone().with_files(Some(files));
+            tree.store.publish_declared(&d.to_bytes()).unwrap()
+        };
+        let shard = tree.verify_task(&o, overlay, with("dep")).unwrap();
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        let e = tree.verify_task(&o, overlay, with("nope")).unwrap_err();
+        assert!(e.contains(&entry_line(&tree, "nope", "does not exist")), "{e}");
+        if folds {
+            let e = tree.verify_task(&o, overlay, with("DEP")).unwrap_err();
+            let why = format!("is not spelled as on disk ({})", tree.subject.join("dep").display());
+            assert!(e.contains(&entry_line(&tree, "DEP", &why)), "{e}");
+        }
+    }
+}
+
+/// `spec/edits.md` §7.1 (WP-151 item 3; WP-074's second review, F1): two
+/// hard links to one file, each edited by an observer that includes it
+/// under its own name (`a.cpp` reads `h.h`, `b.cpp` reads `d.h`, now a link
+/// of `h.h`), are refused where the overlay is made: reduce's edit set
+/// names both, and `reduce_round` refuses it, naming both paths, before it
+/// publishes anything. Under the work root (`$SLIP_TEST_ROOT`, the
+/// container's disk), where hard links are honest; never on the mount.
+#[test]
+fn s7_1_two_hard_links_edited_under_their_names_refused_by_reduce() {
+    let tree = Tree::new("hard-links-reduce");
+    let (h, d) = (tree.subject.join("h.h"), tree.subject.join("d.h"));
+    std::fs::remove_file(&d).unwrap();
+    std::fs::hard_link(&h, &d).unwrap();
+    let (t, id) = tree.rename();
+    for o in &tree.plan.observers {
+        let shard = tree.map(o, Some(id)).unwrap();
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        tree.store
+            .publish_shard(&tree.plan_id, Phase::Map, ROUND, &o.id, &shard.to_bytes())
+            .unwrap();
+    }
+    let selected: Vec<usize> = (0..tree.plan.observers.len()).collect();
+    let sets = tree.store.object_path(Object::EditSet, &Digest([0; 32]));
+    let sets = sets.parent().unwrap();
+    let before = std::fs::read_dir(sets).map_or(0, Iterator::count);
+    let e = reduce_round(&tree.store, tree.plan_id, &tree.plan, ROUND, &selected, (id, &t), 1)
+        .unwrap_err()
+        .to_string();
+    let both = format!("{} and {} are one file", d.display(), h.display());
+    assert!(e.contains(&both), "{e}");
+    let after = std::fs::read_dir(sets).map_or(0, Iterator::count);
+    assert_eq!(after, before, "nothing published");
+}
+
+/// The same refusal by the overlay's builder (`slip_apply::build_into`),
+/// for an edit set made while the two were two files: `d.h` made a link of
+/// `h.h` after reduce. Refused naming both paths before the sink (which
+/// publishes the post-images as blobs) is called once; the files' bytes
+/// are not read first (it is not `stale_file`). Under the work root, as
+/// above.
+#[test]
+fn s7_1_two_hard_links_refused_by_the_overlay_builder() {
+    let tree = Tree::new("hard-links-build");
+    let reduced = tree.map_and_reduce();
+    let (h, d) = (tree.subject.join("h.h"), tree.subject.join("d.h"));
+    let paths: Vec<Vec<u8>> = reduced.set.files.iter().map(|f| f.path.clone()).collect();
+    assert!(paths.contains(&bytes(&h)) && paths.contains(&bytes(&d)), "{paths:?}");
+    std::fs::remove_file(&d).unwrap();
+    std::fs::hard_link(&h, &d).unwrap();
+    let mut sunk = 0;
+    let err = slip_apply::build_into(
+        &reduced.set,
+        reduced.set_id,
+        &slip_cli::transform::store::DiskFiles,
+        &mut |_, _| {
+            sunk += 1;
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    let both = format!("{} and {} are one file", d.display(), h.display());
+    assert!(matches!(&err, slip_apply::ApplyError::Invalid(m) if m.contains(&both)), "{err:?}");
+    assert_eq!(sunk, 0, "nothing handed to the sink");
 }

@@ -4,15 +4,16 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use slip_exec::store::{Object, Store, StoreError};
+use slip_exec::store::{Store, StoreError};
 use slip_model::transform::Transform;
-use slip_model::{Digest, Phase, Plan, RunRecord, Shard};
+use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
-use super::{CommandError, read_checked, store_error};
+use super::{CommandError, read_request, store_error};
 
 /// The map shards of one round, over the observers its map phase selected
 /// (`selected_of_round`), in plan order: position `i` is the `i`-th
@@ -123,48 +124,22 @@ impl std::fmt::Debug for StoreJournal<'_> {
     }
 }
 
-/// The sequence of a process's temporary journals.
-static JOURNAL_SEQ: AtomicU64 = AtomicU64::new(0);
-
 impl slip_apply::JournalStore for StoreJournal<'_> {
-    /// Atomic, durable and exclusive (`spec/landed/edits/WP-063.md` §6):
-    /// a temporary file in this process's scratch directory, written and
-    /// synced, hard-linked to the journal's name (which fails with
-    /// `AlreadyExists` if the name exists), the temporary removed and the
-    /// store's directory synced.
+    /// Atomic for its reader (`spec/edits.md` §7.3 step 2: a journal cut
+    /// short is told from a whole one), durable and exclusive: created in
+    /// place by [`Store::publish_journal`], which fails with
+    /// `AlreadyExists` if a journal exists.
     fn publish(&self, bytes: &[u8]) -> io::Result<()> {
-        let scratch = self.0.scratch_dir().map_err(to_io)?;
-        let n = JOURNAL_SEQ.fetch_add(1, Ordering::SeqCst);
-        let tmp = scratch.join(format!("journal.{n}.tmp"));
-        let written = (|| {
-            let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
-            fs::hard_link(&tmp, self.0.journal_path())
-        })();
-        // The temporary is in the scratch directory, which the store
-        // removes when it is dropped: a failure to remove it here leaves
-        // nothing behind, and must not report a journal that is published
-        // as not published.
-        let _ = fs::remove_file(&tmp);
-        written?;
-        sync_dir(self.0.root())
+        self.0.publish_journal(bytes).map_err(to_io)
     }
 
     fn read(&self) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.0.journal_path()) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
+        self.0.read_journal().map_err(to_io)
     }
 
     /// Removes the journal and syncs the store's directory.
     fn remove(&self) -> io::Result<()> {
-        match fs::remove_file(self.0.journal_path()) {
-            Ok(()) => sync_dir(self.0.root()),
-            Err(e) => Err(e),
-        }
+        self.0.remove_journal().map_err(to_io)
     }
 }
 
@@ -177,6 +152,25 @@ impl slip_apply::Files for DiskFiles {
         use std::os::unix::ffi::OsStrExt;
         fs::read(std::ffi::OsStr::from_bytes(path))
     }
+
+    /// `stat`'s device and inode; `None` when nothing is there.
+    fn identity(&self, path: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::MetadataExt;
+        match fs::metadata(std::ffi::OsStr::from_bytes(path)) {
+            Ok(m) => Ok(Some((m.dev(), m.ino()))),
+            Err(e)
+                if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    fs::File::open(dir)?.sync_all()
 }
 
 fn to_io(e: StoreError) -> io::Error {
@@ -186,16 +180,14 @@ fn to_io(e: StoreError) -> io::Error {
     }
 }
 
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    fs::File::open(dir)?.sync_all()
-}
-
 /// The request a round's map shards name (`spec/edits.md` §10.2), read
 /// from the store and checked against its id: the `transform` of the
 /// first `ok` shard, in the order of `shards`, that has `edits`. `Input`
 /// error if the round is not a transform's (`Store::is_transform_round`),
-/// if a shard read cannot be decoded, if no shard has `edits`, or if the
-/// request is missing or is not the file its id names. Whether every
+/// if a shard read cannot be decoded, if no shard has `edits`, if the
+/// request is missing or is not the file its id names, or if an entry of
+/// its ownership does not exist or is not spelled on disk
+/// ([`read_request`]). Whether every
 /// shard names this request is reduce's to check (§5.7).
 pub fn request_of_round(
     store: &Store,
@@ -225,8 +217,7 @@ pub fn request_of_round(
             "plan {plan_id} round {round}: no map shard of the round has an `edits` section"
         )));
     };
-    let transform =
-        read_checked(store, Object::Transform, &id, "the request", Transform::from_bytes)?;
+    let transform = read_request(store, &id)?;
     Ok((id, transform))
 }
 
@@ -280,7 +271,112 @@ pub fn selected_of_round(
     Ok(selected)
 }
 
+/// `spec/edits.md` §8.2 (WP-076 decision 2, WP-157): the observer's map
+/// shard of the round, which every observer the round's map phase
+/// selected has, `ok` or not. None, or bytes that are not its shard
+/// (`verify_cmd::read_map_shard`), means that the phase did not finish
+/// for it (an interrupted `map`: its job cancelled or never run); it is
+/// not an unparsed observer, and the error is an input error naming its
+/// main file, whatever `--allow-unparsed` says. `check` and `reduce` both
+/// refuse the round with it.
+pub(crate) fn map_shard_of_round(
+    store: &Store,
+    plan_id: &Digest,
+    round: u64,
+    observer: &Observer,
+) -> Result<Shard, CommandError> {
+    let read = crate::verify_cmd::read_map_shard(store, plan_id, round, &observer.id)
+        .map_err(super::command_error)?;
+    match read {
+        Some(crate::verify_cmd::MapRead::Shard(s, _)) => Ok(*s),
+        found => Err(CommandError::Input(format!(
+            "{}: {} map shard of round {round}: the round's map phase did not finish for this \
+             observer (interrupted?); run `slip map` again",
+            lossy(&observer.main.path),
+            if found.is_none() { "no" } else { "an unusable" },
+        ))),
+    }
+}
+
+/// WP-157: the round's map phase finished, which is what an edit set
+/// promises (`spec/edits.md` §10.2): [`map_shard_of_round`] for every
+/// observer at `selected` (indices of `plan.observers`, ascending, from
+/// `selected_of_round`), on up to `threads` threads. The error is that of
+/// the least selected position that has one, whatever the threads.
+pub fn map_phase_finished(
+    store: &Store,
+    plan_id: Digest,
+    plan: &Plan,
+    round: u64,
+    selected: &[usize],
+    threads: usize,
+) -> Result<(), CommandError> {
+    let next = AtomicUsize::new(0);
+    // The least position found with an error, and its error.
+    let least: Mutex<Option<(usize, CommandError)>> = Mutex::new(None);
+    let work = || {
+        loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&i) = selected.get(k) else { return };
+            let found = least.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|l| l.0);
+            if found.is_some_and(|l| l < k) {
+                return;
+            }
+            if let Err(e) = map_shard_of_round(store, &plan_id, round, &plan.observers[i]) {
+                let mut l = least.lock().unwrap_or_else(PoisonError::into_inner);
+                if l.as_ref().is_none_or(|l| k < l.0) {
+                    *l = Some((k, e));
+                }
+                return;
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads.clamp(1, selected.len().max(1)) {
+            s.spawn(work);
+        }
+        work();
+    });
+    match least.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        Some((_, e)) => Err(e),
+        None => Ok(()),
+    }
+}
+
 /// The path of `path` (bytes) for a message.
 pub(crate) fn lossy(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()
+}
+
+/// `spec/landed/harness/WP-159.md` item 4, the journal's sequence.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_apply::JournalStore as _;
+    use slip_exec::store::Access;
+    use std::os::unix::fs::MetadataExt as _;
+
+    // The journal is created in place (spec/exec.md §2.1 "The journal"):
+    // no temporary in the scratch directory or `tmp/`, one name, the
+    // second publish refused while it exists, and the removal of none is
+    // `NotFound`.
+    #[test]
+    fn the_journal_is_created_in_place() {
+        let d = std::env::temp_dir().join(format!("slip-cli-journal-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let store = Store::open(&d, Access::Exclusive).unwrap();
+        let j = StoreJournal(&store);
+        assert_eq!(j.read().unwrap(), None);
+        j.publish(b"journal one").unwrap();
+        assert_eq!(j.read().unwrap().as_deref(), Some(&b"journal one"[..]));
+        assert_eq!(fs::metadata(store.journal_path()).unwrap().nlink(), 1);
+        assert_eq!(fs::read_dir(d.join("tmp")).unwrap().count(), 0, "no temporary");
+        let err = j.publish(b"journal two").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(j.read().unwrap().as_deref(), Some(&b"journal one"[..]));
+        j.remove().unwrap();
+        assert_eq!(j.remove().unwrap_err().kind(), io::ErrorKind::NotFound);
+        drop(store);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

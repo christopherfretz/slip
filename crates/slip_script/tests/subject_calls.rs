@@ -4,11 +4,13 @@
 //! calling the trait directly. Each test names its section and rule, or
 //! the item of the package's test list.
 
+mod common;
+
 use std::collections::HashSet;
 
 use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with_tables};
 use slip_script::host::parse_qualified_name;
-use slip_script::kiln_subject::{KilnSubject, NoExtent};
+use slip_script::kiln_subject::KilnSubject;
 use slip_script::subject::{Entity, Expression, PlaceOf, Range, Subject, Value};
 use slip_script::wire::{self, Errc};
 
@@ -164,6 +166,38 @@ int g(S s) { return s.f(2); }
     });
 }
 
+/// Kiln hole (`docs/wp/WP-148.md` "For Kiln" #2, `kiln_ast/src/expr_extent.rs:238`):
+/// `WrittenExtents::written_first` starts an explicit-object-parameter member
+/// call `s.f(2)` at the callee `f` rather than the object `s`, returning `f(2)`
+/// instead of `s.f(2)`. `calls::expr_tokens` adjusts `first` for `Object::Before`
+/// (`calls.rs:1038-1049`). This test pins the defect so it fails once Kiln fixes
+/// it and the adjustment can be deleted.
+#[test]
+fn kiln_hole_explicit_object_call_written_extent_starts_at_callee() {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::ids::ExprId;
+    use slip_kiln::kiln::parse::ExprExtents;
+    let src = "\
+struct S { int f(this S, int); };
+int g(S s) { return s.f(2); }
+";
+    with(&[("main.cpp", src)], |p, _| {
+        let u = p.unit();
+        let ee = ExprExtents::new(u.ast(), u.sm(), u.tokens().interner(), u.tokens().lex_options());
+        let call = (1..=u.ast().exprs.len())
+            .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+            .find(|&e| u.ast().exprs.get(e).kind() == ExprKind::CallExpr)
+            .expect("explicit-object CallExpr");
+        let (first, last) = ee.written_extent(call).expect("written extent");
+        let r = slip_kiln::ranges::file_range(u, first, last).expect("file range");
+        let text = &u.sm().text(r.file)[r.lo as usize..r.hi as usize];
+        assert_eq!(
+            text, "f(2)",
+            "Kiln fixed WrittenExtents::written_first: delete calls.rs Object::Before adjustment"
+        );
+    });
+}
+
 /// `calls_to` of something not a function is `wrong_kind` (rule 3); of a
 /// function template, the calls of its specialisations.
 #[test]
@@ -286,9 +320,9 @@ int g(S s, T t, short c) {
 ";
     with(&[("main.cpp", src)], |p, s| {
         let a: Vec<_> = calls_of(s, one(s, "h")).into_iter().map(|x| args(s, x)).collect();
-        // `h({3})`: a construction at `{` from `3`; the braces are in no
-        // node, so the argument is the construction, which has no extent.
-        assert_eq!(a, vec![some(&["1"]), some(&["s"]), vec![None]]);
+        // `h({3})`: a construction at `{` from `3`; not transparent, and
+        // `ExprExtents` (Kiln WP-2327, WP-2723) gives its braced extent.
+        assert_eq!(a, vec![some(&["1"]), some(&["s"]), some(&["{3}"])]);
         // The construction is skipped only where it begins at its operand.
         let kind = |x| {
             let a = s.arguments(x).unwrap()[0];
@@ -532,8 +566,9 @@ struct S {
 };
 "#;
 
-/// Every kind of the table of `spec/landed/api/WP-086.md` has its exact
-/// bytes; three kinds outside the table have none.
+/// Every kind of the table of `spec/landed/api/WP-086.md`, plus `new`,
+/// user-defined literals and `noexcept` via `kiln_parse::ExprExtents`
+/// (Kiln WP-2327, WP-148 item 5), has its exact bytes.
 #[test]
 fn s6_6_rule3_the_extent_of_every_kind_of_the_table() {
     with(&[("main.cpp", KINDS)], |_, s| {
@@ -578,26 +613,17 @@ fn s6_6_rule3_the_extent_of_every_kind_of_the_table() {
             "o++",
             "o(3)",
             "o[4]",
+            "new int(1)",
+            "1_km",
+            "noexcept(v)",
         ]
         .iter()
         .map(|t| Some((*t).to_owned()))
-        .chain([None, None, None])
         .collect();
         assert_eq!(got, want);
         let kp = calls_of(s, one(s, "kp"));
         assert_eq!(args(s, kp[0]), some(&["{1, 2}"]));
-        // The three nulls say which kind stopped the rule.
         let xs = calls_of(s, one(s, "k"));
-        let n = xs.len();
-        let why: Vec<NoExtent> = xs[n - 3..]
-            .iter()
-            .map(|&x| s.no_extent(s.arguments(x).unwrap()[0]).expect("null"))
-            .collect();
-        let kinds: Vec<String> = why.iter().map(|w| format!("{:?}", w.kind)).collect();
-        // A user-defined literal is a `CallExpr` in Kiln, whose `)` is the
-        // literal, before its callee (the suffix): not a postfix call.
-        assert_eq!(kinds, ["CXXNewExpr", "CallExpr", "CXXNoexceptExpr"]);
-        assert_eq!(why[1].reason, "not a postfix call");
         assert_eq!(s.calls_without_reference(), 0);
         // Every call of `k` has its extent: `k(` to `)`.
         for x in xs {
@@ -607,10 +633,12 @@ fn s6_6_rule3_the_extent_of_every_kind_of_the_table() {
     });
 }
 
-/// Rule 4: a name with template arguments has no last token Kiln
-/// stores, so an argument that ends with one has no extent, while the
-/// call it is the callee of has one; an operator function named as a
-/// function has no last token either.
+/// Rule 3: expressions whose extent the old table left null — a template
+/// specialisation name (`t<int>`), an operator function named as a function
+/// (`&S::operator+`), a `decltype` qualifier (`decltype(o)::x`,
+/// `decltype(o)::sx`, `decltype(o)::B::z`), `::S(1)` and `decltype(x)(2)` —
+/// all now have exact extents via `kiln_parse::ExprExtents` (Kiln WP-2327,
+/// WP-148 item 5).
 #[test]
 fn s6_6_rule4_null_where_the_last_token_is_unknown() {
     let src = "\
@@ -623,21 +651,27 @@ int S::m() { S o(1); return k(decltype(o)::x) + k(decltype(o)::sx) + k(::S(1)) +
   + k(decltype(o)::B::z); }
 ";
     with(&[("main.cpp", src)], |_, s| {
-        // A `decltype` qualifier ends the table's chain; `::S(1)` begins
-        // with a `::` the table does not place; a type named by
-        // `decltype` is not named by an entry.
         let m: Vec<_> = calls_of(s, one(s, "k"))[2..].iter().flat_map(|&x| args(s, x)).collect();
-        assert_eq!(m, vec![None, None, None, None, None]);
+        assert_eq!(
+            m,
+            some(&[
+                "decltype(o)::x",
+                "decltype(o)::sx",
+                "::S(1)",
+                "decltype(x)(2)",
+                "decltype(o)::B::z",
+            ])
+        );
         let xs = calls_of(s, one(s, "k"));
-        assert_eq!(args(s, xs[0]), vec![None]);
+        assert_eq!(args(s, xs[0]), some(&["t<int>"]));
         assert_eq!(calls(s, "t"), some(&["t<long>(1)"]));
-        assert_eq!(args(s, xs[1]), vec![None]);
+        assert_eq!(args(s, xs[1]), some(&["&S::operator+"]));
     });
 }
 
-/// Rule 3 for a callee named after a `decltype` qualifier: the table's
-/// chain ends at `decltype`, so the call has no first token (null, not
-/// `B::sz(1)`). And a conversion of `(t)` is no written call: its stored
+/// Rule 3 for a callee named after a `decltype` qualifier: `ExprExtents`
+/// (Kiln WP-2327, WP-148 item 5) gives the exact extent starting at
+/// `decltype`. And a conversion of `(t)` is no written call: its stored
 /// last token is the `)` of the parentheses, not one after a callee.
 #[test]
 fn s6_6_rule3_a_callee_after_decltype_and_a_conversion_in_parentheses() {
@@ -652,7 +686,7 @@ int S::m() { S o(1); T t; return i((t)) + i(t) + decltype(o)::B::sz(1) + decltyp
         let c = s.extent_census();
         assert_eq!((c.calls, c.not_written, c.visited), (4, 2, 6));
         assert_eq!(calls(s, "i"), some(&["i((t))", "i(t)"]));
-        assert_eq!(calls(s, "B::sz"), vec![None, None]);
+        assert_eq!(calls(s, "B::sz"), some(&["decltype(o)::B::sz(1)", "decltype(o)::sz(2)"]));
     });
 }
 
@@ -695,26 +729,30 @@ int use(O x) { return f({x}) + g({x}) + g({x,}) + g2(1, {x}, 2) + f(x) + h(1 /* 
             .flat_map(|f| calls_of(s, one(s, f)))
             .map(|x| args(s, x))
             .collect();
-        let none = vec![None];
         let want = vec![
-            none.clone(),
+            vec![None],
             some(&["x"]),
-            none.clone(),
-            none,
-            vec![Some("1".to_owned()), None, Some("2".to_owned())],
+            some(&["{x}"]),
+            some(&["{x,}"]),
+            some(&["1", "{x}", "2"]),
             some(&["1"]),
             some(&["(2)"]),
         ];
         assert_eq!(a, want);
-        let x = calls_of(s, one(s, "g"))[0];
+        // `f({x})` (reference binding to a single-element list) still has
+        // `x` as its AST node with no node for `{}` (`init.rs:2236`), so
+        // the expanded-token argument guard catches it. `g({x})` (copy
+        // construction, Kiln WP-2723) now has its exact extent via
+        // `ExprExtents` (Kiln WP-2327, WP-148 item 5).
+        let x = calls_of(s, one(s, "f"))[0];
         let why = s.no_extent(s.arguments(x).unwrap()[0]).unwrap();
-        assert_eq!(why.reason, "not all of the argument");
+        assert_eq!(why.reason, "not all of the argument", "{why:?}");
     });
 }
 
-/// Rule 4: a member variable template named with template arguments
-/// (`d.twice<7>`): Kiln records no arguments on the member access, so
-/// its last token is not known.
+/// Rule 3: a member variable template named with template arguments
+/// (`d.twice<7>`, `p->twice<2>`, `V::twice<3>`) now has its exact extent
+/// via `kiln_parse::ExprExtents` (Kiln WP-2327, WP-2724; WP-148 item 5).
 #[test]
 fn s6_6_rule4_a_member_variable_template() {
     let src = "\
@@ -724,17 +762,15 @@ int use(V d, V* p) { return k(d.twice<7>) + k(p->twice<2>) + k(d.one) + k(V::twi
 ";
     with(&[("main.cpp", src)], |_, s| {
         let a: Vec<_> = calls_of(s, one(s, "k")).into_iter().flat_map(|x| args(s, x)).collect();
-        assert_eq!(a, vec![None, None, Some("d.one".to_owned()), None]);
-        let x = calls_of(s, one(s, "k"))[0];
-        let why = s.no_extent(s.arguments(x).unwrap()[0]).unwrap();
-        assert_eq!(why.reason, "specialisation");
+        assert_eq!(a, some(&["d.twice<7>", "p->twice<2>", "d.one", "V::twice<3>"]));
     });
 }
 
-/// Rule 4 with a reversed rewritten comparison (WP-084 "must not
-/// assume" point 7: its begin and end are out of order): no extent.
+/// Rule 3 with a reversed or synthesized rewritten comparison: `ExprExtents`
+/// (Kiln WP-2327, WP-148 item 5) uses the written operands rather than
+/// semantic `begin_loc`/`end_loc`, giving exact written extents.
 #[test]
-fn s6_6_rule4_a_rewritten_comparison_has_none() {
+fn s6_6_rule3_a_rewritten_comparison_has_its_written_extent() {
     let src = "\
 struct S { bool operator==(int) const; };
 int k(bool);
@@ -742,7 +778,7 @@ int g(S s) { return k(1 == s) + k(s == 1) + k(s != 1); }
 ";
     with(&[("main.cpp", src)], |_, s| {
         let a: Vec<_> = calls_of(s, one(s, "k")).into_iter().flat_map(|x| args(s, x)).collect();
-        assert_eq!(a, vec![None, Some("s == 1".to_owned()), None]);
+        assert_eq!(a, some(&["1 == s", "s == 1", "s != 1"]));
     });
 }
 
@@ -782,7 +818,7 @@ int use(O x, int a) { return M(x) + N(x) + g({x}) + P(a) + Q(a) + R(a) + R2(a) +
         assert_eq!(f.iter().map(|&x| args(s, x)).collect::<Vec<_>>(), vec![vec![None]]);
         assert_eq!(arg_reasons(s, f[0]), [Some("not all of the argument")]);
         let g: Vec<_> = calls_of(s, one(s, "g")).into_iter().map(|x| args(s, x)).collect();
-        assert_eq!(g, vec![vec![None], vec![None]]);
+        assert_eq!(g, vec![vec![None], some(&["{x}"])]);
         let h: Vec<_> = calls_of(s, one(s, "h")).into_iter().map(|x| args(s, x)).collect();
         // `P(a)`: the parentheses are the body's; `Q(a)`: `a` is part of
         // the argument; `R(a)` and `R2(a)` (forwarded through two
@@ -1112,8 +1148,8 @@ struct Q {
     });
 }
 
-/// §6.6 rule 3 for `T<…>(x)`: the type's name is a template's, written
-/// first; `::T<…>(x)` begins at `::`, where no entry starts: null.
+/// §6.6 rule 3 for `T<…>(x)`: `ExprExtents` (Kiln WP-2327, WP-148 item 5)
+/// gives exact extents for `W<int>(1)`, `::W<int>(2)` and `W<int>{3}`.
 #[test]
 fn s6_6_rule3_a_construction_named_by_a_template() {
     let src = "\
@@ -1123,7 +1159,7 @@ int use() { return k(W<int>(1)) + k(::W<int>(2)) + k(W<int>{3}); }
 ";
     with(&[("main.cpp", src)], |_, s| {
         let a: Vec<_> = calls_of(s, one(s, "k")).into_iter().flat_map(|x| args(s, x)).collect();
-        assert_eq!(a, vec![Some("W<int>(1)".to_owned()), None, Some("W<int>{3}".to_owned())]);
+        assert_eq!(a, some(&["W<int>(1)", "::W<int>(2)", "W<int>{3}"]));
     });
 }
 
@@ -1271,7 +1307,7 @@ int y = TWICE(g(1));
 /// tree on disk.
 #[test]
 fn wp084_point6_a_recoded_file_gives_no_extent() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp086-recoded");
+    let dir = common::work_root().join("wp086-recoded");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.cpp"), b"int f(int);\n// \xff\nint y = f(1);\n").unwrap();
     std::fs::write(dir.join("ok.cpp"), b"int f(int);\n// ok\nint y = f(1);\n").unwrap();
@@ -1285,12 +1321,11 @@ fn wp084_point6_a_recoded_file_gives_no_extent() {
     }
 }
 
-/// Point 7: begin and end out of order (a reversed rewritten comparison)
-/// give no range in `ranges`; the extent of the written form is none
-/// either (test `s6_6_rule4_a_rewritten_comparison_has_none`), never one
-/// computed from the semantic form.
+/// Point 7: a reversed rewritten comparison's semantic `begin_loc`/`end_loc`
+/// are out of order, so `ExprExtents` (Kiln WP-2327, WP-148 item 5) uses
+/// the written operands (`1 == s`), never the reversed semantic form.
 #[test]
-fn wp084_point7_out_of_order_has_no_extent() {
+fn wp084_point7_out_of_order_uses_written_extent() {
     let src = "\
 struct S { bool operator==(int) const; };
 int k(bool);
@@ -1299,8 +1334,7 @@ int g(S s) { return k(1 == s); }
     with(&[("main.cpp", src)], |_, s| {
         let xs = calls_of(s, one(s, "k"));
         let a = s.arguments(xs[0]).unwrap()[0];
-        assert_eq!(ext(s, a), None);
-        assert_eq!(format!("{:?}", s.no_extent(a).unwrap().kind), "CXXRewrittenBinaryOperator");
+        assert_eq!(ext(s, a).as_deref(), Some("1 == s"));
         assert_eq!(ext(s, xs[0]).as_deref(), Some("k(1 == s)"));
     });
 }
@@ -1348,7 +1382,11 @@ fn s7_4_rule3_the_place_of_an_expression() {
     let src = "\
 int f(int);
 #define CALL f(2)
-int a = f(1) + CALL + f(new int(3) != nullptr);
+int a = f(1) + CALL + f(new int(3) != nullptr) + f(1
+#if 1
++ 2
+#endif
+);
 ";
     with(&[("main.cpp", src)], |_, s| {
         let xs = calls_of(s, one(s, "f"));
@@ -1363,8 +1401,15 @@ int a = f(1) + CALL + f(new int(3) != nullptr);
         assert_eq!(ext(s, two), None);
         let PlaceOf::Nearest(r) = place(two) else { panic!("nearest") };
         assert_eq!(s.text(r), b"CALL");
-        let a = s.arguments(xs[2]).unwrap()[0];
-        assert_eq!(s.place(Value::Expression(a)), PlaceOf::Unnamed);
+        // `new int(3) != nullptr` now has its own extent (`ExprExtents`,
+        // Kiln WP-2327).
+        let new_cmp = s.arguments(xs[2]).unwrap()[0];
+        let PlaceOf::Own(r) = place(new_cmp) else { panic!("own") };
+        assert_eq!(s.text(r), b"new int(3) != nullptr");
+        // An expression holding a directive line has no extent and is not
+        // in a macro: unnamed.
+        let dir_arg = s.arguments(xs[3]).unwrap()[0];
+        assert_eq!(s.place(Value::Expression(dir_arg)), PlaceOf::Unnamed);
         assert!(s.display(Value::Expression(xs[0])).starts_with("a call at main.cpp:3:"));
     });
 }
@@ -2109,6 +2154,8 @@ struct Diff {
     units: u64,
     kiln_errors: u64,
     clang_errors: u64,
+    /// Sides on which clang crashed: `(label, detail)`.
+    crashed: Vec<(String, String)>,
     /// Units whose clang dump is over [`DUMP_LIMIT`], refused unread.
     dump_skipped: u64,
     dump_skipped_at: Vec<String>,
@@ -2142,6 +2189,7 @@ impl Diff {
         self.units += o.units;
         self.kiln_errors += o.kiln_errors;
         self.clang_errors += o.clang_errors;
+        self.crashed.extend(o.crashed);
         self.dump_skipped += o.dump_skipped;
         self.dump_skipped_at.extend(o.dump_skipped_at);
         self.largest_dump = self.largest_dump.max(o.largest_dump);
@@ -2178,13 +2226,127 @@ fn dump_limit() -> u64 {
         .map_or(DUMP_LIMIT, |v| v.parse().expect("SLIP_WP086_DUMP_LIMIT: a number of bytes"))
 }
 
+/// Substrings of clang's standard error that mark a compiler crash even when
+/// the driver exits with status 1 (`docs/wp/WP-171.md`).
+const CLANG_CRASH_MARKERS: [&str; 2] =
+    ["PLEASE submit a bug report", "frontend command failed due to signal"];
+
+/// Sides known to crash `clang++-19` under `-ast-dump=json`, with a one-line
+/// reason each. Any crash not listed fails `item7_differential_against_clang`;
+/// any listed side that no longer crashes also fails so the list cannot go
+/// stale (`docs/wp/WP-171.md`).
+const KNOWN_CLANG19_CRASHES: &[(&str, &str)] = &[
+    (
+        "differ/_/name-value-source-location-key-moved side 0",
+        "clang 19 SIGSEGV in ASTNameGenerator::getName / JSONNodeDumper on std::source_location NTTP",
+    ),
+    (
+        "differ/_/name-value-source-location-key-moved side 1",
+        "clang 19 SIGSEGV in ASTNameGenerator::getName / JSONNodeDumper on std::source_location NTTP",
+    ),
+    (
+        "differ/_/spelling-prefix-pack-indexing side 0",
+        "clang 19 SIGSEGV in Sema::ActOnIdExpression on C++26 pack indexing under -std=c++20",
+    ),
+    (
+        "differ/_/spelling-prefix-pack-indexing side 1",
+        "clang 19 SIGSEGV in Sema::ActOnIdExpression on C++26 pack indexing under -std=c++20",
+    ),
+    (
+        "equal/_/name-value-source-location-template-arguments side 0",
+        "clang 19 SIGSEGV in ASTNameGenerator::getName / JSONNodeDumper on std::source_location NTTP",
+    ),
+    (
+        "equal/_/name-value-source-location-template-arguments side 1",
+        "clang 19 SIGSEGV in ASTNameGenerator::getName / JSONNodeDumper on std::source_location NTTP",
+    ),
+    (
+        "indeterminate/_/lambda-in-lambda-requires-clause side 0",
+        "clang 19 SIGSEGV on a lambda in a generic lambda's trailing requires-clause",
+    ),
+    (
+        "indeterminate/_/lambda-in-lambda-requires-clause side 1",
+        "clang 19 SIGSEGV on a lambda in a generic lambda's trailing requires-clause",
+    ),
+];
+
 /// Clang's dump of a side.
+#[derive(Debug)]
 enum Dumped {
     Json(Vec<u8>),
-    /// Clang reports an error.
+    /// Clang rejected the source with a normal compile error (exit 1, no crash text).
     Error,
+    /// Clang crashed (status other than 0/1, killed by signal, or crash text on stderr).
+    Crashed(String),
     /// Over [`dump_limit`]: clang is stopped, the dump is not kept.
     TooLarge,
+}
+
+/// Classifies one clang dump invocation into [`Dumped`]: only exit 0 without
+/// crash text is `Json`, only exit 1 without crash text is `Error`; any other
+/// exit status, signal (`None`), or crash text on stderr is `Crashed`.
+fn classify_clang_dump(too_large: bool, code: Option<i32>, stderr: &str, json: Vec<u8>) -> Dumped {
+    if too_large {
+        return Dumped::TooLarge;
+    }
+    let crash_text = CLANG_CRASH_MARKERS.iter().any(|m| stderr.contains(m));
+    if !crash_text && code == Some(0) {
+        return Dumped::Json(json);
+    }
+    if !crash_text && code == Some(1) {
+        return Dumped::Error;
+    }
+    let how = match code {
+        Some(c) => format!("exit {c}"),
+        None => "killed by signal".to_owned(),
+    };
+    let detail = stderr
+        .lines()
+        .find(|l| {
+            CLANG_CRASH_MARKERS.iter().any(|m| l.contains(m))
+                || l.contains("error:")
+                || l.contains("Segmentation fault")
+        })
+        .or_else(|| stderr.lines().find(|l| !l.trim().is_empty()))
+        .unwrap_or("")
+        .trim();
+    if detail.is_empty() {
+        Dumped::Crashed(how)
+    } else {
+        Dumped::Crashed(format!("{how}: {detail}"))
+    }
+}
+
+/// Verifies that the observed `crashed` `(label, detail)` list matches
+/// `allowlist` `(label, reason)` exactly: any unlisted crash or stale entry
+/// returns `Err`, naming `clang_version` (the first line of
+/// `clang++-19 --version`) so a different clang build explains itself.
+fn check_clang_crashes(
+    crashed: &[(String, String)],
+    allowlist: &[(&str, &str)],
+    clang_version: &str,
+) -> Result<(), String> {
+    let allowed: std::collections::BTreeMap<&str, &str> = allowlist.iter().copied().collect();
+    let observed: std::collections::BTreeMap<&str, &str> =
+        crashed.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut problems = Vec::new();
+    for (label, detail) in &observed {
+        if !allowed.contains_key(label) {
+            problems.push(format!("unlisted clang crash: {label} ({detail})"));
+        }
+    }
+    for (label, reason) in &allowed {
+        if !observed.contains_key(label) {
+            problems.push(format!(
+                "stale clang crash allowlist entry (no longer crashes): {label} ({reason})"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("clang crash allowlist mismatch ({clang_version}):\n{}", problems.join("\n")))
+    }
 }
 
 /// Removes a side's scratch directory. The host's shared file system has
@@ -2206,6 +2368,31 @@ fn remove_scratch(dir: &std::path::Path) {
     }
 }
 
+/// Builds the clang command for [`clang_dump`]: isolates `TMPDIR` inside
+/// `tmp` (removed with the side's scratch directory) and passes
+/// `-fno-crash-diagnostics` so a clang ICE never leaks reproducer files into
+/// the system temporary directory (`docs/wp/WP-167.md`).
+fn clang_dump_command(
+    side: &Side,
+    dir: &std::path::Path,
+    tmp: &std::path::Path,
+) -> std::process::Command {
+    let target = side.target.as_deref().unwrap_or("x86_64-unknown-linux-gnu");
+    let mut cmd = std::process::Command::new(CLANG);
+    cmd.current_dir(dir)
+        .env("TMPDIR", tmp)
+        .arg("-fno-crash-diagnostics")
+        .arg(format!("-std={}", side.std))
+        .arg(format!("--target={target}"))
+        .args(&side.args)
+        .args(["-nostdinc", "-nostdinc++", "-I.", "-w", "-fsyntax-only"])
+        .args(["-Xclang", "-ast-dump=json", "main.cpp"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    cmd
+}
+
 /// Clang's dump of a side, read up to [`dump_limit`] bytes.
 fn clang_dump(side: &Side, dir: &std::path::Path) -> Dumped {
     use std::io::Read as _;
@@ -2214,19 +2401,15 @@ fn clang_dump(side: &Side, dir: &std::path::Path) -> Dumped {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, t).unwrap();
     }
-    let target = side.target.as_deref().unwrap_or("x86_64-unknown-linux-gnu");
-    let mut child = std::process::Command::new(CLANG)
-        .current_dir(dir)
-        .arg(format!("-std={}", side.std))
-        .arg(format!("--target={target}"))
-        .args(&side.args)
-        .args(["-nostdinc", "-nostdinc++", "-I.", "-w", "-fsyntax-only"])
-        .args(["-Xclang", "-ast-dump=json", "main.cpp"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let tmp = dir.join(".clang-tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mut child = clang_dump_command(side, dir, &tmp).spawn().unwrap();
+    let mut stderr_pipe = child.stderr.take().unwrap();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    });
     let limit = dump_limit();
     let mut json = Vec::new();
     child.stdout.take().unwrap().take(limit + 1).read_to_end(&mut json).unwrap();
@@ -2237,13 +2420,49 @@ fn clang_dump(side: &Side, dir: &std::path::Path) -> Dumped {
         let _ = child.kill();
     }
     let status = child.wait().unwrap();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    if !too_large {
+        let leaked: Vec<_> = std::fs::read_dir(&tmp)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "clang left files in its isolated TMPDIR (missing -fno-crash-diagnostics?): {leaked:?}"
+        );
+    }
     remove_scratch(dir);
-    if too_large {
-        Dumped::TooLarge
-    } else if status.success() {
-        Dumped::Json(json)
-    } else {
-        Dumped::Error
+    classify_clang_dump(too_large, status.code(), &stderr, json)
+}
+
+/// Runs `f` on `side` with Kiln's tables, recording front-end thread failures
+/// in `d.not_parsed`, source diagnostics in `d.kiln_errors`, and propagating
+/// callback or front-end panics.
+fn run_differential_parse(
+    side: &Side,
+    label: &str,
+    d: &mut Diff,
+    f: impl FnOnce(&Parsed<'_>, &mut Diff),
+) {
+    let files: Vec<(&str, &str)> =
+        side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };
+    let args: Vec<&str> = side.args.iter().map(String::as_str).collect();
+    let extra = Extra { args: &args, target: side.target.as_deref() };
+    if let Err(e) = parse_with_tables(&snippet, &extra, |p| f(p, d)) {
+        // `parse_with_tables`' own errors (`slip_kiln::snippet`): a callback
+        // or front-end panic must fail the test rather than being counted as
+        // a source diagnostic (`kiln_errors`).
+        if e.contains("panicked:") {
+            panic!("{label}: {e}");
+        } else if e.starts_with("cannot start the front end's thread") {
+            d.not_parsed.push(format!("{label}: {e}"));
+        } else {
+            d.kiln_errors = 1;
+            if std::env::var_os("SLIP_WP086_TRACE").is_some() {
+                eprintln!("TRACE kiln-error {label}: {e}");
+            }
+        }
     }
 }
 
@@ -2259,6 +2478,10 @@ fn differential(side: &Side, dir: &std::path::Path, label: &str) -> Diff {
         Dumped::Json(json) => json,
         Dumped::Error => {
             d.clang_errors = 1;
+            return d;
+        }
+        Dumped::Crashed(why) => {
+            d.crashed.push((label.to_owned(), why));
             return d;
         }
         Dumped::TooLarge => {
@@ -2281,12 +2504,7 @@ fn differential(side: &Side, dir: &std::path::Path, label: &str) -> Diff {
     let mut cx = ClangContext { texts: &texts, kinds: Kinds::new(), instances: HashSet::new() };
     clang_decls(&tree, &mut cx.kinds, &mut cx.instances);
     clang_calls(&tree, "", false, &cx, &mut clang, &mut sites);
-    let files: Vec<(&str, &str)> =
-        side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };
-    let args: Vec<&str> = side.args.iter().map(String::as_str).collect();
-    let extra = Extra { args: &args, target: side.target.as_deref() };
-    let parsed = parse_with_tables(&snippet, &extra, |p| {
+    run_differential_parse(side, label, &mut d, |p, d| {
         if p.errors > 0 {
             d.kiln_errors = 1;
             if std::env::var_os("SLIP_WP086_TRACE").is_some() {
@@ -2400,21 +2618,22 @@ fn differential(side: &Side, dir: &std::path::Path, label: &str) -> Diff {
             }
         }
     });
-    if let Err(e) = parsed {
-        // `parse_with_tables`' own errors (`slip_kiln::snippet`): a thread
-        // that cannot start or a panic is not a diagnosis of the source.
-        if e.starts_with("cannot start the front end's thread")
-            || e.starts_with("the front end panicked")
-        {
-            d.not_parsed.push(format!("{label}: {e}"));
-        } else {
-            d.kiln_errors = 1;
-            if std::env::var_os("SLIP_WP086_TRACE").is_some() {
-                eprintln!("TRACE kiln-error {label}: {e}");
-            }
-        }
-    }
     d
+}
+
+#[test]
+#[should_panic(expected = "the callback panicked:")]
+fn wp168_differential_parse_propagates_callback_panic() {
+    let side = Side {
+        files: vec![("main.cpp".to_owned(), "int x = 1;\n".to_owned())],
+        std: "c++20".to_owned(),
+        args: Vec::new(),
+        target: None,
+    };
+    let mut d = Diff::default();
+    run_differential_parse(&side, "wp168-sentinel", &mut d, |_, _| {
+        assert_eq!(1, 2, "wp168 subject_calls sentinel");
+    });
 }
 
 /// Kiln's own C++ tests as sides: every `*.cpp` directly under `dir`, as
@@ -2496,7 +2715,7 @@ using AT = A<k(9)>;
         args: Vec::new(),
         target: None,
     };
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp086-review");
+    let dir = common::work_root().join("wp086-review");
     let d = differential(&side, &dir, "review");
     assert!(d.not_parsed.is_empty(), "{:?}", d.not_parsed);
     assert_eq!((d.kiln_errors, d.clang_errors), (0, 0));
@@ -2550,7 +2769,7 @@ fn review086_differential_refuses_an_oversized_dump() {
         args: Vec::new(),
         target: None,
     };
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp086-oversized");
+    let dir = common::work_root().join("wp086-oversized");
     let d = differential(&side, &dir, "chain");
     assert!(d.not_parsed.is_empty(), "{:?}", d.not_parsed);
     assert_eq!((d.dump_skipped, d.clang_errors, d.kiln_errors), (1, 0, 0));
@@ -2612,7 +2831,7 @@ fn item7_differential_against_clang() {
             jobs.extend(kiln_sides(&d, "c++26"));
         }
     }
-    let scratch = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp086-differential");
+    let scratch = common::work_root().join("wp086-differential");
     let next = std::sync::atomic::AtomicUsize::new(0);
     let diffs: Vec<Diff> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..test_threads())
@@ -2641,18 +2860,21 @@ fn item7_differential_against_clang() {
     for x in diffs {
         d.add(x);
     }
+    d.crashed.sort();
     d.differences.sort();
     d.unmatched_at.sort();
     d.missing_at.sort();
+    let version_line = version.lines().next().unwrap_or(CLANG);
     eprintln!(
         "item 7 against {}: {} tests, {} units ({} with a Kiln error, {} with a clang \
-         error); {} calls ({} closed by a macro's `)`, {} with no clang call); extents: {} equal, \
+         error, {} clang crashed); {} calls ({} closed by a macro's `)`, {} with no clang call); extents: {} equal, \
          {} equal through a macro, {} null ({} of calls closed by a macro), {} clang's through a macro not comparable, {} different",
-        version.lines().next().unwrap_or(CLANG),
+        version_line,
         jobs.len(),
         d.units,
         d.kiln_errors,
         d.clang_errors,
+        d.crashed.len(),
         d.calls,
         d.closed_by_macro,
         d.unmatched,
@@ -2663,6 +2885,9 @@ fn item7_differential_against_clang() {
         d.clang_macro,
         d.differences.len()
     );
+    for (u, why) in &d.crashed {
+        eprintln!("CLANG CRASH item 7 unit: {u} ({why})");
+    }
     d.dump_skipped_at.sort();
     eprintln!(
         "item 7: {} units refused, clang's dump over {} bytes; the largest read: {} bytes; \
@@ -2707,6 +2932,193 @@ fn item7_differential_against_clang() {
         d.dump_skipped,
         d.units
     );
+    if let Err(e) = check_clang_crashes(&d.crashed, KNOWN_CLANG19_CRASHES, version_line) {
+        panic!("{e}");
+    }
+}
+
+/// WP-167 (`spec/harness.md` §11.5): `clang_dump_command` always isolates
+/// `TMPDIR` to the caller's scratch subdirectory and passes
+/// `-fno-crash-diagnostics`.
+#[test]
+fn wp167_clang_dump_command_isolates_tmp_and_disables_crash_diagnostics() {
+    let side = Side {
+        files: vec![("main.cpp".to_owned(), "int f() { return 0; }\n".to_owned())],
+        std: "c++20".to_owned(),
+        args: Vec::new(),
+        target: None,
+    };
+    let dir = std::path::Path::new("scratch-dir");
+    let tmp = dir.join(".clang-tmp");
+    let cmd = clang_dump_command(&side, dir, &tmp);
+    let args: Vec<_> = cmd.get_args().collect();
+    assert!(
+        args.iter().any(|a| *a == "-fno-crash-diagnostics"),
+        "missing -fno-crash-diagnostics in {args:?}"
+    );
+    let tmpdir = cmd.get_envs().find(|(k, _)| *k == "TMPDIR").and_then(|(_, v)| v);
+    assert_eq!(tmpdir, Some(tmp.as_os_str()), "TMPDIR not isolated to {tmp:?}");
+}
+
+/// Child entry point for [`wp167_clang_dump_crash_leaves_no_tmp_files`]:
+/// runs `clang_dump` on the two real clang-19 ICE shapes found in
+/// `crates/slip_digest/tests/`.
+#[test]
+#[ignore = "spawned by wp167_clang_dump_crash_leaves_no_tmp_files with an isolated TMPDIR"]
+fn wp167_clang_dump_crash_child() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let digest = root.join("../slip_digest/tests");
+    let cases = [
+        digest.join("differ/_/name-value-source-location-key-moved"),
+        digest.join("differ/_/spelling-prefix-pack-indexing"),
+    ];
+    let scratch = common::work_root().join(format!("wp167-child-{}", std::process::id()));
+    for (idx, dir) in cases.iter().enumerate() {
+        let sides = pair_sides(dir, &[]);
+        assert!(!sides.is_empty(), "{}: no sides", dir.display());
+        let dumped = clang_dump(&sides[0], &scratch.join(format!("case-{idx}")));
+        assert!(
+            matches!(dumped, Dumped::Crashed(_)),
+            "{}: expected Dumped::Crashed on clang-19 ICE, got {dumped:?}",
+            dir.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Whether libtest's standard output reports that exactly `expected` tests
+/// passed and none failed.
+fn child_ran_exactly(stdout: &str, expected: usize) -> bool {
+    let want = format!("test result: ok. {expected} passed; 0 failed;");
+    stdout.lines().any(|l| l.starts_with(&want))
+}
+
+/// Runs the ignored child test named `child_name` in this test binary with
+/// `TMPDIR` isolated to a fresh directory, returning any files leaked into
+/// that `TMPDIR`. Asserts that the child exited successfully and actually ran
+/// one test (`1 passed; 0 failed;`).
+fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi::OsString> {
+    let isolated_tmp = common::scratch(scratch_tag);
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", child_name, "--ignored", "--nocapture"])
+        .env("TMPDIR", &isolated_tmp)
+        .output()
+        .unwrap();
+    let leaked: Vec<_> = std::fs::read_dir(&isolated_tmp)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name()))
+        .collect();
+    let _ = std::fs::remove_dir_all(&isolated_tmp);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "child `{child_name}` failed ({}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        out.status
+    );
+    assert!(
+        child_ran_exactly(&stdout, 1),
+        "child `{child_name}` did not run (expected `1 passed; 0 failed;`):\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    leaked
+}
+
+/// WP-167 (`spec/harness.md` §11.5) & WP-171 item 3: running `clang_dump`
+/// against real `clang++-19` on the crashing snippets from
+/// `crates/slip_digest/tests/` must execute the child test and leave zero
+/// files in the inherited `TMPDIR`.
+#[test]
+fn wp167_clang_dump_crash_leaves_no_tmp_files() {
+    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
+        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        eprintln!("SKIP subject_calls.rs wp167_clang_dump_crash_leaves_no_tmp_files: no {CLANG}");
+        return;
+    }
+    let leaked = run_isolated_child_test("wp167_clang_dump_crash_child", "wp167-isolated-tmp");
+    assert!(leaked.is_empty(), "clang_dump leaked files into inherited TMPDIR: {leaked:?}");
+}
+
+/// WP-171 item 3: if the child filter matches nothing (e.g. the child test was
+/// renamed), the parent runner must fail rather than passing on `0 passed`.
+#[test]
+#[should_panic(expected = "did not run")]
+fn wp171_parent_fails_when_child_filter_matches_nothing() {
+    let _ = run_isolated_child_test("nonexistent_wp171_child_test", "wp171-missing-child");
+}
+
+/// WP-171 item 4: crash classification and allowlist enforcement.
+#[test]
+fn wp171_clang_crash_classification_and_allowlist() {
+    assert!(matches!(classify_clang_dump(false, Some(0), "", b"{}".to_vec()), Dumped::Json(_)));
+    assert!(matches!(
+        classify_clang_dump(false, Some(1), "main.cpp:1:1: error: bad\n", Vec::new()),
+        Dumped::Error
+    ));
+    assert!(matches!(
+        classify_clang_dump(false, Some(139), "Segmentation fault\n", Vec::new()),
+        Dumped::Crashed(ref s) if s.contains("exit 139")
+    ));
+    assert!(matches!(
+        classify_clang_dump(false, None, "", Vec::new()),
+        Dumped::Crashed(ref s) if s.contains("killed by signal")
+    ));
+    assert!(matches!(
+        classify_clang_dump(false, Some(1), "PLEASE submit a bug report\n", Vec::new()),
+        Dumped::Crashed(ref s) if s.contains("PLEASE submit a bug report")
+    ));
+    assert!(matches!(
+        classify_clang_dump(
+            false,
+            Some(1),
+            "clang: error: clang frontend command failed due to signal\n",
+            Vec::new()
+        ),
+        Dumped::Crashed(ref s) if s.contains("frontend command failed due to signal")
+    ));
+    assert!(matches!(classify_clang_dump(true, None, "", Vec::new()), Dumped::TooLarge));
+
+    let ver = "Debian clang version 19.1.7 (3+b1)";
+    let list = &[("case-a side 0", "known ICE")];
+    assert!(
+        check_clang_crashes(&[("case-a side 0".to_owned(), "exit 139".to_owned())], list, ver)
+            .is_ok()
+    );
+    let unlisted = check_clang_crashes(
+        &[
+            ("case-a side 0".to_owned(), "exit 139".to_owned()),
+            ("case-b side 0".to_owned(), "exit 139".to_owned()),
+        ],
+        list,
+        ver,
+    )
+    .unwrap_err();
+    assert!(unlisted.contains(ver), "{unlisted}");
+    assert!(unlisted.contains("unlisted clang crash: case-b side 0"), "{unlisted}");
+    let stale = check_clang_crashes(&[], list, ver).unwrap_err();
+    assert!(stale.contains(ver), "{stale}");
+    assert!(stale.contains("stale clang crash allowlist entry"), "{stale}");
+    assert!(stale.contains("case-a side 0"), "{stale}");
+}
+
+/// WP-171 item 4: `differential` records a real clang-19 crash under
+/// `d.crashed`, not `d.clang_errors`.
+#[test]
+fn wp171_differential_records_clang_crash_separately_from_errors() {
+    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
+        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        eprintln!(
+            "SKIP subject_calls.rs wp171_differential_records_clang_crash_separately_from_errors: no {CLANG}"
+        );
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("../slip_digest/tests/differ/_/spelling-prefix-pack-indexing");
+    let sides = pair_sides(&dir, &[]);
+    let scratch = common::work_root().join(format!("wp171-diff-crash-{}", std::process::id()));
+    let d = differential(&sides[0], &scratch, "spelling-prefix-pack-indexing side 0");
+    assert_eq!(d.clang_errors, 0, "crash must not be filed under clang_errors");
+    assert_eq!(d.crashed.len(), 1, "expected 1 crash, got {:?}", d.crashed);
+    assert_eq!(d.crashed[0].0, "spelling-prefix-pack-indexing side 0");
 }
 
 /// The peak resident memory of this process in KiB (`VmHWM`), where the

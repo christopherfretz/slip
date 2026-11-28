@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::Path;
 
-use slip_model::agreement::{Binding, RuleUse, Use};
+use slip_model::agreement::{Binding, Declares, RebuiltUse, RuleUse, Use};
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::{
     Digests, GROUP_TAG, Group, GroupClass, SCHEME, TU_TAG, Unit, group_digest, tu_digest,
@@ -233,6 +233,9 @@ fn raw_sections(s: &Shard) -> Vec<(u64, Vec<u8>)> {
     if let Some(r) = &s.rule_use {
         out.push((29, raw_rule_use(r).0));
     }
+    if let Some(r) = &s.rebuilt_use {
+        out.push((33, raw_rebuilt_use(r).0));
+    }
     if let Some(x) = &s.edits {
         // Only an empty section: `tests/edits.rs` encodes the rest. Section
         // 32 since WP-139 (17 before `instances`).
@@ -287,6 +290,42 @@ fn raw_rule_use(r: &RuleUse) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
         e.uv(k);
     }
     (e.into_bytes(), at, kept)
+}
+
+/// The payload of a `rebuilt_use` section (WP-118 §4.4), and the offsets
+/// in it of each `relied` index, each `declares` row, each hint, the
+/// `hints` list and `hints_more`.
+fn raw_rebuilt_use(r: &RebuiltUse) -> (Vec<u8>, RebuiltAt) {
+    let mut e = Encoder::new();
+    let mut at = RebuiltAt::default();
+    e.count(r.relied.len());
+    for &i in &r.relied {
+        at.relied.push(e.as_bytes().len());
+        e.uv(i);
+    }
+    e.count(r.declares.len());
+    for x in &r.declares {
+        at.declares.push(e.as_bytes().len());
+        e.bytes(&x.file).uv(x.rule).uv(x.mapped).uv(x.left).uv(x.left_kept);
+    }
+    at.hints = e.as_bytes().len();
+    e.count(r.hints.len());
+    for h in &r.hints {
+        at.hint.push(e.as_bytes().len());
+        e.bytes(h);
+    }
+    at.hints_more = e.as_bytes().len();
+    e.uv(r.hints_more);
+    (e.into_bytes(), at)
+}
+
+#[derive(Default)]
+struct RebuiltAt {
+    relied: Vec<usize>,
+    declares: Vec<usize>,
+    hints: usize,
+    hint: Vec<usize>,
+    hints_more: usize,
 }
 
 /// The payload of a spellings section, and the offsets in it of each
@@ -370,6 +409,7 @@ fn map_shard() -> Shard {
         names: Some(Names::default()),
         negatives: None,
         found: None,
+        rebuilt_use: None,
     }
 }
 
@@ -377,7 +417,7 @@ fn map_shard() -> Shard {
 const MAP_GROUP: &str = "db3248c61386d5aa2e494aa55c9b780e301275eacc26c569cfd147b39300323d";
 /// `tu_digest` of `map_shard`'s groups.
 const MAP_TU: &str = "8ce2bbe9792bff3bfd8902d2ef50daaf4db1fbac564d05c70e26959a3cf88ec4";
-const MAP_TRAILER: &str = "83f39b51dfb0d5b2503a379e3b7910e238a65b4fcdf3a3d62dea1c88ccb78967";
+const MAP_TRAILER: &str = "6d6be4d804142ba3da682e0b7a9001973c97cffc4b1fccc3e142954a740f0a49";
 
 fn map_shard_bytes() -> Vec<u8> {
     hex(&[
@@ -388,7 +428,7 @@ fn map_shard_bytes() -> Vec<u8> {
         "02 04  00 00 00 00", // outcome: ok, 0, 0, ""
         "04 0f  01  0c 64 69 67 65 73 74 2e 75 6e 69 74 73  03", // counters: digest.units = 3
         "13 96 02",           // digests, 278 bytes:
-        "02",                 //   scheme 2      @78
+        "03",                 //   scheme 3      @78
         MAP_TU,               //   tu            @79
         "03",                 //   3 groups      @111
         "00  02 2f 61  02  01", //   declared "/a" count 2 (@116), indeterminate 1 (@117)   @112
@@ -475,12 +515,13 @@ fn verify_shard() -> Shard {
         names: Some(Names::default()),
         negatives: None,
         found: None,
+        rebuilt_use: None,
     }
 }
 
 const VERIFY_GROUP: &str = "16616ca8c602bc6c8ebe3c4e0dcd9c1659ee02809421d7d815b05b0176c69cd6";
 const VERIFY_TU: &str = "7caedd7cdd53009ed0e15c4fac970a603d974936dd94351078141828b4ecaadc";
-const VERIFY_TRAILER: &str = "99e5b3f6579c40d7e217b94e61e42ed6260f5a5c942466aad35560836e452056";
+const VERIFY_TRAILER: &str = "ca72e896668f572232668e728d1ba3e846805921c1785bb1c3c2a73a2f4bd1eb";
 
 fn verify_shard_bytes() -> Vec<u8> {
     hex(&[
@@ -491,7 +532,7 @@ fn verify_shard_bytes() -> Vec<u8> {
         "02 04  00 00 00 00",   // outcome: ok, 0, 0, ""
         "04 01  00",            // counters: []
         "13 8b 01",             // digests, 139 bytes:
-        "02",                   //   scheme 2                 @64
+        "03",                   //   scheme 3                 @64
         VERIFY_TU,              //   tu                       @65
         "01",                   //   1 group
         "00  02 2f 61  01  00", //   declared "/a" count 1, indeterminate 0   @98
@@ -707,6 +748,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         names: Some(Names::default()),
         negatives: None,
         found: None,
+        rebuilt_use: None,
     }
 }
 
@@ -928,7 +970,7 @@ fn digests_1_only_for_status_ok() {
 // digests rule 2 (spec/digest.md §11): the scheme is SCHEME.
 #[test]
 fn digests_2_scheme() {
-    for scheme in [0, 1, 3] {
+    for scheme in [0, 1, 2, 4] {
         let mut s = map_shard();
         s.digests.as_mut().unwrap().scheme = scheme;
         assert_eq!(rejected(&s, "sections.digests.scheme"), 78);
@@ -1051,14 +1093,23 @@ fn digests_6_units_length_is_count() {
     assert_eq!(rejected(&s, "sections.digests.groups[1].units"), 319);
 }
 
-// digests rule 6 (spec/digest.md §11): flags are 0 or 1.
+// digests rule 6 (spec/digest.md §11): flags have no bit but bits 0
+// (indeterminate) and 1 (emitted unreferenced, WP-155).
 #[test]
 fn digests_6_unit_flags() {
-    for flags in [2, 3, u64::MAX] {
+    for flags in [4, 5, 6, 7, u64::MAX] {
         let mut s = map_shard();
         units(&mut s, 0)[1].flags = flags;
         resum(&mut s);
         assert_eq!(rejected(&s, "sections.digests.groups[0].units[1].flags"), 281);
+    }
+    // Bit 1 is accepted, with bit 0 and without it (on a unit whose
+    // group then counts no indeterminate unit).
+    for (unit, flags) in [(1, 3), (0, 2)] {
+        let mut s = map_shard();
+        units(&mut s, 0)[unit].flags = flags;
+        resum(&mut s);
+        round_trip(&s);
     }
 }
 
@@ -1083,7 +1134,7 @@ fn digests_6d_indeterminate_is_the_number_flagged() {
     round_trip(&s);
     // Checked after 6c (flags) and before 6e (digest).
     let mut s = map_shard();
-    units(&mut s, 0)[1].flags = 2;
+    units(&mut s, 0)[1].flags = 4;
     resum(&mut s);
     rejected(&s, "sections.digests.groups[0].units[1].flags");
     let mut s = map_shard();
@@ -1323,6 +1374,17 @@ fn verdict_4b_order_by_rank() {
     };
     round_trip(&kinds(FindingKind::DerivedChanged, FindingKind::Indeterminate));
     round_trip(&kinds(FindingKind::DerivedChanged, FindingKind::DerivedIndeterminate));
+    // WP-155: the two one-sided kinds rank between derived_changed and
+    // indeterminate.
+    let mut s = kinds(FindingKind::DerivedChanged, FindingKind::DerivedOnlyPost);
+    verdict(&mut s).findings[1].pre = None;
+    round_trip(&s);
+    let mut s = kinds(FindingKind::DerivedOnlyPre, FindingKind::Indeterminate);
+    verdict(&mut s).findings[0].post = None;
+    round_trip(&s);
+    let mut s = kinds(FindingKind::Indeterminate, FindingKind::DerivedOnlyPost);
+    verdict(&mut s).findings[1].pre = None;
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
     let mut s = kinds(FindingKind::Added, FindingKind::DerivedChanged);
     verdict(&mut s).findings[0].pre = None;
     round_trip(&s);
@@ -1341,7 +1403,7 @@ fn verdict_4b_order_by_rank() {
 }
 
 // spec/verify.md §6: `FindingKind::rank` is the table of §6, a bijection
-// onto 0..=5, and every kind's number in the format is what it was (the
+// onto 0..=7 (the last two kinds since WP-155), and every kind's number in the format is what it was (the
 // kind byte of a finding in binary, its name in JSON).
 #[test]
 fn finding_kind_rank_and_number() {
@@ -1350,13 +1412,15 @@ fn finding_kind_rank_and_number() {
         (Changed, 0u8, 0u8, "changed"),
         (Removed, 1, 1, "removed"),
         (Added, 2, 2, "added"),
-        (Indeterminate, 3, 4, "indeterminate"),
+        (Indeterminate, 3, 6, "indeterminate"),
         (DerivedChanged, 4, 3, "derived_changed"),
-        (DerivedIndeterminate, 5, 5, "derived_indeterminate"),
+        (DerivedIndeterminate, 5, 7, "derived_indeterminate"),
+        (DerivedOnlyPre, 6, 4, "derived_only_pre"),
+        (DerivedOnlyPost, 7, 5, "derived_only_post"),
     ];
     let mut ranks: Vec<u8> = table.iter().map(|&(k, _, _, _)| k.rank()).collect();
     ranks.sort_unstable();
-    assert_eq!(ranks, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6, 7]);
     for (kind, number, rank, name) in table {
         assert_eq!(kind.rank(), rank, "{kind:?}");
         let mut s = verify_shard();
@@ -1381,6 +1445,8 @@ fn verdict_5_finding_fields() {
         FindingKind::Added,
         FindingKind::DerivedChanged,
         FindingKind::DerivedIndeterminate,
+        FindingKind::DerivedOnlyPre,
+        FindingKind::DerivedOnlyPost,
     ] {
         let mut s = verify_shard();
         let f = &mut verdict(&mut s).findings[1];
@@ -1396,6 +1462,16 @@ fn verdict_5_finding_fields() {
     assert_eq!(rejected(&s, "sections.verdict.findings[1].pre"), 476);
     let mut s = verify_shard();
     verdict(&mut s).findings[1].post = Some(d(0x48));
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].post"), 509);
+    // WP-155: derived_only_post has no pre, derived_only_pre no post, at
+    // the same bytes as added and removed.
+    let mut s = verify_shard();
+    verdict(&mut s).findings[1].kind = FindingKind::DerivedOnlyPost;
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].pre"), 476);
+    let mut s = verify_shard();
+    let f = &mut verdict(&mut s).findings[1];
+    f.kind = FindingKind::DerivedOnlyPre;
+    f.post = Some(d(0x48));
     assert_eq!(rejected(&s, "sections.verdict.findings[1].post"), 509);
 }
 
@@ -1462,7 +1538,7 @@ fn unlisted_values_and_opt_tags() {
     let verify = verify_shard_bytes();
     for (at, from, to) in [
         (206, 1, 3),
-        (309, 0, 6),
+        (309, 0, 8),
         (439, 1, 0x40),
         (310, 1, 2),
         (379, 1, 2),
@@ -2047,4 +2123,192 @@ fn names_rules_in_order() {
     let s = Shard { names: Some(names_of(&[0x02, 0x01], &[0x05])), ..map_shard() };
     let (_, u, _, _) = names_offsets(&s);
     assert_eq!(rejected(&s, "sections.names.units[1]"), u[1]);
+}
+
+// ---------------------------------------------------------------------------
+// WP-118: the `rebuilt_use` section (33), `spec/landed/verify/WP-118.md`
+// §4.4: one test per reader row, binary offset and JSON path.
+
+fn rebuilt_use() -> RebuiltUse {
+    RebuiltUse {
+        relied: vec![0, 2, 1 << 40],
+        declares: vec![
+            Declares { file: b"/b/gen.h".to_vec(), rule: 0, mapped: 2, left: 0, left_kept: 0 },
+            Declares { file: b"/b/gen.h".to_vec(), rule: 3, mapped: 0, left: 1, left_kept: 1 },
+            Declares { file: b"/b/x.inc".to_vec(), rule: 0, mapped: 0, left: 0, left_kept: 1 },
+        ],
+        hints: vec![b"/d/a.h".to_vec(), b"/d/b.h".to_vec()],
+        hints_more: 0,
+    }
+}
+
+fn rebuilt_shard(r: RebuiltUse) -> Shard {
+    Shard { rebuilt_use: Some(r), ..m2_shard() }
+}
+
+fn rebuilt_rejected(r: RebuiltUse, path: &str, rel: impl Fn(&RebuiltAt) -> usize) -> String {
+    let s = rebuilt_shard(r);
+    let at = raw_rebuilt_use(s.rebuilt_use.as_ref().unwrap()).1;
+    rejected_at(&s, path, 33, rel(&at))
+}
+
+// The section round-trips (with values above 2^53 and a full `hints`),
+// alone or with the others; JSON members in field order.
+#[test]
+fn rebuilt_use_round_trip() {
+    round_trip(&rebuilt_shard(rebuilt_use()));
+    round_trip(&Shard { rebuilt_use: Some(rebuilt_use()), ..sample_verify_shard(verified()) });
+    let full = RebuiltUse {
+        relied: Vec::new(),
+        declares: Vec::new(),
+        hints: (0..16).map(|i| format!("/d/{i:02}.h").into_bytes()).collect(),
+        hints_more: 1 << 60,
+    };
+    round_trip(&rebuilt_shard(full));
+    round_trip(&rebuilt_shard(RebuiltUse {
+        hints: Vec::new(),
+        declares: Vec::new(),
+        ..rebuilt_use()
+    }));
+    let v = rebuilt_shard(rebuilt_use()).to_json();
+    let names = |v: &Value| -> Vec<String> {
+        v.as_object().unwrap().iter().map(|(k, _)| k.clone()).collect()
+    };
+    let r = v.get("sections").unwrap().get("rebuilt_use").unwrap();
+    assert_eq!(names(r), ["relied", "declares", "hints", "hints_more"]);
+    assert_eq!(
+        names(&r.get("declares").unwrap().as_array().unwrap()[0]),
+        ["file", "rule", "mapped", "left", "left_kept"]
+    );
+    // A bad JSON member is named by its path.
+    let mut v = rebuilt_shard(rebuilt_use()).to_json();
+    set(&mut v, &["sections", "rebuilt_use", "declares", "1", "left"], parse("-1"));
+    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.rebuilt_use.declares[1].left");
+    // Known: not an unknown required section.
+    payload_at(&rebuilt_shard(rebuilt_use()).to_bytes(), 33);
+}
+
+// Each reader row, in order.
+#[test]
+fn rebuilt_use_invariants() {
+    let row = |file: &str, rule, mapped, left, left_kept| Declares {
+        file: file.as_bytes().to_vec(),
+        rule,
+        mapped,
+        left,
+        left_kept,
+    };
+    // relied strictly ascending.
+    for relied in [vec![1, 0], vec![2, 2]] {
+        let got = rebuilt_rejected(
+            RebuiltUse { relied, ..rebuilt_use() },
+            "sections.rebuilt_use.relied[1]",
+            |a| a.relied[1],
+        );
+        assert!(got.contains("relied is not strictly ascending"), "{got}");
+    }
+    // declares strictly ascending by (file, rule).
+    for declares in [
+        vec![row("/b/x.h", 0, 1, 0, 0), row("/b/a.h", 1, 1, 0, 0)],
+        vec![row("/b/a.h", 1, 1, 0, 0), row("/b/a.h", 0, 1, 0, 0)],
+        vec![row("/b/a.h", 1, 1, 0, 0), row("/b/a.h", 1, 0, 1, 0)],
+    ] {
+        let got = rebuilt_rejected(
+            RebuiltUse { declares, ..rebuilt_use() },
+            "sections.rebuilt_use.declares[1]",
+            |a| a.declares[1],
+        );
+        assert!(got.contains("declares is not strictly ascending"), "{got}");
+    }
+    // A row that counts nothing.
+    let got = rebuilt_rejected(
+        RebuiltUse {
+            declares: vec![row("/b/a.h", 0, 1, 0, 0), row("/b/a.h", 1, 0, 0, 0)],
+            ..rebuilt_use()
+        },
+        "sections.rebuilt_use.declares[1]",
+        |a| a.declares[1],
+    );
+    assert!(got.contains("a declares row counts nothing"), "{got}");
+    // hints strictly ascending.
+    let got = rebuilt_rejected(
+        RebuiltUse { hints: vec![b"/d/b.h".to_vec(), b"/d/a.h".to_vec()], ..rebuilt_use() },
+        "sections.rebuilt_use.hints[1]",
+        |a| a.hint[1],
+    );
+    assert!(got.contains("hints is not strictly ascending"), "{got}");
+    // At most 16.
+    let got = rebuilt_rejected(
+        RebuiltUse {
+            hints: (0..17).map(|i| format!("/d/{i:02}.h").into_bytes()).collect(),
+            ..rebuilt_use()
+        },
+        "sections.rebuilt_use.hints",
+        |a| a.hints,
+    );
+    assert!(got.contains("more than 16 hints"), "{got}");
+    // hints_more only with 16.
+    let got = rebuilt_rejected(
+        RebuiltUse { hints_more: 1, ..rebuilt_use() },
+        "sections.rebuilt_use.hints_more",
+        |a| a.hints_more,
+    );
+    assert!(got.contains("hints_more without 16 hints"), "{got}");
+    // Paths: a file path, canonical.
+    for bad in ["b/gen.h", "/", "/b/../gen.h"] {
+        let got = rebuilt_rejected(
+            RebuiltUse { declares: vec![row(bad, 0, 1, 0, 0)], ..rebuilt_use() },
+            "sections.rebuilt_use.declares[0]",
+            |a| a.declares[0],
+        );
+        assert!(got.contains("not a canonical absolute path"), "{got}");
+        let got = rebuilt_rejected(
+            RebuiltUse { hints: vec![bad.as_bytes().to_vec()], ..rebuilt_use() },
+            "sections.rebuilt_use.hints[0]",
+            |a| a.hint[0],
+        );
+        assert!(got.contains("not a canonical absolute path"), "{got}");
+    }
+    // Empty: not written.
+    let got = rebuilt_rejected(
+        RebuiltUse { relied: Vec::new(), declares: Vec::new(), hints: Vec::new(), hints_more: 0 },
+        "sections.rebuilt_use",
+        |_| 0,
+    );
+    assert!(got.contains("an empty rebuilt_use"), "{got}");
+    // The order: relied's row before declares'.
+    rebuilt_rejected(
+        RebuiltUse {
+            relied: vec![1, 1],
+            declares: vec![row("/b/x.h", 0, 0, 0, 0)],
+            ..rebuilt_use()
+        },
+        "sections.rebuilt_use.relied[1]",
+        |a| a.relied[1],
+    );
+}
+
+// Only in a verify shard whose status is ok, as `rule_use`.
+#[test]
+fn rebuilt_use_phase_and_status() {
+    let s = Shard { rebuilt_use: Some(rebuilt_use()), ..sample_verify_shard(verified()) };
+    let m = Shard { phase: Phase::Map, verdict: None, ..s.clone() };
+    assert!(rejected_at(&m, "sections.rebuilt_use", 33, 0).contains("phase is not verify"));
+    let mut m = Shard {
+        outcome: Outcome {
+            status: Status::Failed,
+            errors: 1,
+            warnings: 0,
+            message: "x".to_owned(),
+        },
+        digests: None,
+        names: None,
+        verdict: None,
+        inputs: None,
+        counters: Vec::new(),
+        ..s.clone()
+    };
+    assert!(rejected_at(&m, "sections.rebuilt_use", 33, 0).contains("status is not ok"));
+    m.outcome.status = Status::Diagnosed;
+    assert!(rejected_at(&m, "sections.rebuilt_use", 33, 0).contains("status is not ok"));
 }

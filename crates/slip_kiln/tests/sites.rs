@@ -2,13 +2,15 @@
 //! `spec/landed/edits/WP-068.md`): where a name token is written and why
 //! it cannot be edited (`spec/edits.md` §2.2, §2.3, §4.2).
 //!
-//! Every unit is a [`Tree`] under the target directory, parsed by the
+//! Every unit is a [`Tree`] under the work root (`common::work_root()`), parsed by the
 //! production parse with Kiln's written-reference and declaration-extent
 //! tables on, and owned but for `dep/` (`spec/harness.md` §6.2). Names are
 //! found by where their first character is spelled; every answer is
 //! rendered with the bytes of its ranges, and every `At` is checked
 //! against `ranges::file_range_of_span` (the package's last test
 //! obligation) in [`describe`].
+
+mod common;
 
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::ExprId;
@@ -20,7 +22,7 @@ use slip_kiln::tree::Tree;
 use slip_kiln::written::{decl_names, written_refs};
 use slip_kiln::{ParseOptions, Unit};
 use slip_model::edits::tiers::{T0, T1, T2, T3, X};
-use slip_model::transform::Ownership;
+use slip_model::transform::{FileClass, Ownership};
 use slip_model::{FileRef, Status};
 
 // ---------------------------------------------------------------------
@@ -161,7 +163,8 @@ fn written() -> ParseOptions<'static> {
     o
 }
 
-/// Parses `main` of a tree of `files` (owned, but for `dep/`) with
+/// Parses `main` of a tree of `files` (owned, but for `dep/`, read-only,
+/// and `gen/`, rebuilt) with
 /// `args`, expects no error, and calls `f` with the unit, its sites and
 /// the root.
 fn with_tree<R: Send>(
@@ -170,11 +173,17 @@ fn with_tree<R: Send>(
     args: &[&str],
     f: impl FnOnce(&Unit<'_>, &Sites<'_, '_>, &str) -> R + Send,
 ) -> R {
-    let tree = Tree::new(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")), name, files).unwrap();
+    let tree = Tree::new(&common::work_root(), name, files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let ownership = Ownership {
         owned: vec![root.clone().into_bytes()],
         readonly: vec![format!("{root}/dep").into_bytes()],
+        // WP-118: `gen/` is rebuilt in a tree that has it.
+        rebuilt: if files.iter().any(|(p, _)| p.starts_with("gen/")) {
+            vec![format!("{root}/gen").into_bytes()]
+        } else {
+            Vec::new()
+        },
     };
     let obs = tree.observer("main.cpp", "c++20", args);
     let (shard, r) = tree
@@ -599,6 +608,49 @@ fn s2_3_not_owned() {
     assert_eq!(one(got), refused(Reason::NotOwned, T0, Some(("dep/h.h", 4, "foo")), None));
 }
 
+// WP-118 R7: a name in a rebuilt file is refused `rebuilt`, not
+// `not_owned`; a read-only file beside it stays `not_owned` (M21), and
+// `Sites::class` gives each file's class.
+#[test]
+fn s2_3_rebuilt() {
+    let h = "int foo = 0;\n";
+    let src = "#include \"gen/h.h\"\n#include \"dep/r.h\"\nint g() { return foo + bar; }\n";
+    let r = "int bar = 0;\n";
+    let got = with_tree(
+        "rebuilt",
+        &[("main.cpp", src.as_bytes()), ("gen/h.h", h.as_bytes()), ("dep/r.h", r.as_bytes())],
+        &[],
+        |u, s, root| {
+            let class = |name: &str| {
+                let f = u
+                    .sm()
+                    .file_ids()
+                    .find(|&f| path_of(u, root, f) == name)
+                    .unwrap_or_else(|| panic!("no {name}"));
+                (s.is_owned(f), s.class(f))
+            };
+            let classes = [class("main.cpp"), class("gen/h.h"), class("dep/r.h")];
+            let mut got = Vec::new();
+            for (file, text, word) in [("gen/h.h", h, "foo"), ("dep/r.h", r, "bar")] {
+                let spans = spelled_at(u, root, file, off(text, word, word));
+                got.extend(spans.into_iter().map(|sp| describe(u, s, root, sp, word)));
+            }
+            (classes, got)
+        },
+    );
+    assert_eq!(
+        got.0,
+        [(true, FileClass::Owned), (false, FileClass::Rebuilt), (false, FileClass::ReadOnly)]
+    );
+    assert_eq!(
+        got.1,
+        vec![
+            refused(Reason::Rebuilt, T0, Some(("gen/h.h", 4, "foo")), None),
+            refused(Reason::NotOwned, T0, Some(("dep/r.h", 4, "bar")), None),
+        ]
+    );
+}
+
 // A file with an invalid byte before the token: Kiln's offsets are its
 // text's, so no `at` is given in that file.
 #[test]
@@ -704,7 +756,8 @@ fn in_snippet(
 ) -> Vec<Got> {
     let files = [("t.cpp", src)];
     let snippet = Snippet { files: &files, main: "t.cpp", include: &[""], std: "c++20" };
-    let ownership = Ownership { owned: vec![b"/".to_vec()], readonly: Vec::new() };
+    let ownership =
+        Ownership { owned: vec![b"/".to_vec()], readonly: Vec::new(), rebuilt: Vec::new() };
     snippet::parse_with_tables(&snippet, &Extra::default(), |p| {
         let u = p.unit();
         let sites = Sites::new(u, &ownership);
@@ -802,6 +855,7 @@ fn s2_3_reason_wire_values() {
         (Reason::NotAFile, W::NotAFile),
         (Reason::Directive, W::Directive),
         (Reason::NotOwned, W::NotOwned),
+        (Reason::Rebuilt, W::Rebuilt),
         (Reason::FileRecoded, W::FileRecoded),
         (Reason::NotPlain, W::NotPlain),
     ];
@@ -860,7 +914,7 @@ fn file_ref_is_the_shard_input() {
     let h = "int foo = 0;\n";
     let src = "#include \"dep/h.h\"\nint bar = foo;\n";
     let tree = Tree::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
+        &common::work_root(),
         "fileref",
         &[("main.cpp", src.as_bytes()), ("dep/h.h", h.as_bytes())],
     )
@@ -869,6 +923,7 @@ fn file_ref_is_the_shard_input() {
     let ownership = Ownership {
         owned: vec![root.clone().into_bytes()],
         readonly: vec![format!("{root}/dep").into_bytes()],
+        rebuilt: Vec::new(),
     };
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let (shard, got) = tree
@@ -906,7 +961,7 @@ fn file_ref_is_the_shard_input() {
 
 #[test]
 fn tree_directories_are_fresh_and_removed_on_drop() {
-    let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("trees");
+    let base = common::work_root().join("trees");
     let a =
         Tree::new(&base, "same", &[("a/b/c.h", b"x"), ("a/d.h", b"y"), ("m.cpp", b"")]).unwrap();
     let b = Tree::new(&base, "same", &[("m.cpp", b"")]).unwrap();
@@ -922,7 +977,7 @@ fn tree_directories_are_fresh_and_removed_on_drop() {
 
 #[test]
 fn tree_refuses_paths_outside_it() {
-    let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("trees");
+    let base = common::work_root().join("trees");
     for bad in ["/abs.h", "../up.h", "a/../b.h", "./a.h", ""] {
         let e = Tree::new(&base, "bad", &[(bad, b"")]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
@@ -934,7 +989,7 @@ fn tree_refuses_paths_outside_it() {
 // Review finding F7: a tree's name is one normal path component.
 #[test]
 fn tree_refuses_names_that_are_not_one_component() {
-    let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("trees");
+    let base = common::work_root().join("trees");
     for bad in ["", ".", "..", "a/b", "/abs", "a/", "../x", "./a"] {
         let e = Tree::new(&base, bad, &[("m.cpp", b"")]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
@@ -944,12 +999,7 @@ fn tree_refuses_names_that_are_not_one_component() {
 
 #[test]
 fn tree_observer_is_the_default_command() {
-    let tree = Tree::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "cmd",
-        &[("m.cpp", b"int x;")],
-    )
-    .unwrap();
+    let tree = Tree::new(&common::work_root(), "cmd", &[("m.cpp", b"int x;")]).unwrap();
     let root = tree.root().to_str().unwrap();
     let o = tree.observer("m.cpp", "c++23", &["-DX=1"]);
     let argv: Vec<String> =
@@ -1065,4 +1115,10 @@ fn s2_2_kf3_edge_rows() {
             Some((off(src, "SS(foo)", "SS"), "SS"))
         )
     );
+}
+
+// spec/harness.md §11.5: this crate's work directories follow the rule.
+#[test]
+fn s11_5_work_root() {
+    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
 }

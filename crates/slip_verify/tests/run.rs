@@ -40,8 +40,9 @@ const ROUND: u64 = 1;
 /// (WP-114: also in a run with a tree image and no rule).
 const BINDING: Binding = Binding { overlay: None, declared: Digest([0x02; 32]), pre: 0 };
 
-/// The six counters of §7.2 by kind, and `verify.findings`, sorted.
-fn counters(by_kind: [u64; 6]) -> Vec<Counter> {
+/// The eight counters of §7.2 by kind (WP-155 added `derived_only_pre`
+/// and `derived_only_post`, last), and `verify.findings`, sorted.
+fn counters_all(by_kind: [u64; 8]) -> Vec<Counter> {
     let names = [
         "verify.findings.changed",
         "verify.findings.removed",
@@ -49,6 +50,8 @@ fn counters(by_kind: [u64; 6]) -> Vec<Counter> {
         "verify.findings.indeterminate",
         "verify.findings.derived_changed",
         "verify.findings.derived_indeterminate",
+        "verify.findings.derived_only_pre",
+        "verify.findings.derived_only_post",
     ];
     let mut v: Vec<Counter> = names
         .iter()
@@ -72,8 +75,19 @@ fn empty_digests() -> Digests {
 /// A verify shard of observer `obs` with status `ok` and `verdict`, with
 /// the counters its findings' kinds give when `by_kind` is `None`.
 fn ok_shard(obs: u8, verdict: Verdict, by_kind: Option<[u64; 6]>) -> Shard {
+    let by_kind = by_kind.map(|six| {
+        let mut all = [0; 8];
+        all[..6].copy_from_slice(&six);
+        all
+    });
+    ok_shard_all(obs, verdict, by_kind)
+}
+
+/// [`ok_shard`] with the eight counters by kind (WP-155 added
+/// `derived_only_pre` and `derived_only_post`, last).
+fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
     let by_kind = by_kind.unwrap_or_else(|| {
-        let mut c = [0u64; 6];
+        let mut c = [0u64; 8];
         for f in &verdict.findings {
             c[f.kind as usize] += 1;
         }
@@ -85,7 +99,7 @@ fn ok_shard(obs: u8, verdict: Verdict, by_kind: Option<[u64; 6]>) -> Shard {
         round: ROUND,
         outcome: outcome(Status::Ok, ""),
         inputs: Some(vec![]),
-        counters: counters(by_kind),
+        counters: counters_all(by_kind),
         digests: Some(empty_digests()),
         verdict: Some(verdict),
         edits: None,
@@ -95,6 +109,7 @@ fn ok_shard(obs: u8, verdict: Verdict, by_kind: Option<[u64; 6]>) -> Shard {
         names: Some(Names::default()),
         negatives: None,
         found: None,
+        rebuilt_use: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -123,6 +138,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         names: None,
         negatives: None,
         found: None,
+        rebuilt_use: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -338,6 +354,52 @@ fn s7_state_of_a_shard_that_cannot_be_believed_is_failed() {
     let mut s = verified(1);
     s.counters.iter_mut().find(|c| c.name == "verify.findings.changed").unwrap().value = 1;
     assert_eq!(ok(&s), State::Failed);
+}
+
+// §7.1 `says`, §7.2 (WP-155, fix round): a shard with derived-only
+// findings is read through its eight counters by kind (`counts_by_kind`):
+// counted as listed, it is a mismatch; its counters swapped, or the
+// findings counted under no kind, it is failed. The text pins each kind's
+// sentence (swapping them fails).
+#[test]
+fn s7_1_derived_only_findings() {
+    use FindingKind::{DerivedOnlyPost, DerivedOnlyPre};
+    const WHY: &str = "in this translation unit (the translation unit emits it unreferenced: \
+        its initialiser or destructor runs, or it is a `constructor`, `destructor` or `used` \
+        function or variable)";
+    let ok = |s: &Shard| state(Some(s), MAP_OK);
+    let pre = Finding {
+        post: None,
+        ..finding(DerivedOnlyPre, 5, "/src/reg.h", "Reg<int>::r::<definition>")
+    };
+    let post = Finding {
+        pre: None,
+        ..finding(DerivedOnlyPost, 6, "/src/tr.h", "Tr<lib::X>::r::<definition>")
+    };
+    // Three findings, two listed: one more `derived_only_pre` counted.
+    let v = mismatch_verdict(3, vec![pre.clone(), post.clone()], &[]);
+    let counted = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 2, 1]));
+    assert_eq!(ok(&counted), State::Mismatch);
+    // Counted under the wrong one of the two kinds (the sum still holds):
+    // a kind lists more findings than its counter counts.
+    let swapped = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 3, 0]));
+    assert_eq!(ok(&swapped), State::Failed);
+    let swapped = ok_shard_all(1, v.clone(), Some([0, 0, 0, 0, 0, 0, 0, 3]));
+    assert_eq!(ok(&swapped), State::Failed);
+    // Counted as `derived_changed` instead.
+    let elsewhere = ok_shard_all(1, v, Some([0, 0, 0, 0, 3, 0, 0, 0]));
+    assert_eq!(ok(&elsewhere), State::Failed);
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(1), b"/src/a.cpp", Some(&counted), MAP_OK);
+    let j = r.to_json();
+    assert_eq!(j.get("findings").unwrap().get("total").unwrap().as_u64(), Some(3));
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    let t = r.to_text();
+    let says_pre = format!("  says `Reg<int>::r` is no longer instantiated {WHY}\n");
+    let says_post = format!("  says `Tr<lib::X>::r` is now instantiated {WHY}\n");
+    assert!(t.contains(&says_pre), "{t}");
+    assert!(t.contains(&says_post), "{t}");
+    assert_eq!(t.matches("  says ").count(), 2, "{t}");
 }
 
 // §7 "This run's shard" (§7.3, `Report::add`): a shard of another observer
@@ -1354,4 +1416,122 @@ fn s7_1_strict_names_after_add_panics() {
     let mut r = Report::new(header(vec![], 1), &Declared::none());
     r.add(&d(1), b"/a.cpp", Some(&verified(1)), MAP_OK);
     r.strict_names();
+}
+
+// WP-136 (`spec/digest.md` §10, §12): an `ok` verify shard (no error
+// diagnostic) whose `digest.invalid.unmarked` counter is non-zero is a
+// defect of Kiln or Slip, reported as a line in the text report and a
+// member in JSON without panicking; when 0 or absent neither appears.
+#[test]
+fn wp136_unmarked_invalid_reported_in_text_and_json() {
+    let mut r_clean = Report::new(header(vec![], 1), &Declared::none());
+    r_clean.add(&d(1), b"/a.cpp", Some(&verified(1)), MAP_OK);
+    assert!(!r_clean.to_text().contains("unmarked invalid"), "{}", r_clean.to_text());
+    let clean_json = json::write_pretty(&r_clean.to_json()).unwrap();
+    assert!(!clean_json.contains("unmarked_invalid"), "{clean_json}");
+
+    let mut s1 = verified(1);
+    s1.counters.push(Counter { name: "digest.invalid.unmarked".to_owned(), value: 2 });
+    s1.counters.sort();
+    let mut s2 = verified(2);
+    s2.counters.push(Counter { name: "digest.invalid.unmarked".to_owned(), value: 1 });
+    s2.counters.sort();
+
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    r.add(&d(1), b"/a.cpp", Some(&s1), MAP_OK);
+    r.add(&d(2), b"/b.cpp", Some(&s2), MAP_OK);
+    let text = r.to_text();
+    assert!(text.contains("defect: unmarked invalid declarations: 3 in 2 observer(s)\n"), "{text}");
+    let j = json::write_pretty(&r.to_json()).unwrap();
+    assert!(
+        j.contains("\"unmarked_invalid\"")
+            && j.contains("\"observers\": 2")
+            && j.contains("\"declarations\": 3"),
+        "{j}"
+    );
+}
+
+// WP-136 fix round 1 (item 3): `digest.invalid.unmarked` on the pre-image only
+// (carried via `verify.invalid.unmarked.pre` for compared shards, and read
+// directly from the `ok` map shard for `unchanged` observers) is folded into
+// `Report`'s text and JSON output; an observer with unmarked invalid
+// declarations on both sides counts once as an observer and sums declarations.
+#[test]
+fn wp136_unmarked_invalid_pre_image_and_unchanged() {
+    use std::collections::BTreeMap;
+
+    use slip_model::overlay::{Content, Overlay, OverlayFile};
+    use slip_model::{FileRef, Phase};
+
+    // 1. Pre-image only (`verify.invalid.unmarked.pre > 0`, post = 0).
+    let mut pre_only = verified(1);
+    pre_only.counters.push(Counter { name: "digest.invalid.unmarked".to_owned(), value: 0 });
+    pre_only.counters.push(Counter { name: "verify.invalid.unmarked.pre".to_owned(), value: 2 });
+    pre_only.counters.sort();
+
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(1), b"/a.cpp", Some(&pre_only), MAP_OK);
+    let text = r.to_text();
+    assert!(text.contains("defect: unmarked invalid declarations: 2 in 1 observer(s)\n"), "{text}");
+    let j = json::write_pretty(&r.to_json()).unwrap();
+    assert!(
+        j.contains("\"unmarked_invalid\"")
+            && j.contains("\"observers\": 1")
+            && j.contains("\"declarations\": 2"),
+        "{j}"
+    );
+
+    // 2. Both pre-image and post-image non-zero on one observer: counted once
+    // as an observer, declarations summed.
+    let mut both = verified(1);
+    both.counters.push(Counter { name: "digest.invalid.unmarked".to_owned(), value: 3 });
+    both.counters.push(Counter { name: "verify.invalid.unmarked.pre".to_owned(), value: 2 });
+    both.counters.sort();
+
+    let mut r_both = Report::new(header(vec![], 1), &Declared::none());
+    r_both.add(&d(1), b"/a.cpp", Some(&both), MAP_OK);
+    assert!(
+        r_both.to_text().contains("defect: unmarked invalid declarations: 5 in 1 observer(s)\n"),
+        "{}",
+        r_both.to_text()
+    );
+
+    // 3. Unchanged observer (`add_unchanged_at`): map shard has
+    // `digest.invalid.unmarked > 0`.
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![OverlayFile {
+            path: b"/s/edited.h".to_vec(),
+            pre: Content { size: 1, content: d(1) },
+            post: Content { size: 1, content: d(2) },
+        }],
+        spellings: Vec::new(),
+    };
+    let mut r_unch = Report::new(header(vec![], 1), &Declared::none());
+    r_unch.overlay(d(0xbb), &overlay);
+    r_unch.identities(BTreeMap::from([
+        (b"/s/edited.h".to_vec(), (1, 1)),
+        (b"/s/other.cpp".to_vec(), (1, 2)),
+    ]));
+    let mut map = verified(1);
+    map.phase = Phase::Map;
+    map.round = 0;
+    map.verdict = None;
+    map.binding = None;
+    map.inputs = Some(vec![FileRef { path: b"/s/other.cpp".to_vec(), size: 1, content: d(3) }]);
+    map.counters = vec![Counter { name: "digest.invalid.unmarked".to_owned(), value: 4 }];
+    r_unch.add_unchanged_at(0, &d(1), b"/s/other.cpp", &map);
+    assert_eq!(r_unch.states()[at(State::Unchanged)], 1);
+    let utext = r_unch.to_text();
+    assert!(
+        utext.contains("defect: unmarked invalid declarations: 4 in 1 observer(s)\n"),
+        "{utext}"
+    );
+    let uj = json::write_pretty(&r_unch.to_json()).unwrap();
+    assert!(
+        uj.contains("\"unmarked_invalid\"")
+            && uj.contains("\"observers\": 1")
+            && uj.contains("\"declarations\": 4"),
+        "{uj}"
+    );
 }

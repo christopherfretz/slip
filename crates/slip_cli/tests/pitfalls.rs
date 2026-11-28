@@ -25,6 +25,8 @@
 //! here; the parts that run `slip` are tested on rows written to a
 //! temporary directory.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
@@ -53,8 +55,16 @@ const BOUND: Duration = Duration::from_mins(3);
 const INDETERMINATE: [&str; 2] = ["indeterminate", "derived_indeterminate"];
 
 /// The kinds a `mismatch <kind> <entity>` line may name.
-const KINDS: [&str; 6] =
-    ["changed", "removed", "added", "derived_changed", "indeterminate", "derived_indeterminate"];
+const KINDS: [&str; 8] = [
+    "changed",
+    "removed",
+    "added",
+    "derived_changed",
+    "indeterminate",
+    "derived_indeterminate",
+    "derived_only_pre",
+    "derived_only_post",
+];
 
 /// How a line with ` @ <file>:<line>` is met (`spec/pitfalls.md` §1 "Places").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,7 +539,7 @@ impl Found {
         let _ = write!(s, ", {} group(s):", groups.len());
         for g in groups.iter().take(4) {
             let _ = write!(s, " [{} {}", g.kind, g.name);
-            let site = if g.kind == "removed" {
+            let site = if matches!(g.kind.as_str(), "removed" | "derived_only_pre") {
                 g.pre.as_ref()
             } else {
                 g.post.as_ref().or(g.pre.as_ref())
@@ -644,7 +654,7 @@ fn wanted_met(
     let mut absent = false;
     let mut asked: Option<bool> = None;
     for g in groups {
-        let side = if w.kind == "removed" {
+        let side = if matches!(w.kind.as_str(), "removed" | "derived_only_pre") {
             g.pre.as_ref()
         } else if w.kind == "changed"
             && at_place(g.pre.as_ref(), at) != at_place(g.post.as_ref(), at)
@@ -825,20 +835,71 @@ fn compiler() -> Option<PathBuf> {
     None
 }
 
+/// Substrings of clang's standard error that mark a compiler crash even
+/// when the driver exits with status 1 (`docs/wp/WP-171.md`).
+const CRASH_MARKERS: [&str; 2] =
+    ["PLEASE submit a bug report", "frontend command failed due to signal"];
+
+fn has_crash_text(stderr: &str) -> bool {
+    CRASH_MARKERS.iter().any(|m| stderr.contains(m))
+}
+
 /// What the production compiler said of a tree: `Ok(None)` for skipped,
-/// `Ok(Some((accepted, diagnostics)))`.
-fn compile(env: &Env, tree: &Path, std: &str) -> Result<Option<(bool, String)>, String> {
+/// `Ok(Some((accepted, diagnostics)))` for a clean accept (exit 0) or clean
+/// rejection (exit 1 without crash text), or `Err` when the compiler crashed
+/// (any other exit status, termination by signal, or crash text on stderr),
+/// naming the tree.
+///
+/// Isolates `TMPDIR` inside `tmp` (under the run's work directory, removed
+/// on pass) and passes `-fno-crash-diagnostics` (`WP-167`).
+fn compile(
+    env: &Env,
+    tree: &Path,
+    std: &str,
+    tmp: &Path,
+) -> Result<Option<(bool, String)>, String> {
     let Some(cc) = &env.cc else {
         if env.require_all {
             return Err("tier T2 was skipped: no clang++ (SLIP_REQUIRE_ALL=1)".to_owned());
         }
         return Ok(None);
     };
+    std::fs::create_dir_all(tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let mut cmd = Command::new(cc);
-    cmd.args([&format!("-std={std}"), "-fsyntax-only", "-I.", "-Idep", "main.cpp"])
-        .current_dir(tree);
+    cmd.args([
+        &format!("-std={std}"),
+        "-fsyntax-only",
+        "-fno-crash-diagnostics",
+        "-I.",
+        "-Idep",
+        "main.cpp",
+    ])
+    .env("TMPDIR", tmp)
+    .current_dir(tree);
     let out = run_bounded(cmd)?;
-    Ok(Some((out.code() == Some(0), out.stderr)))
+    if !has_crash_text(&out.stderr) {
+        match out.code() {
+            Some(0) => return Ok(Some((true, out.stderr))),
+            Some(1) => return Ok(Some((false, out.stderr))),
+            _ => {}
+        }
+    }
+    let how = match out.code() {
+        Some(c) => format!("exit {c}"),
+        None => "killed by signal".to_owned(),
+    };
+    let detail = out
+        .stderr
+        .lines()
+        .find(|l| CRASH_MARKERS.iter().any(|m| l.contains(m)))
+        .or_else(|| out.stderr.lines().find(|l| !l.trim().is_empty()))
+        .unwrap_or("")
+        .trim();
+    Err(format!(
+        "clang crashed on {} ({how}){}",
+        tree.display(),
+        if detail.is_empty() { String::new() } else { format!(": {detail}") }
+    ))
 }
 
 /// Every file under `a` is under `b` with the same bytes, and the reverse.
@@ -952,7 +1013,7 @@ fn parse_subject<'a>(
 ) -> Result<Parsed<'a>, String> {
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let real = std::fs::canonicalize(&subject.dir).map_err(|e| e.to_string())?;
-    let t2 = compile(env, &real, std)?;
+    let t2 = compile(env, &real, std, &work.join("clang-tmp"))?;
     if let Some((false, diag)) = &t2 {
         return Err(format!("clang rejects the subject: {}", first_line(diag)));
     }
@@ -1147,7 +1208,7 @@ fn evaluate(
     same_tree(&p.real.join("dep"), &tree.dir.join("dep"))?;
     let real = std::fs::canonicalize(&tree.dir).map_err(|e| e.to_string())?;
     let real_s = real.to_str().ok_or("the tree's path is not UTF-8")?.to_owned();
-    match compile(env, &real, &p.std)? {
+    match compile(env, &real, &p.std, &p.work.join("clang-tmp"))? {
         None => r.t2_skipped = true,
         Some((accepted, diag)) => {
             let want = *line != Line::NotParsed;
@@ -1286,12 +1347,11 @@ fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// A directory of its own under the target's temporary directory.
+/// A directory of its own under the work root (`common::work_root()`).
 fn work_dir(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("pitfalls-{name}-{}-{n}", std::process::id()));
+    let root = common::work_root().join(format!("pitfalls-{name}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("make the work directory");
     std::fs::canonicalize(&root).expect("the work directory's real path")
@@ -1905,6 +1965,133 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
         assert_eq!(r.len(), 1, "{r:#?}");
         assert_eq!(r[0].outcome, want, "{name}: {r:#?}");
         assert!(r[0].found.starts_with(REFUSED), "{name}: {}", r[0].found);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-167 (`spec/pitfalls.md` §1, tier T2): `compile` isolates `TMPDIR`
+/// inside the caller's scratch directory and passes `-fno-crash-diagnostics`.
+#[test]
+fn wp167_compile_isolates_tmp_and_disables_crash_diagnostics() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = work_dir("wp167-tmp");
+    let tree = root.join("tree");
+    let tmp = root.join("clang-tmp");
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("main.cpp"), "int f() { return 0; }\n").unwrap();
+    let fake_cc = root.join("fake-clang");
+    std::fs::write(
+        &fake_cc,
+        "#!/bin/sh\n\
+         no_crash=\n\
+         for a in \"$@\"; do [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1; done\n\
+         [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 2; }\n\
+         : > \"$TMPDIR/main-abcdef.cpp\"\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = Env { cc: Some(fake_cc), require_all: false };
+    let res = compile(&env, &tree, "c++20", &tmp).unwrap();
+    assert_eq!(res, Some((true, String::new())));
+    assert!(tmp.join("main-abcdef.cpp").is_file(), "marker was not written into isolated TMPDIR");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-171 item 2: a compiler crash (exit status other than 0/1, termination by
+/// signal, or clang crash text on stderr) fails the pitfalls run as `ERROR`,
+/// naming the tree — even when the tree is expected `not_parsed` or `xfail`.
+#[test]
+fn wp171_compiler_crash_fails_the_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = work_dir("wp171-crash");
+    let pre = "int f() { return 1; }\n";
+    let bad_syntax = "int f() { return 1 }\n";
+    let dir = write_row(
+        &root,
+        "x06-crash",
+        &[
+            ("pre/main.cpp", pre),
+            ("good/main.cpp", pre),
+            ("bad/main.cpp", bad_syntax),
+            ("bad-2/main.cpp", bad_syntax),
+            (
+                "expect.txt",
+                "good: verified\nbad: not_parsed\nbad-2: not_parsed\nxfail bad-2: allowed\n",
+            ),
+        ],
+    );
+    let make_cc = |name: &str, bad_body: &str| {
+        let p = root.join(name);
+        let script = format!(
+            "#!/bin/sh\n\
+             case \"$PWD\" in\n\
+               */bad|*/bad-2)\n\
+                 {bad_body}\n\
+                 ;;\n\
+             esac\n\
+             exit 0\n"
+        );
+        std::fs::write(&p, script).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+
+    // Control: clean exit 1 without crash text agrees with `not_parsed`.
+    let clean_reject = make_cc("cc-reject", "echo 'main.cpp:1:20: error: expected ;' >&2; exit 1");
+    let env = Env { cc: Some(clean_reject), require_all: false };
+    let r = run_row(&dir, &root.join("work-reject"), &env, Places::Mandatory);
+    let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
+    assert_eq!(
+        o,
+        [("good", Outcome::Pass), ("bad", Outcome::Pass), ("bad-2", Outcome::Xpass)],
+        "{r:#?}"
+    );
+
+    // Every crash mode must produce Outcome::Error naming the tree, even for
+    // `not_parsed` and `xfail`.
+    for (tag, body, needle) in [
+        ("exit2", "exit 2", "exit 2"),
+        ("exit139", "echo 'Segmentation fault' >&2; exit 139", "exit 139"),
+        ("exit254", "exit 254", "exit 254"),
+        (
+            "bug-report",
+            "echo 'PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/' >&2; exit 1",
+            "PLEASE submit a bug report",
+        ),
+        (
+            "signal-text",
+            "echo 'clang: error: clang frontend command failed due to signal' >&2; exit 1",
+            "frontend command failed due to signal",
+        ),
+        ("sigsegv", "kill -SEGV $$", "killed by signal"),
+    ] {
+        let cc = make_cc(&format!("cc-{tag}"), body);
+        let env = Env { cc: Some(cc), require_all: false };
+        let direct_err =
+            compile(&env, &dir.join("bad"), "c++20", &root.join(format!("compile-tmp-{tag}")))
+                .unwrap_err();
+        assert!(
+            direct_err.contains("clang crashed on") && direct_err.contains(needle),
+            "{tag}: unexpected direct compile error: {direct_err}"
+        );
+        let r = run_row(&dir, &root.join(format!("work-{tag}")), &env, Places::Mandatory);
+        let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
+        assert_eq!(
+            o,
+            [("good", Outcome::Pass), ("bad", Outcome::Error), ("bad-2", Outcome::Error)],
+            "{tag}: {r:#?}"
+        );
+        for res in &r[1..] {
+            assert!(
+                res.found.contains("clang crashed on")
+                    && res.found.contains(&res.tree)
+                    && res.found.contains(needle),
+                "{tag}: unexpected error for {}: {}",
+                res.tree,
+                res.found
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&root);
 }

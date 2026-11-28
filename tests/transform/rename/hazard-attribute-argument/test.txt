@@ -1,0 +1,5 @@
+# spec/pitfalls.md row R14. The function is named in an expression argument of a known GNU attribute (`cleanup`); Kiln records it as a written reference (edits §9.5), the rename edits it and the run verifies.
+spec: pitfalls §3
+spec: edits §9.5
+run: rename --from a::f --to g
+state: verified

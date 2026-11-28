@@ -118,6 +118,7 @@ pub fn edit_set_summary(
             let _ = writeln!(out, "refused {} {n}", cause.name());
         }
     }
+    rebuilt_counts(set, out);
     if let Some((id, d)) = declared {
         let _ = writeln!(
             out,
@@ -127,6 +128,37 @@ pub fn edit_set_summary(
         );
     }
     debug_assert!(set.state == SetState::Accepted || set.edits.is_empty());
+}
+
+/// At most this many `rebuilt <path>:` lines (WP-118 R7.2).
+const REBUILT_MAX: usize = 200;
+
+/// WP-118 R7.2 (`spec/edits.md` §10.5): after the `refused <cause> <n>`
+/// lines, one line per rebuilt file with a `site_refused` refusal of
+/// reason `rebuilt`, in path order, at most [`REBUILT_MAX`]. The path is
+/// written whole, as the set names it (the summary has no
+/// `--relative-to`).
+fn rebuilt_counts(set: &EditSet, out: &mut dyn Write) {
+    let mut by_file: std::collections::BTreeMap<&[u8], u64> = std::collections::BTreeMap::new();
+    for r in &set.refusals {
+        if r.cause != Cause::SiteRefused || r.reason != Reason::Rebuilt {
+            continue;
+        }
+        let path = r
+            .file
+            .and_then(|f| usize::try_from(f).ok())
+            .and_then(|i| set.files.get(i))
+            .map_or(&b"<no file>"[..], |f| &f.path[..]);
+        *by_file.entry(path).or_default() += 1;
+    }
+    for (path, n) in by_file.into_iter().take(REBUILT_MAX) {
+        let _ = write!(out, "rebuilt ");
+        let _ = out.write_all(path);
+        let _ = writeln!(
+            out,
+            ": {n} name(s) the build would have to change; slip rename cannot make this change (verify a post tree, spec/verify.md §5.1)"
+        );
+    }
 }
 
 /// Lines and columns of the set's files, read from the pre-image on disk
@@ -177,7 +209,7 @@ impl Places<'_> {
 /// ` (<n> observer(s), first <main file>)`: `first` is the first of the
 /// record's `first` observers, by its main file in the plan (its id when
 /// the plan does not have it); omitted when the list is empty.
-fn observers_part(
+pub(crate) fn observers_part(
     n: u64,
     first: &[Digest],
     mains: &HashMap<Digest, &[u8]>,
@@ -197,7 +229,7 @@ fn observers_part(
 
 /// Writes the lines of one kind, at most [`DETAIL_MAX`], then the `more`
 /// line if any were cut.
-fn write_capped(
+pub(crate) fn write_capped(
     kind: &str,
     lines: impl ExactSizeIterator<Item = Vec<u8>>,
     record: &Path,
@@ -229,6 +261,21 @@ pub fn edit_set_details(
     record: &Path,
     out: &mut dyn Write,
 ) {
+    edit_set_head_details(set, plan, relative_to, files, record, out);
+    edit_set_exempt_details(set, plan, relative_to, files, record, out);
+}
+
+/// The `refusal`, `report` and `failed run` lines of [`edit_set_details`]:
+/// §10.5 lists the result's `finding`, `stale` and `spelling` lines
+/// between them and the `exempt` lines (WP-076).
+pub fn edit_set_head_details(
+    set: &EditSet,
+    plan: &Plan,
+    relative_to: Option<&[u8]>,
+    files: &dyn slip_apply::Files,
+    record: &Path,
+    out: &mut dyn Write,
+) {
     let mains: HashMap<Digest, &[u8]> =
         plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
     let displays: HashMap<Digest, &str> =
@@ -241,9 +288,12 @@ pub fn edit_set_details(
             line.extend_from_slice(format!(" {}", r.reason.name()).as_bytes());
         }
         line.push(b':');
-        let display = r
-            .subject
-            .map(|s| displays.get(&s).map_or_else(|| s.to_string(), |d| printable(d.as_bytes())));
+        let display = r.subject.map(|s| {
+            r.display
+                .as_deref()
+                .or_else(|| displays.get(&s).copied())
+                .map_or_else(|| s.to_string(), |d| printable(d.as_bytes()))
+        });
         if let Some(file) = r.file {
             line.push(b' ');
             line.extend_from_slice(&places.place(file, r.lo));
@@ -292,7 +342,25 @@ pub fn edit_set_details(
         line
     });
     write_capped("failed run", failures, record, out);
+}
 
+/// The `exempt` lines of [`edit_set_details`], then, right after them
+/// (§10.5, WP-139), the `instances:` heading and the `instance` lines when
+/// the set has instances. `check` and `rename` print them after the
+/// result's `finding`, `stale` and `spelling` lines (`report::details`).
+pub fn edit_set_exempt_details(
+    set: &EditSet,
+    plan: &Plan,
+    relative_to: Option<&[u8]>,
+    files: &dyn slip_apply::Files,
+    record: &Path,
+    out: &mut dyn Write,
+) {
+    let mains: HashMap<Digest, &[u8]> =
+        plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
+    let displays: HashMap<Digest, &str> =
+        set.subjects.iter().map(|s| (s.id, s.display.as_str())).collect();
+    let mut places = Places { files, refs: &set.files, relative_to, newlines: HashMap::new() };
     let exempt = set.changed.iter().map(|x| {
         let key = x.key.to_string();
         let mut line = format!("exempt {} {}: ", &key[..16], printable(&x.reason)).into_bytes();

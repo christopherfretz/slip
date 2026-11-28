@@ -48,6 +48,47 @@ const TEXT_MAX: usize = 100;
 /// note (§7.1, WP-112).
 const NAMES_CHANGED: &str = "names_changed";
 
+/// How many `rebuilt file` lines the text shows (WP-118 R7.3).
+const REBUILT_FILE_MAX: usize = 100;
+
+/// How many `hint:` lines the text shows (WP-118 R1.3).
+const HINT_MAX: usize = 20;
+
+/// Each hinted file with its positions (and their main files) that did
+/// not verify.
+type Shown<'a> = Vec<(&'a Vec<u8>, Vec<(&'a u64, &'a Vec<u8>)>)>;
+
+/// The fold of section 33 (`rebuilt_use`, WP-118 R7.3) over every `ok`
+/// verify shard the state table accepts with a verdict, whatever the
+/// verdict (an entry only `unverifiable` observers relied on is not
+/// unused).
+#[derive(Clone, Debug, Default)]
+struct RebuiltFold {
+    /// `Declared.files.rebuilt`, in its order.
+    entries: Vec<Vec<u8>>,
+    /// Per entry: the observers whose `relied` names it.
+    relied: Vec<u64>,
+    /// By `(file, rule)`: the observers with the row, and each count the
+    /// greatest over them.
+    declares: BTreeMap<(Vec<u8>, u64), DeclaresRow>,
+    /// By hinted file: the plan positions whose shard hints it, with
+    /// their main files.
+    hints: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>>,
+    /// The plan positions with a hint whose state is `mismatch`.
+    mismatch: BTreeSet<u64>,
+    /// The command directory of the positions with a hint
+    /// ([`Report::directory_at`]).
+    directories: BTreeMap<u64, Vec<u8>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct DeclaresRow {
+    observers: u64,
+    mapped: u64,
+    left: u64,
+    left_kept: u64,
+}
+
 /// The state of one selected observer (§7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum State {
@@ -100,13 +141,15 @@ impl State {
 }
 
 /// The counters of §7.2 by kind, in the order of `FindingKind`'s numbers.
-const BY_KIND: [(FindingKind, &str); 6] = [
+const BY_KIND: [(FindingKind, &str); 8] = [
     (FindingKind::Changed, "verify.findings.changed"),
     (FindingKind::Removed, "verify.findings.removed"),
     (FindingKind::Added, "verify.findings.added"),
     (FindingKind::Indeterminate, "verify.findings.indeterminate"),
     (FindingKind::DerivedChanged, "verify.findings.derived_changed"),
     (FindingKind::DerivedIndeterminate, "verify.findings.derived_indeterminate"),
+    (FindingKind::DerivedOnlyPre, "verify.findings.derived_only_pre"),
+    (FindingKind::DerivedOnlyPost, "verify.findings.derived_only_post"),
 ];
 
 /// The number of a finding kind in the format, as an index of [`BY_KIND`].
@@ -118,6 +161,8 @@ fn kind_index(kind: FindingKind) -> usize {
         FindingKind::Indeterminate => 3,
         FindingKind::DerivedChanged => 4,
         FindingKind::DerivedIndeterminate => 5,
+        FindingKind::DerivedOnlyPre => 6,
+        FindingKind::DerivedOnlyPost => 7,
     }
 }
 
@@ -130,6 +175,8 @@ fn kind_name(kind: FindingKind) -> &'static str {
         FindingKind::Indeterminate => "indeterminate",
         FindingKind::DerivedChanged => "derived_changed",
         FindingKind::DerivedIndeterminate => "derived_indeterminate",
+        FindingKind::DerivedOnlyPre => "derived_only_pre",
+        FindingKind::DerivedOnlyPost => "derived_only_post",
     }
 }
 
@@ -140,12 +187,12 @@ fn counter(shard: &Shard, name: &str) -> Option<u64> {
 }
 
 /// The counts of the verdict's findings by kind (§7.2), checked against the
-/// verdict: `Err` (the reason, WP-114) if one of the six is missing, if
+/// verdict: `Err` (the reason, WP-114) if one of the eight is missing, if
 /// they do not add up to `total`, if `verify.findings` is missing or is
 /// not `total` (the job writes it with every verdict, §7.2), or if the
 /// verdict lists more findings of a kind than its counter says.
-fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 6], String> {
-    let mut counts = [0u64; 6];
+fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> {
+    let mut counts = [0u64; 8];
     for (i, (_, name)) in BY_KIND.iter().enumerate() {
         counts[i] =
             counter(shard, name).ok_or_else(|| format!("the shard has no counter {name}"))?;
@@ -167,11 +214,11 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 6], String> 
             verdict.total
         ));
     }
-    let mut listed = [0u64; 6];
+    let mut listed = [0u64; 8];
     for f in &verdict.findings {
         listed[kind_index(f.kind)] += 1;
     }
-    if let Some(i) = (0..6).find(|&i| listed[i] > counts[i]) {
+    if let Some(i) = (0..8).find(|&i| listed[i] > counts[i]) {
         return Err(format!(
             "the shard's verdict lists {} findings of kind {}, its counter {}",
             listed[i],
@@ -208,7 +255,7 @@ struct Judged<'s> {
     state: State,
     /// For `Verified`, `Mismatch` and `Unverifiable`: the verdict and its
     /// counts by kind.
-    verdict: Option<(&'s Verdict, [u64; 6])>,
+    verdict: Option<(&'s Verdict, [u64; 8])>,
     /// For a `Failed` shard the table refused (not one of status `failed`,
     /// whose own message stands): why (§7.1, WP-114).
     reason: Option<String>,
@@ -431,6 +478,20 @@ struct OverlayRun {
     fold: Fold,
 }
 
+/// A file's identity on the file system: device and inode, links followed
+/// ([`Report::identities`]).
+pub type FileId = (u64, u64);
+
+/// What [`Report::identities`] was given, and the overlay's part of it.
+#[derive(Clone, Debug)]
+struct Identities {
+    ids: BTreeMap<Vec<u8>, FileId>,
+    /// The identities of the overlay's files.
+    overlaid: BTreeSet<FileId>,
+    /// The first overlay file with no identity in `ids`.
+    unknown: Option<Vec<u8>>,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -485,9 +546,22 @@ pub struct Report {
     all_good: bool,
     /// `--strict-names` (§7.1, WP-112): each note is a finding.
     strict_names: bool,
+    /// The file identities the caller found ([`Report::identities`]), and
+    /// the overlay's files' among them; `None` until given.
+    identities: Option<Identities>,
     /// The notes `names_changed` of the `verified` and `mismatch` shards,
     /// by key.
     names: BTreeMap<Digest, NameGroup>,
+    /// Section 33's fold (WP-118).
+    rebuilt: RebuiltFold,
+    /// Accepted `ok` observers whose `digest.invalid.unmarked` counter (on the
+    /// post-image, the pre-image via `verify.invalid.unmarked.pre`, or an
+    /// `unchanged` map shard) is non-zero (WP-136, `spec/digest.md` §10): an
+    /// observer with no error diagnostic had an invalid declaration without
+    /// Kiln's `subst_failed` mark (a defect of Kiln or Slip, reported without
+    /// panicking).
+    unmarked_invalid_observers: u64,
+    unmarked_invalid_decls: u64,
 }
 
 impl Report {
@@ -500,6 +574,9 @@ impl Report {
             .map(|&k| (k, 0))
             .collect();
         let rules = declared.rules().rules().len();
+        let entries = declared.files().map(|f| f.rebuilt.clone()).unwrap_or_default();
+        let rebuilt =
+            RebuiltFold { relied: vec![0; entries.len()], entries, ..RebuiltFold::default() };
         Report {
             header,
             rules,
@@ -531,7 +608,27 @@ impl Report {
             all_good: true,
             strict_names: false,
             names: BTreeMap::new(),
+            identities: None,
+            rebuilt,
+            unmarked_invalid_observers: 0,
+            unmarked_invalid_decls: 0,
         }
+    }
+
+    /// The command directory of the observer at plan position `position`
+    /// (its plan command's `directory`), for the `hint:` line (WP-118
+    /// R1.3). Kept only for a position whose shard hinted a file: a caller
+    /// may call it for every position, after its [`Report::add_at`].
+    pub fn directory_at(&mut self, position: u64, directory: &[u8]) {
+        if self.rebuilt.hints.values().any(|p| p.contains_key(&position)) {
+            self.rebuilt.directories.insert(position, directory.to_vec());
+        }
+    }
+
+    /// Whether the report has the `"rebuilt"` member (WP-118 R7.3):
+    /// `Declared.files.rebuilt` is not empty or a hint exists.
+    fn has_rebuilt(&self) -> bool {
+        !self.rebuilt.entries.is_empty() || !self.rebuilt.hints.is_empty()
     }
 
     /// Before the first `add`: `--strict-names` (§7.1, WP-112). Each note
@@ -573,6 +670,41 @@ impl Report {
     pub fn pre_round(&mut self, pre: u64) {
         assert!(self.selected == 0, "Report::pre_round after Report::add");
         self.pre = pre;
+    }
+
+    /// Before the first `add`, after [`Report::overlay`]: the identity of
+    /// files by path, as the caller found them on the file system (device
+    /// and inode, links followed; `spec/edits.md` §8.2). The report does
+    /// no I/O: [`Report::add_unchanged_at`] takes an observer to have read
+    /// an overlay file when one of its inputs has the identity of one of
+    /// the overlay's files, and fails closed on an omission: an overlay
+    /// file or an input with no identity here makes the observer `Failed`,
+    /// as does a run in which this was never called. What the report
+    /// cannot check is that an identity given is the file's: a caller that
+    /// gives an input a wrong identity, different from the overlay file it
+    /// is, can make an observer that read that file `Unchanged`.
+    ///
+    /// # Panics
+    ///
+    /// If called after an `add`, before `overlay`, or twice: each is a
+    /// defect of the caller.
+    pub fn identities(&mut self, ids: BTreeMap<Vec<u8>, FileId>) {
+        assert!(self.selected == 0, "Report::identities after Report::add");
+        assert!(self.identities.is_none(), "Report::identities called twice");
+        let o = self.overlay.as_ref().expect("Report::identities before Report::overlay");
+        let mut overlaid = BTreeSet::new();
+        let mut unknown = None;
+        for f in &o.overlay.files {
+            match ids.get(&f.path) {
+                Some(id) => {
+                    overlaid.insert(*id);
+                }
+                None => {
+                    unknown.get_or_insert_with(|| f.path.clone());
+                }
+            }
+        }
+        self.identities = Some(Identities { ids, overlaid, unknown });
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
@@ -663,6 +795,25 @@ impl Report {
                     }
                 }
                 None => {}
+            }
+            if let Some(r) = &s.rebuilt_use {
+                // WP-118 R7.3: an index out of range for the run's
+                // `Declared` makes the shard not this run's (the run is
+                // `incomplete`, the shard named), never an index taken
+                // modulo anything.
+                let entries = self.rebuilt.entries.len() as u64;
+                if let Some(i) = r.relied.iter().find(|&&i| i >= entries) {
+                    return Err(format!(
+                        "the shard's rebuilt_use names rebuilt entry {i}; the run has {entries}"
+                    ));
+                }
+                let n = self.rules as u64;
+                if let Some(d) = r.declares.iter().find(|d| d.rule >= n) {
+                    return Err(format!(
+                        "the shard's rebuilt_use names rule {}; the run has {n}",
+                        d.rule
+                    ));
+                }
             }
             match (&s.spellings, self.has_obligations()) {
                 (None, true) => return Err("the shard has no spellings".to_owned()),
@@ -778,6 +929,14 @@ impl Report {
         // option; under it, each is a finding.
         let notes: &[NameNote] = match (ours, judged.state) {
             (Some(s), State::Verified | State::Mismatch) => {
+                // WP-136 (`spec/digest.md` §10): an `ok` observer (no error
+                // diagnostic) with an invalid declaration lacking Kiln's
+                // `subst_failed` mark on either side is a defect of Kiln or Slip.
+                self.record_unmarked_invalid(
+                    counter(s, "digest.invalid.unmarked")
+                        .unwrap_or(0)
+                        .saturating_add(counter(s, "verify.invalid.unmarked.pre").unwrap_or(0)),
+                );
                 s.names.as_ref().map_or(&[][..], |n| n.notes.as_slice())
             }
             _ => &[],
@@ -788,6 +947,9 @@ impl Report {
         let strict = if self.strict_names { notes.len() as u64 } else { 0 };
         let state = if strict > 0 { State::Mismatch } else { judged.state };
         self.states[state.index()] += 1;
+        if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
+            self.rebuilt.mismatch.insert(index);
+        }
         self.any_bad |= matches!(state, State::Mismatch | State::NotParsed);
         self.all_good &= matches!(state, State::Verified | State::Unchanged);
 
@@ -839,6 +1001,130 @@ impl Report {
                 },
             );
         }
+    }
+
+    /// An observer that got no verify job because it is **unchanged**
+    /// (§5.5, `spec/edits.md` §8.2; `spec/landed/edits/WP-076.md` §2): one
+    /// call per such observer, as [`Report::add_at`] for the others, with
+    /// `map` its map shard of the run's pre round. The report decides
+    /// "unchanged" itself, from that shard, and does not take the caller's
+    /// word for it: the observer is `Unchanged` only if the run has an
+    /// overlay ([`Report::overlay`]) and no rule, and `map` is this
+    /// observer's shard of phase `map` and round `pre_round`, `ok`, with
+    /// `inputs`, none of which is a file of the overlay, by path or by
+    /// the identities given ([`Report::identities`]: an input or an
+    /// overlay file with none, or no identities given, is not
+    /// unchanged). Anything else makes it `Failed`, with the reason as its
+    /// message.
+    ///
+    /// # Panics
+    ///
+    /// As [`Report::add_at`].
+    pub fn add_unchanged_at(&mut self, position: u64, observer: &Digest, main: &[u8], map: &Shard) {
+        assert!(
+            position < self.header.plan_observers,
+            "Report::add_unchanged_at: position {position} is not in the plan of {}",
+            self.header.plan_observers
+        );
+        assert!(
+            !self.positions.contains(&position),
+            "Report::add_unchanged_at: position {position} added twice"
+        );
+        assert!(
+            !self.observers.contains(observer),
+            "Report::add_unchanged_at: an observer added twice"
+        );
+        self.positions.insert(position);
+        self.observers.insert(*observer);
+        self.selected += 1;
+        self.stale_flat = OnceCell::new();
+        self.outcomes = OnceCell::new();
+        let why = self.not_unchanged(observer, map);
+        let state = if why.is_none() { State::Unchanged } else { State::Failed };
+        self.states[state.index()] += 1;
+        self.all_good &= state == State::Unchanged;
+        if state == State::Unchanged {
+            self.record_unmarked_invalid(counter(map, "digest.invalid.unmarked").unwrap_or(0));
+        }
+        if let Some(message) = why {
+            self.not_verified.insert(
+                position,
+                NotVerified {
+                    observer: *observer,
+                    main: main.to_vec(),
+                    state,
+                    message,
+                    findings: 0,
+                    indeterminate: 0,
+                    listed: 0,
+                },
+            );
+        }
+    }
+
+    /// Why an observer given to [`Report::add_unchanged_at`] is not
+    /// unchanged; `None` when it is.
+    fn not_unchanged(&self, observer: &Digest, map: &Shard) -> Option<String> {
+        let Some(o) = &self.overlay else {
+            return Some("the observer got no verify job in a run without an overlay".to_owned());
+        };
+        if self.has_rules() {
+            return Some("the observer got no verify job in a run with rules".to_owned());
+        }
+        if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
+            return Some(format!(
+                "the observer got no verify job and its map shard is not its shard of phase map, \
+                 round {}",
+                self.pre
+            ));
+        }
+        if map.outcome.status != Status::Ok {
+            return Some("the observer got no verify job and its map shard is not ok".to_owned());
+        }
+        let Some(inputs) = &map.inputs else {
+            return Some(
+                "the observer got no verify job and its map shard has no inputs".to_owned(),
+            );
+        };
+        if let Some(read) = inputs.iter().find(|i| o.overlay.find(&i.path).is_some()) {
+            return Some(format!(
+                "the observer got no verify job and its map shard read the overlay's {}",
+                String::from_utf8_lossy(&read.path)
+            ));
+        }
+        // By identity (`spec/edits.md` §8.2): a file of the overlay may be
+        // read under another spelling (a hard link, a case-insensitive
+        // volume).
+        let Some(ids) = &self.identities else {
+            return Some(
+                "the observer got no verify job and the run gave no file identities".to_owned(),
+            );
+        };
+        if let Some(path) = &ids.unknown {
+            return Some(format!(
+                "the observer got no verify job and the overlay's {} has no identity",
+                String::from_utf8_lossy(path)
+            ));
+        }
+        for i in inputs {
+            match ids.ids.get(&i.path) {
+                None => {
+                    return Some(format!(
+                        "the observer got no verify job and its input {} has no identity",
+                        String::from_utf8_lossy(&i.path)
+                    ));
+                }
+                Some(id) if ids.overlaid.contains(id) => {
+                    return Some(format!(
+                        "the observer got no verify job and its map shard read an overlay file \
+                         as {}",
+                        String::from_utf8_lossy(&i.path)
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        None
     }
 
     /// The `spellings` and `rule_use` of an `ok` shard the state table
@@ -898,6 +1184,26 @@ impl Report {
                 if let Some(n) = usize::try_from(k).ok().and_then(|k| self.kept_seen.get_mut(k)) {
                     *n += 1;
                 }
+            }
+        }
+        // WP-118 R7.3: section 33, whatever the verdict.
+        if let Some(r) = &s.rebuilt_use {
+            let fold = &mut self.rebuilt;
+            for &i in &r.relied {
+                // Checked against the list by `ours`.
+                if let Some(n) = usize::try_from(i).ok().and_then(|i| fold.relied.get_mut(i)) {
+                    *n += 1;
+                }
+            }
+            for d in &r.declares {
+                let row = fold.declares.entry((d.file.clone(), d.rule)).or_default();
+                row.observers += 1;
+                row.mapped = row.mapped.max(d.mapped);
+                row.left = row.left.max(d.left);
+                row.left_kept = row.left_kept.max(d.left_kept);
+            }
+            for h in &r.hints {
+                fold.hints.entry(h.clone()).or_default().insert(index, main.to_vec());
             }
         }
         Ok(())
@@ -1101,21 +1407,7 @@ impl Report {
             })
             .collect();
         groups.extend(self.strict_names_groups());
-        let not_verified = self
-            .not_verified
-            .values()
-            .map(|n| {
-                obj(vec![
-                    ("observer", digest(&n.observer)),
-                    ("main", bytes(&n.main)),
-                    ("state", Value::Str(n.state.name().to_owned())),
-                    ("message", Value::Str(n.message.clone())),
-                    ("findings", uv(n.findings)),
-                    ("indeterminate", uv(n.indeterminate)),
-                    ("listed", uv(n.listed)),
-                ])
-            })
-            .collect();
+        let not_verified = self.not_verified_json();
         let exemptions = self
             .exemptions()
             .into_iter()
@@ -1160,11 +1452,48 @@ impl Report {
         if self.has_rules() {
             members.push(("agreement", self.agreement_json()));
         }
+        if self.has_rebuilt() {
+            members.push(("rebuilt", self.rebuilt_json()));
+        }
         if self.has_obligations() {
             members.push(("spellings", self.spellings_json()));
         }
+        if self.unmarked_invalid_decls > 0 {
+            members.push(("unmarked_invalid", self.unmarked_invalid_json()));
+        }
         members.push(("run", bytes(&h.run)));
         obj(members)
+    }
+
+    fn unmarked_invalid_json(&self) -> Value {
+        obj(vec![
+            ("observers", uv(self.unmarked_invalid_observers)),
+            ("declarations", uv(self.unmarked_invalid_decls)),
+        ])
+    }
+
+    fn record_unmarked_invalid(&mut self, count: u64) {
+        if count > 0 {
+            self.unmarked_invalid_observers += 1;
+            self.unmarked_invalid_decls = self.unmarked_invalid_decls.saturating_add(count);
+        }
+    }
+
+    fn not_verified_json(&self) -> Vec<Value> {
+        self.not_verified
+            .values()
+            .map(|n| {
+                obj(vec![
+                    ("observer", digest(&n.observer)),
+                    ("main", bytes(&n.main)),
+                    ("state", Value::Str(n.state.name().to_owned())),
+                    ("message", Value::Str(n.message.clone())),
+                    ("findings", uv(n.findings)),
+                    ("indeterminate", uv(n.indeterminate)),
+                    ("listed", uv(n.listed)),
+                ])
+            })
+            .collect()
     }
 
     /// Under `--strict-names`, each noted key is a finding group of kind
@@ -1231,6 +1560,131 @@ impl Report {
             ("stale", Value::Array(stale)),
             ("unused", Value::Array(self.unused().into_iter().map(uv).collect())),
         ])
+    }
+
+    /// WP-118 R7.3 `rebuilt`: every entry in its order with the observers
+    /// that relied on it; the `declares` rows by `(file, rule)`, each count
+    /// the greatest over observers; the hints by file, each with the
+    /// observers that hinted it and the first of them by plan position.
+    fn rebuilt_json(&self) -> Value {
+        let f = &self.rebuilt;
+        let entries = f
+            .entries
+            .iter()
+            .zip(&f.relied)
+            .map(|(e, &n)| obj(vec![("path", bytes(e)), ("observers", uv(n))]))
+            .collect();
+        let declares = f
+            .declares
+            .iter()
+            .map(|((file, rule), d)| {
+                obj(vec![
+                    ("file", bytes(file)),
+                    ("rule", uv(*rule)),
+                    ("observers", uv(d.observers)),
+                    ("mapped", uv(d.mapped)),
+                    ("left", uv(d.left)),
+                    ("left_kept", uv(d.left_kept)),
+                ])
+            })
+            .collect();
+        let hints = f
+            .hints
+            .iter()
+            .map(|(file, at)| {
+                let (first, main) =
+                    at.iter().next().map_or((None, &[][..]), |(p, m)| (Some(*p), &m[..]));
+                let directory =
+                    first.and_then(|p| f.directories.get(&p)).map_or(&[][..], |d| &d[..]);
+                obj(vec![
+                    ("file", bytes(file)),
+                    ("directory", bytes(directory)),
+                    ("observers", uv(at.len() as u64)),
+                    ("first", bytes(main)),
+                ])
+            })
+            .collect();
+        obj(vec![
+            ("entries", Value::Array(entries)),
+            ("declares", Value::Array(declares)),
+            ("hints", Value::Array(hints)),
+        ])
+    }
+
+    /// The lines of WP-118 R7.3 and R1.3: per entry `rebuilt … relied on`
+    /// or `unused rebuilt`; per `declares` row with `left > 0` a `rebuilt
+    /// file` line, at most [`REBUILT_FILE_MAX`]; per hinted file a `hint:`
+    /// line over the observers that are `mismatch` or stale for a rule,
+    /// and only those, at most [`HINT_MAX`].
+    ///
+    /// The transform commands print the same lines ([`Report::rebuilt_lines`]).
+    fn rebuilt_text(&self, out: &mut String) {
+        if !self.has_rebuilt() {
+            return;
+        }
+        let f = &self.rebuilt;
+        for (e, &n) in f.entries.iter().zip(&f.relied) {
+            if n > 0 {
+                let _ = writeln!(out, "rebuilt {} relied on by {n} observer(s)", path(e));
+            } else {
+                let _ = writeln!(out, "unused rebuilt {}", path(e));
+            }
+        }
+        let left: Vec<_> = f.declares.iter().filter(|(_, d)| d.left > 0).collect();
+        for ((file, rule), d) in left.iter().take(REBUILT_FILE_MAX) {
+            let what = if d.left == 1 { "entity" } else { "entities" };
+            let _ = writeln!(
+                out,
+                "rebuilt file {} still declares {} {what} under the name rule {rule} says was left (not regenerated)",
+                path(file),
+                d.left
+            );
+        }
+        if left.len() > REBUILT_FILE_MAX {
+            let _ = writeln!(
+                out,
+                "rebuilt file: {} more (see the report)",
+                left.len() - REBUILT_FILE_MAX
+            );
+        }
+        let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+        let shown: Shown<'_> = f
+            .hints
+            .iter()
+            .map(|(file, at)| {
+                let bad = at
+                    .iter()
+                    .filter(|(p, _)| f.mismatch.contains(p) || stale.contains(p))
+                    .collect::<Vec<_>>();
+                (file, bad)
+            })
+            .filter(|(_, bad)| !bad.is_empty())
+            .collect();
+        for (file, bad) in shown.iter().take(HINT_MAX) {
+            let (p, main) = bad[0];
+            let directory = f.directories.get(p).map_or(&[][..], |d| &d[..]);
+            let _ = writeln!(
+                out,
+                "hint: {} is read-only, is under the build directory {}, and makes code of the run read-only in {} observer(s) (first {}); if the build writes it again from source, pass --rebuilt {} (only if no binary outside this run was compiled against it)",
+                path(file),
+                path(directory),
+                bad.len(),
+                path(main),
+                path(file)
+            );
+        }
+        if shown.len() > HINT_MAX {
+            let _ = writeln!(out, "hint: {} more (see the report)", shown.len() - HINT_MAX);
+        }
+    }
+
+    /// The lines of WP-118 R7.3 and R1.3 alone (empty when the report has
+    /// no `"rebuilt"` member), for the transform commands' output
+    /// (`spec/edits.md` §10.5, after the `agreement:` line).
+    pub fn rebuilt_lines(&self) -> String {
+        let mut out = String::new();
+        self.rebuilt_text(&mut out);
+        out
     }
 
     /// The failed obligations of §10.5, in the obligations' order:
@@ -1332,6 +1786,9 @@ impl Report {
                 &[&text(&f.name)],
             );
             let _ = writeln!(out, "  first {}", path(&g.first));
+            if let Some(sentence) = says(f) {
+                let _ = writeln!(out, "  says {}", text(&sentence));
+            }
             if let Some(w) = &f.location {
                 site_line(&mut out, "  pre  ", &w.pre);
                 site_line(&mut out, "  post ", &w.post);
@@ -1357,7 +1814,15 @@ impl Report {
         }
         self.names_text(&mut out);
         self.agreement_text(&mut out);
+        self.rebuilt_text(&mut out);
         self.spellings_text(&mut out);
+        if self.unmarked_invalid_decls > 0 {
+            let _ = writeln!(
+                out,
+                "defect: unmarked invalid declarations: {} in {} observer(s)",
+                self.unmarked_invalid_decls, self.unmarked_invalid_observers
+            );
+        }
         out
     }
 
@@ -1557,6 +2022,26 @@ fn escape(bytes: &[u8]) -> String {
 
 fn path(bytes: &[u8]) -> String {
     escape(bytes)
+}
+
+/// The sentence of a `derived_only_pre` or `derived_only_post` finding
+/// (§7.1 `says`, WP-155, `spec/landed/verify/WP-155.md` §3); `None` for
+/// every other kind. The entity is the finding's name without the resolved
+/// unit's `::<definition>`; the mark is one bit, so the sentence names no
+/// particular reason (an initialiser, a destructor, an attribute).
+fn says(f: &Finding) -> Option<String> {
+    let now = match f.kind {
+        FindingKind::DerivedOnlyPre => "is no longer instantiated",
+        FindingKind::DerivedOnlyPost => "is now instantiated",
+        _ => return None,
+    };
+    let name = f.name.strip_suffix("::<definition>").unwrap_or(&f.name);
+    let who = if name.is_empty() { "the entity".to_owned() } else { format!("`{name}`") };
+    Some(format!(
+        "{who} {now} in this translation unit (the translation unit emits it unreferenced: \
+         its initialiser or destructor runs, or it is a `constructor`, `destructor` or `used` \
+         function or variable)"
+    ))
 }
 
 fn text(s: &str) -> String {

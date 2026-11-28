@@ -55,11 +55,13 @@ more precisely than verification would report it.
 
 ### 2.1 Ownership
 
-A transform request carries the **owned set**: the files Slip may edit.
+A transform request carries the run's **files**: which files Slip may
+edit, and which of the others the build compiles from source.
 
 ```
 Ownership := owned:    list<path>     canonical real paths of directories or files; sorted, no two equal
              readonly: list<path>     the same; sorted, no two equal; none also in `owned`
+             rebuilt:  list<path>     the same; sorted, no two equal; none also in `owned` or `readonly`; none is `/` (WP-118)
 ```
 
 Every entry is a **canonical absolute path**: it starts with `/`, has no
@@ -70,35 +72,152 @@ file: where a path names a file (an edit set's `files`, an overlay's
 `files`, a residue's `file`), a reader refuses `/` too. The entry `/` **covers**
 every absolute path; any other entry `e` covers a real path `p` iff `p`
 equals `e` or `p` starts with `e` followed by `/` (so `/a/b` covers
-`/a/b/x` and not `/a/bc/x`). A file is **owned** if some entry covers it
-and the longest entry covering it is in `owned`. Every other file is
-**read-only**: system headers, dependencies, generated files in a build
-tree, and whatever `readonly` carves out of an owned directory.
+`/a/b/x` and not `/a/bc/x`). The **class** of a file is the list that
+holds the longest entry covering its real path: **owned**, **read-only**
+or **rebuilt**. A file no entry covers is read-only: system headers,
+dependencies, and generated files in a build tree the user said nothing
+about.
 
-`owned` must not be empty. Entries are made real paths when the request is
-built (§10.1); an entry that does not exist is an `Input` error.
+- An **owned** file may be edited, and a rule may rename the entities
+  declared in it (`verify.md` §2.1).
+- A **read-only** file is not edited, and its entities keep their
+  names: a binary the run cannot see may hold them.
+- A **rebuilt** file is *not edited by Slip, and compiled from source
+  in every binary that holds its names*: a file the build writes (a
+  precompiled-header file, a unity-build main file, a generator's
+  output). Slip writes nothing there; the build writes it again. For
+  every writer it is read-only: `is_owned` is false, apply refuses it
+  (`not_owned`), the native rename's claim in it is a refusal with
+  the reason `rebuilt` (§4.2), and a script's `replace` there throws
+  `not_editable`. For the rules it counts as an owned file, with one
+  exception (`verify.md` §2.1). It is the user's statement about a
+  path, as the other two lists are: **nothing is detected and nothing
+  is rebuilt by default**, the compilation database's directories
+  included (they may hold fetched or installed dependencies). A run
+  that relied on an entry says so (`verify.md` §9.4).
+
+`owned` must not be empty. Entries are made real paths when the
+request is built (§10.1); an entry that does not exist is an `Input`
+error (so a file the migration will make the generator create can be
+covered only by an entry for its directory). Two entries of one length
+that cover one path are equal, and an entry is in one list only, so the
+longest covering entry is unique.
 
 **One spelling.** Ownership compares bytes, and so does every path a
 record names; but some volumes find a name in any case (or any Unicode
 normalisation), and the real path such a volume gives keeps the spelling
-it was asked for. So apply touches a file only under the one spelling
-its directories have: before any ownership decision, every component
-of the path, from `/` down, must equal byte for byte a name its
-directory lists (`read_dir`). A component that does not, where a listed
-name differs from it only in case or the path finds something all the
-same, is refused (`not_canonical`, naming the path given and, when a
-listed name differs only in case, the spelling on disk), and nothing is
-touched. Otherwise there is nothing at the path, and the checks that
-follow find it missing. Without this, `src/Vendor/x.h` would pass for a
+it was asked for. So a file has **one spelling**: the bytes its
+directories list (`read_dir`), component by component from `/` down.
+Every place a path enters Slip gives it that spelling, through one
+function (`slip_spelling`, `spec/landed/edits/WP-147.md`; enforced
+outside `crates/slip_spelling` by `cargo xtask lint`'s `real-path` rule,
+`spec/harness.md` §3): the compile
+database's main files and the database itself (`cdb.md` §5, §7), every
+input of a parse (`model.md` §8.4) and every file a transform unit read
+(`api.md` §2.2), and `--owned`, `--readonly`, `--rebuilt`,
+`--relative-to`. The
+real path (`canonicalize`) is walked:
+
+- a directory need not be listed where it is seen not to fold: a
+  component whose every byte is ASCII and which has an ASCII letter finds,
+  with the case of every ASCII letter swapped, nothing or another file
+  (`lstat`, device and inode), in a directory whose lookups are trusted.
+  A directory is trusted when the mount that holds it (in
+  `/proc/self/mountinfo`, the line whose mount point is the longest one at
+  or above the directory) names the directory's device (`st_dev`, as
+  `major:minor`) and is of one of the types `ext2`, `ext3`, `ext4`, `xfs`,
+  `btrfs`, `tmpfs`, `f2fs` (local kernel file systems: a lookup's answer
+  is the directory's, every time), and every other line of that device is
+  of one of them too. The device alone decides nothing: a file system may
+  report a device of its own choosing (this workspace's FUSE mount reports
+  0:45 where its line says 0:47), and a device no line names, or a
+  directory whose holder names another device, is not trusted. `overlay` is not (its answers are its layers', which mountinfo
+  does not show cheaply); nor is FUSE (a host mount was seen to answer a
+  lookup in another case one time and not the next), NFS, CIFS, 9p or
+  virtiofs. Adding a type later is safe; removing one is not. Folding is
+  decided per directory, on the directory's own device (ext4, f2fs and
+  tmpfs fold per directory), never per mount;
+- everywhere else the directory is listed, once per process (once per
+  call in apply), and a component passes only when it is, byte for byte, a
+  listed name. A component that is not is the listed name that is the
+  same file (`lstat`, device and inode), found among the names equal to it
+  but for ASCII case, then the non-ASCII names; if neither has it, the
+  directory is listed again (once per walk: a file made since the
+  listing is a name of the new one), and only then are the rest of the
+  names tried, over the fresh listing; a component
+  with a non-ASCII byte, or with no ASCII letter in a directory not yet
+  decided, always lists its directory (a casefolding directory finds a
+  stored `1\u{200B}3` as `13`; it compares a name that is not UTF-8 by its
+  bytes, so such a probe proves nothing). A lookup that finds nothing
+  never passes a component: the path is **missing**.
+- Without `/proc/self/mountinfo` (not Linux) every directory is listed. A
+  directory that must be listed and cannot be (search permission without
+  read) is an `Input` error, status 3 (for the compile database's main
+  files, `cdb.md` §5: the entry is excluded, `missing_file`); on a
+  trusted case-sensitive device it is probed, not listed. A listing that
+  failed is not kept: the next question lists again.
+- **The tree does not change during a run** (a stated limit). The walk
+  keeps what it learnt for its life (once per process; once per call in
+  apply): on a volume that folds, a file or directory renamed in case
+  only, or removed and made again in another case, after the walk passed
+  it keeps its old spelling in that process (the old spelling still finds
+  it, so nothing tells the walk); on one that does not fold the new name
+  is found again (a probe, or a listing made again). A long-lived worker
+  then names the inputs of its later shards, and the edits of their
+  units, by the old spelling, and those shards' ids differ from a fresh
+  process's. Nothing before apply refuses it; apply walks afresh and
+  refuses such an edit (`not_canonical`, naming the new spelling), so the
+  change fails closed at apply.
+
+Apply checks rather than gives: before any ownership decision a path must
+be its own spelling. A path that is not is refused (`not_canonical`,
+naming the path given and the spelling on disk when one listed name of
+each directory is the file it finds), a path that finds nothing is refused
+`stale_file` (apply replaces only files that are there; on a volume that
+answers lookups inconsistently "nothing" is the answer that would pass a
+read-only file), and nothing is touched. `--write` (§7.3 step 1),
+`--patch` (§7.2) and `--recover` check it (`--recover` reports a path
+that finds nothing itself, without looking it up again: restoring
+creates nothing there). Without this, `src/Vendor/x.h` would pass for a
 file of `src/` that a `readonly` entry `src/vendor` carves out, and one
-file could be named twice in one overlay. `--write` (§7.3 step 1),
-`--patch` (§7.2) and `--recover` check it. That reduce and the front
-end give a file one spelling from the start is work package WP-147;
-until it lands, reduce accepts an edit set naming such a path, and
-apply refuses it.
+file could be named twice in one overlay.
+
+Where a request's ownership or a declaration's `files` are read for a
+run, every entry of the three lists must exist and be its own real
+path as spelled on disk (`slip_spelling::real_path`: `canonicalize`,
+then the walk above, equal byte for byte to the entry). Otherwise it is
+an `Input` error, status 3, naming the entry and either its spelling on
+disk or that it does not exist; a missing entry is refused, never
+passed. The command line gives entries that spelling, so one that is
+not was written by hand or the volume changed, and an entry in another
+case than the paths covers none of them (a `readonly` one would protect
+nothing). One check (`spec/landed/edits/WP-151.md`), made:
+
+- once per command, before its first job: `map` and `rename` (the
+  request they build, before the store is opened), `reduce` and `check`
+  (the request of the round), `check`'s and `verify --declared`'s
+  declaration (before it is published), and apply's `--write`, `--patch`
+  and `--recover` (the request of the edit set; for `--recover`, of the
+  overlay the journal names);
+- in the worker, each time it reads a request for a map job, or a
+  declaration for a verify job (the job fails, `exec.md` §8.4).
+
+Apply checks again, alone, with its own walk and the same predicate
+(the entry is its own real path, spelled: `slip_apply`'s `Tree::real_path`
+then the walk), before any path is checked against the ownership; it is
+the last check before a write, and holds without the command line's.
+
+Two hard links are two names by design: ownership is by path, and a hard
+link of a read-only file under an owned directory is owned, as a copy
+would be. An overlay still names a file once (§7.1), and apply writes no
+file with more than one link (§7.3). A symbolic link is resolved by `canonicalize`. A volume that
+numbers one file twice under two spellings (CIFS with `noserverino`, some
+FUSE file systems) is not supported: the front end then has two files
+where there is one, as clang does.
 
 This is the ownership `api.md` §6.6 rule 6 cites: `is_editable(r)` is
-true exactly when `r` is not null and its file is owned.
+true exactly when `r` is not null and its file is owned. It is false
+in a rebuilt file.
 
 ### 2.2 Tiers
 
@@ -122,10 +241,14 @@ finds them (§2.3).
 **The range is Kiln's.** Which bytes of a file an edit must replace to
 replace a range of tokens, and where a token ends, are answered by
 Kiln's own functions (Kiln WP-2150: `SourceManager::editable_file_range`,
-Kiln `spec/source.md` "Editable file ranges"; `kiln_lex::token_end`,
-Kiln `spec/lex.md` "End of a token"), the ones Kiln's fix-its use.
-`slip_kiln::ranges` calls them and Slip has no rule of its own for
-either. They need Slip's Kiln revision at or after `913a490bb`.
+Kiln `spec/source.md` "Editable file ranges"; Kiln WP-2542:
+`kiln_lex::token_end_split` with `Ast::split_greaters`, Kiln
+`spec/lex.md` "End of a token", "Split `>` tokens"), the ones Kiln's
+fix-its use. A `>` split off `>>`, `>=` or `>>=` to close a template
+argument list is located at its single byte rather than refused
+(`spec/landed/exec/WP-148.md`). `slip_kiln::ranges` calls them and Slip
+has no rule of its own for either. They need Slip's Kiln revision at or
+after `913a490bb` (and WP-2542 at or after `4a83f6e3c`).
 
 **The tier is where the token is written**, which Kiln has no function
 for and Slip reads from Kiln's expansion entries: the token's location
@@ -188,13 +311,15 @@ Kiln changed nothing on loading (`file_recoded` below). Where it gives
 none, or the range may not be edited, `slip_kiln::sites` gives the
 reason, and the native rename claims a refusal with it (§4.2); a
 programmable transform sees a null range or `is_editable` false
-(`api.md` §5.4, §6.6) and requests nothing.
+(`api.md` §5.4, §6.6) and requests nothing; that stays true of a
+rebuilt file.
 
 | Reason | Condition |
 |---|---|
 | `macro_body`, `pasted`, `crossing`, `not_a_file` | the tier (§2.2); `crossing` also when the token is written at tier 0 or 1 and Kiln gives no range for it, and when the span is not one token (its range is not the range of the one token at its start: `n::m` with `#define m m` has a range, `n::m`, though `m` is written in a replacement list). `not_a_file` also for a token written directly in a buffer that is not a file (a snippet's in-memory file, the predefines): its row is the tier's, after `crossing` and before `directive` |
 | `directive` | the range holds a preprocessing directive or any part of a group that was skipped: replacing it would delete another configuration's text, or leave a conditional unbalanced, and no observer's verification sees either. `slip_kiln::ranges` gives no range for such a span, at any tier (`api.md` §5.4) |
 | `not_owned` | the file is read-only (§2.1) |
+| `rebuilt` | the file is rebuilt (§2.1) |
 | `file_recoded` | the front end's text of the file is not the file's bytes: Kiln replaced invalid UTF-8 when it loaded the file (its load report is not clean), so offsets in the text are not offsets in the file |
 | `not_plain` | the bytes of the range are not the token's spelling: the name is written with a universal-character-name, a line splice or a trigraph, or the range is a macro invocation that expands to the name (§2.2) |
 
@@ -204,8 +329,8 @@ offset.
 
 ## 3. The transform request
 
-Kind `TRFM`, version 2, deterministic. One required section `transform`
-(id 1):
+Kind `TRFM`, version 2 or 3, deterministic. One required section
+`transform` (id 1):
 
 ```
 Transform := kind:        TransformKind
@@ -247,10 +372,22 @@ Script := id:      digest           the `TransformId` of api.md §2.2
           depth:   uv
 ```
 
-Every entry of `ownership` is a canonical absolute path (§2.1); an entry
-that is not is `Malformed` at that entry, path
-`sections.transform.ownership.owned[i]` or `….readonly[i]`, checked
-before the list's order (`spec/landed/edits/WP-060.md` §3).
+Version 3 (WP-118) is version 2 with `rebuilt: list<bytes>` after
+`ownership.readonly`. A writer writes version 3 exactly when `rebuilt`
+is not empty; a reader reads version 2 as `rebuilt` empty and refuses
+a version 3 request with no rebuilt entry (`a version 3 container has
+no rebuilt entry`), so a request has one encoding and a run that
+declares nothing rebuilt has the request id it had.
+
+Every entry of `ownership` is a canonical absolute path (§2.1); an
+entry that is not is `Malformed` at that entry, path
+`sections.transform.ownership.owned[i]`, `….readonly[i]` or
+`….rebuilt[i]`, checked before the list's order
+(`spec/landed/edits/WP-060.md` §3). The rows for `rebuilt` follow
+those for `readonly`, in this order: `not a canonical absolute path`
+(the message of every list's row), `rebuilt is not strictly ascending`, `a rebuilt entry
+is /`, `a rebuilt entry is also in owned`, `a rebuilt entry is also in
+readonly`.
 
 For a rename: every component of `target` and `new_name` matches
 `[A-Za-z_][A-Za-z0-9_]*`, is not a keyword of any C++ standard Kiln
@@ -376,7 +513,7 @@ Piece := literal = 0: bytes                         not empty
 
 Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4 | not_owned = 5
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
-        | directive = 10 | instantiated = 11
+        | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -392,7 +529,14 @@ refuse`, §3), where WP-127 said `mixed_instances` of one instance and
 one subject. `instantiated` was added without a change of format
 version, as a new enumeration value is (`model.md` §2). (WP-139's fix
 round added `no_holder` = 12; its second review removed it before any
-release, with the exemption it guarded: 12 is unlisted.)
+release, with the exemption it guarded: 12 is unlisted, and stays so.)
+`rebuilt` = 13 (WP-118): the bytes are in a rebuilt file (§2.1). Slip
+does not write them; the build does. It was added without a change of
+format version, as `instantiated` was. `captured_at_instance` = 14
+(WP-152): a dependent name edited on instances (§9.4) would be captured
+in an instantiation by a non-subject declaration named like the new
+name. Added without a change of format version, as `instantiated` and
+`rebuilt` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
@@ -431,8 +575,8 @@ piece taken as its path: this is the edit of `api.md` §7.6.
 - `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
   is a token's file range (§2.3).
 - A `refuse` claim's range is where a person must look: for `macro_body`
-  the token's bytes in the macro definition; for `not_owned` and
-  `not_plain` the range Kiln gave for the name (§2.2), in whatever file
+  the token's bytes in the macro definition; for `not_owned`,
+  `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
   it is; for every other reason the name token of the outermost
   invocation, or `[0, 0)` of the main file if there is none. It is also
   `[0, 0)` of the main file when that place is in a buffer that is not
@@ -562,8 +706,8 @@ HostRefusal := function: str, errc: str, message: str, subject: opt<Place>
 
 `message` is the cause of the failure, taken from Kiln's structured
 diagnostics, never cut out of the rendered text: for an `uncaught`
-`slip::error` with a refusal, the refusal ("an uncaught slip::error; the
-most recent refusal was: <message> (<errc>)", `api.md` §2.8 rule 3);
+`slip::error` (or class derived from it) with a refusal, the refusal
+("an uncaught slip::error: <message> (<errc>)", `api.md` §2.8 rule 3);
 when the run's first error is Kiln's "call to consteval function
 'transform' is not a constant expression", that error's first note of
 free text (the evaluator's account of what went wrong: "dereferencing a
@@ -979,7 +1123,7 @@ the store by `slip_cli` and over a vector by tests.
 
 ## 6. The edit set
 
-Kind `EDTS`, version 2, deterministic. One required section `set` (id 1).
+Kind `EDTS`, version 3, deterministic. One required section `set` (id 1).
 The **edit set id** is the container's content id.
 
 ```
@@ -1042,6 +1186,8 @@ Refusal := cause:     Cause
            reason:    Reason          for `site_refused`; else `none`
            subject:   opt<KeyId>      the subject, for a refusal of a subject (absent for `no_subject`); else the least
                                       subject of the site, if any (absent for `no_observer`, `rule_conflict`, `no_edit`)
+           display:   opt<str>        the subject's display name (from joined subjects, §5.2), absent when `subject`
+                                      is absent (version 3, `docs/wp/WP-160.md`)
            macro:     opt<MacroSite>  absent unless of a site
            other:     opt<Place>      for `contested` by another range, `overlap` and `buried`: the least other range
                                       involved; for `with_group`, the least member of the group with a refusal
@@ -1084,9 +1230,16 @@ instances (§4.5) by the whole record, with the observers that have it.
 Reduce keeps those whose place is the range of an accepted edit or of a
 refusal of a site; the others (at a site that made no edit and was not
 refused, or whose claims went another way) say nothing a reader acts
-on. A version-1 edit set is refused (`model.md` §2, `UnsupportedVersion`):
-it has no `instances`, and the report it gives would lack the section of
-§10.5.
+on. `Refusal.display` (since version 3, `docs/wp/WP-160.md`) carries the
+joined display name (§5.2 rule 1) of `Refusal.subject` so that a refusal
+naming a subject not in `EditSet.subjects` (such as `mixed_follower` or
+an unselected subject of `mixed_set`) is printed with its display rather
+than its key id (§10.5). Changing the container version byte from 2 to 3
+changes every edit set content id — sets with no refusal included — and
+every content id built from one (`Overlay`, `TransformResult`,
+`TransformRun`). Older versions (1 and 2) are refused
+(`model.md` §2, `UnsupportedVersion`): no reader of earlier versions is
+kept before a release.
 
 ### 6.1 Invariants
 
@@ -1114,7 +1267,7 @@ row's rules and messages).
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
 | `changed`, `kept`, `unresolved`, `refusals`, `reports`, `failures` strictly ascending in their keys | that record | its path |
 | a refusal's `reason` is not `none` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
-| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
+| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
 | `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
@@ -1272,6 +1425,18 @@ none (later versions). A file whose edits leave its bytes as they were is
 an entry all the same, with `post` equal to `pre`: an obligation may name
 it. The patch and the write skip such a file.
 
+**One name per file.** Two entries of an overlay that are one file (the
+same device and inode, `stat`) are refused where the overlay is made:
+by reduce, over every file of its edit set, before the edit set is
+published, and by the builder (`slip_apply::build_into`), before its
+sink is called. It is an `Input` error, status 3, naming both paths;
+nothing is written to the store. The front end matches an entry to a
+file by identity, so two entries of one file would give it two
+post-images. A path that finds nothing is not looked at here (apply
+refuses it, `stale_file`). The write's refusal of a file with more than
+one hard link (§7.3 step 1) stays: it also covers a link whose other
+name is outside the overlay, and one made after the overlay.
+
 **Parsing through an overlay.** The front end is given the overlay's
 files and blobs ([KF2](../docs/requests/KF2-overlay-and-file-identity.md)).
 Every read of a file the overlay names yields the post-image bytes, by
@@ -1279,11 +1444,9 @@ whatever spelling the file is reached; every other read goes to the file
 system. An overlay's paths are absolute only: a relative one is refused
 (it would resolve against the process's directory, not the command's).
 An entry is matched to the file a unit reads by the file's identity, not
-by its path text, and a shard records an input under the spelling the
-unit reached it by (on a case-insensitive volume, `#include "h.h"`
-reaching the entry `…/H.h`); so a consumer never matches an input to an
-entry by path, and asks the parse which of its files were overlaid
-(`slip_kiln::Unit::overlaid`). The post-image has the pre-image's paths,
+by its path text; a consumer asks the parse which of its files were
+overlaid (`slip_kiln::Unit::overlaid`) rather than matching an input to
+an entry by path. Both are spelled as on disk (§2.1, "One spelling"). The post-image has the pre-image's paths,
 so a subject path (`digest.md` §11) is the file's real path in both
 images. The verify job
 through an overlay is `verify.md` §5.1, "The overlay form".
@@ -1310,7 +1473,8 @@ overlay and the pre-image bytes:
 - A patch is something the user applies, so it never carries what
   `--write` would refuse by path: before anything is written, every
   file the patch would hold must be spelled as on disk and owned (§2.1,
-  `not_canonical`, `not_owned`, §7.3 step 1), and its bytes must be the
+  `not_canonical`, `stale_file` for a path that finds nothing,
+  `not_owned`, §7.3 step 1), and its bytes must be the
   `pre` image (`stale_file`). A refusal writes no patch (§10.5:
   status 1).
 
@@ -1341,7 +1505,8 @@ The **staged name** of an overlay file is, in the file's own directory,
    file with one hard link, its owner's write bit is set, its directory is
    writable, nothing has its staged name, and its bytes have the `pre`
    size and digest. First, for every file, its spelling (§2.1, "One
-   spelling"), then its ownership, then the rest. Any failure refuses the
+   spelling": a path that finds nothing is `stale_file` here), then its
+   ownership, then the rest. Any failure refuses the
    write (`not_canonical`, `not_owned`, `not_regular`, `hard_linked`,
    `read_only`, `not_writable`, `staged_exists`, `stale_file`) and
    nothing is touched. A store with an
@@ -1357,10 +1522,58 @@ The **staged name** of an overlay file is, in the file's own directory,
    JournalFile := path: path, staged: bytes, pre: Content, post: Content
    ```
 
-   one record in the encoding of `model.md` §2, with no container; it is
-   not addressed by content and never leaves the store. The publish is
-   exclusive: it fails if a journal exists, which is the unfinished-write
-   refusal (two writes on one store cannot both proceed).
+   one record in the encoding of `model.md` §2, in a container of kind
+   `JRNL`, version 1 (`model.md` §5), whose first 34 bytes are the
+   **head**:
+
+   ```
+   0..8    53 4C 49 50 1A 0A 00 00     the container's magic
+   8..12   "JRNL"                      kind
+   12..16  01 00 00 00                 version 1, u32le
+   16..18  01 10                       section 1 (required), its payload 16 bytes
+   18..26  total: u64le                the length of the whole file, in bytes
+   26..34  check                       the first 8 bytes of the content digest
+                                       (model.md §3) of bytes 0..26
+   34..    02 <uv length> <record>     section 2 (required): the record
+           00 <trailer>                the end byte; the content digest of all before it
+   ```
+
+   so that its length (the head's, under a check of its own) and its
+   digest (the trailer) are in it; it is not addressed by content and
+   never leaves the store.
+   The publish is exclusive: it fails if a journal exists, which is the
+   unfinished-write refusal (two writes on one store cannot both
+   proceed). It creates `write.journal` exclusively, writes it, syncs
+   it and the store's directory (`exec.md` §2.1 "The journal"), and
+   returns only then: nothing of the tree is touched before (step 3
+   comes after it).
+
+   What `write.journal`'s bytes are, every case, in this order:
+   - shorter than the head (34 bytes) and a prefix of a head this Slip
+     writes as far as its fixed bytes go (every byte present of the
+     magic, `JRNL`, the version `01 00 00 00` and the framing `01 10`
+     matches; the bytes of the total and the check cannot be judged; an
+     empty file is such a prefix), or at least a head long and shorter
+     than the total its head declares: **interrupted**. The publish
+     syncs the whole file before it returns, so the file was cut short
+     by a crash before step 3: no file of the tree was touched.
+   - shorter than the head and not such a prefix (a short file this
+     Slip did not write): **malformed**.
+   - otherwise **malformed** (refused, kept, and no message says that
+     nothing was touched): a head whose magic or kind is not a
+     journal's, whose section framing is not `01 10`, or whose check
+     does not match bytes 0..26 (so no damage to the head, a flipped bit
+     of the total among it, makes a whole journal read as a short one);
+     a version other than 1; bytes after the declared total; a container
+     that fails `model.md` §5 rule 5 (its trailer, its framing, a
+     critical section unknown); a record that does not decode or breaks
+     a rule of the reader.
+   - else **whole**.
+
+   A journal at its declared length with damage anywhere is malformed,
+   not interrupted: a crash cannot make it (the publish never writes
+   past what it syncs), but a bad sector, a bad read or a power loss
+   that zeroed its tail can (§10.4).
 3. **Stage.** For every file, in path order: the post-image blob is
    copied to the staged name (created exclusively, with the original's
    permission bits) and synced.
@@ -1414,13 +1627,28 @@ From step 2 on, a failure that the command cannot undo, or an
 interruption, leaves a journal, and the journal names every file the
 write may have created. Every Slip command that opens the store
 exclusively finds it and refuses to run (`Input`: the store has an
-unfinished write). `slip apply --recover` finishes it. The journal must be exactly the one a
+unfinished write). `slip apply --recover` finishes it. An interrupted
+journal (step 2) is removed, durably, and `--recover` says so and why
+(`recovered: the write was interrupted before any file was touched
+(the journal is <n> bytes, shorter than …); the journal is removed`,
+status 0); nothing else is read or touched. A malformed journal is
+refused (`Input`, naming `write.journal` and saying it is damaged, not
+cut short, and kept), and nothing is touched (§10.4).
+`--write` refuses a store with an interrupted journal as it refuses any
+journal. Otherwise the journal must be exactly the one a
 write of the overlay it names publishes (the same files, `pre` and
 `post` images and staged names), or it is refused (`Input`) before
 anything is touched, and kept: a journal naming a file its overlay does
 not change would have recovery write a blob over a file no write
 replaced. It is given the ownership the write was given (that of the
-request of the overlay's edit set); a journal naming a path not spelled
+request of the overlay's edit set). An entry of that ownership that no
+longer exists or is no longer spelled as on disk (§2.1; a read-only
+directory removed or renamed since the write) is refused (`Input`,
+status 3) before anything is touched, and the journal is kept: the line
+names the entry and says that the write ends when the entry exists again,
+spelled as the request records it, and `--recover` is run again (every
+other command that opens the store exclusively is refused meanwhile). A
+journal naming a path not spelled
 as on disk (§2.1) is refused (`not_canonical`), and one naming a path
 that ownership does not own (outside it, or under a `readonly` entry)
 is refused (`journal_not_owned`), before anything is touched, and kept.
@@ -1506,12 +1734,20 @@ pub enum Refused { NotOwned(Vec<u8>), HardLinked(Vec<u8>), NotWritable(Vec<u8>),
                    JournalNotOwned(Vec<u8>) }
 pub enum WriteError { Refused(Refused), Io { path: Vec<u8>, message: String, journal_left: bool }, Journal(String),
                       Invalid(String) }   // the overlay or the ownership is malformed, or the id is wrong
-pub struct Recovered { pub restored: Vec<Vec<u8>>, pub left: Vec<Vec<u8>>, pub reported: Vec<Vec<u8>> }
+pub struct Recovered { pub restored: Vec<Vec<u8>>, pub left: Vec<Vec<u8>>, pub reported: Vec<Vec<u8>>,
+                       pub interrupted: Option<String> }   // an interrupted journal (§7.3 step 2), removed,
+                                                           // with the reason; nothing else done
 
 pub fn write(overlay: &Overlay, overlay_id: Digest, ownership: &Ownership,
              tree: &dyn Tree, blobs: &dyn Blobs, journal: &dyn JournalStore) -> Result<u64, WriteError>;
 pub fn recover(ownership: &Ownership, tree: &dyn Tree, blobs: &dyn Blobs, journal: &dyn JournalStore)
     -> Result<Option<Recovered>, WriteError>;   // the ownership the write was given
+/// Removes the journal if it is interrupted (§7.3 step 2): the reason. A whole journal, or none:
+/// `None`, nothing done; a malformed one: `Journal`, kept.
+pub fn discard_interrupted(journal: &dyn JournalStore) -> Result<Option<String>, WriteError>;
+// slip_apply::journal
+pub enum Read { Whole(Journal), Interrupted(String) }   // the reason, for a message
+impl Journal { pub fn read(bytes: &[u8]) -> Result<Read, String>; }   // Err: malformed, refused and kept
 ```
 
 `write` returns the number of files replaced; `recover` returns `None`
@@ -1566,8 +1802,18 @@ whether that observer has an entity a rule renames. With no rules, an
 observer that read no overlay file is `unchanged` and gets no job
 (`verify.md` §5.5).
 
-An observer **read** an overlay file if the file's path is in the
-`inputs` of its map shard.
+An observer **read** an overlay file if some path in the `inputs` of its
+map shard is the file: the overlay's path itself, or else a path that
+is the same file by identity (device and inode, links followed: a hard
+link, another spelling on a case-insensitive volume), as §7.1 matches
+an entry to the file a unit reads. The coordinator looks each distinct
+path up once a run. An input it cannot look up, or an overlay file it
+cannot, is taken as read: the observer gets a job, which reads its
+files itself. The trusted base does not take the coordinator's choice
+for `unchanged`: it is given the identities found, by path, and refuses
+`unchanged` (the observer is `failed`) when one of the observer's inputs
+or one of the overlay's files has none, or when an input has the
+identity of an overlay file.
 
 ("Open questions": a trusted filter of keys in the map shard would let
 most observers that read no overlay file skip the job.)
@@ -1816,8 +2062,9 @@ match only when the request names the namespace, which for an unnamed one
 it cannot ("Open questions").
 
 An entity that has the target's name and scope and another key kind (a
-class, a field, an enumerator, an alias, a namespace, a concept) is a seed
-with the flag `unsupported`. So is an entity with C language linkage
+kind `--kind` excludes, or a class, a field, an enumerator, an alias, a
+namespace, a concept) is a seed with the flag `unsupported`. So is an
+entity with C language linkage
 that is declared with the target's name in the target's scope: its key
 has the parent `c_linkage` whatever namespace declares it (`digest.md`
 §3), so it never matches, and it is recognised by the scopes that
@@ -1891,11 +2138,13 @@ seed of either kind: it is the §9.2 follower of what it names
     the same way.
 
     **What a using-declaration names** (`docs/wp/WP-127.md` item 1) is
-    read from its declarator, not from its shadows alone: when a member
-    of the class declared **before** the using-declaration hides or
-    overrides a declaration the declarator names, the front end makes no
-    shadow for it at all (one marked hidden when the member comes after),
-    so the shadows depend on the order of the members. The named set is
+    read from its declarator, not from its shadows alone: until Kiln
+    WP-3145 (`690711450`, in Slip's pin since WP-163), when a member of
+    the class declared **before** the using-declaration hid or overrode
+    a declaration the declarator names, the front end made no shadow for
+    it at all (one marked hidden when the member came after), so the
+    shadows depended on the order of the members; Kiln now makes the
+    hidden shadow in either order, and the rule stands. The named set is
     the members of the nominated class named like the declarator (the
     class's own lookup table: what it declares, a using-shadow of it
     taken to its target, one it hides left out), or, when it declares
@@ -2102,7 +2351,7 @@ identifier is part of the pattern's digest (`digest.md` §8).
 | The name is | The front end gives | Claim |
 |---|---|---|
 | the unqualified callee of a dependent call | the declarations `S` found at the definition | `S` not empty and all subjects: `replace`. `S` not empty and none a subject: `keep`. Mixed: `refuse(mixed_set)`. `S` empty: next row |
-| any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (§3): every one a subject: `replace` (`refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved`. Under `dependent: leave` (the default): `unresolved`, row 2 not read |
+| any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (§3): every one a subject, and no instance captures `new_name`: `replace` (some instance captures `new_name`: `refuse(captured_at_instance)`, with a `note` report naming the specialisation and the declaration found; `refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved`. Under `dependent: leave` (the default): `unresolved`, row 2 not read |
 
 A `replace` here has a literal piece and **no `changed` entry**: no unit
 is withdrawn from the comparison for a token. The unit that holds the
@@ -2227,11 +2476,86 @@ This is where rename guesses, and where it leans on verification most:
   tell the two apart until the comparison maps edited dependent tokens
   (`docs/wp/WP-154.md`), and the tests WP-154 must turn around are named
   in `spec/landed/edits/WP-139.md`, "Second review".
-- A row-2 `replace` does not ask what `new_name` finds in the
-  instantiation: a member of the instantiating class named `new_name`
-  (`this->g()` in `D : T`, `D::g`) captures it, and verification fails
-  the run (loud; `spec/landed/edits/WP-139.md`, "Findings"). A check of
-  what `new_name` finds per instance is a package of its own.
+- **Per-instance capture checks** (`docs/wp/WP-152.md`). One list of
+  what guards a dependent name edited on instances against capture by a
+  non-subject declaration named `new_name` — what it **inherits** from
+  §9 and what WP-152 **adds**:
+  1. *Inherited — `name_taken` (§9.5)*: a scope a subject's name enters
+     (transparent scopes, bases of the subject's class at any depth, and
+     non-template derived classes visible in the observer) already
+     declares `new_name`, or a macro named `new_name` is defined in the
+     unit.
+  2. *Inherited — derived-unit verification (`verify.md` §1, §4)*: every
+     specialisation an observer made before is made again and compared
+     in the post-image, so any rebinding in an instantiation differs
+     (`derived_changed` or a compile error). A row-2 `replace` carries a
+     literal piece rather than a spelled piece (`verify.md` §10),
+     because one pattern token can resolve to different specialisations
+     per instance; it therefore does not carry a `spelled(K, new)`
+     obligation and relies on the derived units' digests.
+  3. *Added (WP-152) — class member access (`t.f`, `p->f`, `this->f`,
+     `t.B::f`; `RefLookup::Member`)*: in every instance where the
+     specialisation's AST keeps the rebuilt `MemberExpr`, post-image
+     `[class.member.lookup]` for `new_name` runs in the qualifier class
+     (when qualified) or the object class (with implicit derived-to-base
+     and qualification adjustments peeled; never explicit casts). A class
+     on the lookup path whose own name is `new_name` (injected-class-name,
+     `[class.pre]/2`), or any non-subject `new_name` in the starting
+     class, a derived class above the subject's class, the subject's own
+     class, or any other base (virtual or non-virtual — no virtual-base
+     dominance rule is applied), is a capture:
+     `refuse(captured_at_instance)` with a `note` report naming the
+     specialisation and the declaration or class found. A non-subject
+     `new_name` declared only in a proper base directly hidden by a
+     subject's class is hidden by the renamed entity in the post-image
+     and is **not** a capture. Whenever no lookup class can be recovered
+     from `spec`'s AST (default arguments, `decltype` in a local type
+     alias, alias templates, requires-clauses, substituted signatures, …)
+     or a walk/depth limit (`WALK_LIMIT`, `BASE_DEPTH_LIMIT`) is hit, the
+     check **fails closed** (`refuse(captured_at_instance)` with a `note`
+     report saying the context was not recovered or the limit was hit),
+     with the one exception that if no class in the translation unit
+     declares a member named `new_name` and no class is itself named
+     `new_name`, no member or qualified class lookup can capture it and
+     the check accepts.
+  4. *Added (WP-152) — qualified name (`T::f`, `&T::f`, `D::f`;
+     `RefLookup::Qualified`)*: the same post-image
+     `[class.member.lookup]` in the instance's nominated class, read
+     from the rebuilt `DeclRefExpr` (or qualified `MemberExpr`) in the
+     specialisation, with the same fail-closed rule when no context is
+     recovered or a limit is hit.
+  5. *Added (WP-152) — argument-dependent lookup (`f(t)`;
+     `RefLookup::Adl`, `RefLookup::Both`)*: `[basic.lookup.argdep]/4`
+     lookup for `new_name` in `SpecRef::adl`'s associated namespaces and
+     classes (functions and function templates, admitting an `ADL_ONLY`
+     hidden friend only when lexically in an associated class; ignoring
+     non-functions and friends of non-associated classes). Any
+     non-subject found is `refuse(captured_at_instance)` with a `note`
+     naming the candidate found — **deliberately including non-viable
+     overloads**, because Slip does not perform overload resolution
+     (pending Kiln's overload facts). Missing `SpecRef::adl` fails
+     closed.
+  6. *Added (WP-152, fail-closed) — ordinary unqualified lookup at the
+     pattern's definition (`RefLookup::Unqualified`, and the ordinary
+     half of `RefLookup::Adl` / `Both`)*: walks enclosing scopes from
+     `DependentName::enclosing` outwards (classes via post-image member
+     lookup, functions via `lookup_local` and declared locals, parameters
+     and template parameters, namespaces and the translation unit via
+     `lookup_local` and `using_directives`), stopping at a scope that
+     declares a subject named `old_name` and no non-subject `new_name`.
+     Any non-subject `new_name` found is `refuse(captured_at_instance)`.
+  7. *Waiting on Kiln (now fail-closed, not accepted unchecked)*:
+     (a) `Member` and `Qualified` dependent names whose lookup context
+     class is not recovered from `spec` (alias templates,
+     requires-clauses, substituted signatures, default arguments,
+     `decltype` in a local type alias) refuse `captured_at_instance`
+     whenever any class in the translation unit declares or is named
+     `new_name` (waiting on `SpecRef` to carry the lookup-context class);
+     (b) ordinary unqualified lookup at the pattern's definition refuses
+     conservatively over enclosing scopes without point-of-declaration or
+     nested-block precision (waiting on Kiln's post-parse lexical
+     unqualified lookup at a `WrittenRef` entry;
+     `spec/landed/edits/WP-152.md`, "For Kiln").
 - A dependent name inside its holder's key (a trailing return type, a
   parameter type, a trailing requires-clause; `digest-kinds.md` §3.3,
   §3.4): the edit changes the holder's own key, so the post-image lacks a
@@ -2264,11 +2588,24 @@ Rename sets a subject's flags (§4.1), which refuse the run (§5.2):
 | `read_only` | a declaration of the entity is in a read-only file. A function that overrides one of a library is refused this way, through its link |
 | `unsupported` | another kind (§9.1); a constructor, destructor, operator, conversion function, literal operator or deduction guide reached through a link; an entity with C language linkage; `main`; a function of a virtual family linked to one that has no key (§9.2); a subject whose type is an unnamed class whose key cannot be computed (§9.2); a follower whose rule cannot be made (§9.2); a party of a follower that has no key (§9.2). A subject whose key follows a pattern member (a member of an instantiated specialisation of a class template, a follower of §9.2; a function defined as a friend in an instantiated class template; `digest.md` §3.4) keeps its rule (§4.1) and is **not** flagged: the digest accepts a rule on an instantiated member's key that gives exactly the key following gives (`docs/wp/WP-119.md` item 1), which the rename's rule does when the pattern member is renamed with it, and makes any other indeterminate (`key/rule-on-instantiated-member`), which verification reports; every subject in a class pattern (§9.2, `families::in_class_pattern`; a candidate and a using-declaration follower included), when the unit has a member named like the old name in an instantiated specialisation of any class template (not an explicit specialisation of the class) that the front end declares and links to no pattern (a member template explicitly specialised as a template, `template <> template <class U> void S<int>::g() {}`: which member it specialises is not recorded at this pin, so neither is its class). Otherwise a subject in a class pattern, a virtual seed or candidate included (`docs/wp/WP-120.md` item 2), is not flagged: in an observer that does not instantiate the class it has no follower and nothing is refused, provided every place the observer shows naming it is claimed or flags it (§9.2) |
 | `name_taken` | a scope the entity's name enters declares an entity named `new_name`, or a macro named `new_name` is defined in the unit (the rename reads the unit's preprocessing record, and `run` refuses a unit parsed without it, §9.7). The scopes a name enters are its semantic scope and, outwards from it, every transparent one: an unscoped enumeration, an anonymous union or struct, a linkage specification, `export`, an inline namespace (in both directions: a name in an inline namespace enters the enclosing one, and an entity declared there is taken for one in the inline namespace). A block-scope `extern` declaration enters its innermost enclosing namespace. For a namespace, every part of it the observer sees; for a class, the class and its bases at any depth, read from each class's definition; and a class derived from the entity's class that declares `new_name` (it hides the renamed member). A template parameter enters no scope: one named `new_name` takes nothing. `name_taken` is what one observer sees; it is set only where the unit sees both. A declaration of `new_name` of the same kind and signature in a unit that does not see the target is caught by verification, not by the rename: the run's rules apply in every observer (`verify.md` §2.1), so there it takes the target's key and the digest shows it removed and added (`crates/slip_digest/tests/rules/verify/name-taken-in-another-unit`). One of another signature, kind or class there is no clash (an overload, or a name no unit sees with the target) and verifies equal (`name-taken-in-another-unit-overload`) |
-| `unreachable` | the subject is referenced where the front end records no name token: an attribute argument, a designator; a dependent friend specialisation in a class template (`friend void f<>(T);`), whose name the front end records in no table: **not detected at this pin** (a known hole, `spec/landed/edits/WP-071.md`, For Kiln); an explicit instantiation of a member of a class template (`template void S<long>::f();`), whose name the front end records in no table at this pin (no declaration extent; the written reference of role `SpecTarget` is Kiln's stage 3): the follower it instantiates is flagged; one that follows the member's explicit specialisation is recorded nowhere at this pin: **not detected** (since WP-119 lifted the follower's `unsupported`, the run is accepted and its post-image does not compile, `template void S<int>::f();` naming no member, so verification fails it: loud, not silent; `spec/landed/edits/WP-073.md`, fix round F3; `spec/landed/digest/WP-119.md`); a friend whose declarator-id names a member of a dependent specialisation (`template <class T> friend void n::S<T>::f();`), which the front end records as a type with no declaration: its name is claimed `unresolved` and every seed in a pattern is flagged (which class it names is not recorded) |
+| `unreachable` | the subject is referenced where the front end records no name token. For attribute arguments at this Kiln pin (`crates/slip_kiln/tests/written.rs` `wp160_attribute_arguments_probe`, `docs/wp/WP-160.md`): expression arguments of known GNU/Clang/standard attributes (`cleanup` / `gnu::cleanup`, `enable_if`, `diagnose_if`, `alignas`, `aligned` / `gnu::aligned`, `annotate`, `assume_aligned`, `[[assume(...)]]`), type arguments of known type-argument attributes (`clang::preferred_name`, `gsl::Owner`, `gsl::Pointer`), GNU-spelled thread-safety capability expressions (`__attribute__((guarded_by(...)))`, `pt_guarded_by`, `requires_capability`, Kiln WP-2170), and the second and later expression arguments of an unknown GNU attribute **are** recorded as written references, edited and verified (`hazard-attribute-argument`); **not** recorded at this pin (so not edited, and not detected as `unreachable` — left to verification or residue if they spell the old name): C++11-spelled thread-safety attributes (`[[clang::guarded_by(...)]]`, skipped unparsed as unknown), unknown C++11 attributes (`[[unknown(...)]]`), a lone identifier as the first argument of an unknown GNU attribute (`__attribute__((unknown(N)))`), identifier-argument attributes (`callback`), and string-literal linker-name attributes (`alias`, `ifunc`, `weakref`: strings, not name tokens). Field designators (`.x`) are recorded as `Role::Designator` in Kiln, though rename targets functions and variables only. A dependent friend specialisation in a class template (`friend void f<>(T);`), whose name the front end records in no table: **not detected at this pin** (a known hole, `spec/landed/edits/WP-071.md`, For Kiln); an explicit instantiation of a member of a class template (`template void S<long>::f();`), whose name the front end records in no table at this pin (no declaration extent; the written reference of role `SpecTarget` is Kiln's stage 3): the follower it instantiates is flagged; one that follows the member's explicit specialisation is recorded nowhere at this pin: **not detected** (since WP-119 lifted the follower's `unsupported`, the run is accepted and its post-image does not compile, `template void S<int>::f();` naming no member, so verification fails it: loud, not silent; `spec/landed/edits/WP-073.md`, fix round F3; `spec/landed/digest/WP-119.md`); a friend whose declarator-id names a member of a dependent specialisation (`template <class T> friend void n::S<T>::f();`), which the front end records as a type with no declaration: its name is claimed `unresolved` and every seed in a pattern is flagged (which class it names is not recorded) |
 
 and claims `refuse` (§4.2) at a reference it found and cannot edit (§2.3),
 and at a name what it names cannot be told or the edit cannot verify:
-`mixed_set` (§9.2), `mixed_instances` and `instantiated` (§9.4).
+`mixed_set` (§9.2), `mixed_instances`, `instantiated` and
+`captured_at_instance` (§9.4).
+
+**A name in a rebuilt file** (WP-118). A declaration of a subject, or
+a reference to one, whose name is in a rebuilt file is a `refuse`
+claim with the reason `rebuilt`, at the name, with the subject; a
+declaration there does not set `read_only`. The run is refused
+(`site_refused`, the rename being indivisible): an accepted set is
+verified through its own overlay, and an overlay holds no regenerated
+file (`verify.md` §5.1). The report says, per file, how many names the
+build would have to change (§10.5); there is no second run that
+succeeds until an overlay can hold regenerated files
+(`docs/wp/WP-165.md`). A subject with a declaration in a read-only
+file too is also `subject_read_only`.
 
 **What the rename does not see.** An overrider in a class template
 whose base is dependent (`template <class T> struct G : T { void f()
@@ -2294,14 +2631,15 @@ the member's body is not): `L::f` is kept
 it are `contested`
 (`wp120_local_class_dependent_base_over_two_observers_is_contested`).
 
-Not refused, and left to verification: a use that would resolve to
-another entity once renamed (the new name hides, or is hidden by, a
-declaration in another scope, or a local or a template parameter named
-`new_name` in a function that uses the subject), which a spelled piece
-reports as `denotes_other` (the verifier's spelled-entity check,
-`docs/wp/WP-096.md`) and a digest as a difference; a reference without a token
-(§9.3); a string that names the entity for the linker (`alias`, `ifunc`:
-"Open questions").
+Not refused, and left to verification: a non-dependent use that would
+resolve to another entity once renamed (the new name hides, or is hidden
+by, a declaration in another scope, or a local or a template parameter
+named `new_name` in a function that uses the subject), which a spelled
+piece reports as `denotes_other` (the verifier's spelled-entity check,
+`docs/wp/WP-096.md`) and a digest as a difference (for a dependent name
+edited on instances, see the unified capture-check list in §9.4); a
+reference without a token (§9.3); a string that names the entity for the
+linker (`alias`, `ifunc`: "Open questions").
 
 ### 9.6 What a rename declares
 
@@ -2309,7 +2647,8 @@ By §6.2: the rule of every selected subject and follower; `changed` is
 empty (no holder of an edited dependent name is exempt, §9.4). `renamed` is
 empty (every rule of a rename is a subject's, in force only if the
 subject is selected); nothing is `created` or `removed`; there is no
-group and no report.
+group, and `reports` holds only `note` reports attached to
+`captured_at_instance` refusals (§9.4).
 
 The claim verified is that of `verify.md` §1: in every selected observer
 the post-image is the same program as the pre-image except that the
@@ -2359,7 +2698,10 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
 1. Opens the store exclusively; builds or finds the plan as `parse` does.
 2. Builds the transform request (§3) and publishes it.
    - `--from`, `--to`, `--kind`: a rename. `--from` is split at `::` (a
-     leading `::` is allowed and ignored).
+     leading `::` is allowed and ignored). An entity with the target's
+     name and scope whose kind `--kind` excludes (for example, a variable
+     under `--kind function`) is a seed with `unsupported` (§9.1) and
+     refuses the run `subject_unsupported`, rather than `no_subject`.
    - `--transform <file>` with `--transform-arg <option>` repeated: a
      script. The command compiles the transform unit once, stops with the
      error of `api.md` §12 if it does not compile, and puts its
@@ -2367,8 +2709,13 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      sets the request's flag. The budgets are the defaults of `api.md`
      §2.5.
    - `--dependent offer|refuse|leave` (a rename; default `leave`) sets the
-     request's `dependent` (§3, §9.4).
-   - `--owned` and `--readonly` are made real paths.
+     request's `dependent` (§3, §9.4). `map` and `rename` accept it; with
+     `--transform` it is a usage error, and `reduce`, `check` and `apply`
+     refuse it as an option not theirs.
+   - `--owned`, `--readonly` and `--rebuilt` are made real paths. A path
+     given in two of them, once resolved, is an `Input` error (`<path>:
+     given as --owned and as --rebuilt`); `--rebuilt` without `--owned`
+     is a usage error; `--rebuilt /` is an `Input` error.
 3. Takes a new round (§8) and runs the phase of `exec.md` §5 with jobs
    that carry the request's id (`Job.transform`).
 4. Publishes the transform run record (§10.6) and prints the first lines
@@ -2390,7 +2737,14 @@ The whole run of a script as one command is M3's
 - `reduce` runs §5 over the map shards of a round, with the request the
   shards name, and publishes the edit set and the declared changes. It
   prints `edits <id>`, `state <state>`, and `declared <id>` if there is
-  one.
+  one. An edit set is always of a finished map phase, and this is
+  `reduce`'s promise: before it reads anything else, every observer the
+  round's map phase selected has a map shard of the round, `ok` or not
+  (§8.2). One with none, or with bytes that are not its shard (an
+  interrupted `map`: its job cancelled or never started), is an input
+  error naming its main file, the same as `check`'s, whatever
+  `--allow-unparsed` says; no edit set is written. `apply` cannot know
+  the round and does not check it again.
 - `check` takes an edit set, which need not be the one reduce made, builds
   the overlay, runs the verify phase (§8.2, §8.3), scans and concludes.
   `--declared` defaults to the declared changes of the edit set (§6.2),
@@ -2435,6 +2789,43 @@ A blob is published like every file (`exec.md` §2). A reader checks a
 blob's digest when it reads it; a blob that does not hash to its name is
 an `Input` error.
 
+`write.journal` is created exclusively under its own name, written and
+synced there (`exec.md` §2.1 "The journal"): no temporary, no link
+(`harness.md` §11). A crash before it is synced leaves an interrupted
+journal (§7.3 step 2): a prefix of its head, or shorter than the total
+its head declares; `apply --recover` removes it.
+
+A journal at its declared length (or longer) that does not read whole is
+damaged after its publish: a flipped bit, a bad read, or a power loss
+that left the file at its full length with its tail zeroed (a file
+system may extend a file before its data reaches the disk). It is
+malformed and kept: `--recover` refuses it (`Input`, naming the file)
+and says nothing about what was touched, because the write may have
+renamed any number of its files. What the user does then: look at the
+files of the write (`git status` or the like on the tree) and at the
+staged files (`.<name>.slip-<16 hex digits>`, beside each file) the
+write left; restore each file the write touched, from version control
+or from its pre-image blob in `<store>/blobs/` (named by the content
+digest the overlay's `pre` gives, `slip apply`'s overlay); remove the
+staged files; then remove `write.journal` by hand. Slip does not do
+this itself: with the journal unreadable it cannot know which files
+the write had renamed.
+
+**What a write promises about names** (`harness.md` §11). `--write`
+(§7.3), `--patch <file>` (§7.2) and `--report <file>` (§10.2) each
+replace **the file at the path given** by renaming a new file over it;
+that is all Slip promises. `--write` refuses a file with a second hard
+link (`hard_linked`, §7.3 step 1), so it never renames over a name
+whose file has another; a link made after the check is outside the
+promise. A `--patch` or `--report` path that is one name of a file with
+others is replaced at that path only: by the standard the other names
+keep the old file, and on a file system that fails `cargo xtask fscheck`'s
+`link-rename-over` row they read as the new one. That is the file
+system's, and Slip does not work around it. `slip_apply`'s tests with a
+hard-linked target (`crates/slip_apply/tests/write.rs`,
+`s7_3_disk_refusals`) remove the second name before any write and read
+no other name after one.
+
 ### 10.5 Output and exit status
 
 On standard output, after the plan lines of `parse` (`exec.md` §8.2) when
@@ -2451,10 +2842,12 @@ groups <n>, rejected <n>                  omitted for an indivisible request
 kept <n>; unresolved <n>
 reports: note <n>, review <n>, error <n>  omitted when all are 0
 refused <cause> <n>                       one line per Cause with a non-zero count, in its order
+rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot make this change (verify a post tree, spec/verify.md §5.1)     one per rebuilt file with a refusal of reason `rebuilt`, in path order; at most 200
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 agreement: stale <n>, unused rules <n>
+                                          then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
 residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
 result <id>
@@ -2508,6 +2901,9 @@ member a template calls into `verified_with_residue`, a state that then
 says nothing.
 
 `finding` lines are the run report of `verify.md` §7, at most 64 groups.
+On a `refusal` line, `<display of the subject>` is `Refusal.display` when
+present, else the subject's `display` in `EditSet.subjects`, else the
+64-digit key id (§6).
 Of each other kind at most 200 lines are printed; a list that is cut is
 followed by `<kind>: <n> more (slip dump <file of the record>)`. The
 records hold every entry. Lines and columns are computed by the command,
@@ -2668,15 +3064,6 @@ and nothing under it.
   a run output to the section and back loses nothing.
 
 ## Open questions
-
-- **Case-insensitive volumes against `readonly` entries** (§2.1).
-  Ownership is decided on path bytes; on a case-insensitive volume
-  `/src/Gen` and `/src/gen` are one directory, so a `readonly` entry
-  spelled in another case than the overlay's real path does not carve
-  the file out. Real paths come from the front end's canonical spelling,
-  which makes this unlikely but not impossible; settling it needs the
-  volume's case rule (or a check that every ownership entry exists with
-  that exact spelling).
 
 - **What `api.md` lacks that a native producer has** (§4.8): a way to
   say `keep` (`api.md` §7.3 rule 7), to say `refuse` with a

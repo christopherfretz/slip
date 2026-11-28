@@ -5,13 +5,15 @@
 //! Every verdict is asserted from the report file and the exit status
 //! both, never from the text alone; "this run's shard" from the run
 //! record (`spec/verify.md` §7). Each test has its own directory and
-//! store, under the target directory, removed on drop. Every wait on a
+//! store, under the work root (`common::work_root()`), removed on drop. Every wait on a
 //! child is bounded.
 //!
 //! Sources are self-contained (no system header) and use only constructs
 //! the walk digests today (`docs/wp/WP-052.md` Handback: plain functions,
 //! structs, namespaces, calls, overloads, enums), except where a test is
 //! about an indeterminate unit.
+
+mod common;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -20,6 +22,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use slip_cli::image::Image;
+use slip_exec::store::{Access, Store};
+use slip_exec::worker::PostImage;
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::json::{self, Value};
@@ -73,10 +78,15 @@ impl Out {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
+        Fixture::new_in(&common::work_root(), name)
+    }
+
+    /// A fixture under `base`: the work root, or the folding root for a
+    /// test about spelling on a volume that folds (`common::folding_root`).
+    fn new_in(base: &Path, name: &str) -> Fixture {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp053-{name}-{}-{n}", std::process::id()));
+        let root = base.join(format!("wp053-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("s")).unwrap();
         std::fs::create_dir_all(root.join("post")).unwrap();
@@ -311,7 +321,12 @@ const U1: &str = "#include \"a.h\"\nint f1() { return h(2) + old::e2; }\n";
 
 /// Two observers over a shared header, the same in both trees.
 fn two_units(name: &str) -> Fixture {
-    let f = Fixture::new(name);
+    two_units_in(&common::work_root(), name)
+}
+
+/// [`two_units`] under `base`.
+fn two_units_in(base: &Path, name: &str) -> Fixture {
+    let f = Fixture::new_in(base, name);
     f.both("a.h", HEADER);
     f.both("u0.cpp", U0);
     f.both("u1.cpp", U1);
@@ -555,8 +570,9 @@ fn s8_7_report_replaced_whole() {
     assert_eq!(names, ["r.json"]);
     // Replaced, not rewritten: the path names a new file afterwards, and a
     // second name of the old file still names the old one. (Compared by
-    // inode: the contents read back through the host's shared mount can
-    // be stale for a moment after a rename.)
+    // inode: on a mount that confuses the names of a hard-linked file the
+    // old name reads the new file's contents after the rename,
+    // spec/harness.md §11.4; nothing reads either name's contents.)
     let ino = |name: &str| std::fs::metadata(f.path(name)).unwrap().ino();
     std::fs::hard_link(f.path("out/r.json"), f.path("out/old.json")).unwrap();
     let before = ino("out/r.json");
@@ -976,6 +992,7 @@ fn s2_1_refused_rule_is_an_input_error() {
     .with_files(Some(Ownership {
         owned: vec![f.root.to_str().unwrap().as_bytes().to_vec()],
         readonly: vec![],
+        rebuilt: Vec::new(),
     }));
     assert_eq!(declared.rules().refused(), Some((1, RULE_ON_SPECIALISATION)));
     std::fs::write(f.path("r.decl"), declared.to_bytes()).unwrap();
@@ -1014,7 +1031,7 @@ fn publish_transform_run(store: &Path, plan: &str, round: u64) {
         wall_ns: 1,
         steps: vec![],
     };
-    let store = slip_exec::store::Store::open(store, slip_exec::store::Access::Shared).unwrap();
+    let store = Store::open(store, Access::Shared).unwrap();
     store.publish_transform_run(&plan, round, 7, &record.to_bytes()).unwrap();
 }
 
@@ -1055,7 +1072,10 @@ fn s8_8_declare_output() {
             d.rules_id()
         )
     );
-    assert_eq!(d.files(), Some(&Ownership { owned: vec![real_path(&f, "s")], readonly: vec![] }));
+    assert_eq!(
+        d.files(),
+        Some(&Ownership { owned: vec![real_path(&f, "s")], readonly: vec![], rebuilt: Vec::new() })
+    );
 }
 
 /// The one line of an error of §2.3: `slip: <text file>:<line>: <error>:
@@ -1379,6 +1399,7 @@ fn s8_8_declare_files() {
     let files = Ownership {
         owned: vec![real_path(&f, "s")],
         readonly: vec![real_path(&f, "s/a.h"), real_path(&f, "s/u1.cpp")],
+        rebuilt: Vec::new(),
     };
     assert_eq!(read(&f).files(), Some(&files));
 
@@ -2142,4 +2163,300 @@ fn golden(name: &str, actual: &str) {
     let expected = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e} (SLIP_BLESS=1 writes it)", path.display()));
     assert_eq!(actual, expected, "{name} differs from its golden; SLIP_BLESS=1 rewrites it");
+}
+
+// ----- WP-147 item 1: one spelling per file ----------------------------------------
+
+/// `spec/edits.md` §2.1, `spec/verify.md` §2.1 (`spec/landed/edits/WP-147.md`,
+/// row L1): `--readonly` given in another case than the file's directory
+/// entry (`s/A.h` for `s/a.h`) on a volume that finds a name in any case
+/// makes the same file read-only as its own spelling does: `S`, declared
+/// there, is a dependency entity and no rule renames it. Before WP-147
+/// `commands::ownership` kept the spelling asked (`<root>/s/A.h`), which
+/// covered no path the pre-images read, and `slip declare` wrote the rule
+/// (status 0): a read-only file's entity mapped by rule.
+#[test]
+fn s2_1_readonly_in_another_case_is_read_only() {
+    let f = Fixture::new_in(&common::folding_root(), "declare-readonly-case");
+    f.both("a.h", "#pragma once\nstruct S { int v; };\n");
+    f.both("u0.cpp", "#include \"a.h\"\nint f0() { return S{1}.v; }\n");
+    f.db(&["u0.cpp"]);
+    if common::folding_volume("s2_1_readonly_in_another_case_is_read_only").is_none() {
+        return;
+    }
+    assert!(std::fs::metadata(f.path("s/A.h")).is_ok(), "the folding root does not fold");
+    let plan = f.parse();
+    f.write("t.txt", "relocate S => :: S2\n");
+    let out = declare(&f, &plan, "t.txt", &["--owned", "s", "--readonly", "s/A.h"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains("dependency entity: `S`"), "{out:?}");
+}
+
+/// `spec/verify.md` §5.1 (row L3): `--root` and `--post` given in another
+/// case than on disk name the same trees: an unchanged copy verifies, as
+/// with the spellings on disk. (`Image`'s regions are decided by the
+/// directories' identity; the subject path of a post-image file is built
+/// from the root's bytes.) This passed before WP-147 too: the regions are by
+/// identity and the subject paths agree with the pre-image's, so WP-147
+/// found no defect here; item 2's normalisation must keep it passing.
+#[test]
+fn s5_1_roots_in_another_case() {
+    let f = two_units_in(&common::folding_root(), "roots-case");
+    if common::folding_volume("s5_1_roots_in_another_case").is_none() {
+        return;
+    }
+    assert!(std::fs::metadata(f.path("S")).is_ok(), "the folding root does not fold");
+    let plan = f.parse();
+    let (s, post) = (Fixture::text(&f.path("S")), Fixture::text(&f.path("POST")));
+    let (out, report) = f.verify_report(&plan, &["--root", &s, "--post", &post]);
+    assert_verdict(&out, &report, "verified");
+}
+
+// spec/harness.md §11.5: this crate's work directories follow the rule.
+#[test]
+fn s11_5_work_root() {
+    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+}
+
+// ----- WP-151: the image's roots (L3) and the declared files (T1) ------------------
+
+/// `spec/verify.md` §5.1, `spec/edits.md` §2.1 (WP-151 item 2, row L3):
+/// `--root` and `--post` given in another case than on disk verify, and
+/// the report names the roots as the disk spells them (`image.rs`
+/// `real_dir` through `slip_spelling::real_path`). On the folding root.
+#[test]
+fn s5_1_report_names_the_roots_as_on_disk() {
+    let f = two_units_in(&common::folding_root(), "roots-case-report");
+    if common::folding_volume("s5_1_report_names_the_roots_as_on_disk").is_none() {
+        return;
+    }
+    assert!(std::fs::metadata(f.path("S")).is_ok(), "the folding root does not fold");
+    let plan = f.parse();
+    let (s, post) = (Fixture::text(&f.path("S")), Fixture::text(&f.path("POST")));
+    let (out, report) = f.verify_report(&plan, &["--root", &s, "--post", &post]);
+    assert_verdict(&out, &report, "verified");
+    let image = get(&report, "image").as_array().expect("`image` is an array");
+    assert_eq!(image.len(), 1, "{out:?}");
+    assert_eq!(str_at(&image[0], "subject"), Fixture::text(&f.path("s")), "{out:?}");
+    assert_eq!(str_at(&image[0], "post"), Fixture::text(&f.path("post")), "{out:?}");
+}
+
+/// `spec/exec.md` §8.4, `spec/verify.md` §5.1 (WP-151 item 2): a job's
+/// tree roots must each be the real path of a directory, spelled on disk;
+/// roots in another case are refused as a root that is not a real path
+/// is (`Image::from_post`). The control: the roots as on disk pass. On the
+/// folding root.
+#[test]
+fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
+    let f = two_units_in(&common::folding_root(), "job-roots-case");
+    if common::folding_volume("s5_1_a_job_whose_roots_are_in_another_case_is_refused").is_none() {
+        return;
+    }
+    assert!(std::fs::metadata(f.path("S")).is_ok(), "the folding root does not fold");
+    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let bytes = |p: PathBuf| p.as_os_str().as_encoded_bytes().to_vec();
+    let tree = |s: &str, p: &str| PostImage::Tree(vec![(bytes(f.path(s)), bytes(f.path(p)))]);
+    assert!(Image::from_post(&store, &tree("s", "post")).is_ok());
+    for (s, p, bad) in [("S", "post", "S"), ("s", "POST", "POST")] {
+        let e = Image::from_post(&store, &tree(s, p)).unwrap_err();
+        assert_eq!(
+            e,
+            format!("image: {} is not the real path of a directory", Fixture::text(&f.path(bad)))
+        );
+    }
+}
+
+/// `spec/edits.md` §2.1, `spec/verify.md` §2.1 (WP-151 item 1, row T1):
+/// a `DECL`'s `files` given to `slip verify --declared` must each exist
+/// and be spelled on disk; otherwise status 3 naming the entry (and its
+/// spelling on disk), before the file is published or any job runs. An
+/// entry that does not exist is refused, never passed. The control: the
+/// entries as on disk verify. The other spellings need a volume that
+/// folds (the folding root); the missing entry is refused on any volume.
+#[test]
+fn s2_1_declared_files_spelled_on_disk() {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+    let f = two_units_in(&common::folding_root(), "declared-files-spelling");
+    f.both("dep/x.h", "int x;\n");
+    f.both("caf\u{e9}/y.h", "int y;\n");
+    let plan = f.parse();
+    let path = |rel: &str| f.path("s").join(rel).as_os_str().as_encoded_bytes().to_vec();
+    // One entry, read-only or (WP-118 second review SF4) rebuilt.
+    let decl = |entry: Vec<u8>, list: &str| {
+        let owned = vec![f.path("s").as_os_str().as_encoded_bytes().to_vec()];
+        let (readonly, rebuilt) =
+            if list == "rebuilt" { (vec![], vec![entry]) } else { (vec![entry], vec![]) };
+        let files = Ownership { owned, readonly, rebuilt };
+        // A declaration with files has a rule (`DECL`'s invariant): one of
+        // a namespace no unit has.
+        let id = |s: &str| Name::Identifier(s.as_bytes().to_vec());
+        let rule = Rule {
+            parent: Parent::Root,
+            kind: KeyKind::Namespace,
+            name: id("wp151_absent"),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: id("wp151_other"),
+        };
+        let d = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap().with_files(Some(files));
+        std::fs::write(f.path("d.decl"), d.to_bytes()).unwrap();
+    };
+    let published = || std::fs::read_dir(f.path("store/declared")).map_or(0, Iterator::count);
+    let mut s = Vec::new();
+    let mut args = image(&f, &mut s);
+    args.extend(["--declared", "d.decl"]);
+    let lossy = |b: Vec<u8>| String::from_utf8(b).unwrap();
+
+    decl(path("dep"), "readonly");
+    let (out, report) = f.verify_report(&plan, &args);
+    assert_verdict(&out, &report, "verified");
+
+    let before = published();
+    for list in ["readonly", "rebuilt"] {
+        decl(path("nope"), list);
+        let out = f.verify(&plan, &args);
+        assert_eq!(out.code(), Some(3), "{out:?}");
+        let line = format!(
+            "slip: d.decl: ownership: the {list} entry {} does not exist",
+            lossy(path("nope"))
+        );
+        assert_eq!(out.stderr_lines(), [line.as_str()], "{out:?}");
+        assert_eq!(published(), before, "nothing published");
+    }
+
+    if common::folding_volume("s2_1_declared_files_spelled_on_disk").is_none() {
+        return;
+    }
+    assert!(std::fs::metadata(f.path("s/DEP")).is_ok(), "the folding root does not fold");
+    for (asked, disk, list) in [
+        ("DEP", "dep", "readonly"),
+        ("cafe\u{301}", "caf\u{e9}", "readonly"),
+        ("DEP", "dep", "rebuilt"),
+    ] {
+        decl(path(asked), list);
+        let out = f.verify(&plan, &args);
+        assert_eq!(out.code(), Some(3), "{out:?}");
+        let line = format!(
+            "slip: d.decl: ownership: the {list} entry {} is not spelled as on disk ({})",
+            lossy(path(asked)),
+            lossy(path(disk))
+        );
+        assert_eq!(out.stderr_lines(), [line.as_str()], "{out:?}");
+        assert_eq!(published(), before, "nothing published");
+    }
+}
+
+// WP-173 fix round 1 (item 1): `tool_kiln` carries the pinned Kiln commit
+// (`MAJOR.MINOR.PATCH+<9-hex-pin>`), so plans from another Kiln pin have a
+// different plan id, and `slip verify` (and the other Kiln-running commands)
+// refuse both an old-pin plan and an old-pin map run record, naming BOTH pins.
+#[test]
+fn wp173_old_kiln_pin_plan_and_map_run_are_refused() {
+    use slip_model::Phase;
+
+    let f = two_units("old-kiln-pin");
+    let cur_plan_hex = f.parse();
+    let cur_plan_id = Digest::from_hex(&cur_plan_hex).unwrap();
+    let cur_plan = f.plan(&cur_plan_hex);
+    let cur_kiln = slip_kiln::kiln_version();
+    let cur_pin = slip_kiln::kiln_pin();
+    assert_eq!(cur_plan.tool_kiln, cur_kiln);
+    assert!(cur_kiln.ends_with(&format!("+{cur_pin}")), "unexpected tool_kiln {cur_kiln:?}");
+
+    // Control: current-pin plan + current-pin map run verifies cleanly.
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let (ok_out, ok_report) = f.verify_report(&cur_plan_hex, &img);
+    assert_verdict(&ok_out, &ok_report, "verified");
+
+    // Read the real map run record and shards produced at the current pin.
+    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let real_map_bytes = store.latest_run(&cur_plan_id, Phase::Map).unwrap().unwrap();
+    let real_map_run = RunRecord::from_bytes(&real_map_bytes).unwrap();
+    assert_eq!(real_map_run.run.tool_kiln, cur_kiln);
+    let real_shards: Vec<(Digest, Vec<u8>)> = cur_plan
+        .observers
+        .iter()
+        .map(|o| (o.id, store.read_shard(&cur_plan_id, Phase::Map, 0, &o.id).unwrap().unwrap()))
+        .collect();
+
+    // Case 1: plans made at another Kiln pin (both pinned `1.3.0+60fb5ab9d`
+    // and pre-FR1 unpinned `1.3.0`), complete with their own map run record
+    // and map shards in the store.
+    for old_kiln in ["1.3.0+60fb5ab9d", "1.3.0"] {
+        let mut old_plan = cur_plan.clone();
+        old_plan.tool_kiln = old_kiln.to_owned();
+        let old_plan_id = store.publish_plan(&old_plan.to_bytes()).unwrap();
+        assert_ne!(
+            old_plan_id, cur_plan_id,
+            "different tool_kiln ({old_kiln} vs {cur_kiln}) must produce a distinct plan id"
+        );
+        for (obs_id, bytes) in &real_shards {
+            store.publish_shard(&old_plan_id, Phase::Map, 0, obs_id, bytes).unwrap();
+        }
+        let mut old_run = real_map_run.clone();
+        old_run.run.plan = old_plan_id;
+        old_run.run.tool_kiln = old_kiln.to_owned();
+        store
+            .publish_run(
+                &old_plan_id,
+                Phase::Map,
+                0,
+                old_run.run.started_unix_ns,
+                &old_run.to_bytes(),
+            )
+            .unwrap();
+
+        let old_plan_hex = old_plan_id.to_string();
+        let out = f.verify(&old_plan_hex, &img);
+        assert_eq!(out.code(), Some(3), "old plan {old_kiln} must be refused: {out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(
+            out.stderr.contains(old_kiln) && out.stderr.contains(cur_kiln),
+            "refusal must name both {old_kiln:?} and {cur_kiln:?}: {out:?}"
+        );
+        assert_eq!(f.verify_runs(&old_plan_hex), 0, "no verify run on refusal");
+
+        // Other Kiln-running commands taking `--plan` also refuse the old plan.
+        let parse_out = f.slip(&["parse", "--plan", &old_plan_hex, "--store", "store"]);
+        assert_eq!(parse_out.code(), Some(3), "{parse_out:?}");
+        assert!(
+            parse_out.stderr.contains(old_kiln) && parse_out.stderr.contains(cur_kiln),
+            "{parse_out:?}"
+        );
+        let units_out = f.slip(&["units", "--plan", &old_plan_hex, "--store", "store"]);
+        assert_eq!(units_out.code(), Some(3), "{units_out:?}");
+        assert!(
+            units_out.stderr.contains(old_kiln) && units_out.stderr.contains(cur_kiln),
+            "{units_out:?}"
+        );
+    }
+
+    // Case 2: current-pin plan whose latest map run record in the store was
+    // made at an old Kiln pin (`1.3.0+60fb5ab9d`) is ALSO refused by
+    // `slip verify`, naming BOTH pins.
+    let old_kiln = "1.3.0+60fb5ab9d";
+    let mut stale_run = real_map_run.clone();
+    stale_run.run.tool_kiln = old_kiln.to_owned();
+    stale_run.run.started_unix_ns += 1_000_000;
+    store
+        .publish_run(
+            &cur_plan_id,
+            Phase::Map,
+            0,
+            stale_run.run.started_unix_ns,
+            &stale_run.to_bytes(),
+        )
+        .unwrap();
+    drop(store);
+
+    let before_verify_runs = f.verify_runs(&cur_plan_hex);
+    let out = f.verify(&cur_plan_hex, &img);
+    assert_eq!(out.code(), Some(3), "stale map run must be refused: {out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        out.stderr.contains(old_kiln) && out.stderr.contains(cur_kiln),
+        "refusal must name both {old_kiln:?} and {cur_kiln:?}: {out:?}"
+    );
+    assert_eq!(f.verify_runs(&cur_plan_hex), before_verify_runs, "no verify run on refusal");
 }
