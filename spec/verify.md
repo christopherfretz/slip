@@ -1164,19 +1164,53 @@ The demand-independence test of `digest.md` §14 is what checks it.
 
 An operand unit (`digest.md` §2.4, WP-156) exists without a demand
 too: it is derived because an operand is written in its parent's
-holders, whatever the parent's class. On one side only, with a parent
-both images have, it is no finding, and needs no argument from
-demand: the parent's own stream does not hold the operands, so it is
-unchanged by construction, and the operand unit is on one side only
-because the operand was removed with the names it held (`decltype(make(x))`
-replaced by `int`), or no longer refers to anything (`void_t<int>`
-against `void`), or the declaration that wrote it was removed (the
-parent's other declarations are then what is compared). Where the
-operand is on both sides and a name in it binds another entity, the
-operand unit is on both sides and differs: `derived_changed` of the
-operand unit, whose detail (§6) shows each side's operands. An
-operand unit with a one-sided parent goes with its parent: what step 2
-or step 3 says of the parent is the finding.
+holders, whatever the parent's class, and its key is a function of its
+parent's key alone (`Key::operands_of`; no rule maps it). Its unit has
+bit 2 of its flags set (`digest.md` §11), which this step reads.
+
+- **One side only, with a parent both images have** (in either image's
+  units, declared or derived, of the keys this comparison is given): a
+  finding, `derived_changed` of the operand unit, counted by
+  `verify.derived.operands_one_sided` (WP-156 fix round 5, the
+  coordinator's ruling on WA-A, option 2). It is never read as "the
+  operand was removed".
+- **One side only, with its parent on the same side only**: it goes
+  with its parent. What step 2 or this step says of the parent is the
+  finding, and the operand unit adds none.
+- **Both sides**: compared as any derived unit; where a name in an
+  operand binds another entity, the operand unit differs.
+
+Why one side only with a parent on both sides is always a difference
+that matters, never a removal to excuse: every binding of a name in an
+operand to an entity that is not built in is written (site 9 for a name
+no stream walked, `digest.md` §2.4; a specialisation's own row that
+names nothing, `builtin` or `unresolved`, is written as an entry of its
+own). So a change of what a name binds always leaves an entry on at
+least one side: an operand unit on one side only, or a difference
+inside an operand unit both sides have. The four directions are each a
+case of that: a built-in operator against a function (the function's
+side writes the entity, the built-in side writes `builtin` or nothing),
+a function against a built-in, an unresolved name against a resolved
+one, and a resolved name against an unresolved one
+(pitfalls N54, subjects 1 to 3 and 4 and 5, and N55, subjects 2
+and 1: `crates/slip_verify/tests/pitfalls/n54-built-in-operator-against-a-function`,
+`n55-unresolved-name-against-a-resolved-one`). A parent that is not among the keys
+given (§4.1's restriction to the groups whose sums differ) is in both
+images with equal units, so its one-sided operand unit is a finding as
+well.
+
+**Named limit.** Two correct transforms are refused by this rule, as a
+finding, rather than verified:
+
+- replacing an operand with its value (`decltype(make(x))` replaced by
+  `int`, `void_t<int>` by `void`), which leaves the operand unit on the
+  pre-image's side only;
+- removing a redeclaration that wrote an operand, while the parent stays.
+
+A transform that needs either declares it through a later package,
+which says what is compared instead
+(pitfall N56, `crates/slip_verify/tests/pitfalls/n56-operand-replaced-or-redeclaration-removed`,
+pins both refusals, so a change to them is made on purpose).
 
 ### 4.1 Through groups
 
@@ -1251,7 +1285,7 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit but bits 0 and 1 (`BadFlags`: an
+   - every unit's `flags` has no bit but bits 0, 1 and 2 (`BadFlags`: an
      unknown flag bit would otherwise be ignored by §4, which compares
      digests and reads only those two; bit 1 since WP-155);
    - `count` is the number of units (`CountMismatch`);

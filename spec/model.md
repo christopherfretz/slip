@@ -689,7 +689,7 @@ field).
 | 5b | `indeterminate` ≤ `count` | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6a | `units` strictly ascending by `(key, digest)` | the later unit's first byte | `sections.digests.groups[i].units[j]` |
 | 6b | the length of `units` is `count` | the list's count (the byte after the `opt` tag) | `sections.digests.groups[i].units` |
-| 6c | every `flags` has no bit but bits 0 (indeterminate) and 1 (emitted unreferenced, WP-155): 0 to 3 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
+| 6c | every `flags` has no bit but bits 0 (indeterminate), 1 (emitted unreferenced, WP-155) and 2 (operand unit, WP-156): 0 to 7 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
 | 6d | `indeterminate` is the number of `units` with flag bit 0 set | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6e | `digest` = `group_digest(units)` | the group's `digest` field | `sections.digests.groups[i].digest` |
 | 7 | `tu` = `tu_digest(groups)` | the `tu` field (`P` + 1 while `scheme` < 128, one byte) | `sections.digests.tu` |

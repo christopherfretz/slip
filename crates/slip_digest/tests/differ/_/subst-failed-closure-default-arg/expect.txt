@@ -1,6 +1,8 @@
 # The generic lambda with a default argument inside failed `f<a::S>` produces no `default_argument` unit.
 exact derived
 changed u()
+# WP-156 fix round 5 (ruling 1b): side A's unqualified call tries `a::f<a::S>`, whose substitution instantiates the closure's call operator; its row of `x + y` names nothing (built in, `SPEC_BUILTIN`) and is a site-9 entry of `a`'s operand unit. Side B's qualified call tries no candidate in `a`. Verify reports the one-sided operand unit (`spec/verify.md` §4 step 3): a refusal of a correct edit, the price of the rule.
+derived-removed a::<operands>
 indeterminate template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0) (undeclared_local)
 # WP-156: the operand unit of the indeterminate pattern is indeterminate with the same cause.
 indeterminate template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands> (undeclared_local)

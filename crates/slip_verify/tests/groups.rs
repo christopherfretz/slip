@@ -375,6 +375,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     only_pre: 0,
                     only_post: 0,
                     used: vec![],
+                    operands_one_sided: 0,
                     notes: vec![],
                 })
             {
@@ -561,6 +562,7 @@ fn s4_4_through_groups() {
             only_pre: 0,
             only_post: 0,
             used: vec![],
+            operands_one_sided: 0,
             notes: vec![],
         };
         assert_eq!(cmp, found);

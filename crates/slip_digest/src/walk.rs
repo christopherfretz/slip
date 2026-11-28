@@ -880,6 +880,10 @@ pub(crate) fn run_with<R>(
     run_kept(input, options, &[], f)
 }
 
+/// The cause of `<order>` when Kiln instantiated something no unit holds
+/// (`demand::unheld`; `spec/digest.md` §2.2).
+pub(crate) const UNHELD: crate::Cause = crate::Cause::Unaccounted("digest/instantiation-unheld");
+
 /// One thing a unit's stream holds (`Walk::hold_pending`).
 pub(crate) enum Hold {
     Body(slip_kiln::kiln::ast::StmtId),
@@ -911,9 +915,17 @@ pub(crate) fn run_kept<R>(
     // are fed to as well.
     let mut fed: Vec<(usize, Digest)> = Vec::new();
     write_queue(&mut w, &mut written, &mut fed);
-    let order = crate::units::order_unit(&mut w);
+    let mut order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
+    // What Kiln instantiated that no unit holds (`demand::unheld`,
+    // WP-158): counted always, and `<order>` fails closed for it (WP-156
+    // fix round 5, the coordinator's note), so a route by which an
+    // instantiation has no unit is never a silent `equal` in production.
+    let unheld = crate::demand::unheld(&w);
+    if unheld > 0 {
+        order.cause = Some(crate::units::merge(order.cause, UNHELD));
+    }
     written.push(order);
     written.extend(order_operands);
     crate::units::apply_taints(&w, &mut written);
@@ -934,10 +946,8 @@ pub(crate) fn run_kept<R>(
         .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
     // What Kiln instantiated that no unit holds (`demand::unheld`,
     // WP-158), always counted.
-    counters.push(slip_model::Counter {
-        name: "digest.instantiated.unheld".to_owned(),
-        value: crate::demand::unheld(&w),
-    });
+    counters
+        .push(slip_model::Counter { name: "digest.instantiated.unheld".to_owned(), value: unheld });
     // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
     // invalid declarations without Kiln's `subst_failed` mark. Must be 0
     // in an observer with no error diagnostic.

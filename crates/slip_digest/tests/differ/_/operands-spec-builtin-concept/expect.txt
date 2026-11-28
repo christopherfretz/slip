@@ -1,0 +1,7 @@
+exact derived
+added template <class> int acme::operator+(type-parameter-0-0, type-parameter-0-0)
+removed acme
+removed template <class> int acme::operator+(type-parameter-0-0, type-parameter-0-0)
+# The concept's row is keyed by the concept: `builtin` on side A, the dependency's operator on side B.
+derived-changed Add::<operands>
+derived-added acme::operator+<acme::E>(acme::E, acme::E)

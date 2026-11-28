@@ -251,6 +251,11 @@ context (a pattern, written as one) and one inside a local type that a
 stream met and could not number (§4.3 "What these rules do not yet
 show": the unit that holds it is indeterminate, unequal to everything).
 It is 0 over every fixture (§13 item 7) and is reported on the corpus.
+Where it is not 0, `<order>` is indeterminate for
+`digest/instantiation-unheld` (WP-156 fix round 5, the coordinator's
+note), and so is its operand unit: a route by which an instantiation has
+no unit fails closed in production too, not only in the tests that read
+the counter.
 
 "Wrote" is exact: a body, a default or an initialiser counts as held
 only when it is written where the unit's own stream is being written
@@ -629,7 +634,16 @@ itself; what it binds to in each specialisation is Kiln's
 per-specialisation row (Kiln §18.9: the pattern entry, the key and the
 entity), and each such row that has an entity, is not unresolved and
 names no namespace is an entry of the key's unit, with its pattern
-entry's role and location. For a class specialisation the row's holder
+entry's role and location. A row that names nothing (the specialisation
+selected a built-in operator, Kiln's `SPEC_BUILTIN`, or the name is
+unresolved there) is an entry too (WP-156 fix round 5, the coordinator's
+ruling 1b): met by any expression a kept stream of its unit wrote at its
+location that is not instantiation-dependent, otherwise written as `uv
+9`, `uv 0` (the reference's `none`) and `uv 1` for built-in or `uv 2`
+for unresolved, after the unit's entity entries of the same pattern
+entry, built-in first, each once. So a built-in or unresolved use on one
+side against a function on the other is a difference of the operand
+unit. For a class specialisation the row's holder
 is the member instantiated from the pattern entry's holder (or from its
 nearest context that is a member: Kiln's member map), and its unit that
 member's; with none, the class's. A row its unit's stream did not meet
@@ -672,8 +686,9 @@ N53).
   operand unit.
 - **Unmet**: written in the unit's operand unit, after its groups, as
   one more group in table order: `uv 9`, then the reference to the
-  entity, in the unit's state. No role, spelling or location is
-  written.
+  entity, in the unit's state (for a row that names nothing, the
+  reference's `none` and its kind, above). No role, spelling or
+  location is written.
 
 A name that joins no expression (a type or template name, a concept
 name in a declaration's constraint that no expression holds) cannot be
@@ -693,7 +708,25 @@ no location):
 In a trigger's range a name of the unit is written by its entity, so
 a transform that changes which names are written there (a typedef
 replaced by its type) changes the operand unit; a rename or a
-relocation does not.
+relocation does not. T2, T4 and T5's ranges are a holder's, read once
+over the whole table. A specialisation's own row of such a role is
+decided on its pattern entry's holders (WP-156 fix round 5, the
+coordinator's ruling 2): written when the pattern entry is in a range of
+one of them, and written when the pattern entry has no holder (the
+fallback: its range is not known, so it is never claimed silently).
+
+Kiln records no specialisation's row for a dependent type or template
+named in a placeholder's type-constraint (`C<typename T::X> auto v`, a
+deduced return type, a variable template, `T::template Z<int>`): such a
+name is `DEPENDENT` in T4's range of its holder and has no row. What it
+binds to in a specialisation is kept only in the declaration's type as
+written (`DeclArena::written_decl_type`, KT1 2.1), which a later package
+reads. Until then every declaration instantiated from such a holder, or
+from one of its contexts up to its class or namespace (the function
+of a local, a lambda's closure type), fails closed: its operand unit is
+indeterminate for `kiln/placeholder-constraint-spec-rows`
+(`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
+R27).
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided
@@ -708,6 +741,7 @@ the digest's tests (§13 item 9).
 
 **Named limits that fail closed:** `kiln/written-refs-not-recorded`
 (the table is off or not whole: `<order>`'s operand unit);
+`kiln/placeholder-constraint-spec-rows` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile); `operands/splice`;
@@ -747,6 +781,19 @@ concept-id or a deduced class template name alone in a bound is no
 such limit: both are joined (WP-156 fix round 4, ruling 2;
 `tests/differ/_/operands-concept-*`, `operands-ctad-bound`).
 
+**The template-keyed swap** (WP-156 fix round 5, the fifth review's
+note), a named limit that stays `equal` with no pinned pair: the rows of
+an alias template, a concept and a default template argument are keyed
+by the template, concept or declaration itself (Kiln keeps no
+specialisation for them), so its unit writes them as one set per
+pattern entry, each entity once. Two specialisations that exchange what
+a name binds (`D<X>` binding `f` and `D<Y>` binding `g` on one side,
+the other way round on the other) write the same set: the exchange is
+invisible to the template's unit. Each specialisation that has a unit
+of its own (a class's `D<X>`) still writes what its own streams hold.
+Closing it needs Kiln to key such a row by the specialisation's
+arguments (a KT1 item when a transform needs it).
+
 **`noexcept` of a specialisation** (a function whose exception
 specification can be deferred, `digest-kinds.md` §11.2): its operand
 belongs to the operand unit of its resolved unit `exception_spec` only,
@@ -762,10 +809,15 @@ is its resolved unit `definition` (§2.2), that unit.
 
 **Comparing.** An operand unit is compared as any derived unit: on both
 sides, unequal is a `derived_changed` finding of the operand unit (the
-report shows each side's operands). On one side only, with a parent
-both images have, it is no finding (`spec/verify.md` §4 step 3): the
-parent's stream is unchanged by construction, and the operand was
-removed with its names or no longer refers to anything.
+report shows each side's operands). Its unit's flags have bit 2 set
+(§11). On one side only, with a parent both images have, it is a
+finding too, `derived_changed` of the operand unit (`spec/verify.md` §4
+step 3, WP-156 fix round 5): every binding of a name in an operand to
+an entity that is not built in is written, so a change of binding always
+leaves a unit on at least one side. On one side only with its parent on
+the same side only, it goes with its parent. Replacing an operand with
+its value, and removing a redeclaration that wrote one, are therefore
+refused (`verify.md` §4 step 3's named limit).
 
 The counters are in §12; the key in `digest-kinds.md` §3.1 and §3.2;
 the sites as a class in `digest-kinds.md` §11.11.
@@ -1990,7 +2042,8 @@ GroupSum   := class, file, count, indeterminate, digest
 GroupClass := declared = 0 | derived = 1 | tu = 2
 
 Unit    := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
-                                                         unreferenced (WP-155, below); other bits must be 0
+                                                         unreferenced (WP-155, below); bit 2: operand
+                                                         unit (WP-156, below); other bits must be 0
 ```
 
 From the first release, `scheme` changes with every change to a stream,
@@ -2073,7 +2126,14 @@ an instantiated class's lists name its member templates that are
 derived units (`digest-kinds.md` §5.5 `members-other`), so the
 definition streams of such classes change (B3). It closes wrong
 equals: a name in an operand that only a type or a value holds bound
-otherwise and every unit compared equal (pitfalls N47, N48). No
+otherwise and every unit compared equal (pitfalls N47, N48). Its fix
+round 5 adds flag bit 2, **operand unit**, set on every unit of key kind
+`Operands` (a function of the key, so no comparison of equal keys can
+differ by it): `spec/verify.md` §4 step 3 reads it to tell a one-sided
+operand unit, a finding unless its parent is on the same side only,
+from any other one-sided derived unit. Unlike bit 1, it is in the group
+digest (`group_digest` drops bit 1 only), so the group digests of every
+group that holds an operand unit change; no unit digest changes. No
 baseline of scheme 3 is recorded since WP-163, so it shares the
 number 3. The supervisor confirms that at the merge.
 
@@ -2283,7 +2343,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.undemanded` | entries deferred to a part that was never written (§2.4 "Conservation"), no cause |
 | `digest.operands.names.spec` | site-9 entries that are a specialisation's own rows (Kiln §18.9; §2.4 "A specialisation's own rows"), whatever the reason they are written |
 | `digest.operands.names.self_contained` | site-9 entries not written because their entity is a local declared in the same unwalked expression (§2.4 "Named limits that fail closed") |
-| `digest.operands.names.unmet`, `digest.operands.names.trigger.<t>` | site-9 entries by why they are written: a name a join takes that no stream met (L3), or a name a trigger covers (`t1`, `t1b`, `t2`, `t3`, `t4`, `t5`; `<order>`'s are `t1`) |
+| `digest.operands.names.unmet`, `digest.operands.names.trigger.<t>` | site-9 entries by why they are written: a name a join takes that no stream met (L3), or a name a trigger covers (`t1`, `t1b`, `t2`, `t3`, `t4`, `t5`; `<order>`'s are `t1`), or a specialisation's own row whose pattern entry has no holder (`fallback`, WP-156 fix round 5) |
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |

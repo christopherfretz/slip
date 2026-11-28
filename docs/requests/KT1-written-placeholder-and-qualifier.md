@@ -286,6 +286,18 @@ package of its own. Slip does not use `Ast::decl_written_exprs`, so
 WP-3641 (no deduced-return expressions there) changes nothing for it.
 2.7 is withdrawn: fix round 3 bounds nothing by location.
 
+WP-156 fix round 5 (the fifth review's WA-B): a dependent type or
+template in a placeholder's type-constraint (`C<typename T::X> auto v`,
+a deduced return type, a variable template, `T::template Z<int>`) has
+no per-specialisation row (§18.9), so what it binds to in a
+specialisation is kept only by 2.1 (`written_decl_type` on the
+specialisation's declaration, present at the pin `040bc36bf`). No new
+Kiln fact is needed: the read is the later package above. Until it
+lands, every declaration instantiated from such a holder fails closed
+(`kiln/placeholder-constraint-spec-rows`, `spec/digest.md` §2.4;
+reproductions `crates/slip_digest/tests/indeterminate/_/operands-placeholder-constraint-*`,
+pitfall R27).
+
 ## 4. What Slip does on delivery
 
 Reads each as a holder (Layer S, `operands::slots`), so the names in

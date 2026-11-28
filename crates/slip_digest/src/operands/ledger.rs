@@ -6,13 +6,14 @@
 //! per-specialisation rows (Kiln §18.9) are rows of the specialisation's
 //! unit (WP-156 fix round 4, the coordinator's ruling 1).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, VarPlaceholder};
 use slip_kiln::kiln::ast::expr::ExprKind as K;
 use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
-    REF_DEPENDENT, REF_UNRESOLVED, RefRole, SpecRef, SpecRefId, WrittenRef, WrittenRefId,
+    REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
+    WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType};
 use slip_kiln::kiln::source::Loc;
@@ -72,19 +73,37 @@ pub(crate) struct Row {
     /// (the pattern's declaration holds its entry). L4's ranges are a
     /// holder's entries of the main table.
     pub holder: Option<DeclId>,
-    /// The entry's entity.
-    pub entity: DeclId,
+    /// The entry's entity; `None` for a per-specialisation row that
+    /// names none ([`Bare`]: a built-in operator, or unresolved there;
+    /// WP-156 fix round 5, the coordinator's ruling 1).
+    pub entity: Option<DeclId>,
     /// Its role is one L3 joins ([`joined`]).
     pub joined: bool,
     pub claim: Claim,
 }
 
 /// The index of the translation unit, built once ([`build`]): its rows
-/// sorted by unit, then entry (table order).
+/// sorted by unit, then entry (table order); L4's ranges per holder; the
+/// units that fail closed for [`super::PLACEHOLDER_CONSTRAINT`].
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     pub rows: Vec<Row>,
+    /// L4's triggers T2, T4 and T5 per holder ([`super::Triggers`]): the
+    /// table indexes of the holder's entries they cover, first through
+    /// last, and the trigger's name. Read from every entry of the main
+    /// table, so that a specialisation's own row is decided on its pattern
+    /// entry's holder (WP-156 fix round 5, the coordinator's ruling 2).
+    pub ranges: HashMap<DeclId, Range>,
+    /// The units of the declarations instantiated from a pattern whose
+    /// placeholder's type-constraint names a dependent type or template
+    /// that has no per-specialisation row (the gap holders of [`holder_ranges`]): each fails
+    /// closed.
+    pub gaps: HashSet<DeclId>,
 }
+
+/// One of L4's ranges: the first and last table index it covers, and the
+/// trigger's name.
+pub(crate) type Range = (usize, usize, &'static str);
 
 /// L1: the entity of entry `r` when it takes part: an entry with an
 /// entity, neither `DEPENDENT` nor `UNRESOLVED`, whose entity is no
@@ -100,20 +119,39 @@ pub(crate) fn takes_part(ast: &Ast, r: &WrittenRef) -> Option<DeclId> {
     }
 }
 
-/// L1 for a per-specialisation row (Kiln §18.9.1): its entity when it
-/// takes part, as [`takes_part`]'s: a row with an entity, not
-/// `UNRESOLVED`, whose entity is no namespace and no namespace alias. A
-/// row with no entity (unresolved there, or a built-in operator,
-/// `SPEC_BUILTIN`) names nothing to write.
-pub(crate) fn spec_takes_part(ast: &Ast, r: &SpecRef) -> Option<DeclId> {
-    let e = r.entity?;
-    if r.flags & REF_UNRESOLVED != 0 {
-        return None;
-    }
+/// What a per-specialisation row with no entity says (Kiln §18.9.1,
+/// §18.13.6): the specialisation selected a built-in candidate or applied
+/// no operator (`SPEC_BUILTIN`), or the name is unresolved there
+/// (`UNRESOLVED`). Written at site 9 as an entry of its own when no
+/// stream of its unit walked it (WP-156 fix round 5, the coordinator's
+/// ruling 1), so that a built-in or unresolved use on one side against an
+/// entity on the other is a difference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Bare {
+    /// `SPEC_BUILTIN`: written as 1.
+    Builtin = 1,
+    /// `UNRESOLVED`, or no entity and no flag: written as 2.
+    Unresolved = 2,
+}
+
+/// L1 for a per-specialisation row (Kiln §18.9.1), as [`takes_part`]'s:
+/// `Some(Some(e))` for a row with entity `e`, not `UNRESOLVED`, that is
+/// no namespace and no namespace alias; `Some(None)` for a row that names
+/// nothing ([`Bare`]: a built-in operator, or unresolved there, WP-156
+/// fix round 5); `None` for a row of a namespace or namespace alias.
+pub(crate) fn spec_takes_part(ast: &Ast, r: &SpecRef) -> Option<Option<DeclId>> {
+    let Some(e) = r.entity.filter(|_| r.flags & REF_UNRESOLVED == 0) else {
+        return Some(None);
+    };
     match ast.decls.get(e).kind() {
         DeclKind::Namespace | DeclKind::NamespaceAlias => None,
-        _ => Some(e),
+        _ => Some(Some(e)),
     }
+}
+
+/// [`Bare`] of per-specialisation row `r`, which names nothing.
+pub(crate) fn bare(r: &SpecRef) -> Bare {
+    if r.flags & SPEC_BUILTIN != 0 { Bare::Builtin } else { Bare::Unresolved }
 }
 
 /// Whether L3 joins entry `r`: a name expression, a member access, an
@@ -122,7 +160,10 @@ pub(crate) fn spec_takes_part(ast: &Ast, r: &SpecRef) -> Option<DeclId> {
 /// a class template named for argument deduction in an expression (its
 /// functional cast, temporary object or unresolved construction, at the
 /// name's qualified start), which `ctad` lists (WP-156 fix round 4, the
-/// coordinator's ruling 2).
+/// coordinator's ruling 2). Every other role is named, each with why it
+/// is not joined (WP-156 fix round 5, principle 6). A specialisation's
+/// row that names nothing ([`Bare`]) is joined whatever its role
+/// ([`build`]).
 pub(crate) fn joined(refs_r: &WrittenRef, qualified_lo: Loc, ctad: &CtadSet) -> bool {
     match refs_r.role {
         RefRole::Expr
@@ -133,7 +174,34 @@ pub(crate) fn joined(refs_r: &WrittenRef, qualified_lo: Loc, ctad: &CtadSet) -> 
         RefRole::Template => {
             refs_r.entity.is_some_and(|d| ctad.binary_search(&(qualified_lo, d)).is_ok())
         }
-        _ => false,
+        // Not joined: no expression holds the name, so no stream's mark
+        // can meet it (L4's triggers write it where a type does not).
+        // A type name: types are interned, with no location.
+        RefRole::Type
+        // A qualifier component: a type or namespace, held by no expression.
+        | RefRole::Nns
+        // A base-specifier's class: a type of the class's bases list.
+        | RefRole::Base
+        // A mem-initializer-id: the initialiser's base or member, no
+        // expression.
+        | RefRole::MemInit
+        // A using-declaration's name: the using-shadow's target, no
+        // expression.
+        | RefRole::UsingDecl
+        // A using-directive's namespace, a namespace alias's target: a
+        // namespace never takes part (L1).
+        | RefRole::UsingDirective
+        | RefRole::NamespaceAlias
+        // An elaborated or friend reference: a type or a friend's target.
+        | RefRole::Elaborated
+        // An explicit specialisation's or instantiation's target: the
+        // declaration's own key.
+        | RefRole::SpecTarget
+        // A designator: the field of an initialiser list, held by no
+        // name expression (the `InitListExpr` writes it by position).
+        | RefRole::Designator
+        // A qualified declarator-id: the redeclared entity itself.
+        | RefRole::Redecl => false,
     }
 }
 
@@ -199,7 +267,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     let refs = &ast.written_refs;
     let mut rows = Vec::new();
     if !refs.is_on() {
-        return Ledger { rows };
+        return Ledger { rows, ..Ledger::default() };
     }
     let ctad = ctad_set(ast);
     let mut units: HashMap<DeclId, Option<DeclId>> = HashMap::new();
@@ -220,7 +288,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             entry: id,
             spec: None,
             holder,
-            entity,
+            entity: Some(entity),
             joined,
             claim: Claim::Open,
         };
@@ -234,10 +302,14 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             rows.push(row(u, Some(d)));
         }
     }
+    let mut with_rows = HashSet::new();
     for (sid, s) in refs.specs() {
+        with_rows.insert(s.entry);
         let Some(entity) = spec_takes_part(ast, s) else { continue };
         let pattern = refs.get(s.entry);
-        let joined = joined(pattern, refs.qualified_lo(s.entry), &ctad);
+        // A row that names nothing is decided as a joined entry is: met
+        // by an expression at its location, deferred, or written.
+        let joined = entity.is_none() || joined(pattern, refs.qualified_lo(s.entry), &ctad);
         let row = |unit, holder| Row {
             unit,
             entry: s.entry,
@@ -259,7 +331,152 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     }
     rows.sort_by_key(|r| (r.unit, r.entry, r.spec));
     rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
-    Ledger { rows }
+    let (ranges, gap) = holder_ranges(ast, &with_rows);
+    let mut gaps = HashSet::new();
+    for d in instances(ast, &gap) {
+        if let Some(u) = unit_of(w, d) {
+            gaps.insert(u);
+        }
+    }
+    Ledger { rows, ranges, gaps }
+}
+
+/// L4's ranges T2, T4 and T5 ([`super::Triggers`]) per holder, over every
+/// entry of the main table, with the per-holder index (its first entry,
+/// its last `Concept` entry, its first `Redecl` entry) built in one pass;
+/// and the gap holders: a holder whose type a placeholder deduced with,
+/// in its T4 range, an entry that is `DEPENDENT` and has no
+/// per-specialisation row. Kiln records none for a dependent type or
+/// template named in a placeholder's type-constraint (`C<typename T::X>
+/// auto v`, a deduced return type, a variable template, `T::template
+/// Z<int>`; WP-156 fix round 5, WA-B): what it binds to in a
+/// specialisation is kept only in the declaration's type as written
+/// (`DeclArena::written_decl_type`, KT1 2.1), which a later package
+/// reads. Until then the declarations instantiated from a gap holder
+/// fail closed ([`super::PLACEHOLDER_CONSTRAINT`]).
+fn holder_ranges(
+    ast: &Ast,
+    with_rows: &HashSet<WrittenRefId>,
+) -> (HashMap<DeclId, Range>, HashSet<DeclId>) {
+    let refs = &ast.written_refs;
+    let mut first: HashMap<DeclId, usize> = HashMap::new();
+    let mut concepts: HashMap<DeclId, usize> = HashMap::new();
+    let mut redecls: HashMap<DeclId, WrittenRefId> = HashMap::new();
+    let mut deduced: HashMap<DeclId, bool> = HashMap::new();
+    // A deduced holder's `DEPENDENT` entries with no per-specialisation
+    // row.
+    let mut bare: HashMap<DeclId, Vec<usize>> = HashMap::new();
+    for (id, r) in refs.iter() {
+        let unrowed = r.flags & REF_DEPENDENT != 0 && !with_rows.contains(&id);
+        for &h in refs.holders(id) {
+            first.entry(h).or_insert(id.index());
+            if unrowed && *deduced.entry(h).or_insert_with(|| deduced_holder(ast, h)) {
+                bare.entry(h).or_default().push(id.index());
+            }
+            match r.role {
+                RefRole::Concept => {
+                    concepts.insert(h, id.index());
+                }
+                RefRole::Redecl => {
+                    redecls.entry(h).or_insert(id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut ranges = HashMap::new();
+    let mut gap = HashSet::new();
+    for (&h, &lo) in &first {
+        // T5.
+        if super::friend_specialisation(ast, h) {
+            ranges.insert(h, (lo, usize::MAX, "t5"));
+            continue;
+        }
+        let mut hi = None;
+        let mut which = "t2";
+        // T2.
+        if let Some(&r) = redecls.get(&h) {
+            hi = super::qualifier_range(ast, r);
+        }
+        // T4.
+        if let Some(&c) = concepts.get(&h)
+            && *deduced.entry(h).or_insert_with(|| deduced_holder(ast, h))
+        {
+            if hi.is_none_or(|x| c > x) {
+                which = "t4";
+            }
+            hi = Some(hi.map_or(c, |x: usize| x.max(c)));
+            if bare.get(&h).is_some_and(|v| v.iter().any(|&i| lo <= i && i <= c)) {
+                gap.insert(h);
+            }
+        }
+        if let Some(hi) = hi {
+            ranges.insert(h, (lo, hi, which));
+        }
+    }
+    (ranges, gap)
+}
+
+/// Whether a placeholder deduced the type of declaration `h` (L4's T4).
+fn deduced_holder(ast: &Ast, h: DeclId) -> bool {
+    ast.decls.var(h).is_some_and(|v| v.spec.placeholder() != VarPlaceholder::None)
+        || ast.decls.function(h).is_some_and(|f| f.spec.return_deduced())
+}
+
+/// The declarations instantiated from the patterns `gap` or from a
+/// context of one up to its class or namespace (a local's function, which
+/// Kiln instantiates with no `instantiated_from` of the local's own; a
+/// lambda's closure type and its function), through any number of
+/// enclosing instantiations: a
+/// specialisation of the template such a pattern describes, and a
+/// declaration whose pattern (Kiln `instantiated_from`: a specialisation,
+/// a member of a class specialisation, a parameter) is one of them. One
+/// pass over the declarations, none when `gap` is empty.
+fn instances(ast: &Ast, gap: &HashSet<DeclId>) -> Vec<DeclId> {
+    let mut out = Vec::new();
+    if gap.is_empty() {
+        return out;
+    }
+    let mut of: HashSet<DeclId> = HashSet::new();
+    for &h in gap {
+        of.insert(h);
+        let mut x = ast.decls.get(h).ctx();
+        for _ in 0..crate::operands::MAX_DEPTH {
+            let Some(c) = x else { break };
+            let class = ast.decls.record(c).is_some() && ast.closure_lambda(c).is_none();
+            if class
+                || matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::TranslationUnit
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+            {
+                break;
+            }
+            of.insert(c);
+            x = ast.decls.get(c).ctx();
+        }
+    }
+    for d in ast.decls.ids() {
+        let mut x = d;
+        for _ in 0..crate::operands::MAX_DEPTH {
+            let Some(p) = ast.instantiated_from(x) else { break };
+            if of.contains(&p) {
+                out.push(d);
+                break;
+            }
+            x = p;
+        }
+    }
+    of.extend(out.iter().copied());
+    for &p in &of {
+        if let Some(t) = ast.described_template(p) {
+            out.extend(ast.templates.specs_of(t).iter().copied());
+        }
+    }
+    out
 }
 
 /// The declaration of class specialisation `spec` that holds what the

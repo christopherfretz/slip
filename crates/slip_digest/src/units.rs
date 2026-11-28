@@ -1984,6 +1984,32 @@ mod tests {
         out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
     }
 
+    // WP-156 fix round 5 (the coordinator's note on the fifth review):
+    // `digest.instantiated.unheld` fails closed in production, not only in
+    // the tests that read the counter. The lambda called in a class
+    // specialisation's bound is instantiated by Kiln and held by no unit
+    // (the fifth review's d21): `<order>` and its operand unit are
+    // indeterminate for `digest/instantiation-unheld`.
+    #[test]
+    fn an_unheld_instantiation_fails_closed() {
+        let (out, errors) = digest_src(
+            "namespace lib { struct X {}; constexpr int make(X *) { return 4; } }
+template <class T> constexpr int make(T) { return 4; }
+template <class T> struct CB { char a[([] { return make((T *)0); }())]; };
+CB<lib::X> cb;
+",
+        );
+        assert_eq!(errors, 0);
+        assert_eq!(counter(&out, "digest.instantiated.unheld"), 1);
+        let unheld: Vec<&str> = out
+            .causes
+            .iter()
+            .filter(|&&(_, c)| c == crate::walk::UNHELD)
+            .map(|&(k, _)| out.names.iter().find(|&&(nk, _)| nk == k).map_or("", |(_, s)| s.as_str()))
+            .collect();
+        assert_eq!(unheld, ["<order>"], "{:?}", out.causes);
+    }
+
     // WP-136 items 1–2 (`spec/digest.md` §2.1, §8, §10): kinds 1–5 produce
     // zero indeterminate units and zero unmarked invalid declarations; kind 4
     // (class ambiguous partial specialisation) matches an unattempted
