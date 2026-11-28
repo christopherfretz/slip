@@ -247,7 +247,9 @@ impl Run {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            surplus: None,
             existing_use: None,
+            ownership: None,
         }
     }
 
@@ -262,7 +264,7 @@ impl Run {
         }
         let mut s = self.base(obs, Status::Ok, "");
         s.counters = counters(by_kind);
-        s.digests = Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![] });
+        s.digests = Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None });
         s.names = Some(slip_model::names::Names::default());
         s.verdict = Some(verdict);
         let mut inputs = s.inputs.take().unwrap();
@@ -276,6 +278,7 @@ impl Run {
                 uses: uses.to_vec(),
                 kept: vec![],
             });
+            s.ownership = Some(vec![]);
         }
         if let Some(o) = self.overlay.as_ref().filter(|o| !o.spellings.is_empty()) {
             s.spellings = Some(section(o, &inputs, &[], &[]));

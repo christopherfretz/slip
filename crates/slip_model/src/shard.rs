@@ -3,7 +3,7 @@
 //! Plain data. The binary and JSON forms are implemented in `formats`
 //! (work package WP-006).
 
-use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
+use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
@@ -96,11 +96,21 @@ pub struct Shard {
     /// package WP-118); only for phase `Verify` and status `Ok`, and
     /// absent when it would be empty.
     pub rebuilt_use: Option<RebuiltUse>,
+    /// Section 23: per namespace rule, how many owned whole-namespace
+    /// references in this observer name a namespace with a surplus part
+    /// (`spec/verify.md` §8, §9.1; WP-143); only for phase `Verify` and
+    /// status `Ok`, and absent when empty.
+    pub surplus: Option<Vec<Surplus>>,
     /// Section 34: which entries of `Declared.existing` and
     /// `Declared.existing_local` some entity of the walk matched
     /// (`spec/verify.md` §9.1, work package WP-144); only for phase
     /// `Verify` and status `Ok`, and absent when it would be empty.
     pub existing_use: Option<ExistingUse>,
+    /// Section 35: the content ids of the observer's ownership list blobs,
+    /// strictly ascending (`spec/model.md` §8.9, work package WP-150);
+    /// only for phase `Verify` and status `Ok`, always present (empty when
+    /// the observer has no entries) in a run with rules.
+    pub ownership: Option<Vec<Digest>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

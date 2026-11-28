@@ -338,7 +338,7 @@ whole file. The order of checks is:
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
    (§8.2), then those of `verdict` (§8.3), then those of `edits`,
    `binding`, `rule_use`, `rebuilt_use`, `existing_use`, `spellings`,
-   `negatives` and `found` (§8). Within `digests` and
+   `negatives`, `found` and `ownership` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -420,10 +420,11 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   `binding: Option<Binding>`, `rule_use: Option<RuleUse>`,
   `rebuilt_use: Option<RebuiltUse>` and `existing_use: Option<ExistingUse>`
   (`slip_model::agreement`), `spellings: Option<Spellings>`
-  (`slip_model::spellings`), `negatives: Option<Vec<Vec<u8>>>` (§8.6)
-  and `found: Option<Found>` (§8.8; `Found { places: Vec<FoundPlace>,
-  classes: Vec<Vec<u64>> }`, `FoundPlace { path: Vec<u8>, input: u64 }`),
-  in that order; an absent section is `None`.
+  (`slip_model::spellings`), `negatives: Option<Vec<Vec<u8>>>` (§8.6),
+  `found: Option<Found>` (§8.8; `Found { places: Vec<FoundPlace>,
+  classes: Vec<Vec<u64>> }`, `FoundPlace { path: Vec<u8>, input: u64 }`)
+  and `ownership: Option<Vec<Digest>>` (§8.9), in that order; an absent
+  section is `None`.
 - `Transform` (`slip_model::transform`, kind `TRFM`, `edits.md` §3),
   `EditSet` (`slip_model::editset`, `EDTS`, §6), `Overlay`
   (`slip_model::overlay`, `OVLY`, §7.1), `TransformResult`
@@ -564,9 +565,11 @@ the same bytes.
 | 16 | coverage | — | reserved (M4, with the preprocessing record) |
 | 17 | — | — | retired (WP-139): `edits` before `instances`; no writer writes it |
 | 18 | facts | — | reserved (M3) |
-| 19 | digests | no | `Digests` (`digest.md` §11; §8.2) |
+| 19 | — | — | retired (WP-143): `digests` before alternates (`alt`); no writer writes it |
 | 20 | reports | — | reserved and not planned: a transform's reports are part of `edits` (32) |
 | 21 | verdict | no | `Verdict` (`verify.md` §6; §8.3) |
+| 22 | digests | no | `Digests` (`digest.md` §11; §8.2), with optional `alt` (WP-143) |
+| 23 | surplus | no | `list<Surplus>` (`verify.md` §9.1, §9.4; WP-143): per-rule surplus reference counts; phase `verify`, status `ok` |
 | 24 | binding | no | `Binding` (`verify.md` §9.1): the declared changes, the overlay and the pre round a verify shard was made with; phase `verify` |
 | 25 | — | — | retired (WP-111): `rule_use` before `kept_via` and `kept`; no writer writes it |
 | 26 | spellings | no | `Spellings` (`verify.md` §10.4): the spelled-entity checks of this observer; phase `verify` |
@@ -577,6 +580,7 @@ the same bytes.
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
 | 34 | existing_use | no | `ExistingUse` (`verify.md` §9.1): indices into `Declared.existing` and `Declared.existing_local` that some entity matched (WP-144); phase `verify`, status `ok`, non-empty |
+| 35 | ownership | no | `list<digest>` (§8.9): the content ids of the observer's ownership list blobs, strictly ascending (WP-150); phase `verify`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -605,35 +609,41 @@ harness gates on counters exactly (`spec/harness.md`).
 A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
-A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 22, 23 and 30 are
+A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
+reader knows: a file with one is `UnknownSection`. Id 30 is
 not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
-package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118
-and 34 by WP-144, without a change of the
+package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
+22 and 23 by WP-143, 34 by WP-144 and 35 by WP-150, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
 one without `found` by its guard N2, `verify.md` §5.3: it is made again
-by `slip parse`). A
+by `slip parse`; a verify shard without `ownership` in a run with rules
+is refused by `verify.md` §9.3 as not this run's). A
 section whose payload changes takes a new id and the old one is retired,
 so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
-`instances`, `edits.md` §4.5). An `edits` section
-in a shard of phase `verify`, or a `binding`, `rule_use`, `spellings`,
-`rebuilt_use` or `existing_use` section in a shard of phase `map`, is `Malformed` at
+`instances`, `edits.md` §4.5; WP-143: 19 to 22, when `Digests` gained
+`alt`, `digest.md` §11). `Shard::VERSION` stays 2 (it moves only for
+cross-section presence semantics such as WP-112's required `names`), and
+`digests::SCHEME` stays 3 (no stream, key or table row changes; every
+shard of the old `digests` payload is already refused by retired id 19).
+An `edits` section
+in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
+`rebuilt_use`, `existing_use` or `ownership` section in a shard of phase `map`, is `Malformed` at
 the first byte of the section's payload, JSON path `sections.<name>`.
-So are `edits`, `rule_use`, `spellings`, `rebuilt_use` and `existing_use` in a shard
+So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use` and `ownership` in a shard
 whose status is not `ok`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7 and
 `verify.md` §9.1 and §10.4, checked after those of §8.1 to §8.3 in the
 order of the section ids, each section's phase and status first.
 `negatives`'s own are §8.6's, then `found`'s, §8.8's, then `edits`'s
-(32), last.
+(32), then `ownership`'s (35, §8.9), last.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33 and 34, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33, 34 and 35, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -663,12 +673,18 @@ Checked in this order, the two counter rules for each counter in turn.
 
 ### 8.2 The `digests` section
 
-**Binary form.** Each record is its fields in the order of `digest.md` §11,
-in the encodings of §2: `GroupClass` is an enumeration, `units` an `opt`. A
-group is `class`, `file`, `count`, `indeterminate` (`uv`), `digest`,
-`units`. `tu_digest` hashes the `list<GroupSum>`: the count, then per group
+**Binary form.** Section 22 (id 19 retired by WP-143). Each record is
+its fields in the order of `digest.md` §11, in the encodings of §2:
+`GroupClass` is an enumeration, `units` and `alt` are `opt`. A group is
+`class`, `file`, `count`, `indeterminate` (`uv`), `digest`, `units`.
+`tu_digest` hashes the `list<GroupSum>`: the count, then per group
 `uv(class)`, `bytes(file)`, `uv(count)`, `uv(indeterminate)`, `digest`.
-`scheme` is `slip_model::digests::SCHEME`, 3 (WP-155; `digest.md` §11).
+After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
+tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
+(`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
+(`class`, `file`, `written_key`, `written_digest`, `alt_key`,
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 3 (WP-155;
+`digest.md` §11).
 
 **Invariants.** The section's payload starts at offset `P` (the `scheme`
 field).
@@ -687,16 +703,31 @@ field).
 | 6d | `indeterminate` is the number of `units` with flag bit 0 set | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6e | `digest` = `group_digest(units)` | the group's `digest` field | `sections.digests.groups[i].digest` |
 | 7 | `tu` = `tu_digest(groups)` | the `tu` field (`P` + 1 while `scheme` < 128, one byte) | `sections.digests.tu` |
+| 8a | when `alt` is present, `alt.alternates` is non-empty | the `alternates` count | `sections.digests.alt.alternates` |
+| 8b | `alt.alternates` strictly ascending by all fields | the later alternate's first byte | `sections.digests.alt.alternates[i]` |
+| 8c | each alternate's `class` is `declared` or `tu` (never `derived`), its `(class, file)` is in `groups`, `(alt_key, alt_digest) != (written_key, written_digest)`, and if that group has `units`, `(written_key, written_digest)` is a determinate unit of `units` | the `class` field, the `file` field, or the alternate's first byte | `sections.digests.alt.alternates[i].class`, `.file`, or `sections.digests.alt.alternates[i]` |
+| 8d | `alt.groups` strictly ascending by `(class, file)` | the later `AltGroupSum`'s first byte | `sections.digests.alt.groups[i]` |
+| 8e | each `AltGroupSum` has `class` `declared` or `tu`, names a group of `groups` with `indeterminate == 0` that has at least one alternate, and has `count` ≥ 1 | the `AltGroupSum`'s first byte or `count` field | `sections.digests.alt.groups[i]` or `.count` |
+| 8f | every determinate group with alternates has an `AltGroupSum`; if its `units` is present, `(count, digest)` equals `(alt_units.len(), group_digest(&alt_units))` for `alt_units = alt_group_units(units, group_alts)` | the `alt.groups` count or the `AltGroupSum`'s `count`/`digest` field | `sections.digests.alt.groups` or `sections.digests.alt.groups[i].count`/`.digest` |
+| 8g | `alt.tu` = `tu_alt_digest(groups, alt.groups)` | the `alt.tu` field | `sections.digests.alt.tu` |
 
 Rules 5a and 5b are each checked over every group; rules 6a–6e are each
-checked over every group whose `units` is present, in turn (§5.4). Rule 5b
+checked over every group whose `units` is present, in turn (§5.4); rules
+8a–8g are checked in order when `alt` is present. Rule 5b
 applies to every group, and is the only check of `indeterminate` for a
 group without a unit list. A `derived` group may have an empty or a
-non-empty `file` (builtins have the empty path). Rules 6e and 7 are
-computed by every reader: stored digests that do not match their content
-are rejected. Rule 6a orders by `(key, digest)`, not by `Unit`'s full order
-with `flags`: two units of one group with the same key and digest are
-rejected whatever their flags (`digest.md` §11: they are one unit).
+non-empty `file` (builtins have the empty path). Rules 6e, 7, 8f and 8g
+are computed by every reader: stored digests that do not match their
+content are rejected. Rule 6a orders by `(key, digest)`, not by `Unit`'s
+full order with `flags`: two units of one group with the same key and
+digest are rejected whatever their flags (`digest.md` §11: they are one
+unit).
+
+**Section 23 (`surplus`, WP-143).** `list<Surplus>` (`rule: uv`,
+`references: uv`). Present only when phase is `verify` and status is
+`ok`, non-empty (`sections.surplus`), strictly ascending by `rule`
+(`sections.surplus[i]`), and each `references` ≥ 1
+(`sections.surplus[i].references`).
 
 ### 8.3 The `verdict` section
 
@@ -1263,6 +1294,100 @@ encoding's own rules are `negatives`'s, at the place's `shared` field.
 `negatives`'s; the inputs they lead to and the classes are a function of
 the tree, as `inputs` is.
 
+### 8.9 The `ownership` section and `OwnershipList` blobs
+
+Section **35, `ownership`** (work package WP-150 stage 2; `spec/landed/verify/WP-146.md`
+§3.1 "The carrier"): the content ids of one observer's per-file ownership
+lists (`list<digest>`, strictly ascending), phase `verify`, status `ok`.
+
+An `ok` verify shard of a run with a non-empty rule table **always**
+carries section 35 — empty (`[]`) when the observer has no `made` or
+`fixed` entry — and an `ok` verify shard of a run with an empty rule table
+never carries it (`verify.md` §9.3). Making the section mandatory (even
+empty) under rules fails closed: a shard written by a build that predates
+section 35 has no section 35 and is rejected as not this run's, rather than
+silently read as "no entries" when it had some.
+
+**Section 35 invariants**, checked last among the shard's sections:
+
+| # | Rule | Offset | JSON path |
+|---|---|---|---|
+| 1 | phase is `verify`: "an ownership section in a shard whose phase is not verify" | first byte of payload | `sections.ownership` |
+| 2 | status is `ok`: "an ownership section in a shard whose status is not ok" | first byte of payload | `sections.ownership` |
+| 3 | list ids strictly ascending: "ownership list ids are not strictly ascending" | element `i`'s first byte | `sections.ownership[i]` |
+
+**`OwnershipList` blobs.** Each digest in section 35 names a raw
+wire-encoded blob published via `Store::publish_blob` under
+`blobs/<BLAKE3(bytes)>` (no `SLIP` container: the blob address already
+authenticates every byte). One blob is written per `(file, through)` group
+that has at least one entry. Blobs in the store are immutable and Slip
+never deletes blobs, so a shard may safely name a blob id rather than
+copying its entries, and a worker may remember the blob ids it has already
+published to the currently open store (clearing that cache if the store
+changes) to skip redundant `publish_blob` calls across observers. The
+reader of section 35 (stage 3) still fails closed: any observer whose named
+`OwnershipList` blob is missing, fails to decode, or does not hash to its
+id is `failed`.
+
+```
+OwnershipList := version: uv             1 (`OwnershipList::VERSION`)
+                 file:    bytes          subject path (empty only when the declaration has no location)
+                 through: bytes          empty; else the read-only file through which `file` was entered
+                                         when `file` is read-only here by the include-chain rule alone
+                 made:    list<Made>     strictly ascending by (key, post)
+                 fixed:   list<Fixed>    strictly ascending by (key, as)
+
+Made          := key:     digest         mapped key id (pre-image key)
+                 post:    opt<digest>    unmapped dependency-view key id (post-image key); absent if unformable
+                 rule:    uv             index in Declared.rules
+                 line:    uv             1-based, or 0 iff column is 0
+                 column:  uv             1-based, or 0 iff line is 0
+
+Fixed         := key:     digest         own key id (unmapped)
+                 as:      FixedAs        t = 0 | m = 1
+                 line:    uv             1-based, or 0 iff column is 0
+                 column:  uv             1-based, or 0 iff line is 0
+                 name:    str            display-only entity name (never joined), at most 4096 bytes
+```
+
+`Fixed.name` is display-only and is never used as a join key (joins compare
+`key` and `post` digests only). On write, the verify task clips any
+`Fixed.name` longer than 4096 bytes at a UTF-8 character boundary to at
+most 4096 bytes (`clip_message`) and counts the clipped entries in
+`verify.ownership.clipped`.
+
+**Version rule.** `version` is checked first at byte 0 (JSON path
+`version`): `0` or any value above `OwnershipList::VERSION` (1) is
+`UnsupportedVersion`. Any future change to the blob layout increments
+`OwnershipList::VERSION`.
+
+**`OwnershipList` reader rows**, checked in order after wire decoding and
+trailing-byte check (`Malformed` at the named offset, JSON path as listed):
+
+| # | Rule | Offset | JSON path |
+|---|---|---|---|
+| 1 | at least one entry (`made` or `fixed` non-empty): "an empty ownership list" | `made` count | *(top level)* |
+| 2 | `through` empty whenever `file` is empty: "through without a file" | `through` field | `through` |
+| 3 | `made` empty whenever `through` is non-empty: "a made entry in a list entered through a read-only file" | `made[0]` | `made[0]` |
+| 4 | `made` strictly ascending by `(key, post)` (`None < Some`): "made entries are not strictly ascending by (key, post)" | `made[i]` | `made[i]` |
+| 5 | each `made` entry has `line == 0` iff `column == 0` | `made[i].line` | `made[i].line` |
+| 6 | `fixed` strictly ascending by `(key, as)` (`t < m`): "fixed entries are not strictly ascending by (key, as)" | `fixed[i]` | `fixed[i]` |
+| 7 | each `fixed` entry has `line == 0` iff `column == 0` | `fixed[i].line` | `fixed[i].line` |
+| 8 | each `fixed` entry's `name` is at most 4096 bytes: "longer than 4096 bytes" | `fixed[i].name` | `fixed[i].name` |
+
+**Counters**, emitted on every `ok` verify shard under a non-empty rule
+table (absent when rules are empty), deterministic per observer regardless
+of worker blob caching:
+
+- `verify.ownership.made`: total `Made` entries across the observer's lists;
+- `verify.ownership.fixed`: total `Fixed` entries across the observer's lists;
+- `verify.ownership.lists`: number of blob ids in section 35;
+- `verify.ownership.bytes`: sum of encoded byte lengths of the observer's
+  `OwnershipList` blobs;
+- `verify.ownership.clipped`: number of `Fixed` entries across the
+  observer's lists whose display `name` was clipped at a UTF-8 character
+  boundary to at most 4096 bytes (0 when none were clipped).
+
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
@@ -1350,11 +1475,13 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `kind` is the four-letter kind; `version` the number 1.
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
-- The shard's `"digests"` and `"verdict"` come after `"counters"`. Their
-  members are named as the fields of `digest.md` §11 and `verify.md` §6
+- The shard's `"verdict"` (21), `"digests"` (22) and `"surplus"` (23)
+  come after `"counters"`, in ascending id order. Their members are named
+  as the fields of `verify.md` §6, `digest.md` §11 and `verify.md` §9.1
   (`Finding.where` is `"where"`), in field order, all required. A group's
   members are `"class"`, `"file"`, `"count"`, `"indeterminate"`,
-  `"digest"`, `"units"`.
+  `"digest"`, `"units"`; `"digests"` has `"scheme"`, `"tu"`, `"groups"`,
+  `"alt"` (`null` when absent).
 
 ### 10.2 Reading
 
@@ -1399,6 +1526,11 @@ form as it has one binary form (§1 rule 1):
   every invariant with its offset and path, goldens
   `crates/slip_model/tests/golden/shard-digests.json` and
   `shard-verdict.json`.
+- `crates/slip_model/tests/ownership.rs` — §8.9: section 35 and
+  `OwnershipList` round trips, version rule, reader rows, goldens
+  `crates/slip_model/tests/golden/ownership-list.bin`,
+  `ownership-list.json` and `shard-ownership.json`, property round-trip
+  test and byte-level corruption/truncation sweep.
 - `crates/slip_kiln/tests/parse.rs` and the unit tests of
   `crates/slip_kiln/src/parse.rs` — §8.4; the parity test's oracle (the
   parse task of WP-010) is `crates/slip_kiln/tests/support/`. Also
