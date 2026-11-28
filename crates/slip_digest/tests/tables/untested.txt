@@ -16,6 +16,8 @@
 # TypeView/Decayed{,.original,.adjusted}: a parameter's adjusted type follows
 # from its declared type, which the parameter's own rows read; the node is sugar
 # no pair changes alone (WP-163; read by differ/_/spelling-decayed-parameter).
+# ColdDeclData/written_decl_type: unsupported for WP-156 (Kiln WP-3640); not read
+# here (WP-173).
 AddrSpace/0
 ArgView/Null
 ArgView/Pack
@@ -54,6 +56,7 @@ ColdDeclData/alignment
 ColdDeclData/conversion_spec_target
 ColdDeclData/deprecation
 ColdDeclData/gnu_lib_twin
+ColdDeclData/written_decl_type
 ColdExprData/member_extra-record
 ConstArray/size_expr
 DeclNode/ConstevalBlock.data
