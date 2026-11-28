@@ -34,6 +34,7 @@ pub(crate) enum P2 {
     Copy(u32, u64, u64),
     Spelled { key: Digest, text: Vec<u8> },
     Identifier { text: Vec<u8>, key: Option<Digest> },
+    Dependent { text: Vec<u8>, was: Vec<u8> },
 }
 
 /// Why a live site was rejected after the table.
@@ -405,6 +406,7 @@ impl Builder {
                         KPiece::Copy(c) => P2::Copy(self.pid(&c.path)?, c.lo, c.hi),
                         KPiece::Spelled { key, text } => P2::Spelled { key, text },
                         KPiece::Identifier { text, key } => P2::Identifier { text, key },
+                        KPiece::Dependent { text, was } => P2::Dependent { text, was },
                     });
                 }
                 self.sites_live += 1;
@@ -498,6 +500,7 @@ impl Builder {
                         KPiece::Copy(c) => P2::Copy(self.pid(&c.path)?, c.lo, c.hi),
                         KPiece::Spelled { key, text } => P2::Spelled { key, text },
                         KPiece::Identifier { text, key } => P2::Identifier { text, key },
+                        KPiece::Dependent { text, was } => P2::Dependent { text, was },
                     });
                 }
                 self.live_inserts.push(LiveInsert {
@@ -1116,6 +1119,9 @@ impl Builder {
                     P2::Identifier { text, key } => {
                         Piece::Identifier { text: text.clone(), key: *key }
                     }
+                    P2::Dependent { text, was } => {
+                        Piece::Dependent { text: text.clone(), was: was.clone() }
+                    }
                 })
                 .collect()
         };
@@ -1445,6 +1451,7 @@ impl Builder {
             unparsed: parts.unparsed,
             counters,
             instances,
+            unresolved_reasons: Vec::new(),
             insertions: SetInsertions {
                 edits: insert_edits,
                 groups: insert_groups,

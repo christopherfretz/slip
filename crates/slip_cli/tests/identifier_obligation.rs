@@ -195,6 +195,7 @@ fn edit_set(out: &RunOutput, path: &[u8], pre: &str) -> EditSet {
         unparsed: vec![],
         counters: vec![],
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
     };
     set.validate().unwrap_or_else(|e| panic!("the edit set is invalid: {e}"));

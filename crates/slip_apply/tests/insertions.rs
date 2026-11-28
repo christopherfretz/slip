@@ -69,6 +69,7 @@ fn make_set(
         unparsed: vec![],
         counters: vec![],
         instances: vec![],
+        unresolved_reasons: vec![],
         insertions: SetInsertions {
             edits: insertions,
             groups: vec![],

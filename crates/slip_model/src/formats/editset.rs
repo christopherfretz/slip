@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use crate::edits::{FailureKind, GroupMember, InsertStance, Piece, Place, Reason, Stance};
 use crate::editset::{
     Cause, Edit, EditSet, Exempt, FIRST_MAX, Failed, InsertEdit, InsertRefusal, Refusal, Reported,
-    SCHEME, Seen, SetInsertions, SetState, cross,
+    SCHEME, Seen, SetInsertions, SetState, UnresolvedReason, cross,
 };
 use crate::json::Value;
 use crate::keys::{DUPLICATE_RULE, RuleTable, SAME_PRODUCED_RULE, SortError, UNSORTED_RULES};
@@ -141,6 +141,10 @@ enum Loc {
     Instance(usize),
     InstanceSubjects(usize),
     InstanceFirst(usize),
+    UnresolvedReasons,
+    UnresolvedReason(usize),
+    UnresolvedReasonReason(usize),
+    UnresolvedReasonFirst(usize),
     InsertEdit(usize),
     InsertToken(usize),
     InsertPieces(usize),
@@ -205,6 +209,10 @@ impl Loc {
             Loc::Instance(i) => format!("{S}.instances[{i}]"),
             Loc::InstanceSubjects(i) => format!("{S}.instances[{i}].instance.subjects"),
             Loc::InstanceFirst(i) => format!("{S}.instances[{i}].first"),
+            Loc::UnresolvedReasons => format!("{S}.unresolved_reasons"),
+            Loc::UnresolvedReason(i) => format!("{S}.unresolved_reasons[{i}]"),
+            Loc::UnresolvedReasonReason(i) => format!("{S}.unresolved_reasons[{i}].reason"),
+            Loc::UnresolvedReasonFirst(i) => format!("{S}.unresolved_reasons[{i}].first"),
             Loc::InsertEdit(i) => format!("{I}.edits[{i}]"),
             Loc::InsertToken(i) => format!("{I}.edits[{i}].token"),
             Loc::InsertPieces(i) => format!("{I}.edits[{i}].pieces"),
@@ -245,10 +253,16 @@ fn sort_what(e: SortError) -> &'static str {
     }
 }
 
+/// The version an edit set is written in (WP-154 §5.2): 4 when
+/// `unresolved_reasons` is non-empty, else 3.
+fn version_of(x: &EditSet) -> u32 {
+    if x.unresolved_reasons.is_empty() { 3 } else { EditSet::VERSION }
+}
+
 /// The first violation of §6.1, rows in order (`spec/landed/edits/WP-061.md`
 /// §2): within a row, its lists in field order, each element in turn,
 /// every rule of the row for that element before the next element.
-fn violation(x: &EditSet) -> Violation {
+fn violation(x: &EditSet, version: u32) -> Violation {
     // What a reader rejects while decoding, for a value built in memory.
     for (i, s) in x.subjects.iter().enumerate() {
         if let Some(Err(what)) = s.rule.as_ref().map(rule_names) {
@@ -304,21 +318,66 @@ fn violation(x: &EditSet) -> Violation {
         .or_else(|| first_violation(x))
         .or_else(|| order_violation(x))
         .or_else(|| {
-            x.refusals
-                .iter()
-                .position(|r| (r.reason == Reason::None) == (r.cause == Cause::SiteRefused))
-                .map(|i| {
-                    (
+            for (i, r) in x.refusals.iter().enumerate() {
+                if r.cause == Cause::SiteRefused && r.reason == Reason::OutcomeOnly {
+                    return Some((
+                        Loc::RefusalReason(i),
+                        "reason outcome_only is not a refusal reason",
+                    ));
+                }
+                if (r.reason == Reason::None) == (r.cause == Cause::SiteRefused) {
+                    return Some((
                         Loc::RefusalReason(i),
                         "reason is none for site_refused or not none for another cause",
-                    )
-                })
+                    ));
+                }
+            }
+            None
         })
         .or_else(|| refusal_violation(x))
         .or_else(|| counter_violation(&x.counters))
         .or_else(|| state_violation(x))
         .or_else(|| instance_violation(x))
+        .or_else(|| unresolved_reason_violation(x, version))
         .or_else(|| insertions_violation(x))
+}
+
+/// Row 20 (WP-154 §5.2): `unresolved_reasons`, carried in version 4 exactly
+/// when non-empty.
+fn unresolved_reason_violation(x: &EditSet, version: u32) -> Violation {
+    if version >= 4 && x.unresolved_reasons.is_empty() {
+        return Some((Loc::UnresolvedReasons, "a version 4 edit set has no unresolved reason"));
+    }
+    if version < 4 && !x.unresolved_reasons.is_empty() {
+        return Some((Loc::UnresolvedReason(0), "a version 3 edit set has an unresolved reason"));
+    }
+    for (i, r) in x.unresolved_reasons.iter().enumerate() {
+        if i > 0 {
+            let p = &x.unresolved_reasons[i - 1];
+            if (&p.place, p.reason, &p.text) >= (&r.place, r.reason, &r.text) {
+                return Some((
+                    Loc::UnresolvedReason(i),
+                    "unresolved_reasons is not strictly ascending",
+                ));
+            }
+        }
+        if x.unresolved.binary_search(&r.place).is_err() {
+            return Some((
+                Loc::UnresolvedReason(i),
+                "an unresolved_reason's place is not in unresolved",
+            ));
+        }
+        if r.reason != Reason::OutcomeOnly {
+            return Some((
+                Loc::UnresolvedReasonReason(i),
+                "an unresolved_reason's reason must be outcome_only",
+            ));
+        }
+        if let Some(what) = first_what(&r.first, r.observers) {
+            return Some((Loc::UnresolvedReasonFirst(i), what));
+        }
+    }
+    None
 }
 
 /// Section 2 (`insertions`, WP-174) invariants.
@@ -440,6 +499,12 @@ fn insertions_violation(x: &EditSet) -> Violation {
             return Some((
                 Loc::InsertRefusal(i),
                 "an insertion refusal's offset is not within its file",
+            ));
+        }
+        if r.cause == Cause::SiteRefused && r.reason == Reason::OutcomeOnly {
+            return Some((
+                Loc::InsertRefusalReason(i),
+                "reason outcome_only is not a refusal reason",
             ));
         }
         if (r.reason == Reason::None) == (r.cause == Cause::SiteRefused) {
@@ -1085,7 +1150,7 @@ fn state_violation(x: &EditSet) -> Violation {
 }
 
 pub(super) fn check(x: &EditSet) -> std::result::Result<(), (String, &'static str)> {
-    violation(x).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
+    violation(x, version_of(x)).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1197,17 +1262,22 @@ pub(super) fn encode(x: &EditSet, extras: &[Extra<'_>]) -> Vec<u8> {
         e.uv(s.observers);
         enc_digests(&mut e, &s.first);
     }
+    let version = version_of(x);
+    if version >= 4 {
+        e.count(x.unresolved_reasons.len());
+        for r in &x.unresolved_reasons {
+            enc_place(&mut e, &r.place);
+            enc_enum(&mut e, r.reason);
+            e.str(&r.text).uv(r.observers);
+            enc_digests(&mut e, &r.first);
+        }
+    }
     if x.insertions.is_empty() {
-        seal(EditSet::KIND, EditSet::VERSION, &[(SET, e.as_bytes())], extras)
+        seal(EditSet::KIND, version, &[(SET, e.as_bytes())], extras)
     } else {
         let mut ie = Encoder::new();
         enc_insertions(&mut ie, &x.insertions);
-        seal(
-            EditSet::KIND,
-            EditSet::VERSION,
-            &[(SET, e.as_bytes()), (INSERTIONS, ie.as_bytes())],
-            extras,
-        )
+        seal(EditSet::KIND, version, &[(SET, e.as_bytes()), (INSERTIONS, ie.as_bytes())], extras)
     }
 }
 
@@ -1281,6 +1351,8 @@ struct Offsets {
     failure: Vec<[usize; 3]>,
     counter: Vec<usize>,
     instance: Vec<[usize; 3]>,
+    unresolved_reasons: usize,
+    unresolved_reason: Vec<[usize; 3]>,
     insert_edit: Vec<InsertEditOffsets>,
     insert_group: Vec<usize>,
     insert_kept: Vec<usize>,
@@ -1375,6 +1447,10 @@ impl Offsets {
             Loc::Instance(i) => self.instance[i][0],
             Loc::InstanceSubjects(i) => self.instance[i][1],
             Loc::InstanceFirst(i) => self.instance[i][2],
+            Loc::UnresolvedReasons => self.unresolved_reasons,
+            Loc::UnresolvedReason(i) => self.unresolved_reason[i][0],
+            Loc::UnresolvedReasonReason(i) => self.unresolved_reason[i][1],
+            Loc::UnresolvedReasonFirst(i) => self.unresolved_reason[i][2],
             Loc::InsertEdit(i) => self.insert_edit[i].start,
             Loc::InsertToken(i) => self.insert_edit[i].token,
             Loc::InsertPieces(i) => self.insert_edit[i].pieces,
@@ -1550,6 +1626,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> 
         o.instance.push([start, subjects_at, first_at]);
         Ok(Seen { instance, observers, first })
     })?;
+    o.unresolved_reasons = d.offset();
+    let unresolved_reasons = if opened.version >= 4 {
+        dec_list(d, None, |d| {
+            let start = d.offset();
+            let place = dec_place(d)?;
+            let reason_at = d.offset();
+            let reason = dec_enum(d)?;
+            let text = d.str()?.to_owned();
+            let mut first_at = 0;
+            let (observers, first) = dec_counts(d, &mut first_at)?;
+            o.unresolved_reason.push([start, reason_at, first_at]);
+            Ok(UnresolvedReason { place, reason, text, observers, first })
+        })?
+    } else {
+        Vec::new()
+    };
     section.finish()?;
     let insertions = match ins_section {
         None => SetInsertions::default(),
@@ -1584,9 +1676,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> 
         unparsed,
         counters,
         instances,
+        unresolved_reasons,
         insertions,
     };
-    if let Some((l, what)) = violation(&x) {
+    if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
     }
     Ok((x, opened.extras, opened.content_id))
@@ -1703,6 +1796,30 @@ const FIELDS: [&str; 20] = [
     "counters",
     "instances",
 ];
+const FIELDS_V4: [&str; 21] = [
+    "scheme",
+    "plan",
+    "round",
+    "transform",
+    "basis",
+    "state",
+    "files",
+    "subjects",
+    "rules",
+    "edits",
+    "groups",
+    "changed",
+    "kept",
+    "unresolved",
+    "refusals",
+    "reports",
+    "failures",
+    "unparsed",
+    "counters",
+    "instances",
+    "unresolved_reasons",
+];
+const UNRESOLVED_REASON: [&str; 5] = ["place", "reason", "text", "observers", "first"];
 const EDIT: [&str; 11] = [
     "file",
     "lo",
@@ -1827,9 +1944,10 @@ pub(super) fn render(x: &EditSet, extras: &[Extra<'_>]) -> Value {
     let failures = json_list(&x.failures, |f| {
         record(FAILED, [json_failure(&f.failure), json_uv(f.observers), json_digests(&f.first)])
     });
-    let set = record(
-        FIELDS,
-        [
+    let version = version_of(x);
+    let mut members: Vec<(&str, Value)> = FIELDS
+        .into_iter()
+        .zip([
             json_uv(x.scheme),
             json_digest(&x.plan),
             json_uv(x.round),
@@ -1857,13 +1975,31 @@ pub(super) fn render(x: &EditSet, extras: &[Extra<'_>]) -> Value {
                     [json_instance(&s.instance), json_uv(s.observers), json_digests(&s.first)],
                 )
             }),
-        ],
-    );
+        ])
+        .collect();
+    if version >= 4 {
+        members.push((
+            "unresolved_reasons",
+            json_list(&x.unresolved_reasons, |r| {
+                record(
+                    UNRESOLVED_REASON,
+                    [
+                        json_place(&r.place),
+                        json_enum(r.reason),
+                        Value::Str(r.text.clone()),
+                        json_uv(r.observers),
+                        json_digests(&r.first),
+                    ],
+                )
+            }),
+        ));
+    }
+    let set = super::common::object(members);
     let mut sections = vec![("set", set)];
     if !x.insertions.is_empty() {
         sections.push(("insertions", render_insertions(&x.insertions)));
     }
-    render_container(EditSet::KIND, EditSet::VERSION, sections, extras)
+    render_container(EditSet::KIND, version, sections, extras)
 }
 
 fn render_insertions(ins: &SetInsertions) -> Value {
@@ -1937,28 +2073,65 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("set");
-    let [
-        scheme,
-        plan,
-        round,
-        transform,
-        basis,
-        state,
-        files,
-        subjects,
-        rules,
-        edits,
-        groups,
-        changed,
-        kept,
-        unresolved,
-        refusals,
-        reports,
-        failures,
-        unparsed,
-        counters,
-        instances,
-    ] = read_record(section, &at, FIELDS)?;
+    let (
+        [
+            scheme,
+            plan,
+            round,
+            transform,
+            basis,
+            state,
+            files,
+            subjects,
+            rules,
+            edits,
+            groups,
+            changed,
+            kept,
+            unresolved,
+            refusals,
+            reports,
+            failures,
+            unparsed,
+            counters,
+            instances,
+        ],
+        unresolved_reasons_v,
+    ) = if s.version >= 4 {
+        let [
+            scheme,
+            plan,
+            round,
+            transform,
+            basis,
+            state,
+            files,
+            subjects,
+            rules,
+            edits,
+            groups,
+            changed,
+            kept,
+            unresolved,
+            refusals,
+            reports,
+            failures,
+            unparsed,
+            counters,
+            instances,
+            unresolved_reasons,
+        ] = read_record(section, &at, FIELDS_V4)?;
+        (
+            [
+                scheme, plan, round, transform, basis, state, files, subjects, rules, edits,
+                groups, changed, kept, unresolved, refusals, reports, failures, unparsed, counters,
+                instances,
+            ],
+            Some(unresolved_reasons),
+        )
+    } else {
+        (read_record(section, &at, FIELDS)?, None)
+    };
     let x = EditSet {
         scheme: read_uv(scheme, &at.key("scheme"))?,
         plan: read_digest(plan, &at.key("plan"))?,
@@ -2062,6 +2235,20 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
                 first: read_list(first, &at.key("first"), read_digest)?,
             })
         })?,
+        unresolved_reasons: match unresolved_reasons_v {
+            None => Vec::new(),
+            Some(ur) => read_list(ur, &at.key("unresolved_reasons"), |v, at| {
+                let [place, reason, text, observers, first] =
+                    read_record(v, at, UNRESOLVED_REASON)?;
+                Ok(UnresolvedReason {
+                    place: read_place(place, &at.key("place"))?,
+                    reason: read_enum(reason, &at.key("reason"))?,
+                    text: read_str(text, &at.key("text"))?.to_owned(),
+                    observers: read_uv(observers, &at.key("observers"))?,
+                    first: read_list(first, &at.key("first"), read_digest)?,
+                })
+            })?,
+        },
         insertions: match ins_section {
             None => SetInsertions::default(),
             Some(v) => {
@@ -2074,7 +2261,7 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
             }
         },
     };
-    if let Some((l, what)) = violation(&x) {
+    if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
     Ok((x, s.extras))

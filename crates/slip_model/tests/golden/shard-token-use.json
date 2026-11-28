@@ -1,0 +1,212 @@
+{
+  "kind": "SHRD",
+  "version": 2,
+  "sections": {
+    "header": {
+      "observer": "3333333333333333333333333333333333333333333333333333333333333333",
+      "phase": "verify",
+      "round": 1
+    },
+    "outcome": {
+      "status": "ok",
+      "errors": 0,
+      "warnings": 0,
+      "message": ""
+    },
+    "counters": [],
+    "token_use": {
+      "tokens": [
+        {
+          "token": 0,
+          "entries": [
+            {
+              "rows": 2,
+              "known": true,
+              "vanished": [],
+              "witnessed": 2,
+              "unrowed": 0,
+              "missing": null,
+              "context": "",
+              "homes": [
+                {
+                  "key": "1010101010101010101010101010101010101010101010101010101010101010",
+                  "digest": "2020202020202020202020202020202020202020202020202020202020202020",
+                  "ordinal": 0
+                },
+                {
+                  "key": "1010101010101010101010101010101010101010101010101010101010101010",
+                  "digest": "2121212121212121212121212121212121212121212121212121212121212121",
+                  "ordinal": 1
+                }
+              ],
+              "failed": [
+                {
+                  "spec": "3030303030303030303030303030303030303030303030303030303030303030",
+                  "spec_name": "c<X>",
+                  "found": "3131313131313131313131313131313131313131313131313131313131313131",
+                  "name": "X::h"
+                }
+              ]
+            },
+            {
+              "rows": 0,
+              "known": true,
+              "vanished": [],
+              "witnessed": 0,
+              "unrowed": 0,
+              "missing": null,
+              "context": "",
+              "homes": [],
+              "failed": []
+            },
+            {
+              "rows": 1,
+              "known": true,
+              "vanished": [
+                {
+                  "spec": "4141414141414141414141414141414141414141414141414141414141414141",
+                  "name": "S<A>"
+                },
+                {
+                  "spec": "4242424242424242424242424242424242424242424242424242424242424242",
+                  "name": "S<B>"
+                }
+              ],
+              "witnessed": 1,
+              "unrowed": 0,
+              "missing": {
+                "spec": "4141414141414141414141414141414141414141414141414141414141414141",
+                "spec_name": "S<A>",
+                "why": "row_vanished",
+                "unit": null,
+                "unit_name": ""
+              },
+              "context": "",
+              "homes": [],
+              "failed": []
+            },
+            {
+              "rows": 0,
+              "known": true,
+              "vanished": [],
+              "witnessed": 0,
+              "unrowed": 2,
+              "missing": {
+                "spec": null,
+                "spec_name": "",
+                "why": "no_row",
+                "unit": "5050505050505050505050505050505050505050505050505050505050505050",
+                "unit_name": "c<X>"
+              },
+              "context": "",
+              "homes": [],
+              "failed": []
+            },
+            {
+              "rows": 1,
+              "known": true,
+              "vanished": [],
+              "witnessed": 0,
+              "unrowed": 0,
+              "missing": {
+                "spec": null,
+                "spec_name": "(lambda)",
+                "why": "no_unit",
+                "unit": null,
+                "unit_name": ""
+              },
+              "context": "static_assert",
+              "homes": [],
+              "failed": []
+            },
+            {
+              "rows": 2,
+              "known": true,
+              "vanished": [],
+              "witnessed": 1,
+              "unrowed": 0,
+              "missing": {
+                "spec": "6060606060606060606060606060606060606060606060606060606060606060",
+                "spec_name": "f<int>",
+                "why": "unit_not_matched",
+                "unit": "6161616161616161616161616161616161616161616161616161616161616161",
+                "unit_name": "f<int>::<definition>"
+              },
+              "context": "",
+              "homes": [],
+              "failed": []
+            },
+            {
+              "rows": 2,
+              "known": false,
+              "vanished": [],
+              "witnessed": 1,
+              "unrowed": 0,
+              "missing": {
+                "spec": "7070707070707070707070707070707070707070707070707070707070707070",
+                "spec_name": "m<S>",
+                "why": "ambiguous",
+                "unit": null,
+                "unit_name": ""
+              },
+              "context": "",
+              "homes": [],
+              "failed": []
+            },
+            {
+              "rows": 0,
+              "known": false,
+              "vanished": [],
+              "witnessed": 0,
+              "unrowed": 0,
+              "missing": {
+                "spec": null,
+                "spec_name": "",
+                "why": "unseated",
+                "unit": null,
+                "unit_name": ""
+              },
+              "context": "",
+              "homes": [],
+              "failed": []
+            }
+          ]
+        },
+        {
+          "token": 3,
+          "entries": [
+            {
+              "rows": 2,
+              "known": true,
+              "vanished": [],
+              "witnessed": 2,
+              "unrowed": 0,
+              "missing": null,
+              "context": "",
+              "homes": [
+                {
+                  "key": "1010101010101010101010101010101010101010101010101010101010101010",
+                  "digest": "2020202020202020202020202020202020202020202020202020202020202020",
+                  "ordinal": 0
+                },
+                {
+                  "key": "1010101010101010101010101010101010101010101010101010101010101010",
+                  "digest": "2121212121212121212121212121212121212121212121212121212121212121",
+                  "ordinal": 1
+                }
+              ],
+              "failed": [
+                {
+                  "spec": "3030303030303030303030303030303030303030303030303030303030303030",
+                  "spec_name": "c<X>",
+                  "found": "3131313131313131313131313131313131313131313131313131313131313131",
+                  "name": "X::h"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

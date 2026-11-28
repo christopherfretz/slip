@@ -107,8 +107,11 @@ fn shard_with(edits: Edits) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
@@ -146,6 +149,7 @@ fn sample_set() -> EditSet {
         unparsed: vec![],
         counters: vec![],
         instances: vec![],
+        unresolved_reasons: vec![],
         insertions: SetInsertions {
             edits: vec![
                 InsertEdit {
@@ -520,7 +524,7 @@ fn editset_section_2_wire_and_field_guards() {
     let base = plain.to_bytes();
     let reader =
         slip_model::container::Reader::open(&base, EditSet::KIND, EditSet::VERSION).unwrap();
-    let mut w = Writer::new(EditSet::KIND, EditSet::VERSION);
+    let mut w = Writer::new(EditSet::KIND, reader.version());
     w.section(1, reader.section(1).unwrap());
     let mut empty2 = Encoder::new();
     empty2.count(0).count(0).count(0).count(0).count(0);
@@ -615,4 +619,34 @@ fn editset_section_2_wire_and_field_guards() {
     let mut x = sample_set();
     x.insertions.edits[0].pieces = vec![Piece::Copy(place(0, 12, 20))];
     check_set_invalid(&x, "sections.set.edits[0]");
+
+    // Insertion refusal with Reason::OutcomeOnly is rejected.
+    let mut x = sample_set();
+    x.insertions.refusals[0].reason = Reason::OutcomeOnly;
+    check_set_invalid(&x, "sections.insertions.refusals[0].reason");
+}
+
+#[test]
+fn editset_v4_unresolved_reasons_with_section_2_insertions_round_trip() {
+    let mut x = sample_set();
+    x.unresolved = vec![place(0, 50, 55)];
+    x.unresolved_reasons = vec![slip_model::editset::UnresolvedReason {
+        place: place(0, 50, 55),
+        reason: Reason::OutcomeOnly,
+        text: "spec<int>".to_owned(),
+        observers: 1,
+        first: vec![d(0xa0)],
+    }];
+    assert_eq!(x.validate(), Ok(()));
+    let bytes = x.to_bytes();
+    let reader =
+        slip_model::container::Reader::open(&bytes, EditSet::KIND, EditSet::VERSION).unwrap();
+    assert_eq!(reader.version(), 4);
+    assert!(reader.section(1).is_some());
+    assert!(reader.section(2).is_some());
+    assert_eq!(EditSet::from_bytes(&bytes).unwrap(), x);
+    let dumped = dump(&bytes).unwrap();
+    let parsed = json::parse(dumped.as_bytes()).unwrap();
+    assert_eq!(EditSet::from_json(&parsed).unwrap(), x);
+    assert_eq!(undump(&parsed).unwrap(), bytes);
 }

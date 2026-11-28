@@ -107,6 +107,9 @@ fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
             Piece::Copy(place) => KPiece::Copy(site_of(edits, place)),
             Piece::Spelled { key, text } => KPiece::Spelled { key: *key, text: text.clone() },
             Piece::Identifier { text, key } => KPiece::Identifier { text: text.clone(), key: *key },
+            Piece::Dependent { text, was } => {
+                KPiece::Dependent { text: text.clone(), was: was.clone() }
+            }
         })
         .collect()
 }

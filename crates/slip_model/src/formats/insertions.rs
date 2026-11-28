@@ -219,6 +219,9 @@ fn claim_violation(e: &Edits, i: usize, c: &InsertClaim) -> Option<(Loc, &'stati
     if let Some((j, what)) = piece_violation(&e.files, &c.pieces) {
         return Some((Loc::Piece(i, j), what));
     }
+    if c.stance == InsertStance::Refuse && c.reason == Reason::OutcomeOnly {
+        return Some((Loc::Reason(i), "reason outcome_only is not a refusal reason"));
+    }
     if (c.reason == Reason::None) == (c.stance == InsertStance::Refuse) {
         return Some((
             Loc::Reason(i),

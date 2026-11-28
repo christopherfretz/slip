@@ -30,6 +30,7 @@ enum MP {
     C(PP),
     S(Digest, Vec<u8>),
     I(Vec<u8>, Option<Digest>),
+    D(Vec<u8>, Vec<u8>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -238,6 +239,7 @@ pub fn reduce(
             Piece::Copy(c) => MP::C(pp(c)),
             Piece::Spelled { key, text } => MP::S(*key, text.clone()),
             Piece::Identifier { text, key } => MP::I(text.clone(), *key),
+            Piece::Dependent { text, was } => MP::D(text.clone(), was.clone()),
         };
         for c in &e.claims {
             n_claims += 1;
@@ -784,6 +786,7 @@ pub fn reduce(
                     MP::C(c) => Piece::Copy(place(c)),
                     MP::S(k, t) => Piece::Spelled { key: *k, text: t.clone() },
                     MP::I(t, k) => Piece::Identifier { text: t.clone(), key: *k },
+                    MP::D(t, w) => Piece::Dependent { text: t.clone(), was: w.clone() },
                 })
                 .collect(),
             subjects: l.j.subjects.iter().copied().collect(),
@@ -998,6 +1001,7 @@ pub fn reduce(
         unparsed,
         counters: counters.into_iter().map(|(name, value)| Counter { name, value }).collect(),
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
     }
 }

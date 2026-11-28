@@ -67,12 +67,13 @@ impl Enumeration for Reason {
         (Reason::Rebuilt, 13, "rebuilt"),
         (Reason::CapturedAtInstance, 14, "captured_at_instance"),
         (Reason::UnsupportedRole, 15, "unsupported_role"),
+        (Reason::OutcomeOnly, 16, "outcome_only"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
-         \"captured_at_instance\", \"unsupported_role\"";
+         \"captured_at_instance\", \"unsupported_role\", \"outcome_only\"";
 }
 
 impl Enumeration for Severity {
@@ -454,6 +455,15 @@ pub(super) fn piece_violation(
             Piece::Identifier { text, .. } if !crate::transform::is_plain(text) => {
                 Some("an identifier piece's text is not one plain identifier")
             }
+            Piece::Dependent { text, .. } if !crate::transform::is_plain(text) => {
+                Some("a dependent piece's text is not one plain identifier")
+            }
+            Piece::Dependent { was, .. } if !crate::transform::is_plain(was) => {
+                Some("a dependent piece's was is not one plain identifier")
+            }
+            Piece::Dependent { text, was } if text == was => {
+                Some("a dependent piece's text equals was")
+            }
             Piece::Copy(place) if !within(files, place) || place.lo == place.hi => {
                 Some("a copy piece's place is empty or not within its file")
             }
@@ -497,7 +507,11 @@ fn claim_violation(e: &Edits, i: usize, c: &Claim) -> Option<(Loc, &'static str)
     if let Some((j, what)) = piece_violation(&e.files, &c.pieces) {
         return Some((Loc::Piece(i, j), what));
     }
-    if (c.reason == Reason::None) == (c.stance == Stance::Refuse) {
+    if c.reason == Reason::OutcomeOnly {
+        if c.stance != Stance::Unresolved {
+            return Some((Loc::Reason(i), "reason outcome_only is only for an unresolved claim"));
+        }
+    } else if (c.reason == Reason::None) == (c.stance == Stance::Refuse) {
         return Some((Loc::Reason(i), "reason is none for a refuse claim or not none for another"));
     }
     if ascending(&c.subjects).is_some() {
@@ -576,6 +590,9 @@ pub(super) fn enc_piece(e: &mut Encoder, p: &Piece) {
             enc_opt(e, key.as_ref(), |e, k| {
                 e.digest(k);
             });
+        }
+        Piece::Dependent { text, was } => {
+            e.bytes(text).bytes(was);
         }
     }
 }
@@ -746,6 +763,7 @@ pub(super) fn dec_piece(d: &mut Decoder<'_>) -> Result<Piece> {
         1 => Piece::Copy(dec_place(d)?),
         2 => Piece::Spelled { key: d.digest()?, text: d.bytes()?.to_vec() },
         3 => Piece::Identifier { text: d.bytes()?.to_vec(), key: dec_opt(d, Decoder::digest)? },
+        4 => Piece::Dependent { text: d.bytes()?.to_vec(), was: d.bytes()?.to_vec() },
         _ => return Err(malformed(at, "unlisted Piece value")),
     })
 }
@@ -928,6 +946,7 @@ const CLAIM: [&str; 11] = [
 ];
 const MACRO: [&str; 2] = ["name_start", "name"];
 const SPELLED: [&str; 2] = ["key", "text"];
+const DEPENDENT: [&str; 2] = ["text", "was"];
 const REPORT: [&str; 4] = ["place", "severity", "message", "attached"];
 const CHANGED: [&str; 3] = ["key", "place", "reason"];
 pub(super) const INSTANCE: [&str; 4] = ["place", "spec", "display", "subjects"];
@@ -954,6 +973,9 @@ pub(super) fn json_piece(p: &Piece) -> Value {
         Piece::Identifier { text, key: None } => object(vec![("identifier", json_bytes(text))]),
         Piece::Identifier { text, key: Some(key) } => {
             object(vec![("identifier", json_bytes(text)), ("key", json_digest(key))])
+        }
+        Piece::Dependent { text, was } => {
+            object(vec![("dependent", record(DEPENDENT, [json_bytes(text), json_bytes(was)]))])
         }
     }
 }
@@ -1104,8 +1126,8 @@ pub(super) fn read_string(v: &Value, at: &At<'_>) -> JResult<String> {
     Ok(read_str(v, at)?.to_owned())
 }
 
-const PIECE_EXPECTED: &str = "a Piece is an object with one member, literal, copy, spelled or \
-     identifier, or with the two members identifier and key";
+const PIECE_EXPECTED: &str = "a Piece is an object with one member, literal, copy, spelled, \
+     identifier or dependent, or with the two members identifier and key";
 
 pub(super) fn read_piece(v: &Value, at: &At<'_>) -> JResult<Piece> {
     if let Some([(form, text), (k, key)]) = v.as_object()
@@ -1132,6 +1154,13 @@ pub(super) fn read_piece(v: &Value, at: &At<'_>) -> JResult<Piece> {
             }
         }
         "identifier" => Piece::Identifier { text: read_bytes(value, &here)?, key: None },
+        "dependent" => {
+            let [text, was] = read_record(value, &here, DEPENDENT)?;
+            Piece::Dependent {
+                text: read_bytes(text, &here.key("text"))?,
+                was: read_bytes(was, &here.key("was"))?,
+            }
+        }
         _ => return Err(here.error(PIECE_EXPECTED)),
     })
 }

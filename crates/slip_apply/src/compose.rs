@@ -1,25 +1,29 @@
-//! The text of a range, expansions and obligations (`spec/edits.md` §7.1
+//! The text of a range and expansions (`spec/edits.md` §7.1
 //! "What the edits mean", step 5).
 //!
 //! For one post-image: the edits and insertions it needs (its outermost ones
 //! and, through every copy, those each copy carries), the files they read,
 //! then each expansion in the layout's order, each held until its last use.
-//! An expansion carries the ranges, in its own bytes, where spelled text
-//! landed, so a landing carried by a copy or inserted at an insertion site is
-//! shifted with it and every landing in a post-image is one obligation.
+//! When there are no insertions, spelling and dependent landings are computed
+//! by [`slip_model::landings`] without retaining per-expansion landing lists.
+//! When insertions are present, an expansion carries the ranges, in its own
+//! bytes, where spelled text landed, so a landing carried by a copy or shifted
+//! by inserted indentation/line endings is exact in the post-image.
 
 use std::collections::BTreeMap;
 
 use slip_model::edits::{KeyId, Piece, Side};
+use slip_model::landings::Layout;
 
 use crate::ApplyError;
 use crate::Files;
-use crate::build::{Layout, files_needed, read_checked};
+use crate::build::read_checked;
 
 /// Spelled text that landed: `[lo, hi)` in the bytes it is part of, and its key.
 pub(crate) type Landing = (u64, u64, KeyId);
 
-/// An expansion, or the text of a range: its bytes and its landings, ascending.
+/// An expansion, or the text of a range: its bytes and (when insertions are
+/// present) its landings, ascending.
 #[derive(Debug, Default)]
 pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
@@ -28,8 +32,10 @@ pub(crate) struct Expansion {
 
 impl Expansion {
     fn append(&mut self, other: &Expansion) {
-        let shift = self.bytes.len() as u64;
-        self.spells.extend(other.spells.iter().map(|&(lo, hi, k)| (lo + shift, hi + shift, k)));
+        if !other.spells.is_empty() {
+            let shift = self.bytes.len() as u64;
+            self.spells.extend(other.spells.iter().map(|&(lo, hi, k)| (lo + shift, hi + shift, k)));
+        }
         self.bytes.extend_from_slice(&other.bytes);
     }
 }
@@ -67,7 +73,9 @@ impl<'a, 'b> Work<'a, 'b> {
         }
     }
 
-    /// The post-image of file `f` and its landings.
+    /// The post-image bytes of file `f`, and its spelled landings when
+    /// insertions are present (empty when there are no insertions, as
+    /// [`slip_model::landings`] computes them).
     pub fn post_image(
         &mut self,
         f: usize,
@@ -101,7 +109,7 @@ impl<'a, 'b> Work<'a, 'b> {
         }
         // The files they read, in path order.
         let mut bytes: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
-        for g in files_needed(lay, f, &needed) {
+        for g in lay.files_needed(f, &needed) {
             let content = read_checked(lay.set, g, files)?;
             if !self.checked_directives[g] {
                 check_file_directives(lay, g, &content)?;
@@ -136,6 +144,7 @@ impl<'a, 'b> Work<'a, 'b> {
     /// The expansion of node `e` (replace or insert): its pieces in order.
     fn expand(&mut self, e: usize, bytes: &BTreeMap<usize, Vec<u8>>) -> Expansion {
         let lay = self.lay;
+        let record_spells = lay.inserts() > 0;
         let mut out = Expansion::default();
         let mut copy = lay.copy_at[e];
         for p in lay.pieces_of(e) {
@@ -144,18 +153,18 @@ impl<'a, 'b> Work<'a, 'b> {
                 Piece::Spelled { key, text } => {
                     let lo = out.bytes.len() as u64;
                     out.bytes.extend_from_slice(text);
-                    out.spells.push((lo, out.bytes.len() as u64, *key));
-                }
-                // An identifier piece with a key is checked as a spelling
-                // (`spec/api.md` §7.2, `spec/edits.md` §4.2); without one it
-                // claims nothing about what it denotes.
-                Piece::Identifier { text, key } => {
-                    let lo = out.bytes.len() as u64;
-                    out.bytes.extend_from_slice(text);
-                    if let Some(key) = key {
+                    if record_spells {
                         out.spells.push((lo, out.bytes.len() as u64, *key));
                     }
                 }
+                Piece::Identifier { text, key } => {
+                    let lo = out.bytes.len() as u64;
+                    out.bytes.extend_from_slice(text);
+                    if record_spells && let Some(key) = key {
+                        out.spells.push((lo, out.bytes.len() as u64, *key));
+                    }
+                }
+                Piece::Dependent { text, .. } => out.bytes.extend_from_slice(text),
                 Piece::Copy(_) => {
                     let ci = copy;
                     copy += 1;

@@ -350,6 +350,20 @@ impl SetInsertions {
     }
 }
 
+/// Why an `unresolved` site was left (`spec/landed/edits/WP-154.md` §5.2,
+/// §5.6): carried in `EDTS` version 4 when non-empty.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnresolvedReason {
+    /// One of the set's `unresolved` places.
+    pub place: Place,
+    /// Currently only [`Reason::OutcomeOnly`].
+    pub reason: Reason,
+    /// Reason text for reports (the specialisation and optional context).
+    pub text: String,
+    pub observers: u64,
+    /// The observers of the least 8 indices that gave this reason, in plan order.
+    pub first: Vec<Digest>,
+}
 /// The edit set (§6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditSet {
@@ -393,6 +407,9 @@ pub struct EditSet {
     /// Sorted by the instance, no two equal in it; each at the range of an
     /// edit or of a refusal of a site. Since version 2 (WP-139).
     pub instances: Vec<Seen>,
+    /// Reasons carried on `unresolved` sites, sorted by `(place, reason, text)`.
+    /// Written in version 4 exactly when non-empty (WP-154).
+    pub unresolved_reasons: Vec<UnresolvedReason>,
     /// Insertion edits, mixed/insertion groups, and insertion site outcomes
     /// (section 2 of `EDTS`, omitted when empty; WP-174).
     pub insertions: SetInsertions,

@@ -200,8 +200,11 @@ fn map_shard(
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
     };
     shard.validate().unwrap();
     shard
@@ -448,6 +451,7 @@ fn insert_spelled_obligation_unseen_fails() {
         scheme: DIG_SCHEME,
         tu: tu_digest(std::slice::from_ref(&group)),
         groups: vec![group],
+        alt: None,
     };
     let verify_shard = Shard {
         observer: d(1),
@@ -476,8 +480,11 @@ fn insert_spelled_obligation_unseen_fails() {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
     };
     verify_shard.validate().unwrap();
     let mut report = Report::new(

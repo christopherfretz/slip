@@ -115,8 +115,11 @@ fn make_shard(
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())
