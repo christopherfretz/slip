@@ -1,0 +1,6 @@
+# `acme` has clean `holds[0] = true` (from `acme::x()`), so `holds0_cause` is cleared:
+# `r2_user::<using_directive modern>` is NOT indeterminate (it cleanly becomes `Ref::part`).
+removed r2_user::<using_directive acme>
+added r2_user::<using_directive modern (the part the rule moves)>
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
