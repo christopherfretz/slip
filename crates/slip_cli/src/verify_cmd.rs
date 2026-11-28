@@ -407,6 +407,7 @@ mod tests {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            surplus: None,
             existing_use: None,
             ownership: None,
             token_use: None,

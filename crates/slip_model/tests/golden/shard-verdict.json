@@ -14,26 +14,6 @@
       "message": ""
     },
     "counters": [],
-    "digests": {
-      "scheme": 3,
-      "tu": "7caedd7cdd53009ed0e15c4fac970a603d974936dd94351078141828b4ecaadc",
-      "groups": [
-        {
-          "class": "declared",
-          "file": "/a",
-          "count": 1,
-          "indeterminate": 0,
-          "digest": "16616ca8c602bc6c8ebe3c4e0dcd9c1659ee02809421d7d815b05b0176c69cd6",
-          "units": [
-            {
-              "key": "4141414141414141414141414141414141414141414141414141414141414141",
-              "digest": "4242424242424242424242424242424242424242424242424242424242424242",
-              "flags": 0
-            }
-          ]
-        }
-      ]
-    },
     "verdict": {
       "kind": "mismatch",
       "pre": "7777777777777777777777777777777777777777777777777777777777777777",
@@ -80,6 +60,27 @@
           "where": null
         }
       ]
+    },
+    "digests": {
+      "scheme": 3,
+      "tu": "7caedd7cdd53009ed0e15c4fac970a603d974936dd94351078141828b4ecaadc",
+      "groups": [
+        {
+          "class": "declared",
+          "file": "/a",
+          "count": 1,
+          "indeterminate": 0,
+          "digest": "16616ca8c602bc6c8ebe3c4e0dcd9c1659ee02809421d7d815b05b0176c69cd6",
+          "units": [
+            {
+              "key": "4141414141414141414141414141414141414141414141414141414141414141",
+              "digest": "4242424242424242424242424242424242424242424242424242424242424242",
+              "flags": 0
+            }
+          ]
+        }
+      ],
+      "alt": null
     },
     "names": {
       "units": [],

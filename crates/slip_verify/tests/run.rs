@@ -71,7 +71,7 @@ fn outcome(status: Status, message: &str) -> Outcome {
 }
 
 fn empty_digests() -> Digests {
-    Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![] }
+    Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None }
 }
 
 /// A verify shard of observer `obs` with status `ok` and `verdict`, with
@@ -112,6 +112,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
         token_use: None,
@@ -145,6 +146,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
         token_use: None,

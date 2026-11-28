@@ -95,7 +95,7 @@ fn digests_of(n: u8) -> Digests {
         digest: d(n),
         units: None,
     }];
-    Digests { scheme: digests::SCHEME, tu: digests::tu_digest(&groups), groups }
+    Digests { scheme: digests::SCHEME, tu: digests::tu_digest(&groups), groups, alt: None }
 }
 
 /// A map shard of round 0; `ok` shards carry `digests_of(digest)`.
@@ -126,6 +126,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
         token_use: None,
