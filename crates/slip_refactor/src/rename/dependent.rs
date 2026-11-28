@@ -1363,10 +1363,10 @@ mod tests {
                         named: Named::default(),
                         settled: HashSet::new(),
                     };
-                    let _ = target::seeds(&mut ctx);
+                    let (hits, _) = target::seeds(&mut ctx);
                     families::collect(&mut ctx);
                     followers::collect(&mut ctx);
-                    spec_members::collect(&mut ctx);
+                    spec_members::collect(&mut ctx, &hits);
 
                     let names = written::dependent_names(ctx.unit);
                     let rows = written::instances(ctx.unit);
