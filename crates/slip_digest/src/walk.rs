@@ -910,65 +910,7 @@ pub(crate) fn run_kept<R>(
     // `written` of the entity's unit, which its resolved units' strings
     // are fed to as well.
     let mut fed: Vec<(usize, Digest)> = Vec::new();
-    let mut i = 0;
-    // The `default_argument` units of local functions an instantiation
-    // made (`demand::local_default_arguments`, WP-158): written once the
-    // queue is empty, and the queue drained again for what they demand.
-    // The second drain is a defence, not a need found: every entity such
-    // a default refers to is queued already (an implicit instantiation is
-    // a derived unit from `units::collect`, and `local_default_arguments`
-    // scans every declaration, not the queue), so today one pass is the
-    // fixpoint and dropping the drain changes no test (review of WP-158,
-    // mutation MC). It is kept so that a unit only such a default demands
-    // (a `Ref` to an on-demand unit) is written all the same.
-    let mut local_defaults = false;
-    // The ledger of written names (`operands::ledger`), indexed before the
-    // first unit; `<order>`'s names are written once the queue is drained,
-    // and the queue drained again for the units their references demand.
-    crate::operands::ensure_ledger(&mut w);
-    let mut order_names = false;
-    loop {
-        if i == w.queue.len() {
-            if !local_defaults {
-                local_defaults = true;
-                w.hold_begin();
-                crate::demand::local_default_arguments(&mut w, &mut written);
-                w.hold_end(true);
-                continue;
-            }
-            if !order_names {
-                order_names = true;
-                crate::operands::order_names(&mut w);
-                continue;
-            }
-            break;
-        }
-        let (e, class) = w.queue[i];
-        i += 1;
-        let saved = w.names_start();
-        w.hold_begin();
-        if let Some(mut u) = crate::units::write(&mut w, e, class) {
-            // Its operand unit (`operands.rs`, WP-156), written with its
-            // stream.
-            let operands = w.pending_operands.take();
-            // Its resolved units (`demand.rs`), after it.
-            let mut resolved = Vec::new();
-            crate::demand::resolved_units(&mut w, e, &u, &mut resolved);
-            w.hold_end(true);
-            // The mark "emitted unreferenced" (`emitted.rs`, WP-155).
-            crate::emitted::mark(&mut w, e, &mut u, &mut resolved);
-            if let Some(d) = w.names_end(saved) {
-                fed.push((written.len(), d));
-            }
-            let operands = operands.map(|h| crate::operands::unit(&mut w, e, &u, h));
-            written.push(u);
-            written.extend(operands);
-            written.append(&mut resolved);
-        } else {
-            w.hold_end(false);
-            w.names_end(saved);
-        }
-    }
+    write_queue(&mut w, &mut written, &mut fed);
     let order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
@@ -1035,6 +977,72 @@ pub(crate) fn run_kept<R>(
         existing_use,
     };
     f(&mut w, &written, output)
+}
+
+/// [`run_kept`]'s queue: each unit written with its operand and resolved
+/// units, then the local default arguments and `<order>`'s names, each
+/// followed by a drain of what it demands. `fed` holds the names digests
+/// by the index in `written` of the entity's unit.
+fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usize, Digest)>) {
+    let mut i = 0;
+    // The `default_argument` units of local functions an instantiation
+    // made (`demand::local_default_arguments`, WP-158): written once the
+    // queue is empty, and the queue drained again for what they demand.
+    // The second drain is a defence, not a need found: every entity such
+    // a default refers to is queued already (an implicit instantiation is
+    // a derived unit from `units::collect`, and `local_default_arguments`
+    // scans every declaration, not the queue), so today one pass is the
+    // fixpoint and dropping the drain changes no test (review of WP-158,
+    // mutation MC). It is kept so that a unit only such a default demands
+    // (a `Ref` to an on-demand unit) is written all the same.
+    let mut local_defaults = false;
+    // The ledger of written names (`operands::ledger`), indexed before the
+    // first unit; `<order>`'s names are written once the queue is drained,
+    // and the queue drained again for the units their references demand.
+    crate::operands::ensure_ledger(w);
+    let mut order_names = false;
+    loop {
+        if i == w.queue.len() {
+            if !local_defaults {
+                local_defaults = true;
+                w.hold_begin();
+                crate::demand::local_default_arguments(w, written);
+                w.hold_end(true);
+                continue;
+            }
+            if !order_names {
+                order_names = true;
+                crate::operands::order_names(w);
+                continue;
+            }
+            break;
+        }
+        let (e, class) = w.queue[i];
+        i += 1;
+        let saved = w.names_start();
+        w.hold_begin();
+        if let Some(mut u) = crate::units::write(w, e, class) {
+            // Its operand unit (`operands.rs`, WP-156), written with its
+            // stream.
+            let operands = w.pending_operands.take();
+            // Its resolved units (`demand.rs`), after it.
+            let mut resolved = Vec::new();
+            crate::demand::resolved_units(w, e, &u, &mut resolved);
+            w.hold_end(true);
+            // The mark "emitted unreferenced" (`emitted.rs`, WP-155).
+            crate::emitted::mark(w, e, &mut u, &mut resolved);
+            if let Some(d) = w.names_end(saved) {
+                fed.push((written.len(), d));
+            }
+            let operands = operands.map(|h| crate::operands::unit(w, e, &u, h));
+            written.push(u);
+            written.extend(operands);
+            written.append(&mut resolved);
+        } else {
+            w.hold_end(false);
+            w.names_end(saved);
+        }
+    }
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in

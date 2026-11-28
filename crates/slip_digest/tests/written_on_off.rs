@@ -107,13 +107,12 @@ fn wp067_written_changes_only_the_ledger_cause() {
     };
     let lost: Vec<_> = off_plain.iter().filter(|u| !on_plain.contains(u)).collect();
     assert!(lost.is_empty(), "every unit without the table is the same with it: {lost:?}");
-    let added: Vec<String> =
-        on_plain.iter().filter(|u| !off_plain.contains(u)).map(|u| name(u.0)).collect();
     // WP-156 fix round 4 (ruling 1): the satisfaction of `assignable_from`
     // for `std::vector<bool>`'s iterators has its own rows (Kiln §18.9),
     // site-9 entries of the concept's operand unit, which name the
     // implicit assignment operators.
-    let mut added = added;
+    let mut added: Vec<String> =
+        on_plain.iter().filter(|u| !off_plain.contains(u)).map(|u| name(u.0)).collect();
     added.sort();
     assert_eq!(
         added,
