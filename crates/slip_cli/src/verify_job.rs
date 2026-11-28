@@ -28,7 +28,7 @@ use slip_digest::{
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::Lookups;
-use slip_model::agreement::{Binding, Declares, RebuiltUse, RuleUse, Surplus};
+use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::content_id;
@@ -224,7 +224,11 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
     let locate_n = params.locate;
     if v.total > 0 && locate_n > 0 {
         let keys = locate::wanted(&v.findings, locate_n);
-        let take = |input: &slip_digest::Input<'_>| locate::take(input, rules, files, &keys);
+        let existing = params.declared.existing();
+        let existing_local = params.declared.existing_local();
+        let take = |input: &slip_digest::Input<'_>| {
+            locate::take(input, rules, files, existing, existing_local, &keys)
+        };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
         let (again_shard, post_side) = again?;
@@ -262,6 +266,8 @@ fn post_walk(
 ) -> Result<(Shard, Option<(Output, Lookups)>), String> {
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
+    let existing = params.declared.existing();
+    let existing_local = params.declared.existing_local();
     params
         .image
         .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
@@ -269,6 +275,8 @@ fn post_walk(
             let options = Options {
                 rules,
                 read_only: ReadOnly::files(&read_only),
+                existing,
+                existing_local,
                 detail,
                 names: false,
                 rule_use: !rules.is_empty(),
@@ -376,6 +384,8 @@ fn overlay_walk<'o>(
     };
     let (rules, files, kept) =
         (params.declared.rules(), params.declared.files(), params.declared.kept());
+    let existing = params.declared.existing();
+    let existing_local = params.declared.existing_local();
     let limit = params.image.loading_limit();
     let mut parses = 0usize;
     loop {
@@ -401,6 +411,8 @@ fn overlay_walk<'o>(
                     let options = Options {
                         rules,
                         read_only: ReadOnly::files(&read_only),
+                        existing,
+                        existing_local,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
@@ -409,7 +421,18 @@ fn overlay_walk<'o>(
                     let checked = (!l.overlay().spellings.is_empty()).then(|| {
                         let (obligations, indices) = l.obligations(unit.inputs())?;
                         let ro = ReadOnly::files(&read_only);
-                        Ok((check_spellings(unit, input, rules, ro, &obligations), indices))
+                        Ok((
+                            check_spellings(
+                                unit,
+                                input,
+                                rules,
+                                ro,
+                                existing,
+                                existing_local,
+                                &obligations,
+                            ),
+                            indices,
+                        ))
                     });
                     (output, checked)
                 });
@@ -582,6 +605,8 @@ fn pre_image(
     let options = Options {
         rules: &no_rules,
         read_only: ReadOnly::EVERY_FILE,
+        existing: &[],
+        existing_local: &[],
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
@@ -596,7 +621,7 @@ fn pre_image(
             let side = match &comparison {
                 Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                     let keys = locate::wanted(&c.findings[..c.findings.len().min(limit)], locate_n);
-                    Some(locate::take(input, &no_rules, None, &keys))
+                    Some(locate::take(input, &no_rules, None, &[], &[], &keys))
                 }
                 _ => None,
             };
@@ -661,6 +686,8 @@ struct Post {
     rebuilt_use: Option<RebuiltUse>,
     /// Section 23 (WP-143 Item 5), when it is not empty.
     surplus: Option<Vec<Surplus>>,
+    /// Section 34 (WP-144), when it is not empty.
+    existing_use: Option<ExistingUse>,
 }
 
 impl Post {
@@ -673,6 +700,7 @@ impl Post {
         let mut counters = std::mem::take(&mut shard.counters);
         counters.extend(walk_counters(&output));
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
+        let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
@@ -699,6 +727,7 @@ impl Post {
             spellings: None,
             rebuilt_use: None,
             surplus,
+            existing_use,
         }
     }
 
@@ -735,6 +764,7 @@ impl Post {
             spellings,
             rebuilt_use,
             surplus,
+            existing_use,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -784,6 +814,7 @@ impl Post {
         out.spellings = spellings;
         out.rebuilt_use = rebuilt_use;
         out.surplus = surplus;
+        out.existing_use = existing_use;
         out
     }
 }

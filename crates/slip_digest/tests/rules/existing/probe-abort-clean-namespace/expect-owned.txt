@@ -1,0 +1,8 @@
+# All files owned: `acme` is still cleanly decided (`acme::x()` sets `stays` and `holds[0]`;
+# `acme::g()` sets `clean_holds_mapped`), so `Dep` moves cleanly and only `f` is indeterminate.
+removed acme::Dep
+added acme::Dep
+removed u(acme::Dep *)
+added u(acme::Dep *)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

@@ -1,0 +1,9 @@
+# `acme` has `holds1_cause` (only `f` is mapped): R1 `call_r1`, R2 `<using_directive legacy>`, and view unit
+# `legacy (the moved part of acme)` absorb `holds1_cause`, while `acme`, `Dep`, `x`, `u` are NOT indeterminate.
+removed r2_user::<using_directive legacy>
+indeterminate legacy
+indeterminate legacy (the moved part of acme)
+indeterminate r2_user::<using_directive legacy (the part the rule moves)>
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate template <class> int call_r1(type-parameter-0-0)

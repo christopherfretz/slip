@@ -1,0 +1,4 @@
+# WP-144 MF1 reproduction: `acme` is cleanly decided (`dep.h`, `acme::x()`, `acme::g()`),
+# so `f`'s aborted probe only makes `f` indeterminate — NOT `acme`, `Dep`, `x`, `g`, or `u`.
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

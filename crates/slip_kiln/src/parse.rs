@@ -563,6 +563,7 @@ fn new_shard(
         found: None,
         rebuilt_use: None,
         surplus: None,
+        existing_use: None,
     }
 }
 
