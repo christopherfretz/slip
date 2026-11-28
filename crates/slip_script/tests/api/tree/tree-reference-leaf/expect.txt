@@ -1,0 +1,6 @@
+transform <id>
+report - note "Item: leaf=yes rejects=yes parent=parameter_declaration part=specifiers"
+report - note "Item: leaf=yes rejects=yes parent=variable_declaration part=specifiers"
+report - note "field: leaf=yes rejects=yes parent=member_access part=name"
+report - note "ns: leaf=yes rejects=yes parent=name part=specifiers"
+report - note "val: leaf=yes rejects=yes parent=name part=name"

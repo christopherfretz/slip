@@ -879,7 +879,7 @@ impl KilnSubject<'_> {
     /// member name, or of a template name (a member named after
     /// `template`: `d.template t<int>`), that denotes the expression's
     /// declaration.
-    fn reference_index(&self, x: ExprId) -> Option<u32> {
+    pub(super) fn reference_index(&self, x: ExprId) -> Option<u32> {
         let exprs = &self.ast.exprs;
         let decl = exprs.decl(x);
         self.refs_named_at(exprs.get(x).loc())
@@ -901,7 +901,7 @@ impl KilnSubject<'_> {
     /// is made from the implicit `this`). No other call names such a
     /// function without its object (`S::f(s, 2)` is ill-formed): the test
     /// of the first argument is a guard.
-    fn explicit_object(&self, e: ExprId) -> Option<Object> {
+    pub(super) fn explicit_object(&self, e: ExprId) -> Option<Object> {
         let ast = self.ast;
         let exprs = &ast.exprs;
         if exprs.get(e).kind() != ExprKind::CallExpr {
@@ -951,7 +951,7 @@ impl KilnSubject<'_> {
     }
 
     /// `e` without the parentheses and implicit conversions around it.
-    fn strip_parens(&self, mut e: ExprId) -> ExprId {
+    pub(super) fn strip_parens(&self, mut e: ExprId) -> ExprId {
         let exprs = &self.ast.exprs;
         loop {
             match exprs.get(e).kind() {
@@ -975,7 +975,7 @@ impl KilnSubject<'_> {
     /// constant's wrapper, an initializer list's backing array, a user
     /// conversion function's implicit call (its object), and an implicit
     /// converting or copying construction from one written argument.
-    fn transparent(&self, e: ExprId) -> Option<ExprId> {
+    pub(super) fn transparent(&self, e: ExprId) -> Option<ExprId> {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let n = exprs.get(e);
@@ -1029,7 +1029,7 @@ impl KilnSubject<'_> {
     /// `WrittenExtents` takes `CallExpr`'s `first_child` (`f`) rather than
     /// the object argument (`s`, `call_args[0]`), so `first` is adjusted to
     /// the object's first token.
-    fn expr_tokens(&self, e: ExprId) -> Result<(Loc, Loc), NoExtent> {
+    pub(super) fn expr_tokens(&self, e: ExprId) -> Result<(Loc, Loc), NoExtent> {
         let kind = self.ast.exprs.get(e).kind();
         let (mut first, last) = self
             .expr_extents()
@@ -1104,7 +1104,7 @@ impl KilnSubject<'_> {
     }
 
     /// The tier of the range of `e`, with the range.
-    fn expr_tier(&self, e: ExprId) -> Option<(Range, Tier)> {
+    pub(super) fn expr_tier(&self, e: ExprId) -> Option<(Range, Tier)> {
         self.expr_range_tier(e).ok()
     }
 
@@ -1156,7 +1156,8 @@ impl KilnSubject<'_> {
 
     /// The tiers of `r` when it is the extent of a live expression.
     pub(super) fn expression_tiers(&self, r: Range) -> Option<[bool; 2]> {
-        self.call_tiers
+        let call_t = self
+            .call_tiers
             .get_or_init(|| {
                 let mut map: HashMap<Range, [bool; 2]> = HashMap::new();
                 for &n in self.call_index().holder.keys() {
@@ -1167,7 +1168,11 @@ impl KilnSubject<'_> {
                 map
             })
             .get(&r)
-            .copied()
+            .copied();
+        match (call_t, self.tree_expression_tiers(r)) {
+            (Some(a), Some(b)) => Some([a[0] || b[0], a[1] || b[1]]),
+            (a, b) => a.or(b),
+        }
     }
 
     /// §7.4 rule 3 for an expression: its extent; else the outermost macro
@@ -1222,7 +1227,7 @@ enum Shape {
 /// Where a call passes the object of a function with an explicit object
 /// parameter ([`KilnSubject::explicit_object`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Object {
+pub(super) enum Object {
     /// Written before the callee: `s.f(2)`.
     Before,
     /// Implicit: `f(2)` in a member function.

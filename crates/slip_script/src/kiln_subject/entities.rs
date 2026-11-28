@@ -71,7 +71,7 @@ pub(super) fn function_kind(k: DeclKind) -> bool {
 }
 
 /// A template parameter.
-fn template_parm_kind(k: DeclKind) -> bool {
+pub(super) fn template_parm_kind(k: DeclKind) -> bool {
     matches!(
         k,
         DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm

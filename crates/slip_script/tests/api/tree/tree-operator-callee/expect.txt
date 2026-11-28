@@ -1,0 +1,7 @@
+transform <id>
+report - note "binary ba && bb op=&& callee=builtin"
+report - note "binary ia == ib op=== callee=builtin"
+report - note "binary la && lb op=&& callee=user"
+report - note "binary na != nb op=!= callee=user"
+report - note "binary na == nb op=== callee=user"
+report - note "unary !ba op=! callee=builtin"

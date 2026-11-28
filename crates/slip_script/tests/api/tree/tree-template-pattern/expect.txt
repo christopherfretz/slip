@@ -1,0 +1,5 @@
+transform <id>
+report - note "classes=0"
+report - note "template Pair binaries=1 tparams=1"
+report - note "template add binaries=1 tparams=1"
+report - note "templates=2"

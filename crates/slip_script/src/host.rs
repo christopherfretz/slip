@@ -21,6 +21,7 @@ use slip_model::{Counter, Digest};
 use crate::effects::{Effect, Effects};
 use crate::output::{Changed, Edit, Piece, Report, RunOutput};
 use crate::subject::{Entity, File, PlaceOf, Range, Subject, Value};
+use crate::tree::{Part, Syntax};
 use crate::wire::{self, Errc, Operation};
 
 /// Where a host call writes its answer (Kiln's `HostOut`, without its
@@ -361,6 +362,7 @@ impl<'s> Host<'s> {
         let mut counters = vec![
             Counter { name: "api.edits".to_owned(), value: out.edits.len() as u64 },
             Counter { name: "api.reports".to_owned(), value: out.reports.len() as u64 },
+            Counter { name: "api.tree_built".to_owned(), value: self.subject.tree_built() },
         ];
         for (name, n) in self.used {
             counters.push(Counter { name: format!("api.op.{name}"), value: n });
@@ -450,6 +452,15 @@ impl<'s> Host<'s> {
         match self.value_arg(h)? {
             Value::Entity(e) => Ok(e),
             v => Err(self.wrong_kind(v, "an entity")),
+        }
+    }
+
+    /// A live written-tree node (a declaration, a reference or an expression):
+    /// refuses an entity with `wrong_kind`.
+    pub(crate) fn node_arg(&self, h: u64) -> Step<Value> {
+        match self.value_arg(h)? {
+            v @ Value::Entity(_) => Err(self.wrong_kind(v, "a written-tree node")),
+            v => Ok(v),
         }
     }
 
@@ -618,7 +629,7 @@ impl<'s> Host<'s> {
                 }
             }
             wire::OP_ENTITY_OF => match self.value_arg(ints[0])? {
-                Value::Declaration(d) => Answer::Info(Some(Value::Entity(s.entity_of(d)))),
+                Value::Declaration(d) => Answer::Info(s.entity_of_opt(d).map(Value::Entity)),
                 v => return Err(self.wrong_kind(v, "a declaration")),
             },
             wire::OP_LOOKUP_IN => {
@@ -707,11 +718,28 @@ impl<'s> Host<'s> {
                     }
                 }
             }
-            wire::OP_CALLEE_OF | wire::OP_CALLEE_REFERENCE_OF | wire::OP_ARGUMENTS_AS_WRITTEN => {
+            wire::OP_CALLEE_OF => {
+                let v = self.value_arg(ints[0])?;
+                let Value::Expression(x) = v else {
+                    return Err(self.wrong_kind(v, "a call or an operator expression"));
+                };
+                match s.callee_or_operator(x) {
+                    Ok(e) => Answer::Info(e.map(Value::Entity)),
+                    Err(Errc::WrongKind) => {
+                        return Err(self.wrong_kind(v, "a call or an operator expression"));
+                    }
+                    Err(errc) => {
+                        return Err(Stop::Internal(format!(
+                            "Subject::callee_or_operator gave {} for an expression",
+                            errc.name()
+                        )));
+                    }
+                }
+            }
+            wire::OP_CALLEE_REFERENCE_OF | wire::OP_ARGUMENTS_AS_WRITTEN => {
                 let v = self.value_arg(ints[0])?;
                 let Value::Expression(x) = v else { return Err(self.wrong_kind(v, "a call")) };
                 let answer = match row.op {
-                    wire::OP_CALLEE_OF => s.callee(x).map(|e| Answer::Info(Some(Value::Entity(e)))),
                     wire::OP_CALLEE_REFERENCE_OF => {
                         s.callee_reference(x).map(|r| Answer::Info(Some(Value::Reference(r))))
                     }
@@ -723,6 +751,70 @@ impl<'s> Host<'s> {
                     Some(a) => a,
                     None => return Err(self.wrong_kind(v, "a call")),
                 }
+            }
+            wire::OP_SYNTAX_OF => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Word(s.syntax_of(v) as u64)
+            }
+            wire::OP_OPERATOR_OF => {
+                let v = self.value_arg(ints[0])?;
+                let Value::Expression(x) = v else {
+                    return Err(self.wrong_kind(v, "an expression"));
+                };
+                Answer::Word(s.operator_of(x) as u64)
+            }
+            wire::OP_PARENT_NODE_OF => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Info(s.parent_node_of(v))
+            }
+            wire::OP_PART_OF => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Word(s.part_of(v) as u64)
+            }
+            wire::OP_CHILD_OF => {
+                let v = self.node_arg(ints[0])?;
+                let Some(part) = Part::from_u64(ints[1]).filter(|&p| p != Part::None) else {
+                    return refuse(Errc::InvalidArgument, "not a valid part");
+                };
+                let syntax = s.syntax_of(v);
+                if !syntax.has_singular_part(part) {
+                    return Err(self.refusal_at(
+                        v,
+                        Errc::InvalidArgument,
+                        format!("syntax {syntax:?} has no singular part {part:?}"),
+                    ));
+                }
+                Answer::Info(s.child_of(v, part))
+            }
+            wire::OP_CHILDREN_OF_PART => {
+                let v = self.node_arg(ints[0])?;
+                let Some(part) = Part::from_u64(ints[1]).filter(|&p| p != Part::None) else {
+                    return refuse(Errc::InvalidArgument, "not a valid part");
+                };
+                let syntax = s.syntax_of(v);
+                if !syntax.has_list_part(part) {
+                    return Err(self.refusal_at(
+                        v,
+                        Errc::InvalidArgument,
+                        format!("syntax {syntax:?} has no list part {part:?}"),
+                    ));
+                }
+                Answer::Values(s.children_of_part(v, part))
+            }
+            wire::OP_CHILDREN_OF => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Values(s.children_of(v))
+            }
+            wire::OP_NODES_OF => {
+                let Some(syntax) = Syntax::from_u64(ints[0]).filter(|&k| k != Syntax::None) else {
+                    return refuse(Errc::InvalidArgument, "not a valid syntax");
+                };
+                let within = if ints[1] == 0 { None } else { Some(self.node_arg(ints[1])?) };
+                Answer::Values(s.nodes_of(syntax, within))
+            }
+            wire::OP_ENCLOSING_DECLARATION_OF => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Info(s.enclosing_declaration_of(v).map(Value::Declaration))
             }
             _ if row.effect => self.effect(row, ints, bytes)?,
             _ => unreachable!("operation {} is in the table and not dispatched", row.op),

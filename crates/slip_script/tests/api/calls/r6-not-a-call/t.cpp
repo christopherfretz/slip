@@ -1,2 +1,2 @@
 int f(int);
-int y = f(1 + 2);
+int y = f(1);

@@ -797,7 +797,7 @@ fn s3_5_unknown_operation_is_254() {
     let w = world();
     let mut h = host(&w.fake);
     let mut unknown: Vec<u32> =
-        vec![0, 1, 25, 31, 38, 47, 52, 63, 69, 79, 85, 255, 256, 1 << 16, u32::MAX];
+        vec![0, 1, 25, 31, 38, 47, 61, 63, 69, 79, 85, 255, 256, 1 << 16, u32::MAX];
     unknown.extend(3..=15);
     for op in unknown {
         for (i, b) in [(vec![], vec![]), (vec![1, 2], vec![]), (vec![], b"x".to_vec())] {
@@ -1348,6 +1348,7 @@ fn s7_6_finish_is_canonical_with_counters() {
             ("api.op.lookup", 2),
             ("api.op.references_to", 1),
             ("api.reports", 0),
+            ("api.tree_built", 0),
             ("api.unresolved_spelling_matches", 0)
         ]
     );
@@ -1867,4 +1868,110 @@ fn wp118_rebuilt_file_is_not_editable() {
         .expect("the snippet parses");
         assert_eq!(out.edits.len(), editable as usize, "{:?}", out.edits);
     }
+}
+
+/// §6.9 (WP-181): wire operations 52..=60 through the host over a `FakeSubject`.
+#[test]
+fn s6_9_written_tree_wire_ops() {
+    use slip_script::fake::FakeTreeNode;
+    use slip_script::subject::Value;
+    use slip_script::tree::{Op, Part, Syntax};
+
+    let mut w = world();
+    let main_d_raw = w.fake.declarations(w.main).unwrap()[0];
+    let call_raw = w.fake.calls_to(w.foo).unwrap()[0];
+    let call_args = w.fake.arguments(call_raw).unwrap();
+    let ref_raw = w.fake.callee_reference(call_raw).unwrap();
+    let main_decl = Value::Declaration(main_d_raw);
+    let call_expr = Value::Expression(call_raw);
+    let arg_a = Value::Expression(call_args[0]);
+    let arg_b = Value::Expression(call_args[1]);
+    let callee_ref = Value::Reference(ref_raw);
+    w.fake.tree = vec![
+        FakeTreeNode {
+            value: main_decl,
+            parent: None,
+            syntax: Syntax::FunctionDeclaration,
+            part: Part::None,
+            op: Op::None,
+        },
+        FakeTreeNode {
+            value: call_expr,
+            parent: Some(main_decl),
+            syntax: Syntax::Call,
+            part: Part::Statements,
+            op: Op::None,
+        },
+        FakeTreeNode {
+            value: callee_ref,
+            parent: Some(call_expr),
+            syntax: Syntax::None,
+            part: Part::Callee,
+            op: Op::None,
+        },
+        FakeTreeNode {
+            value: arg_a,
+            parent: Some(call_expr),
+            syntax: Syntax::Literal,
+            part: Part::Arguments,
+            op: Op::None,
+        },
+        FakeTreeNode {
+            value: arg_b,
+            parent: Some(call_expr),
+            syntax: Syntax::Literal,
+            part: Part::Arguments,
+            op: Op::None,
+        },
+    ];
+    w.fake.tree_built = 1;
+
+    let mut h = host(&w.fake);
+    let foo = one(&mut h, "lib::foo");
+    let main_e = one(&mut h, "main");
+    let main_d = ints(&mut h, wire::OP_DECLARATIONS_OF, &[main_e], &[])[0];
+    let call_h = ints(&mut h, wire::OP_CALLS_TO, &[foo], &[])[0];
+    let args = ints(&mut h, wire::OP_ARGUMENTS_AS_WRITTEN, &[call_h], &[]);
+    let ref_h = v(&mut h, wire::OP_CALLEE_REFERENCE_OF, &[call_h]);
+
+    assert_eq!(v(&mut h, wire::OP_SYNTAX_OF, &[call_h]), Syntax::Call as u64);
+    assert_eq!(v(&mut h, wire::OP_SYNTAX_OF, &[ref_h]), Syntax::None as u64);
+    assert_eq!(v(&mut h, wire::OP_OPERATOR_OF, &[call_h]), Op::None as u64);
+    assert_eq!(v(&mut h, wire::OP_PARENT_NODE_OF, &[call_h]), main_d);
+    assert_eq!(v(&mut h, wire::OP_PARENT_NODE_OF, &[main_d]), 0);
+    assert_eq!(v(&mut h, wire::OP_PART_OF, &[call_h]), Part::Statements as u64);
+    assert_eq!(v(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Callee as u64]), ref_h);
+    assert_eq!(
+        ints(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::Arguments as u64], &[]),
+        args
+    );
+    assert_eq!(ints(&mut h, wire::OP_CHILDREN_OF, &[call_h], &[]), vec![ref_h, args[0], args[1]]);
+    assert_eq!(ints(&mut h, wire::OP_NODES_OF, &[Syntax::Literal as u64, 0], &[]), args);
+    assert_eq!(ints(&mut h, wire::OP_NODES_OF, &[Syntax::Literal as u64, call_h], &[]), args);
+    assert_eq!(v(&mut h, wire::OP_ENCLOSING_DECLARATION_OF, &[args[0]]), main_d);
+    assert_eq!(v(&mut h, wire::OP_ENCLOSING_DECLARATION_OF, &[main_d]), 0);
+
+    // Errors: entity -> wrong_kind; invalid part / list-singular mismatch -> invalid_argument.
+    assert_eq!(status(&mut h, wire::OP_SYNTAX_OF, &[foo], &[]), errc(Errc::WrongKind));
+    assert_eq!(status(&mut h, wire::OP_OPERATOR_OF, &[main_d], &[]), errc(Errc::WrongKind));
+    assert_eq!(
+        status(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Left as u64], &[]),
+        errc(Errc::InvalidArgument)
+    );
+    assert_eq!(
+        status(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Arguments as u64], &[]),
+        errc(Errc::InvalidArgument)
+    );
+    assert_eq!(
+        status(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::Callee as u64], &[]),
+        errc(Errc::InvalidArgument)
+    );
+    assert_eq!(
+        status(&mut h, wire::OP_NODES_OF, &[Syntax::None as u64, 0], &[]),
+        errc(Errc::InvalidArgument)
+    );
+    assert_eq!(
+        status(&mut h, wire::OP_NODES_OF, &[Syntax::Call as u64, foo], &[]),
+        errc(Errc::WrongKind)
+    );
 }

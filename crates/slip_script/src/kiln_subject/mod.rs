@@ -32,6 +32,7 @@ use slip_model::keys::Rule;
 use crate::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use crate::tree::{Op, Part, Syntax};
 use crate::wire::{self, Errc};
 
 mod calls;
@@ -39,10 +40,12 @@ mod entities;
 mod keys;
 mod lookup;
 mod references;
+mod tree;
 
 pub use calls::{CallSite, ExtentCensus, NoExtent};
 pub use keys::{Keyed, Why};
 pub use references::name_token;
+pub use tree::NODE_ENTRY_BYTES;
 
 /// Unit order (§1): `slip_kiln::ranges`' comparator (WP-084), which
 /// replaced WP-083's own, except that an invalid location (a declaration
@@ -93,6 +96,10 @@ pub struct KilnSubject<'u> {
     calls: OnceLock<calls::Index>,
     /// The tiers of each extent of a live expression (`calls.rs`).
     call_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
+    /// The written tree parent map, built lazily on first tree query (`tree.rs`).
+    tree: OnceLock<tree::Tree>,
+    /// The tiers of each extent of a written-tree expression (`tree.rs`).
+    tree_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
     /// The running key server, inside `with_keys` (`keys.rs`).
     keys: Mutex<Option<keys::Link>>,
     /// What the holder of a reference reads of Kiln's tables (`keys.rs`).
@@ -170,6 +177,8 @@ impl<'u> KilnSubject<'u> {
             ref_names: OnceLock::new(),
             calls: OnceLock::new(),
             call_tiers: OnceLock::new(),
+            tree: OnceLock::new(),
+            tree_tiers: OnceLock::new(),
             keys: Mutex::new(None),
             key_tables: OnceLock::new(),
             key_state: keys::KeyState::default(),
@@ -245,10 +254,13 @@ impl Subject for KilnSubject<'_> {
         match v {
             Value::Entity(Entity(n)) => self.decl(n).is_some_and(|d| self.is_entity(d)),
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).is_some_and(|d| self.is_declaration(d))
+                self.tree.get().is_some_and(|t| t.has_decl(n))
+                    || self.decl(n).is_some_and(|d| self.is_declaration(d))
             }
             Value::Reference(r) => self.reference_is_live(r),
-            Value::Expression(Expression(n)) => self.expression_live(n),
+            Value::Expression(Expression(n)) => {
+                self.tree.get().is_some_and(|t| t.has_expr(n)) || self.expression_live(n)
+            }
         }
     }
 
@@ -500,5 +512,53 @@ impl Subject for KilnSubject<'_> {
                 content: slip_model::hash::content_digest(&[]),
             },
         }
+    }
+
+    fn entity_of_opt(&self, d: Declaration) -> Option<Entity> {
+        self.tree_entity_of_opt(d)
+    }
+
+    fn callee_or_operator(&self, x: Expression) -> Result<Option<Entity>, Errc> {
+        self.tree_callee_or_operator(x)
+    }
+
+    fn tree_built(&self) -> u64 {
+        self.is_tree_built()
+    }
+
+    fn syntax_of(&self, v: Value) -> Syntax {
+        self.tree_syntax_of(v)
+    }
+
+    fn operator_of(&self, x: Expression) -> Op {
+        self.tree_operator_of(x)
+    }
+
+    fn parent_node_of(&self, v: Value) -> Option<Value> {
+        self.tree_parent_node_of(v)
+    }
+
+    fn part_of(&self, v: Value) -> Part {
+        self.tree_part_of(v)
+    }
+
+    fn child_of(&self, v: Value, part: Part) -> Option<Value> {
+        self.tree_child_of(v, part)
+    }
+
+    fn children_of_part(&self, v: Value, part: Part) -> Vec<Value> {
+        self.tree_children_of_part(v, part)
+    }
+
+    fn children_of(&self, v: Value) -> Vec<Value> {
+        self.tree_children_of(v)
+    }
+
+    fn nodes_of(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        self.tree_nodes_of(syntax, within)
+    }
+
+    fn enclosing_declaration_of(&self, v: Value) -> Option<Declaration> {
+        self.tree_enclosing_declaration_of(v)
     }
 }

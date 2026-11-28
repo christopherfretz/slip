@@ -1,8 +1,8 @@
 // spec: §6.7 rule 6
 // `callee_of`, `callee_reference_of` and `arguments_as_written` throw
 // `wrong_kind` for an `info` that is not a call (spec/api.md §6.7 rule 6):
-// an expression that is not a call (the argument `1 + 2`), an entity, a
-// declaration, a reference.
+// an expression that is neither a call nor an operator (the literal `1`),
+// an entity, a declaration, a reference.
 #include <slip/meta.h>
 
 using namespace slip;

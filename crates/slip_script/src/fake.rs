@@ -16,6 +16,7 @@ use crate::host::Out;
 use crate::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use crate::tree::{Op, Part, Syntax};
 use crate::wire::{self, Errc};
 
 /// A file of the fake subject.
@@ -167,6 +168,16 @@ impl FakeExpression {
     }
 }
 
+/// A written-tree node entry in a [`FakeSubject`] (listed in source order).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeTreeNode {
+    pub value: Value,
+    pub parent: Option<Value>,
+    pub syntax: Syntax,
+    pub part: Part,
+    pub op: Op,
+}
+
 /// A subject unit described literally. `Entity(0)` is the global
 /// namespace; files are numbered from 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +187,11 @@ pub struct FakeSubject {
     pub declarations: Vec<FakeDeclaration>,
     pub references: Vec<FakeReference>,
     pub expressions: Vec<FakeExpression>,
+    /// Optional written-tree nodes, listed in source order of first written
+    /// token, for tests of the §6.9 wire operations.
+    pub tree: Vec<FakeTreeNode>,
+    /// Reported as `api.tree_built`.
+    pub tree_built: u64,
     /// Ranges inside a macro argument (§5.4 tier 1): a range given out that
     /// lies in one of these has tier 1.
     pub tier1: Vec<Range>,
@@ -219,6 +235,8 @@ impl FakeSubject {
             declarations: Vec::new(),
             references: Vec::new(),
             expressions: Vec::new(),
+            tree: Vec::new(),
+            tree_built: 0,
             tier1: Vec::new(),
             both: Vec::new(),
             nearest: Vec::new(),
@@ -663,6 +681,71 @@ impl Subject for FakeSubject {
             size: file.text.len() as u64,
             content: slip_model::hash::content_digest(&file.text),
         }
+    }
+
+    fn tree_built(&self) -> u64 {
+        self.tree_built
+    }
+
+    fn syntax_of(&self, v: Value) -> Syntax {
+        self.tree.iter().find(|n| n.value == v).map_or(Syntax::None, |n| n.syntax)
+    }
+
+    fn operator_of(&self, x: Expression) -> Op {
+        self.tree.iter().find(|n| n.value == Value::Expression(x)).map_or(Op::None, |n| n.op)
+    }
+
+    fn parent_node_of(&self, v: Value) -> Option<Value> {
+        self.tree.iter().find(|n| n.value == v).and_then(|n| n.parent)
+    }
+
+    fn part_of(&self, v: Value) -> Part {
+        self.tree.iter().find(|n| n.value == v).map_or(Part::None, |n| n.part)
+    }
+
+    fn child_of(&self, v: Value, part: Part) -> Option<Value> {
+        self.tree.iter().find(|n| n.parent == Some(v) && n.part == part).map(|n| n.value)
+    }
+
+    fn children_of_part(&self, v: Value, part: Part) -> Vec<Value> {
+        self.tree
+            .iter()
+            .filter(|n| n.parent == Some(v) && n.part == part)
+            .map(|n| n.value)
+            .collect()
+    }
+
+    fn children_of(&self, v: Value) -> Vec<Value> {
+        self.tree.iter().filter(|n| n.parent == Some(v)).map(|n| n.value).collect()
+    }
+
+    fn nodes_of(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        let is_inside = |mut v: Value, root: Value| -> bool {
+            loop {
+                if v == root {
+                    return true;
+                }
+                match self.parent_node_of(v) {
+                    Some(p) => v = p,
+                    None => return false,
+                }
+            }
+        };
+        self.tree
+            .iter()
+            .filter(|n| n.syntax == syntax && within.is_none_or(|w| is_inside(n.value, w)))
+            .map(|n| n.value)
+            .collect()
+    }
+
+    fn enclosing_declaration_of(&self, mut v: Value) -> Option<Declaration> {
+        while let Some(p) = self.parent_node_of(v) {
+            if let Value::Declaration(d) = p {
+                return Some(d);
+            }
+            v = p;
+        }
+        None
     }
 }
 

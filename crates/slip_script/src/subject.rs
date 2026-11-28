@@ -17,6 +17,7 @@
 //! the host cannot see. Numbers of different sorts are independent
 //! (`Entity(3)` and `Declaration(3)` are unrelated).
 
+use crate::tree::{Op, Part, Syntax};
 use crate::wire::Errc;
 
 /// An entity of the subject unit (§5.1).
@@ -284,4 +285,82 @@ pub trait Subject {
     /// file is a host failure when a report asks.
     fn place(&self, v: Value) -> PlaceOf;
     fn file_ref(&self, f: File) -> slip_model::FileRef;
+
+    // -----------------------------------------------------------------------
+    // The written tree (`spec/api.md` §6.9, WP-181).
+    //
+    // Defaults let existing test subjects (e.g. `Liar` wrappers in `tests/`)
+    // keep working without overriding tree methods they do not exercise.
+
+    /// Like [`Subject::entity_of`], returning `None` for a written declaration
+    /// that does not declare a single entity (e.g. a `using namespace`
+    /// directive or a `static_assert`).
+    fn entity_of_opt(&self, d: Declaration) -> Option<Entity> {
+        Some(self.entity_of(d))
+    }
+
+    /// §6.7 rule 4 / §6.9: the resolved callee of a call or operator
+    /// expression. `Ok(Some(e))` for a direct call or user-defined operator;
+    /// `Ok(None)` for a built-in operator or an indirect/dependent call;
+    /// `Err(Errc::WrongKind)` for any expression that is neither a call nor
+    /// an operator.
+    fn callee_or_operator(&self, x: Expression) -> Result<Option<Entity>, Errc> {
+        self.callee(x).map(Some).ok_or(Errc::WrongKind)
+    }
+
+    /// Whether the written tree was built during this run (0 or 1), emitted as
+    /// the `api.tree_built` counter in [`crate::host::Host::finish`].
+    fn tree_built(&self) -> u64 {
+        0
+    }
+
+    /// §6.9: the syntactic kind of a written-tree node (declaration,
+    /// expression or reference). Returns `Syntax::None` for a reference.
+    fn syntax_of(&self, _v: Value) -> Syntax {
+        Syntax::None
+    }
+
+    /// §6.9: the operator as written on an expression, or `Op::None`.
+    fn operator_of(&self, _x: Expression) -> Op {
+        Op::None
+    }
+
+    /// §6.9: the parent node of `v`, or `None` for a root (top-level) node.
+    fn parent_node_of(&self, _v: Value) -> Option<Value> {
+        None
+    }
+
+    /// §6.9: the part of its parent that `v` fills, or `Part::None` for a root.
+    fn part_of(&self, _v: Value) -> Part {
+        Part::None
+    }
+
+    /// §6.9: the child in singular part `part` of `v`, or `None` when absent.
+    /// The host validates `syntax_of(v).has_singular_part(part)` first.
+    fn child_of(&self, _v: Value, _part: Part) -> Option<Value> {
+        None
+    }
+
+    /// §6.9: the children in list part `part` of `v`, in source order.
+    /// The host validates `syntax_of(v).has_list_part(part)` first.
+    fn children_of_part(&self, _v: Value, _part: Part) -> Vec<Value> {
+        Vec::new()
+    }
+
+    /// §6.9: every child of `v` across all parts, in source order.
+    fn children_of(&self, _v: Value) -> Vec<Value> {
+        Vec::new()
+    }
+
+    /// §6.9: every node of syntactic kind `syntax` in `within` (inclusive) or
+    /// the whole unit (`None`), in source order of first written token.
+    fn nodes_of(&self, _syntax: Syntax, _within: Option<Value>) -> Vec<Value> {
+        Vec::new()
+    }
+
+    /// §6.9: the nearest enclosing written declaration strictly above `v`, or
+    /// `None` if none.
+    fn enclosing_declaration_of(&self, _v: Value) -> Option<Declaration> {
+        None
+    }
 }

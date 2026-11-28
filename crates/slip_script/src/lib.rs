@@ -13,4 +13,5 @@ pub mod resource;
 #[cfg(feature = "testing")]
 pub mod script_test;
 pub mod subject;
+pub mod tree;
 pub mod wire;
