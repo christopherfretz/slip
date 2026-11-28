@@ -107,6 +107,8 @@ fn ok_shard(job: &Job) -> Shard {
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
