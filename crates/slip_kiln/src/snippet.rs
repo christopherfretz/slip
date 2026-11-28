@@ -317,6 +317,47 @@ pub fn parse_with_tables<R>(
     parse_on(snippet, extra, None, true, f)
 }
 
+/// [`parse_with`] with Kiln's preprocessing record (`Unit::pp_record`) enabled.
+///
+/// Because Kiln's `PpRecord` is neither `Send` nor `Sync`, `f` runs on the
+/// front-end thread before the preprocessor is dropped, and therefore must be
+/// `Send` and return `R: Send`.
+pub fn parse_with_pp_record<R: Send>(
+    snippet: &Snippet<'_>,
+    extra: &Extra<'_>,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
+) -> Result<R, String> {
+    let checked = check(snippet)?;
+    let lang = Language::new(snippet.std, extra)?;
+    let checked = &checked;
+    let lang = &lang;
+    on_front_end_thread(lang, move || front_end_with_pp_record(snippet, checked, lang, f))
+}
+
+/// Like [`parse_with_pp_record`], parsing two snippets (pre-image and
+/// post-image) on the same front-end thread so both [`Parsed`] values with
+/// their `PpRecord`s are alive simultaneously inside `f`.
+pub fn parse_pair_with_pp_record<R: Send>(
+    pre: &Snippet<'_>,
+    post: &Snippet<'_>,
+    extra: &Extra<'_>,
+    f: impl FnOnce(&Parsed<'_>, &Parsed<'_>) -> R + Send,
+) -> Result<R, String> {
+    let checked_pre = check(pre)?;
+    let checked_post = check(post)?;
+    let lang_pre = Language::new(pre.std, extra)?;
+    let lang_post = Language::new(post.std, extra)?;
+    let checked_pre = &checked_pre;
+    let checked_post = &checked_post;
+    let lang_pre = &lang_pre;
+    let lang_post = &lang_post;
+    on_front_end_thread(lang_pre, move || {
+        front_end_with_pp_record(pre, checked_pre, lang_pre, |p1| {
+            front_end_with_pp_record(post, checked_post, lang_post, |p2| f(p1, p2))
+        })?
+    })
+}
+
 /// [`parse_with`] with the front end's thread given `stack` bytes instead
 /// of `kiln`'s default (`-fkiln-stack-size=`; the tests of the stack
 /// guard), and the two tables of [`parse_with_tables`] when `tables`.
@@ -1413,6 +1454,62 @@ fn front_end(
         interner,
         lex,
     })
+}
+
+/// Like [`front_end`], with `pp_record = true` and running `f` on the
+/// front-end thread while `pp` (and its `PpRecord`) is still alive.
+fn front_end_with_pp_record<R>(
+    snippet: &Snippet<'_>,
+    checked: &Checked<'_>,
+    lang: &Language,
+    f: impl FnOnce(&Parsed<'_>) -> R,
+) -> Result<R, String> {
+    let sm = SourceManager::new();
+    sm.set_macro_prefix_map(&lang.args.macro_prefix_map);
+    sm.set_source_path_style(lang.args.source_path_style);
+    let interner = Arc::new(Interner::new());
+    let buffer = SharedBuffer::new();
+    let diag_opts = lang.diag_options();
+    let target = lang.sema_target()?;
+    let popts = lang.parse_options();
+    let limits = lang.args.constexpr.limits();
+    let features = lang.features()?;
+
+    let (main_path, main_text) = snippet.files[checked.main];
+    let main_file = sm
+        .add_virtual(main_path, main_text.to_owned())
+        .map_err(|_| "the source manager's location space is exhausted".to_owned())?;
+    let loaded = std::rc::Rc::new(std::cell::RefCell::new(vec![(main_file, checked.main)]));
+
+    let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
+    let mut pp_opts = lang.pp_options();
+    pp_opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    configure(&mut pp, snippet, checked, lang, &loaded, features);
+    pp.enter_main_file(main_file);
+    let (tu, pp) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
+    let lex = *pp.lex_options();
+    engine.flush();
+    let errors = engine.error_count();
+    let warnings = engine.warning_count();
+    let diagnostics = buffer.contents();
+    let loaded_vec = loaded.borrow().clone();
+    let paths: HashMap<FileId, &str> =
+        loaded_vec.iter().map(|&(file, index)| (file, snippet.files[index].0)).collect();
+    let parsed = Parsed {
+        sm: &sm,
+        ast: &tu.ast,
+        oven: &tu.oven,
+        main_file,
+        errors,
+        warnings,
+        diagnostics,
+        paths: &paths,
+        unit: crate::Unit::of_snippet(&tu.ast, &sm, &tu.oven, &interner, lex, main_file, errors)
+            .with_pp_record(pp.record()),
+    };
+    catch_unwind(AssertUnwindSafe(|| f(&parsed)))
+        .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
 }
 
 /// `#if`'s integer model for the target (`Job::configure_preprocessor`).

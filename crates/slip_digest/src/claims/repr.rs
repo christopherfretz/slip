@@ -1,0 +1,502 @@
+//! Value-representation and scalar-type checks (`docs/design/08-transform-api-v1.md`
+//! §7.3 rules 4 & 5, WP-186).
+//!
+//! No `slip_script` dependency; pure over Kiln's AST types and `ConstValue`s.
+
+use slip_kiln::kiln::ast::consts::{ConstValue, FloatKind, NullKind, Scalar};
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::types::{BuiltinType, FloatFormat, TypeView};
+use slip_kiln::kiln::ast::{Ast, ConstValueId, DeclId, QualType};
+use slip_model::claims::{AssumedValue, FloatFormatTag};
+
+/// Comparable scalar value for the differential test hook (WP-186 deliverable 7).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DiffValue {
+    Bool(bool),
+    /// Two's-complement bits truncated to `width` (for `signed`, sign-extended
+    /// to `i128` via [`Self::as_i128`]; stored canonically masked to `width`).
+    Int {
+        signed: bool,
+        width: u32,
+        bits: u128,
+    },
+    /// Floating-point value representation with padding bits masked to zero.
+    Float {
+        format: FloatFormatTag,
+        bits: u128,
+    },
+    NullPtr,
+}
+
+/// Internal evaluator value carrying the expression's type when available.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EvalValue {
+    Bool(bool),
+    Int {
+        signed: bool,
+        width: u32,
+        /// Unsigned/two's-complement bit pattern masked to `width` bits.
+        bits: u128,
+    },
+    Float {
+        format: FloatFormatTag,
+        /// Raw bit pattern; value-representation comparisons mask by
+        /// `format.value_mask()` so padding bits are never compared.
+        bits: u128,
+    },
+    NullPtr,
+    /// Constant byte string (for string-literal arguments of root assumptions).
+    Bytes(Vec<u8>),
+}
+
+impl EvalValue {
+    pub fn to_diff(&self) -> Option<DiffValue> {
+        match self {
+            EvalValue::Bool(b) => Some(DiffValue::Bool(*b)),
+            EvalValue::Int { signed, width, bits } => Some(DiffValue::Int {
+                signed: *signed,
+                width: *width,
+                bits: mask_bits(*bits, *width),
+            }),
+            EvalValue::Float { format, bits } => {
+                Some(DiffValue::Float { format: *format, bits: *bits & format.value_mask() })
+            }
+            EvalValue::NullPtr => Some(DiffValue::NullPtr),
+            EvalValue::Bytes(_) => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match *self {
+            EvalValue::Bool(b) => Some(b),
+            EvalValue::Int { bits, width, .. } => Some(mask_bits(bits, width) != 0),
+            EvalValue::Float { format, bits } => {
+                // Any non-zero magnitude bit (i.e. anything other than +0.0 / -0.0)
+                // converts to `true`; sign bit is the top value bit.
+                let v = bits & format.value_mask();
+                let sign_bit = 1u128 << (format.value_bits() - 1);
+                Some((v & !sign_bit) != 0)
+            }
+            EvalValue::NullPtr => Some(false),
+            EvalValue::Bytes(_) => None,
+        }
+    }
+
+    /// Sign-extended `i128` value for signed integers, or zero-extended `i128`
+    /// for unsigned integers that fit.
+    pub fn as_i128(&self) -> Option<i128> {
+        match *self {
+            EvalValue::Bool(b) => Some(i128::from(b)),
+            EvalValue::Int { signed, width, bits } => {
+                let m = mask_bits(bits, width);
+                if signed { Some(sign_extend(m, width)) } else { i128::try_from(m).ok() }
+            }
+            _ => None,
+        }
+    }
+
+    /// Exact unsigned `u128` for unsigned integers or non-negative signed integers.
+    pub fn as_u128(&self) -> Option<u128> {
+        match *self {
+            EvalValue::Bool(b) => Some(u128::from(b)),
+            EvalValue::Int { signed, width, bits } => {
+                let m = mask_bits(bits, width);
+                if signed {
+                    let s = sign_extend(m, width);
+                    u128::try_from(s).ok()
+                } else {
+                    Some(m)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn format_human(&self) -> String {
+        match self {
+            EvalValue::Bool(b) => format!("bool({b})"),
+            EvalValue::Int { signed: true, width, bits } => {
+                format!("i{width}({})", sign_extend(mask_bits(*bits, *width), *width))
+            }
+            EvalValue::Int { signed: false, width, bits } => {
+                format!("u{width}({})", mask_bits(*bits, *width))
+            }
+            EvalValue::Float { format, bits } => {
+                format!("float({}:0x{:x})", format.name(), *bits & format.value_mask())
+            }
+            EvalValue::NullPtr => "nullptr".to_owned(),
+            EvalValue::Bytes(b) => format!("bytes(len={})", b.len()),
+        }
+    }
+}
+
+pub fn mask_bits(bits: u128, width: u32) -> u128 {
+    if width == 0 {
+        0
+    } else if width >= 128 {
+        bits
+    } else {
+        bits & ((1u128 << width) - 1)
+    }
+}
+
+pub fn sign_extend(bits: u128, width: u32) -> i128 {
+    if width == 0 {
+        0
+    } else if width >= 128 {
+        bits as i128
+    } else {
+        let shift = 128 - width;
+        ((bits << shift) as i128) >> shift
+    }
+}
+
+pub fn float_kind_to_tag(k: FloatKind) -> FloatFormatTag {
+    match k {
+        FloatKind::Half => FloatFormatTag::Half,
+        FloatKind::BFloat16 => FloatFormatTag::BFloat16,
+        FloatKind::Single => FloatFormatTag::Float,
+        FloatKind::Double => FloatFormatTag::Double,
+        FloatKind::X87Extended => FloatFormatTag::X87Extended,
+        FloatKind::Quad => FloatFormatTag::Quad,
+    }
+}
+
+pub fn float_format_to_tag(f: FloatFormat) -> Option<FloatFormatTag> {
+    Some(match f {
+        FloatFormat::IeeeHalf => FloatFormatTag::Half,
+        FloatFormat::BFloat => FloatFormatTag::BFloat16,
+        FloatFormat::IeeeSingle => FloatFormatTag::Float,
+        FloatFormat::IeeeDouble => FloatFormatTag::Double,
+        FloatFormat::X87Extended => FloatFormatTag::X87Extended,
+        FloatFormat::IeeeQuad => FloatFormatTag::Quad,
+        FloatFormat::PpcDoubleDouble => return None,
+    })
+}
+
+/// Convert a Kiln `ConstValueId` (in `consts`) to [`EvalValue`], if it is a
+/// scalar non-pointer constant.
+pub fn const_value_to_eval(
+    ast: &Ast,
+    consts: &slip_kiln::kiln::ast::consts::ConstStore,
+    id: ConstValueId,
+) -> Option<EvalValue> {
+    let ConstValue::Scalar(s) = consts.get(id) else {
+        return None;
+    };
+    match s {
+        Scalar::Bool { value, .. } => Some(EvalValue::Bool(value)),
+        Scalar::Int { signed, bits, .. } => {
+            let width = bits.width();
+            let raw = bits.to_u128()?;
+            Some(EvalValue::Int { signed, width, bits: mask_bits(raw, width) })
+        }
+        Scalar::Float { kind, bits, .. } => {
+            let format = float_kind_to_tag(kind);
+            Some(EvalValue::Float { format, bits: bits & format.value_mask() })
+        }
+        Scalar::Null { ty, kind } => {
+            // Only `std::nullptr_t` is a non-pointer scalar null; null pointer
+            // constants of pointer / member-pointer types are excluded.
+            if kind == NullKind::Pointer
+                && matches!(ast.types.canonical_view(ty), TypeView::Builtin(BuiltinType::NullPtr))
+            {
+                Some(EvalValue::NullPtr)
+            } else {
+                None
+            }
+        }
+        Scalar::Pointer { .. } | Scalar::MemberPtr { .. } | Scalar::Reflection { .. } => None,
+    }
+}
+
+/// Convert an [`AssumedValue`] to [`EvalValue`] typed for a target expression
+/// type `ty` (when an expression node is overridden by a root assumption).
+pub fn assumed_to_eval(ast: &Ast, v: &AssumedValue, ty: QualType) -> Option<EvalValue> {
+    match v {
+        AssumedValue::Bool(b) => Some(EvalValue::Bool(*b)),
+        AssumedValue::Signed(n) => {
+            if let Some((signed, width)) = int_type_layout(ast, ty) {
+                Some(EvalValue::Int {
+                    signed,
+                    width,
+                    bits: mask_bits(i128::from(*n) as u128, width),
+                })
+            } else {
+                Some(EvalValue::Int { signed: true, width: 64, bits: i128::from(*n) as u128 })
+            }
+        }
+        AssumedValue::Unsigned(n) => {
+            if let Some((signed, width)) = int_type_layout(ast, ty) {
+                Some(EvalValue::Int { signed, width, bits: mask_bits(u128::from(*n), width) })
+            } else {
+                Some(EvalValue::Int { signed: false, width: 64, bits: u128::from(*n) })
+            }
+        }
+        AssumedValue::Float { format, bits } => {
+            Some(EvalValue::Float { format: *format, bits: *bits & format.value_mask() })
+        }
+        AssumedValue::NullPtr => Some(EvalValue::NullPtr),
+        AssumedValue::Bytes(b) => Some(EvalValue::Bytes(b.clone())),
+    }
+}
+
+/// Compare an evaluated value against an [`AssumedValue`] (for `constant(e)`
+/// and matching root-assumption arguments).
+pub fn matches_assumed_value(ev: &EvalValue, av: &AssumedValue) -> bool {
+    match (ev, av) {
+        (EvalValue::Bool(a), AssumedValue::Bool(b)) => a == b,
+        (EvalValue::Int { .. }, AssumedValue::Signed(b)) => ev.as_i128() == Some(i128::from(*b)),
+        (EvalValue::Int { .. }, AssumedValue::Unsigned(b)) => ev.as_u128() == Some(u128::from(*b)),
+        (
+            EvalValue::Float { format: fa, bits: ba },
+            AssumedValue::Float { format: fb, bits: bb },
+        ) => fa == fb && (*ba & fa.value_mask()) == (*bb & fb.value_mask()),
+        (EvalValue::NullPtr, AssumedValue::NullPtr) => true,
+        (EvalValue::Bytes(a), AssumedValue::Bytes(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Compare two [`EvalValue`]s by **value representation** (`08` §7.3 rule 4):
+/// - Padding bits are ignored (e.g., bits 80..128 of 80-bit x87 `long double`).
+/// - `-0.0` and `+0.0` are NOT equal (different sign bit).
+/// - NaNs are equal iff their bit payloads (within value bits) are equal.
+/// - Two `std::nullptr_t` values are always equal (unspecified object bytes).
+pub fn same_value_repr(a: &EvalValue, b: &EvalValue) -> bool {
+    match (a, b) {
+        (EvalValue::Bool(x), EvalValue::Bool(y)) => x == y,
+        (
+            EvalValue::Int { signed: sa, width: wa, bits: ba },
+            EvalValue::Int { signed: sb, width: wb, bits: bb },
+        ) => sa == sb && wa == wb && mask_bits(*ba, *wa) == mask_bits(*bb, *wb),
+        (EvalValue::Float { format: fa, bits: ba }, EvalValue::Float { format: fb, bits: bb }) => {
+            fa == fb && (*ba & fa.value_mask()) == (*bb & fb.value_mask())
+        }
+        (EvalValue::NullPtr, EvalValue::NullPtr) => true,
+        _ => false,
+    }
+}
+
+/// Canonical cv-unqualified scalar non-pointer type identity for `same_value`
+/// (`08` §7.3 rule 4). Comparable across two separate ASTs (pre-image and
+/// post-image).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ScalarTypeKey {
+    Builtin(BuiltinType),
+    BitInt { signed: bool, width: u32 },
+    Enum { qualified_name: String, underlying: Option<BuiltinType> },
+}
+
+impl ScalarTypeKey {
+    pub fn display(&self) -> String {
+        match self {
+            ScalarTypeKey::Builtin(b) => b.name().to_owned(),
+            ScalarTypeKey::BitInt { signed: true, width } => format!("_BitInt({width})"),
+            ScalarTypeKey::BitInt { signed: false, width } => {
+                format!("unsigned _BitInt({width})")
+            }
+            ScalarTypeKey::Enum { qualified_name, .. } => format!("enum {qualified_name}"),
+        }
+    }
+}
+
+/// Classify `ty` after lvalue-to-rvalue conversion (stripping top-level
+/// cv-qualifiers) as a scalar non-pointer type (arithmetic, enumeration,
+/// `bool`, or `std::nullptr_t`). Rejects pointers, member pointers, arrays,
+/// records, functions, vectors, complex, atomic, void, etc.
+pub fn scalar_non_pointer_type(ast: &Ast, ty: QualType) -> Result<ScalarTypeKey, String> {
+    let canon = ast.types.canonical(ty);
+    match ast.types.canonical_view(canon) {
+        TypeView::Builtin(b) => {
+            if is_scalar_non_pointer_builtin(b) {
+                Ok(ScalarTypeKey::Builtin(b))
+            } else {
+                Err(format!("builtin type `{}` is not a scalar non-pointer type", b.name()))
+            }
+        }
+        TypeView::BitInt { signed, width } => Ok(ScalarTypeKey::BitInt { signed, width }),
+        TypeView::Enum(d) => {
+            let first = ast.first(d);
+            let qualified_name = qualified_decl_name(ast, first);
+            let underlying = ast
+                .decls
+                .enumeration(ast.definition(first).unwrap_or(first))
+                .and_then(|e| e.int_type)
+                .and_then(|q| match ast.types.canonical_view(q) {
+                    TypeView::Builtin(b) => Some(b),
+                    _ => None,
+                });
+            Ok(ScalarTypeKey::Enum { qualified_name, underlying })
+        }
+        TypeView::Pointer(_) => Err("pointer type is not permitted by same_value".to_owned()),
+        TypeView::MemberPointer { .. } => {
+            Err("member-pointer type is not permitted by same_value".to_owned())
+        }
+        TypeView::ConstantArray(_)
+        | TypeView::IncompleteArray(_)
+        | TypeView::VariableArray { .. }
+        | TypeView::DependentSizedArray { .. } => {
+            Err("array type is not permitted by same_value".to_owned())
+        }
+        TypeView::Record(_) => Err("class/struct/union type is not a scalar type".to_owned()),
+        other => Err(format!("non-scalar type `{other:?}` is not permitted by same_value")),
+    }
+}
+
+pub fn is_scalar_non_pointer_builtin(b: BuiltinType) -> bool {
+    matches!(
+        b,
+        BuiltinType::Bool
+            | BuiltinType::Char
+            | BuiltinType::SChar
+            | BuiltinType::UChar
+            | BuiltinType::WChar
+            | BuiltinType::Char8
+            | BuiltinType::Char16
+            | BuiltinType::Char32
+            | BuiltinType::Short
+            | BuiltinType::UShort
+            | BuiltinType::Int
+            | BuiltinType::UInt
+            | BuiltinType::Long
+            | BuiltinType::ULong
+            | BuiltinType::LongLong
+            | BuiltinType::ULongLong
+            | BuiltinType::Int128
+            | BuiltinType::UInt128
+            | BuiltinType::Half
+            | BuiltinType::Float16
+            | BuiltinType::BFloat16
+            | BuiltinType::Float
+            | BuiltinType::Float32
+            | BuiltinType::Double
+            | BuiltinType::Float64
+            | BuiltinType::Float32x
+            | BuiltinType::LongDouble
+            | BuiltinType::Float64x
+            | BuiltinType::Float128
+            | BuiltinType::StdFloat128
+            | BuiltinType::NullPtr
+    )
+}
+
+/// True if `ty` (ignoring cv-qualifiers) is an integral or enumeration type
+/// (used for C++ `[expr.const]` usable-in-constant-expressions check on
+/// `const` non-`constexpr` variables).
+pub fn is_integral_or_enum_type(ast: &Ast, ty: QualType) -> bool {
+    match ast.types.canonical_view(ty) {
+        TypeView::Builtin(b) => matches!(
+            b,
+            BuiltinType::Bool
+                | BuiltinType::Char
+                | BuiltinType::SChar
+                | BuiltinType::UChar
+                | BuiltinType::WChar
+                | BuiltinType::Char8
+                | BuiltinType::Char16
+                | BuiltinType::Char32
+                | BuiltinType::Short
+                | BuiltinType::UShort
+                | BuiltinType::Int
+                | BuiltinType::UInt
+                | BuiltinType::Long
+                | BuiltinType::ULong
+                | BuiltinType::LongLong
+                | BuiltinType::ULongLong
+                | BuiltinType::Int128
+                | BuiltinType::UInt128
+        ),
+        TypeView::BitInt { .. } | TypeView::Enum(_) => true,
+        _ => false,
+    }
+}
+
+/// `(signed, bit_width)` for an integral or enumeration type on the AST's target.
+pub fn int_type_layout(ast: &Ast, ty: QualType) -> Option<(bool, u32)> {
+    let target = ast.types.target();
+    match ast.types.canonical_view(ty) {
+        TypeView::Builtin(b) => builtin_int_layout(b, target),
+        TypeView::BitInt { signed, width } => Some((signed, width)),
+        TypeView::Enum(d) => {
+            let def = ast.definition(d).unwrap_or_else(|| ast.first(d));
+            let int_ty = ast.decls.enumeration(def).and_then(|e| e.int_type)?;
+            int_type_layout(ast, int_ty)
+        }
+        _ => None,
+    }
+}
+
+fn builtin_int_layout(
+    b: BuiltinType,
+    target: &slip_kiln::kiln::ast::types::TargetTypes,
+) -> Option<(bool, u32)> {
+    let bits = |bi: BuiltinType| -> Option<u32> {
+        let bytes = u32::from(target.size_align[bi as usize].0);
+        (bytes > 0).then_some(bytes * 8)
+    };
+    Some(match b {
+        BuiltinType::Bool => (false, 1),
+        BuiltinType::Char => (target.char_signed, 8),
+        BuiltinType::SChar => (true, 8),
+        BuiltinType::UChar | BuiltinType::Char8 => (false, 8),
+        BuiltinType::WChar => (target.wchar_signed, bits(b)?),
+        BuiltinType::Char16 => (false, 16),
+        BuiltinType::Char32 => (false, 32),
+        BuiltinType::Short | BuiltinType::Int | BuiltinType::Long | BuiltinType::LongLong => {
+            (true, bits(b)?)
+        }
+        BuiltinType::UShort | BuiltinType::UInt | BuiltinType::ULong | BuiltinType::ULongLong => {
+            (false, bits(b)?)
+        }
+        BuiltinType::Int128 => (true, 128),
+        BuiltinType::UInt128 => (false, 128),
+        _ => return None,
+    })
+}
+
+/// Qualified C++ name of declaration `d` (e.g., `"Switch::isOn"`, `"acme::flag"`).
+pub fn qualified_decl_name(ast: &Ast, d: DeclId) -> String {
+    let mut parts = Vec::new();
+    let mut cur = Some(d);
+    let mut guard = 0usize;
+    while let Some(id) = cur {
+        guard += 1;
+        if guard > 128 {
+            break;
+        }
+        let node = ast.decls.get(id);
+        match node.kind() {
+            DeclKind::TranslationUnit => break,
+            DeclKind::LinkageSpec => {
+                cur = node.ctx();
+                continue;
+            }
+            _ => {}
+        }
+        let name = node.name();
+        match ast.names.view(name) {
+            DeclNameView::Identifier(sym) => {
+                let s = ast.symbols().as_str(sym);
+                if !s.is_empty() {
+                    parts.push(s.to_owned());
+                }
+            }
+            DeclNameView::Operator(op) => {
+                parts.push(format!("operator{}", op.spelling()));
+            }
+            DeclNameView::LiteralOperator(sym) => {
+                let s = ast.symbols().as_str(sym);
+                parts.push(format!("operator\"\"{s}"));
+            }
+            DeclNameView::Constructor(_) => parts.push("<ctor>".to_owned()),
+            DeclNameView::Destructor(_) => parts.push("<dtor>".to_owned()),
+            DeclNameView::Conversion(_) => parts.push("<conv>".to_owned()),
+            _ => {}
+        }
+        cur = node.ctx();
+    }
+    parts.reverse();
+    parts.join("::")
+}

@@ -360,6 +360,11 @@ impl<'r> Unit<'r> {
         }
     }
 
+    pub(crate) fn with_pp_record(mut self, pp_record: Option<&'r PpRecord>) -> Self {
+        self.pp_record = pp_record;
+        self
+    }
+
     /// The AST.
     pub fn ast(&self) -> &'r Ast {
         self.ast

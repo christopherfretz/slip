@@ -10,9 +10,9 @@ publish.workspace = true
 [dependencies]
 slip_model.workspace = true
 slip_kiln.workspace = true
+slip_verify.workspace = true
 
 [dev-dependencies]
-slip_verify.workspace = true
 
 [features]
 # Leaves the schema pins of `src/tables.rs` out, so that the tables test

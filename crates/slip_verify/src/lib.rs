@@ -25,6 +25,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod claims;
 pub mod compare;
 pub mod conclude;
 pub mod guards;
