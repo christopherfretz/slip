@@ -650,8 +650,14 @@ checks, in order:
    same edit set id;
 4. with `--accept`: every command of the plan, run by clang with
    `-fsyntax-only` and a clang VFS overlay file that maps each overlay
-   path to its blob, exits as it does on the pre-image (the two units
-   clang rejects in `llvm`, §8.7, must be rejected the same way);
+   path to its blob, exits as it does on the pre-image — only status 0
+   is acceptance and only status 1 (without clang's crash text on
+   standard error) is a rejection; any other status, a signal, a
+   timeout, or clang's crash text (`PLEASE submit a bug report`,
+   `frontend command failed due to signal`) fails the check, naming the
+   command, even when both images fail the same way (the two units
+   clang rejects in `llvm`, §8.7, must be rejected with status 1 the
+   same way);
 5. with `--build`: the patch is applied to a copy of the source
    directory under the corpus's build directory; the copy is configured
    and generated as the corpus is (§8.3) and built with clang (`all`);
@@ -785,9 +791,16 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   file whose post-image differs from its pre-image to its blob in the
   store, `use-external-names` off. One jobserver token per command pair,
   at most `-j` pairs at once (the jobserver's count without `-j`); a
-  pair that does not end within an hour counts as a difference. Exit
-  statuses alone are compared; up to 20 differences are printed with the
-  first error line.
+  pair that does not end within an hour fails the check. Only exit
+  status 0 (accepted) and exit status 1 without clang crash text on
+  standard error (rejected) may match across images; any other exit
+  status, termination by signal, timeout, or crash text on standard
+  error (`PLEASE submit a bug report`, `frontend command failed due to
+  signal`) fails the check, naming the command. Source text containing
+  a crash marker, when quoted in a compiler diagnostic, reads as a
+  crash; that direction fails loudly. Up to 20 failing
+  commands are printed with their exit description and first crash or
+  error line.
 - **5 (`build`).** Before `slip` runs (in addition to the always-on
   database check above): the tools are found, the file system of the
   corpus directory must have at least twice the bytes of `src/`'s
@@ -1342,10 +1355,14 @@ counts):
   (`docs/requests/KD2-oven-minmax-paren.md`). Kiln's `main` fixed both
   (`83566cc47`, WP-044). With Kiln at `913a490bb` (WP-101) none is
   `failed`: 4059 `ok` and the 2 `diagnosed` above.
-- Slip's Kiln pin is `60fb5ab9d` since WP-163 (PCH format 187, module
-  image format 101; `4a83f6e3c` from WP-066). The numbers of this
-  section are as of `913a490bb`: no corpus run has been made at either
-  later pin, so they are not yet its numbers.
+- Slip's Kiln pin is `040bc36bf` since WP-173 (PCH format 188, module
+  image format 102; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066).
+  Since WP-173 fix round 1, `tool_kiln` embeds the 9-hex submodule pin
+  (`1.3.0+040bc36bf`), so plans produced at different Kiln pins have
+  distinct plan ids and Slip refuses plans and map runs from another pin
+  (naming both Kiln identities).
+  The numbers of this section are as of `913a490bb`: no corpus run has
+  been made at any later pin, so they are not yet its numbers.
 - From WP-156 fix round 3 every digested parse records Kiln's
   written-reference table (`spec/digest.md` §2.4, L0), about +10% parse
   time and +37% peak memory by Kiln's figure. `bench/baselines/llvm.json`
