@@ -7,10 +7,11 @@
 use std::fs;
 use std::path::Path;
 
-use slip_model::agreement::{Binding, Declares, RebuiltUse, RuleUse, Use};
+use slip_model::agreement::{Binding, Declares, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::{
-    Digests, GROUP_TAG, Group, GroupClass, SCHEME, TU_TAG, Unit, group_digest, tu_digest,
+    AltDigests, AltGroupSum, Alternate, Digests, GROUP_TAG, Group, GroupClass, SCHEME, TU_TAG,
+    Unit, alt_group_units, group_digest, tu_alt_digest, tu_digest,
 };
 use slip_model::edits::Edits;
 use slip_model::formats::{JsonFormError, content_id, dump, undump};
@@ -51,7 +52,7 @@ fn summed(class: GroupClass, file: &[u8], count: u64, digest: Digest) -> Group {
 }
 
 fn digests_of(groups: Vec<Group>) -> Digests {
-    Digests { scheme: SCHEME, tu: tu_digest(&groups), groups }
+    Digests { scheme: SCHEME, tu: tu_digest(&groups), groups, alt: None }
 }
 
 /// Recomputes every listed group's digest and the `tu` digest, so that a
@@ -173,6 +174,46 @@ fn raw_verdict(v: &Verdict) -> Vec<u8> {
     e.into_bytes()
 }
 
+fn raw_digests(ds: &Digests) -> Vec<u8> {
+    let mut e = Encoder::new();
+    e.uv(ds.scheme).digest(&ds.tu).count(ds.groups.len());
+    for g in &ds.groups {
+        e.uv(g.class as u64).bytes(&g.file).uv(g.count).uv(g.indeterminate).digest(&g.digest);
+        match &g.units {
+            None => {
+                e.u8(0);
+            }
+            Some(units) => {
+                e.u8(1).count(units.len());
+                for u in units {
+                    e.digest(&u.key).digest(&u.digest).uv(u.flags);
+                }
+            }
+        }
+    }
+    match &ds.alt {
+        None => {
+            e.u8(0);
+        }
+        Some(alt) => {
+            e.u8(1).digest(&alt.tu).count(alt.groups.len());
+            for ag in &alt.groups {
+                e.uv(ag.class as u64).bytes(&ag.file).uv(ag.count).digest(&ag.digest);
+            }
+            e.count(alt.alternates.len());
+            for a in &alt.alternates {
+                e.uv(a.class as u64)
+                    .bytes(&a.file)
+                    .digest(&a.written_key)
+                    .digest(&a.written_digest)
+                    .digest(&a.alt_key)
+                    .digest(&a.alt_digest);
+            }
+        }
+    }
+    e.into_bytes()
+}
+
 fn raw_sections(s: &Shard) -> Vec<(u64, Vec<u8>)> {
     let mut s1 = Encoder::new();
     s1.digest(&s.observer).uv(s.phase as u64).uv(s.round);
@@ -196,27 +237,19 @@ fn raw_sections(s: &Shard) -> Vec<(u64, Vec<u8>)> {
         s4.str(&c.name).uv(c.value);
     }
     out.push((4, s4.into_bytes()));
-    if let Some(ds) = &s.digests {
-        let mut e = Encoder::new();
-        e.uv(ds.scheme).digest(&ds.tu).count(ds.groups.len());
-        for g in &ds.groups {
-            e.uv(g.class as u64).bytes(&g.file).uv(g.count).uv(g.indeterminate).digest(&g.digest);
-            match &g.units {
-                None => {
-                    e.u8(0);
-                }
-                Some(units) => {
-                    e.u8(1).count(units.len());
-                    for u in units {
-                        e.digest(&u.key).digest(&u.digest).uv(u.flags);
-                    }
-                }
-            }
-        }
-        out.push((19, e.into_bytes()));
-    }
     if let Some(v) = &s.verdict {
         out.push((21, raw_verdict(v)));
+    }
+    if let Some(ds) = &s.digests {
+        out.push((22, raw_digests(ds)));
+    }
+    if let Some(sp) = &s.surplus {
+        let mut e = Encoder::new();
+        e.count(sp.len());
+        for x in sp {
+            e.uv(x.rule).uv(x.references);
+        }
+        out.push((23, e.into_bytes()));
     }
     if let Some(b) = &s.binding {
         let mut e = Encoder::new();
@@ -435,6 +468,7 @@ fn map_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
     }
@@ -444,17 +478,16 @@ fn map_shard() -> Shard {
 const MAP_GROUP: &str = "db3248c61386d5aa2e494aa55c9b780e301275eacc26c569cfd147b39300323d";
 /// `tu_digest` of `map_shard`'s groups.
 const MAP_TU: &str = "8ce2bbe9792bff3bfd8902d2ef50daaf4db1fbac564d05c70e26959a3cf88ec4";
-const MAP_TRAILER: &str = "6d6be4d804142ba3da682e0b7a9001973c97cffc4b1fccc3e142954a740f0a49";
 
 fn map_shard_bytes() -> Vec<u8> {
-    hex(&[
+    let mut body = hex(&[
         "53 4c 49 50 1a 0a 00 00  53 48 52 44  02 00 00 00", // magic, SHRD, version 2
         "01 22",
         &rep("33", 32),
         "01 00",              // header: observer, map, round 0
         "02 04  00 00 00 00", // outcome: ok, 0, 0, ""
         "04 0f  01  0c 64 69 67 65 73 74 2e 75 6e 69 74 73  03", // counters: digest.units = 3
-        "13 96 02",           // digests, 278 bytes:
+        "16 97 02",           // digests (id 22), 279 bytes:
         "03",                 //   scheme 3      @78
         MAP_TU,               //   tu            @79
         "03",                 //   3 groups      @111
@@ -473,10 +506,12 @@ fn map_shard_bytes() -> Vec<u8> {
         "02  00  01  00", //   tu "" count 1, indeterminate 0   @319
         &rep("55", 32),   //     digest
         "00",             //     no units
-        "1b 02  00  00",  // names, 2 bytes: no unit, no note   @356
-        "00",             // end                       @360
-        MAP_TRAILER,
-    ])
+        "00",             //   no alt        @356
+        "1b 02  00  00",  // names, 2 bytes: no unit, no note   @357
+        "00",             // end                       @361
+    ]);
+    body.extend_from_slice(&content_digest(&body).0);
+    body
 }
 
 /// A verify shard: observer 33…, round 1, ok, no counters; digests with one
@@ -543,6 +578,7 @@ fn verify_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
     }
@@ -550,54 +586,55 @@ fn verify_shard() -> Shard {
 
 const VERIFY_GROUP: &str = "16616ca8c602bc6c8ebe3c4e0dcd9c1659ee02809421d7d815b05b0176c69cd6";
 const VERIFY_TU: &str = "7caedd7cdd53009ed0e15c4fac970a603d974936dd94351078141828b4ecaadc";
-const VERIFY_TRAILER: &str = "ca72e896668f572232668e728d1ba3e846805921c1785bb1c3c2a73a2f4bd1eb";
 
 fn verify_shard_bytes() -> Vec<u8> {
-    hex(&[
+    let mut body = hex(&[
         "53 4c 49 50 1a 0a 00 00  53 48 52 44  02 00 00 00", // magic, SHRD, version 2
         "01 22",
         &rep("33", 32),
-        "02 01",                // header: observer, verify, round 1
-        "02 04  00 00 00 00",   // outcome: ok, 0, 0, ""
-        "04 01  00",            // counters: []
-        "13 8b 01",             // digests, 139 bytes:
-        "03",                   //   scheme 3                 @64
-        VERIFY_TU,              //   tu                       @65
+        "02 01",              // header: observer, verify, round 1
+        "02 04  00 00 00 00", // outcome: ok, 0, 0, ""
+        "04 01  00",          // counters: []
+        "15 b3 02",           // verdict (id 21), 307 bytes:
+        "01",                 //   mismatch                 @64
+        &rep("77", 32),       //   pre                      @65
+        &rep("88", 32),       //   rules
+        "00",                 //   reason ""                @129
+        "00 01",              //   only_pre 0, only_post 1
+        "01",                 //   used: 1                  @132
+        &rep("99", 32),       //     99…                    @133
+        "03",                 //   total 3                  @165
+        "02",                 //   findings: 2              @166
+        "00  01",             //   changed, key             @167
+        &rep("41", 32),
+        "02 2f 61  01", //     file "/a", pre         @201
+        &rep("42", 32),
+        "01", //     post                   @237
+        &rep("45", 32),
+        "01 66  01",                              //     name "f", where        @270
+        "02 2f 61  02 05  04 63 61 6c 6c  01 67", // pre: /a:2:5 call "g"   @273
+        "02 2f 61  02 05  04 63 61 6c 6c  01 68", // post: /a:2:5 call "h"  @285
+        "01  01",                                 //   removed, key             @297
+        &rep("46", 32),
+        "02 2f 61  01", //     file "/a", pre         @331
+        &rep("47", 32),
+        "00  01 78  00",        //     no post, name "x", no where   @367
+        "16 8c 01",             // digests (id 22), 140 bytes:
+        "03",                   //   scheme 3                 @374
+        VERIFY_TU,              //   tu                       @375
         "01",                   //   1 group
-        "00  02 2f 61  01  00", //   declared "/a" count 1, indeterminate 0   @98
-        VERIFY_GROUP,           //     digest                 @104
+        "00  02 2f 61  01  00", //   declared "/a" count 1, indeterminate 0   @408
+        VERIFY_GROUP,           //     digest                 @414
         "01 01",                //     units: 1
         &rep("41", 32),
         &rep("42", 32),
-        "00",           //       (41…, 42…, 0)        @138
-        "15 b3 02",     // verdict, 307 bytes:
-        "01",           //   mismatch                 @206
-        &rep("77", 32), //   pre
-        &rep("88", 32), //   rules
-        "00",           //   reason ""                @271
-        "00 01",        //   only_pre 0, only_post 1
-        "01",           //   used: 1                  @274
-        &rep("99", 32), //     99…                    @275
-        "03",           //   total 3                  @307
-        "02",           //   findings: 2              @308
-        "00  01",       //   changed, key             @309
-        &rep("41", 32),
-        "02 2f 61  01", //     file "/a", pre         @343
-        &rep("42", 32),
-        "01", //     post                   @379
-        &rep("45", 32),
-        "01 66  01",                              //     name "f", where        @412
-        "02 2f 61  02 05  04 63 61 6c 6c  01 67", // pre: /a:2:5 call "g"   @415
-        "02 2f 61  02 05  04 63 61 6c 6c  01 68", // post: /a:2:5 call "h"  @427
-        "01  01",                                 //   removed, key             @439
-        &rep("46", 32),
-        "02 2f 61  01", //     file "/a", pre         @473
-        &rep("47", 32),
-        "00  01 78  00", //     no post, name "x", no where   @509
-        "1b 02  00  00", // names, 2 bytes: no unit, no note   @513
-        "00",            // end                        @517
-        VERIFY_TRAILER,
-    ])
+        "00",            //       (41…, 42…, 0)        @448
+        "00",            //   no alt                   @513
+        "1b 02  00  00", // names, 2 bytes: no unit, no note   @514
+        "00",            // end                        @518
+    ]);
+    body.extend_from_slice(&content_digest(&body).0);
+    body
 }
 
 // spec/digest.md §11, spec/model.md §2, §5, §8: a map shard with digests,
@@ -605,7 +642,7 @@ fn verify_shard_bytes() -> Vec<u8> {
 #[test]
 fn digests_bytes_exact() {
     let bytes = map_shard_bytes();
-    assert_eq!(bytes.len(), 393);
+    assert_eq!(bytes.len(), 394);
     assert_eq!(map_shard().to_bytes(), bytes);
     assert_eq!(raw(&map_shard()), bytes);
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), map_shard());
@@ -616,7 +653,7 @@ fn digests_bytes_exact() {
 #[test]
 fn verdict_bytes_exact() {
     let bytes = verify_shard_bytes();
-    assert_eq!(bytes.len(), 550);
+    assert_eq!(bytes.len(), 551);
     assert_eq!(verify_shard().to_bytes(), bytes);
     assert_eq!(raw(&verify_shard()), bytes);
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), verify_shard());
@@ -692,6 +729,21 @@ fn golden_shard_with_verdict() {
     golden("shard-verdict.json", &text);
     assert_eq!(undump(&parse(&text)).unwrap(), bytes);
     assert_eq!(Shard::from_json(&parse(&text)).unwrap(), verify_shard());
+}
+
+// spec/digest.md §11, spec/model.md §8, §10 (WP-143): the rendering of a
+// verify shard with `digests.alt` (section 22) and `surplus` (section 23),
+// pinned.
+#[test]
+fn golden_shard_with_digests_alt() {
+    let mut s = alt_shard();
+    s.surplus = Some(vec![Surplus { rule: 0, references: 2 }]);
+    let bytes = s.to_bytes();
+    assert_eq!(raw(&s), bytes);
+    let text = dump(&bytes).unwrap();
+    golden("shard-digests-alt.json", &text);
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+    assert_eq!(Shard::from_json(&parse(&text)).unwrap(), s);
 }
 
 // spec/model.md §8, §10: WP-006's golden shard, which has neither section,
@@ -778,6 +830,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
     }
@@ -1218,12 +1271,11 @@ fn digests_7_tu_recomputed() {
 fn verdict_1_where_it_may_be() {
     let mut s = verify_shard();
     s.phase = Phase::Map;
-    assert_eq!(rejected(&s, "sections.verdict"), 206);
+    assert_eq!(rejected(&s, "sections.verdict"), 64);
     let mut s = verify_shard();
     s.digests = None;
     s.names = None;
-    // Without the 142 bytes of the digests section.
-    assert_eq!(rejected(&s, "sections.verdict"), 206 - 142);
+    assert_eq!(rejected(&s, "sections.verdict"), 64);
     let mut s = verify_shard();
     s.digests = None;
     s.names = None;
@@ -1233,7 +1285,7 @@ fn verdict_1_where_it_may_be() {
         s.validate().unwrap_err(),
         "sections.verdict: a verdict section in a shard whose status is not ok"
     );
-    assert_eq!(offset, 206 - 142);
+    assert_eq!(offset, 64);
 }
 
 // verdict rule 2 (spec/verify.md §6, spec/model.md §8): reason, name, node
@@ -1243,12 +1295,12 @@ fn verdict_2_strings_at_most_4096_bytes() {
     let mut s = verify_shard();
     *verdict(&mut s) = Verdict { reason: "r".repeat(4097), ..unverifiable() };
     verdict(&mut s).pre = d(0x77);
-    assert_eq!(rejected(&s, "sections.verdict.reason"), 271);
+    assert_eq!(rejected(&s, "sections.verdict.reason"), 129);
     let mut s = verify_shard();
     verdict(&mut s).findings[1].name = "é".repeat(2049);
-    assert_eq!(rejected(&s, "sections.verdict.findings[1].name"), 510);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].name"), 368);
     for (side, field, offset) in
-        [("pre", "node", 420), ("pre", "what", 425), ("post", "node", 432), ("post", "what", 437)]
+        [("pre", "node", 278), ("pre", "what", 283), ("post", "node", 290), ("post", "what", 295)]
     {
         let mut s = verify_shard();
         let w = verdict(&mut s).findings[0].location.as_mut().unwrap();
@@ -1278,7 +1330,7 @@ fn verdict_3_kinds() {
     // mismatch: empty reason, total at least 1.
     let mut s = verify_shard();
     verdict(&mut s).reason = "x".into();
-    assert_eq!(rejected(&s, "sections.verdict.reason"), 271);
+    assert_eq!(rejected(&s, "sections.verdict.reason"), 129);
     let mut s = verify_shard();
     verdict(&mut s).total = 0;
     verdict(&mut s).findings.clear();
@@ -1293,42 +1345,42 @@ fn verdict_3_kinds() {
     // Offsets in the hand-written file.
     let mut s = verify_shard();
     verdict(&mut s).kind = VerdictKind::Verified;
-    assert_eq!(rejected(&s, "sections.verdict.total"), 307);
+    assert_eq!(rejected(&s, "sections.verdict.total"), 165);
     let mut s = verify_shard();
     verdict(&mut s).kind = VerdictKind::Verified;
     verdict(&mut s).total = 0;
-    assert_eq!(rejected(&s, "sections.verdict.findings"), 308);
+    assert_eq!(rejected(&s, "sections.verdict.findings"), 166);
     let mut s = verify_shard();
     verdict(&mut s).kind = VerdictKind::Unverifiable;
     verdict(&mut s).reason = "r".into();
     verdict(&mut s).total = 0;
     // The reason moves `total` and `findings` one byte up.
-    assert_eq!(rejected(&s, "sections.verdict.findings"), 309);
+    assert_eq!(rejected(&s, "sections.verdict.findings"), 167);
 }
 
 // verdict rule 3, `pre` (spec/model.md §8.3): a verified or mismatch
 // verdict compared against a pre shard, so its `pre` is not all zero; only
 // an unverifiable one may have none. Checked first, `pre` being the first
-// field after `kind`; binary (offset 207, the `pre` field) and JSON.
+// field after `kind`; binary (offset 65, the `pre` field) and JSON.
 #[test]
 fn verdict_3_pre_shard() {
     let zero = Digest([0; 32]);
     let mut s = verify_shard();
     verdict(&mut s).pre = zero;
-    assert_eq!(rejected(&s, "sections.verdict.pre"), 207);
+    assert_eq!(rejected(&s, "sections.verdict.pre"), 65);
     let e = Shard::from_bytes(&raw(&s)).unwrap_err();
     assert_eq!(e.what, "a mismatch verdict without a pre shard");
     // Before the reason of rule 3.
     verdict(&mut s).reason = "x".into();
-    assert_eq!(rejected(&s, "sections.verdict.pre"), 207);
+    assert_eq!(rejected(&s, "sections.verdict.pre"), 65);
     let mut s = verify_shard();
     verdict(&mut s).kind = VerdictKind::Verified;
     verdict(&mut s).total = 0;
     verdict(&mut s).findings.clear();
     verdict(&mut s).pre = zero;
     // Without findings the section's length takes one byte less: `pre` is
-    // at 206.
-    assert_eq!(rejected(&s, "sections.verdict.pre"), 206);
+    // at 64.
+    assert_eq!(rejected(&s, "sections.verdict.pre"), 64);
     let e = Shard::from_bytes(&raw(&s)).unwrap_err();
     assert_eq!(e.what, "a verified verdict without a pre shard");
     // Unverifiable: with or without a pre shard.
@@ -1342,7 +1394,7 @@ fn verdict_3_pre_shard() {
 fn verdict_4_findings_within_total() {
     let mut s = verify_shard();
     verdict(&mut s).total = 1;
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 297);
     let mut s = verify_shard();
     verdict(&mut s).total = 2;
     round_trip(&s);
@@ -1355,12 +1407,12 @@ fn verdict_4_findings_order_and_uniqueness() {
     // By kind.
     let mut s = verify_shard();
     verdict(&mut s).findings.swap(0, 1);
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 309 + 74);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 167 + 74);
     // By file within a kind.
     let mut s = verify_shard();
     verdict(&mut s).findings[1].kind = FindingKind::Changed;
     verdict(&mut s).findings[0].file = b"/b".to_vec();
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 297);
     // By key within a kind and file, an absent key first.
     let mut v = sample_mismatch();
     v.findings.swap(6, 7);
@@ -1374,7 +1426,7 @@ fn verdict_4_findings_order_and_uniqueness() {
     verdict(&mut s).findings[1].kind = FindingKind::Changed;
     verdict(&mut s).findings[1].key = Some(d(0x41));
     verdict(&mut s).findings[1].file = b"/b".to_vec();
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 297);
     // The same kind and key in the same file, and in another file.
     let mut v = sample_mismatch();
     v.findings[8].key = Some(d(0x14));
@@ -1415,12 +1467,12 @@ fn verdict_4b_order_by_rank() {
     round_trip(&s);
     let mut s = kinds(FindingKind::Indeterminate, FindingKind::DerivedOnlyPost);
     verdict(&mut s).findings[1].pre = None;
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 297);
     let mut s = kinds(FindingKind::Added, FindingKind::DerivedChanged);
     verdict(&mut s).findings[0].pre = None;
     round_trip(&s);
     let s = kinds(FindingKind::Indeterminate, FindingKind::DerivedChanged);
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 297);
     let e = Shard::from_bytes(&raw(&s)).unwrap_err();
     assert_eq!(e.what, "findings are not ascending by (rank, file, key)");
     // Across files, the rank decides first: an indeterminate finding of
@@ -1430,7 +1482,7 @@ fn verdict_4b_order_by_rank() {
     round_trip(&s);
     let mut s = kinds(FindingKind::Indeterminate, FindingKind::DerivedChanged);
     verdict(&mut s).findings[1].file = b"/b".to_vec();
-    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 439);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1]"), 297);
 }
 
 // spec/verify.md §6: `FindingKind::rank` is the table of §6, a bijection
@@ -1458,8 +1510,8 @@ fn finding_kind_rank_and_number() {
         let v = verdict(&mut s);
         v.findings.truncate(1);
         v.findings[0].kind = kind;
-        // The first finding starts at byte 309 (verdict_4_findings_order_and_uniqueness).
-        assert_eq!(raw(&s)[309], number, "{kind:?}");
+        // The first finding starts at byte 167 (verdict_4_findings_order_and_uniqueness).
+        assert_eq!(raw(&s)[167], number, "{kind:?}");
         let json = s.to_json();
         let f = &json.get("sections").unwrap().get("verdict").unwrap().get("findings").unwrap();
         assert_eq!(f.as_array().unwrap()[0].get("kind"), Some(&Value::Str(name.into())));
@@ -1486,24 +1538,24 @@ fn verdict_5_finding_fields() {
         f.pre = None;
         // After finding 0 in every order.
         f.file = b"/b".to_vec();
-        assert_eq!(rejected(&s, "sections.verdict.findings[1].key"), 440, "{kind:?}");
+        assert_eq!(rejected(&s, "sections.verdict.findings[1].key"), 298, "{kind:?}");
     }
     let mut s = verify_shard();
     verdict(&mut s).findings[1].kind = FindingKind::Added;
-    assert_eq!(rejected(&s, "sections.verdict.findings[1].pre"), 476);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].pre"), 334);
     let mut s = verify_shard();
     verdict(&mut s).findings[1].post = Some(d(0x48));
-    assert_eq!(rejected(&s, "sections.verdict.findings[1].post"), 509);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].post"), 367);
     // WP-155: derived_only_post has no pre, derived_only_pre no post, at
     // the same bytes as added and removed.
     let mut s = verify_shard();
     verdict(&mut s).findings[1].kind = FindingKind::DerivedOnlyPost;
-    assert_eq!(rejected(&s, "sections.verdict.findings[1].pre"), 476);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].pre"), 334);
     let mut s = verify_shard();
     let f = &mut verdict(&mut s).findings[1];
     f.kind = FindingKind::DerivedOnlyPre;
     f.post = Some(d(0x48));
-    assert_eq!(rejected(&s, "sections.verdict.findings[1].post"), 509);
+    assert_eq!(rejected(&s, "sections.verdict.findings[1].post"), 367);
 }
 
 // verdict rule 6 (spec/verify.md §6): used strictly ascending.
@@ -1511,10 +1563,10 @@ fn verdict_5_finding_fields() {
 fn verdict_6_used_ascending() {
     let mut s = verify_shard();
     verdict(&mut s).used.push(d(0x99));
-    assert_eq!(rejected(&s, "sections.verdict.used[1]"), 307);
+    assert_eq!(rejected(&s, "sections.verdict.used[1]"), 165);
     let mut s = verify_shard();
     verdict(&mut s).used.push(d(0x98));
-    assert_eq!(rejected(&s, "sections.verdict.used[1]"), 307);
+    assert_eq!(rejected(&s, "sections.verdict.used[1]"), 165);
 }
 
 // verdict rule 7 (spec/verify.md §6.1): line is 0 exactly when column is 0.
@@ -1522,10 +1574,10 @@ fn verdict_6_used_ascending() {
 fn verdict_7_site_line_and_column() {
     let mut s = verify_shard();
     verdict(&mut s).findings[0].location.as_mut().unwrap().pre.line = 0;
-    assert_eq!(rejected(&s, "sections.verdict.findings[0].where.pre.line"), 418);
+    assert_eq!(rejected(&s, "sections.verdict.findings[0].where.pre.line"), 276);
     let mut s = verify_shard();
     verdict(&mut s).findings[0].location.as_mut().unwrap().post.column = 0;
-    assert_eq!(rejected(&s, "sections.verdict.findings[0].where.post.line"), 430);
+    assert_eq!(rejected(&s, "sections.verdict.findings[0].where.post.line"), 288);
 }
 
 // ---------------------------------------------------------------------------
@@ -1536,7 +1588,7 @@ fn verdict_7_site_line_and_column() {
 #[test]
 fn truncated_sections_and_leftover_bytes() {
     for (shard, id, leftover) in
-        [(map_shard(), 19, 356), (verify_shard(), 19, 203), (verify_shard(), 21, 513)]
+        [(map_shard(), 22, 357), (verify_shard(), 21, 371), (verify_shard(), 22, 514)]
     {
         let mut sections = raw_sections(&shard);
         let at = sections.iter().position(|s| s.0 == id).unwrap();
@@ -1560,7 +1612,7 @@ fn truncated_sections_and_leftover_bytes() {
 #[test]
 fn unlisted_values_and_opt_tags() {
     let map = map_shard_bytes();
-    for (at, from, to) in [(112, 0, 3), (282, 1, 0x7f), (150, 1, 2), (318, 0, 0xff)] {
+    for (at, from, to) in [(112, 0, 3), (282, 1, 0x7f), (150, 1, 2), (318, 0, 0xff), (356, 0, 2)] {
         assert_eq!(
             error(Shard::from_bytes(&patch(&map, at, from, to))),
             (ErrorKind::Malformed, at)
@@ -1568,13 +1620,13 @@ fn unlisted_values_and_opt_tags() {
     }
     let verify = verify_shard_bytes();
     for (at, from, to) in [
-        (206, 1, 3),
-        (309, 0, 8),
-        (439, 1, 0x40),
-        (310, 1, 2),
-        (379, 1, 2),
-        (414, 1, 2),
-        (512, 0, 2),
+        (64, 1, 3),
+        (167, 0, 8),
+        (297, 1, 0x40),
+        (168, 1, 2),
+        (237, 1, 2),
+        (272, 1, 2),
+        (370, 0, 2),
     ] {
         assert_eq!(
             error(Shard::from_bytes(&patch(&verify, at, from, to))),
@@ -1585,7 +1637,7 @@ fn unlisted_values_and_opt_tags() {
     // A count larger than the bytes remaining is TooLarge, never allocated:
     // the groups count and the findings count replaced by 65535 with
     // nothing after it (the section's length now takes one byte, not two).
-    for (shard, id, keep, at) in [(map_shard(), 19, 33, 110), (verify_shard(), 21, 102, 307)] {
+    for (shard, id, keep, at) in [(map_shard(), 22, 33, 110), (verify_shard(), 21, 102, 165)] {
         let mut sections = raw_sections(&shard);
         let s = sections.iter_mut().find(|s| s.0 == id).unwrap();
         s.1.truncate(keep);
@@ -1615,7 +1667,7 @@ fn json_members() {
     let v = verify_shard().to_json();
     let sections = v.get("sections").unwrap().as_object().unwrap();
     let names: Vec<&str> = sections.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(names, ["header", "outcome", "counters", "digests", "verdict", "names"]);
+    assert_eq!(names, ["header", "outcome", "counters", "verdict", "digests", "names"]);
     let f = v.get("sections").unwrap().get("verdict").unwrap().get("findings").unwrap();
     let f0: Vec<&str> =
         f.as_array().unwrap()[0].as_object().unwrap().iter().map(|(k, _)| k.as_str()).collect();
@@ -1646,23 +1698,23 @@ fn json_members() {
     let mut v = verify_shard().to_json();
     set(&mut v, &["sections", "verdict", "used", "0"], Value::Null);
     assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.verdict.used[0]");
-    // Sections in id order: verdict before digests is out of order.
+    // Sections in id order: digests (22) before verdict (21) is out of order.
     let mut v = verify_shard().to_json();
     if let Value::Object(m) = &mut v
         && let Some((_, Value::Object(s))) = m.iter_mut().find(|(k, _)| k == "sections")
     {
         s.swap(3, 4);
     }
-    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.digests");
+    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.verdict");
 }
 
-// spec/model.md §5 rule 2, §8: sections 19 and 21 are known (and 32, 24,
+// spec/model.md §5 rule 2, §8: sections 21, 22 and 23 are known (and 32, 24,
 // 26 and 29: `tests/edits.rs`, `known_sections_of_m2`); 16, 18 and 20 stay
-// reserved, and 25 (`rule_use` before WP-111) and 17 (`edits` before
-// WP-139) are retired: UnknownSection.
+// reserved, and 19 (`digests` before WP-143), 25 (`rule_use` before WP-111)
+// and 17 (`edits` before WP-139) are retired: UnknownSection.
 #[test]
 fn reserved_ids_still_unknown() {
-    for id in [16u64, 17, 18, 20, 25] {
+    for id in [16u64, 17, 18, 19, 20, 25] {
         let mut sections = raw_sections(&map_shard());
         sections.push((id, Vec::new()));
         sections.sort_by_key(|s| s.0);
@@ -1770,8 +1822,8 @@ fn m2_sections_round_trip() {
             "outcome",
             "inputs",
             "counters",
-            "digests",
             "verdict",
+            "digests",
             "binding",
             "spellings",
             "names",
@@ -2067,7 +2119,7 @@ fn noted(names: Names) -> Shard {
 fn names_1_with_digests_and_only_with_them() {
     let mut s = map_shard();
     s.names = None;
-    assert_eq!(rejected(&s, "sections.names"), payload_at(&raw(&s), 19));
+    assert_eq!(rejected(&s, "sections.names"), payload_at(&raw(&s), 22));
     let mut s = map_shard();
     s.digests = None;
     let at = names_offsets(&s).0;
@@ -2342,6 +2394,191 @@ fn rebuilt_use_phase_and_status() {
     assert!(rejected_at(&m, "sections.rebuilt_use", 33, 0).contains("status is not ok"));
     m.outcome.status = Status::Diagnosed;
     assert!(rejected_at(&m, "sections.rebuilt_use", 33, 0).contains("status is not ok"));
+}
+
+// ---------------------------------------------------------------------------
+// WP-143: `digests.alt` (section 22, retiring 19) and `surplus` (section 23)
+
+fn alt_shard() -> Shard {
+    let u_written = unit(0x41, 0x42, 0);
+    let u_kept = unit(0x43, 0x44, 0);
+    let a = Alternate {
+        class: GroupClass::Declared,
+        file: b"/a".to_vec(),
+        written_key: d(0x41),
+        written_digest: d(0x42),
+        alt_key: d(0x45),
+        alt_digest: d(0x46),
+    };
+    let units = vec![u_written, u_kept];
+    let alt_units = alt_group_units(&units, std::slice::from_ref(&a));
+    let ag = AltGroupSum {
+        class: GroupClass::Declared,
+        file: b"/a".to_vec(),
+        count: alt_units.len() as u64,
+        digest: group_digest(&alt_units),
+    };
+    let groups =
+        vec![listed(GroupClass::Declared, b"/a", units), summed(GroupClass::Tu, b"", 1, d(0x55))];
+    let tu = tu_digest(&groups);
+    let tu_alt = tu_alt_digest(&groups, std::slice::from_ref(&ag));
+    let ds = Digests {
+        scheme: SCHEME,
+        tu,
+        groups,
+        alt: Some(AltDigests { tu: tu_alt, groups: vec![ag], alternates: vec![a] }),
+    };
+    Shard { digests: Some(ds), ..sample_verify_shard(verified()) }
+}
+
+// spec/model.md §8, §8.2 (WP-143): `digests` moved from retired id 19 to 22;
+// alternates, alternate group sums and `tu_alt` round-trip in binary and JSON,
+// both with and without group unit lists, and every invariant 8a-8g is checked.
+#[test]
+fn digests_alt_round_trip_and_invariants() {
+    let s = alt_shard();
+    round_trip(&s);
+    // Without unit lists (verify shard on disk).
+    let mut stripped = s.clone();
+    for g in &mut stripped.digests.as_mut().unwrap().groups {
+        g.units = None;
+    }
+    round_trip(&stripped);
+
+    // Retired section id 19 is UnknownSection.
+    let mut secs = raw_sections(&map_shard());
+    let at = secs.iter().position(|(id, _)| *id == 22).unwrap();
+    secs[at].0 = 19;
+    assert_eq!(error(Shard::from_bytes(&sealed(&secs))).0, ErrorKind::UnknownSection);
+
+    // 8a: empty alternates.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().alternates.clear();
+    rejected(&bad, "sections.digests.alt.alternates");
+
+    // 8b: alternates not strictly ascending.
+    let mut bad = alt_shard();
+    let a = bad.digests.as_ref().unwrap().alt.as_ref().unwrap().alternates[0].clone();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().alternates.push(a);
+    rejected(&bad, "sections.digests.alt.alternates[1]");
+
+    // 8c: derived group cannot have an alternate.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().alternates[0].class = GroupClass::Derived;
+    rejected(&bad, "sections.digests.alt.alternates[0].class");
+
+    // 8c: alternate names a group not in groups.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().alternates[0].file = b"/missing".to_vec();
+    rejected(&bad, "sections.digests.alt.alternates[0].file");
+
+    // 8c: written == alt.
+    let mut bad = alt_shard();
+    let a = &mut bad.digests.as_mut().unwrap().alt.as_mut().unwrap().alternates[0];
+    a.alt_key = a.written_key;
+    a.alt_digest = a.written_digest;
+    rejected(&bad, "sections.digests.alt.alternates[0]");
+
+    // 8c: written unit not in group's units.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().alternates[0].written_key = d(0x99);
+    rejected(&bad, "sections.digests.alt.alternates[0]");
+
+    // 8c: indeterminate unit cannot have an alternate.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().groups[0].units.as_mut().unwrap()[0].flags = Unit::INDETERMINATE;
+    bad.digests.as_mut().unwrap().groups[0].indeterminate = 1;
+    resum(&mut bad);
+    rejected(&bad, "sections.digests.alt.alternates[0]");
+
+    // 8d: alt groups not strictly ascending.
+    let mut bad = alt_shard();
+    let ag = bad.digests.as_ref().unwrap().alt.as_ref().unwrap().groups[0].clone();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().groups.push(ag);
+    rejected(&bad, "sections.digests.alt.groups[1]");
+
+    // 8e: alt group names a group not in groups.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().groups[0].file = b"/missing".to_vec();
+    rejected(&bad, "sections.digests.alt.groups[0]");
+
+    // 8e: group with an indeterminate unit cannot have an alternate sum.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().groups[0].units.as_mut().unwrap()[1].flags = Unit::INDETERMINATE;
+    bad.digests.as_mut().unwrap().groups[0].indeterminate = 1;
+    resum(&mut bad);
+    rejected(&bad, "sections.digests.alt.groups[0]");
+    // Clearing alt.groups and updating alt.tu makes the indeterminate-group shard valid!
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().groups.clear();
+    let tu_alt = tu_alt_digest(&bad.digests.as_ref().unwrap().groups, &[]);
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().tu = tu_alt;
+    round_trip(&bad);
+
+    // 8e: alt group has wrong count / digest when units are present.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().groups[0].count = 99;
+    rejected(&bad, "sections.digests.alt.groups[0].count");
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().groups[0].digest = d(0xaa);
+    rejected(&bad, "sections.digests.alt.groups[0].digest");
+
+    // 8f: determinate group with an alternate missing from alt.groups.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().groups.clear();
+    let tu_alt = tu_alt_digest(&bad.digests.as_ref().unwrap().groups, &[]);
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().tu = tu_alt;
+    rejected(&bad, "sections.digests.alt.groups");
+
+    // 8g: alt.tu mismatch.
+    let mut bad = alt_shard();
+    bad.digests.as_mut().unwrap().alt.as_mut().unwrap().tu = d(0xbb);
+    rejected(&bad, "sections.digests.alt.tu");
+}
+
+// spec/model.md §8 (WP-143 Item 5): section 23, `surplus`, round-trips in
+// binary and JSON and enforces phase, status, non-empty, ascending rule,
+// and non-zero references.
+#[test]
+fn surplus_section_round_trip_and_invariants() {
+    let sp = vec![Surplus { rule: 0, references: 2 }, Surplus { rule: 3, references: 1 }];
+    let s = Shard { surplus: Some(sp.clone()), ..sample_verify_shard(verified()) };
+    round_trip(&s);
+
+    let m = Shard { phase: Phase::Map, verdict: None, ..s.clone() };
+    assert!(rejected_at(&m, "sections.surplus", 23, 0).contains("phase is not verify"));
+
+    let mut d_bad = Shard {
+        outcome: Outcome {
+            status: Status::Diagnosed,
+            errors: 1,
+            warnings: 0,
+            message: "e".to_owned(),
+        },
+        digests: None,
+        names: None,
+        verdict: None,
+        ..s.clone()
+    };
+    assert!(rejected_at(&d_bad, "sections.surplus", 23, 0).contains("status is not ok"));
+    d_bad.outcome.status = Status::Failed;
+    d_bad.inputs = None;
+    d_bad.counters.clear();
+    assert!(rejected_at(&d_bad, "sections.surplus", 23, 0).contains("status is not ok"));
+
+    let empty = Shard { surplus: Some(Vec::new()), ..sample_verify_shard(verified()) };
+    rejected(&empty, "sections.surplus");
+
+    let unsorted = Shard {
+        surplus: Some(vec![Surplus { rule: 2, references: 1 }, Surplus { rule: 2, references: 1 }]),
+        ..sample_verify_shard(verified())
+    };
+    rejected(&unsorted, "sections.surplus[1]");
+
+    let zero = Shard {
+        surplus: Some(vec![Surplus { rule: 0, references: 0 }]),
+        ..sample_verify_shard(verified())
+    };
+    rejected(&zero, "sections.surplus[0]");
 }
 
 // ---------------------------------------------------------------------------

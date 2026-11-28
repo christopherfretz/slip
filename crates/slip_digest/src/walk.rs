@@ -858,6 +858,7 @@ pub(crate) enum Hold {
 
 /// [`run_with`], counting rule use with `Declared.kept` (`kept`,
 /// ascending; `spec/verify.md` §9.2).
+#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
 pub(crate) fn run_kept<R>(
     input: &Input<'_>,
     options: &Options<'_>,
@@ -874,6 +875,7 @@ pub(crate) fn run_kept<R>(
     }
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
+    w.ensure_ns_table();
     let mut written: Vec<Written> = Vec::new();
     // The names digests (digest §9 "The names digest"): by the index in
     // `written` of the entity's unit, which its resolved units' strings
@@ -929,7 +931,9 @@ pub(crate) fn run_kept<R>(
     let collisions = crate::units::mark_collisions(&mut written)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
     let collisions = collisions + crate::units::mark_part_collisions(&mut written);
+    crate::ns_refs::alternates(&mut w, &mut written);
     let namespace_parts = crate::ns_refs::notes(&mut w, &written);
+    let namespace_openings = crate::ns_refs::openings(&mut w, &written);
     let names = if options.names { crate::names::names(&w, &written) } else { Vec::new() };
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let causes = causes(&written);
@@ -953,6 +957,7 @@ pub(crate) fn run_kept<R>(
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(&w, &mut counters);
+    let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
@@ -977,6 +982,8 @@ pub(crate) fn run_kept<R>(
         kept,
         name_strings,
         namespace_parts,
+        namespace_openings,
+        namespace_surplus,
         made,
         fixed,
         rebuilt,
