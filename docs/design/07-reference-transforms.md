@@ -5,6 +5,11 @@ this document is illustrative: the names of queries and edits follow
 [01](01-transform-api.md) where it has them and are placeholders where
 it does not. Nothing here is built beyond what `spec/api.md` says.
 
+**Answered by [08](08-transform-api-v1.md)** (design, 2026-11-28): the
+three forms are written there in full (its §10.2), §3's table below
+has each need's status after that design, §4's sketch is made concrete
+in its §8 and §5's open question is decided in its §9.
+
 ## 1. Why this document exists
 
 The namespace migration ([03](03-equivalence.md), [01](01-transform-api.md)
@@ -196,21 +201,21 @@ What this adds:
 
 ## 3. What the examples demand of the API
 
-| Need | First needed by | Where it stands |
+| Need | First needed by | Where it stands (after [08](08-transform-api-v1.md)) |
 |---|---|---|
-| Constructions as calls; the variable a construction initialises | 2.1 | version 0 has calls; constructions to check |
-| `constant_value_of(expr)` | 2.1 | not built |
-| Statement structure: parent, `is_if`, condition, branches | 2.1 | the least specified part of [01](01-transform-api.md) |
-| Structural edits: remove a statement, unwrap a block (with its checks), replace a node by a copy of a node | 2.1 | rule stated in [01](01-transform-api.md) §6; primitives not designed |
-| Shadowing on unwrap detected and diagnosed | 2.1 | a check of the unwrap primitive |
-| Facts keyed by an entity, folded across translation units | 2.2 | designed ([01](01-transform-api.md) §7), not built |
-| Guarded edits; a group spanning translation units | 2.2 | designed, not built; the spanning group is new |
-| List-aware removal (the element with its separator) | 2.2 | not designed |
-| `expect_removed` | 2.2 | not designed |
-| A fold under an assumption | 2.3 | not designed; a request to Kiln's evaluator |
-| `access_of(ref)`: read, write, escape | 2.3 | Kiln's written references give the node; the classification is new |
-| A residual expression under an assumption, with a side-effect check | 2.3 | not designed |
-| A declared change finer than a whole function; verification under an assumption | all | open (§5) |
+| Constructions as calls; the variable a construction initialises | 2.1 | designed, 08 §3.2: `calls_to` grows; the parent node is what is initialised. Kiln: kept at the pin. Package Q1 |
+| `constant_value_of(expr)` | 2.1 | designed, 08 §7.1 and §7.2, with host-side values. Kiln: at the pin, contract requested (KS5). Package V1 |
+| Statement structure: parent, `is_if`, condition, branches | 2.1 | designed, 08 §3.1: one written tree (`syntax_of`, `parent_node_of`, `child_of`); `is_if` and its kind are L2. Kiln: nodes at the pin, extents requested (KR10) with an interim. Packages T1, T2 |
+| Structural edits: remove a statement, unwrap a block (with its checks), replace a node by a copy of a node | 2.1 | designed, 08 §4: `remove`, `replace` on nodes; unwrap is `replace` by a copy of the block's statements. Packages E1, E2, E3 |
+| Shadowing on unwrap detected and diagnosed | 2.1 | designed, 08 §4.4 (H1): a check of statements landing in a sequence, refused with `shadowing`; L2 keeps the braces. Package E3 |
+| Facts keyed by an entity, folded across translation units | 2.2 | designed concretely, 08 §8.1 to §8.3, with the "at least one contribution" rule and guard-valued contributions. Packages F1, F2, F3 |
+| Guarded edits; a group spanning translation units | 2.2 | designed, 08 §8.4 and §8.5 (`.when`, `group_of(entity, tag)`). Packages F2, F4 |
+| List-aware removal (the element with its separator) | 2.2 | designed, 08 §4.5: a claim per element, lowered in reduce. Kiln: clause extents requested (KR11) with an interim. Packages T3, E2 |
+| `expect_removed` | 2.2 | designed, 08 §8.7 and §9.4. Package D2 (trusted base) |
+| A fold under an assumption | 2.3 | designed, 08 §7.2: site assumptions. Kiln: requested (KS6), interim fold in the host. Package V2 |
+| `access_of(ref)`: read, write, escape | 2.3 | designed, 08 §7.4: one step, and anything unrecognised is an escape. Kiln: kept at the pin. Package V3 |
+| A residual expression under an assumption, with a side-effect check | 2.3 | designed as **L2**, 08 §7.2 and `<slip/fold.h>` in §10.2; the side-effect query is L1 (Kiln: KS8 requested, conservative interim). Packages V2, L1 |
+| A declared change finer than a whole function; verification under an assumption | all | decided, 08 §9: both, staged (carried code, then justified drops); proposed to `spec/verify.md`, not yet agreed. Packages D1 to D4 (trusted base) |
 
 ## 4. How a decision crosses translation units
 
@@ -293,6 +298,10 @@ Either way a removed data member changes layout, and every unit that
 depends on the layout differs. The design must say how that set is
 declared in one line and reviewed, not unit by unit.
 
+Decided in [08](08-transform-api-v1.md) §9: both answers, staged, the
+second as a check per dropped piece of code and not as a normalising
+walk; the layout line is its §9.4.
+
 ## 6. Further transforms to test the design against
 
 Candidates of the supervisor's, not requests of the operator; each is
@@ -313,3 +322,7 @@ here because it stresses something the two reference transforms do not.
 - **Generate code from the model** (a serialiser per reflected class):
   whole-cloth generation ([01](01-transform-api.md) §10) with parsed
   fragments and typed holes only.
+
+"Change a signature" is written in [08](08-transform-api-v1.md) §10.3
+with what it still lacks; five further transforms, chosen to be unlike
+these, are tested in its §11.
