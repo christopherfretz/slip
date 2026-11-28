@@ -231,6 +231,7 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        alternates: Vec::new(),
     }
 }
 

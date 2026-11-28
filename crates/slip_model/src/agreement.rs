@@ -1,6 +1,7 @@
 //! The records of agreement between observers (`spec/verify.md` §9.1):
-//! sections 24, `binding`, 29, `rule_use`, 33, `rebuilt_use` (WP-118),
-//! and 34, `existing_use` (WP-144), of a verify shard. Work package WP-060.
+//! sections 23, `surplus` (WP-143), 24, `binding`, 29, `rule_use`, 33,
+//! `rebuilt_use` (WP-118), and 34, `existing_use` (WP-144), of a verify shard.
+//! Work package WP-060.
 //!
 //! Plain data. The binary and JSON forms and the invariants are in
 //! `formats` (`spec/landed/edits/WP-060.md`).
@@ -99,6 +100,20 @@ pub struct Declares {
     pub mapped: u64,
     pub left: u64,
     pub left_kept: u64,
+}
+
+/// One row of section 23, `surplus` (`spec/verify.md` §8, §9.1, §9.4;
+/// WP-143): for one namespace rule, how many owned whole-namespace
+/// references in this observer name a namespace that holds both an owned
+/// part the rule maps and a dependency part (the surplus, T1 and T2).
+/// Purely informational; never affects the verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Surplus {
+    /// The rule's index in `Declared.rules`.
+    pub rule: u64,
+    /// Owned whole-namespace references in this observer with a surplus from
+    /// this rule (at least 1).
+    pub references: u64,
 }
 
 /// Section 34, `existing_use` (`spec/verify.md` §9.1, WP-144): which
