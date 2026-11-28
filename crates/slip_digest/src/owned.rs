@@ -399,6 +399,13 @@ pub(crate) struct ExistingState {
     pub(crate) used_existing: BTreeSet<usize>,
     /// Indices into `Walk::existing_local` matched by some entity (section 34).
     pub(crate) used_local: BTreeSet<usize>,
+    /// Counterfactual oracle override (`records::key_agreement`): when
+    /// `Some((default, forced_true))`, any probe abort resolves cleanly with
+    /// no cause as `true` if the entity is in `forced_true`, else `default`,
+    /// and records the entity in `override_hits`.
+    pub(crate) probe_override: Option<(bool, HashSet<DeclId>)>,
+    /// Entities whose probe aborted while `probe_override` was active.
+    pub(crate) override_hits: BTreeSet<DeclId>,
 }
 
 impl Walk<'_> {
@@ -486,6 +493,21 @@ impl Walk<'_> {
         res
     }
 
+    /// Resolves a `ProbeKey::Aborted(c)` for entity `e`: under the
+    /// counterfactual oracle (`records::key_agreement`), restores `self.aborts`
+    /// to `aborts`, records `e` in `override_hits`, and returns the forced
+    /// classification cleanly; in normal walks, returns `(false, Some(c))`.
+    fn resolve_probe_abort(&mut self, e: DeclId, c: Cause, aborts: u64) -> (bool, Option<Cause>) {
+        if let Some((default, forced_true)) = &self.existing_state.probe_override {
+            let forced = *default || forced_true.contains(&e);
+            self.existing_state.override_hits.insert(e);
+            self.aborts = aborts;
+            (forced, None)
+        } else {
+            (false, Some(c))
+        }
+    }
+
     /// `listed(n)` (WP-144 amendment 4, M1): for any named namespace `n`
     /// (owned or not), `U(n)` is in `existing`, or the namespace it is
     /// keyed under is listed. An unnamed namespace is listed only through
@@ -524,7 +546,7 @@ impl Walk<'_> {
                         (false, None)
                     }
                 }
-                ProbeKey::Aborted(c) => (false, Some(c)),
+                ProbeKey::Aborted(c) => self.resolve_probe_abort(n, c, aborts),
             }
         };
         let (ans, cause) = if direct {
@@ -595,7 +617,7 @@ impl Walk<'_> {
                                 (false, n_cause)
                             }
                         }
-                        ProbeKey::Aborted(c) => (false, Some(c)),
+                        ProbeKey::Aborted(c) => self.resolve_probe_abort(e, c, aborts),
                     }
                 }
             } else if self.existing_local.is_empty() {
@@ -631,7 +653,7 @@ impl Walk<'_> {
                             (false, n_cause)
                         }
                     }
-                    ProbeKey::Aborted(c) => (false, Some(c)),
+                    ProbeKey::Aborted(c) => self.resolve_probe_abort(e, c, aborts),
                 }
             }
         } else {

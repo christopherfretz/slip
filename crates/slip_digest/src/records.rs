@@ -10,7 +10,7 @@
 //! hashed into no unit. A `Key` computed again is checked against the
 //! unit's `KeyId`: a record is never guessed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -36,6 +36,15 @@ pub struct Record {
     /// `spec/verify.md` §6.1.
     pub name: String,
     pub indeterminate: bool,
+    /// Whether the unit's entity is local (WP-144: not a namespace and
+    /// `!Walk::is_program_wide`): `slip declare`'s `existing` lists a local
+    /// entity by `(key, file)` in `Declared.existing_local`.
+    pub local: bool,
+    /// For a local unit, the sorted, deduplicated subject paths of the files
+    /// its declarations lie in (expansion location, matching `Walk::existing`).
+    /// Empty when not local, or when a declaration is in no file (or has an
+    /// empty subject path).
+    pub files: Vec<Vec<u8>>,
 }
 
 /// One record per unit that `digest(input, …)` has under `rules`, sorted by
@@ -184,9 +193,25 @@ pub fn key_agreement(
         names: false,
         rule_use: false,
     };
-    let (memo, views) = walk::run_with(input, &options, |w, _, _| {
+    let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
         let mut memo: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
         memo.sort_by_key(|&(e, _)| e.index());
+        // Include every written unit's entity even when its key was not
+        // memoised in `w.keys` (e.g., an aborted probe inside its key bumped
+        // `aborts`), so the counterfactual oracle checks every unit's key.
+        let mut all_keys = memo.clone();
+        let mut seen: HashSet<DeclId> = memo.iter().map(|&(e, _)| e).collect();
+        for u in written {
+            if u.view.is_none()
+                && u.resolved.is_none()
+                && u.default_argument.is_none()
+                && let Some(e) = u.entity
+                && seen.insert(e)
+            {
+                all_keys.push((e, w.key(e)));
+            }
+        }
+        all_keys.sort_by_key(|&(e, _)| e.index());
         // Every namespace's own key, in its own view (WP-144: `ns_own_view`).
         let mut views: Vec<(DeclId, bool, bool, KeyRes)> = Vec::new();
         if !w.rules.is_empty() {
@@ -199,7 +224,7 @@ pub fn key_agreement(
         }
         views.extend(w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)));
         views.sort_by_key(|&(n, b, own, _)| (n.index(), b, own));
-        (memo, views)
+        (memo, all_keys, views)
     });
     let name = |e: DeclId| crate::names::entity_name(input.ast, e, KeyKind::Class);
     let mut w = fresh(input, read_only, rules, existing, existing_local);
@@ -220,7 +245,13 @@ pub fn key_agreement(
     let empty = RuleTable::empty();
     let mut all = fresh(input, crate::ReadOnly::NO_FILE, rules, &[], &[]);
     let mut none = fresh(input, crate::ReadOnly::EVERY_FILE, &empty, &[], &[]);
-    for &(n, b, is_own, r) in &views {
+    let has_existing = !rules.is_empty() && (!existing.is_empty() || !existing_local.is_empty());
+    let has_aborts = if has_existing {
+        check_counterfactuals(input, rules, read_only, existing, existing_local, &all_keys, &views)?
+    } else {
+        false
+    };
+    for &(n, b, _, r) in &views {
         let expected = if b {
             if !all.owned(n) {
                 continue;
@@ -229,18 +260,18 @@ pub fn key_agreement(
         } else {
             none.key(n)
         };
-        let expected = match expected {
-            KeyRes::Key { id, kind, cause } => {
-                let probe = expected_ns_probe_cause(&mut w, n, b, is_own);
-                let cause = match (cause, probe) {
-                    (None, x) | (x, None) => x,
-                    (Some(x), Some(y)) => Some(crate::units::merge(Some(x), y)),
-                };
-                KeyRes::Key { id, kind, cause }
+        let ok = if has_aborts {
+            match (expected, r) {
+                (
+                    KeyRes::Key { id: eid, kind: ekind, cause: ec },
+                    KeyRes::Key { id: rid, kind: rkind, cause: rc },
+                ) => eid == rid && ekind == rkind && (ec.is_none() || rc.is_some()),
+                (a, b) => a == b,
             }
-            other @ KeyRes::None(_) => other,
+        } else {
+            expected == r
         };
-        if expected != r {
+        if !ok {
             let view = if b { "owned" } else { "dependency" };
             return Err(format!(
                 "the namespace {} ({n:?}) in the {view} view is {r:?} in the walk and {expected:?} by the oracle",
@@ -251,43 +282,103 @@ pub fn key_agreement(
     Ok(memo.len() + views.len())
 }
 
-/// The probe-abort cause expected on namespace `n`'s key in `view` (`is_own`:
-/// `n`'s own key vs an explicit view key `key_in(n, Some(view))`): climbs
-/// `n`'s enclosing namespaces outermost first, taking each ancestor's own-key
-/// probe cause whenever that ancestor's own view matches `view` (matching
-/// `Walk::namespace_parent`), then `n`'s own-key probe cause when `is_own`.
-fn expected_ns_probe_cause(
-    w: &mut Walk<'_>,
-    n: DeclId,
-    view: bool,
-    is_own: bool,
-) -> Option<crate::Cause> {
-    if w.rules.is_empty() || !w.has_existing() {
-        return None;
+/// Independent counterfactual oracle for WP-144 probe aborts: rebuilds
+/// `ns_table` and recomputes keys with aborted entities forced not-existing
+/// (`false`) and then forced existing (`true`) — both all-at-once and
+/// individually when several entities abort — and requires a cause on every
+/// key or view key whose `(id, kind)` (or presence) differs between the
+/// counterfactuals. Returns `true` iff any probe aborted.
+#[allow(clippy::too_many_arguments, reason = "oracle inputs mirroring key_agreement")]
+fn check_counterfactuals(
+    input: &Input<'_>,
+    rules: &RuleTable,
+    read_only: crate::ReadOnly<'_>,
+    existing: &[Digest],
+    existing_local: &[ExistingLocal],
+    memo: &[(DeclId, KeyRes)],
+    views: &[(DeclId, bool, bool, KeyRes)],
+) -> Result<bool, String> {
+    let mut cf_none = fresh_with_override(
+        input,
+        read_only,
+        rules,
+        existing,
+        existing_local,
+        (false, HashSet::new()),
+    );
+    let none_keys: Vec<KeyRes> = memo.iter().map(|&(e, _)| cf_none.key(e)).collect();
+    let none_views: Vec<Option<KeyRes>> =
+        views.iter().map(|&(n, b, is_own, _)| (!is_own).then(|| cf_none.view_key(n, b))).collect();
+    let aborted: Vec<DeclId> = cf_none.existing_state.override_hits.iter().copied().collect();
+    if aborted.is_empty() {
+        return Ok(false);
     }
-    let mut chain = Vec::new();
-    let mut cur = w.key_namespace(n);
-    for _ in 0..4096 {
-        let Some(p) = cur else { break };
-        chain.push(p);
-        cur = w.key_namespace(p);
-    }
-    let mut cause: Option<crate::Cause> = None;
-    for &p in chain.iter().rev() {
-        let (p_own, p_cause) = w.ns_own_view_res(p);
-        if p_own == view
-            && let Some(c) = p_cause.or_else(|| w.existing_state.probe_causes.get(&p).copied())
-        {
-            cause = Some(crate::units::merge(cause, c));
+    let name = |e: DeclId| crate::names::entity_name(input.ast, e, KeyKind::Class);
+    let check_against = |label: &str, cf: &mut Walk<'_>| -> Result<(), String> {
+        for (&(e, r), &base) in memo.iter().zip(&none_keys) {
+            let alt = cf.key(e);
+            if key_identity(base) != key_identity(alt) && !key_has_cause(r) {
+                return Err(format!(
+                    "counterfactual ({label}): {} ({e:?}) differs ({base:?} vs {alt:?}) \
+                     but the walk's key {r:?} carries no cause",
+                    name(e)
+                ));
+            }
+        }
+        for (&(n, b, is_own, r), base) in views.iter().zip(&none_views) {
+            if is_own {
+                continue;
+            }
+            let base = base.expect("non-own view computed");
+            let alt = cf.view_key(n, b);
+            if key_identity(base) != key_identity(alt) && !key_has_cause(r) {
+                let view = if b { "owned" } else { "dependency" };
+                return Err(format!(
+                    "counterfactual ({label}): namespace {} ({n:?}) in the {view} view \
+                     differs ({base:?} vs {alt:?}) but the walk's key {r:?} carries no cause",
+                    name(n)
+                ));
+            }
+        }
+        Ok(())
+    };
+    let mut cf_all = fresh_with_override(
+        input,
+        read_only,
+        rules,
+        existing,
+        existing_local,
+        (true, HashSet::new()),
+    );
+    check_against("all existing", &mut cf_all)?;
+    if aborted.len() > 1 {
+        for &a in aborted.iter().take(16) {
+            let mut cf_single = fresh_with_override(
+                input,
+                read_only,
+                rules,
+                existing,
+                existing_local,
+                (false, HashSet::from([a])),
+            );
+            check_against(&format!("{} existing", name(a)), &mut cf_single)?;
         }
     }
-    if is_own {
-        let (_, n_cause) = w.ns_own_view_res(n);
-        if let Some(c) = n_cause.or_else(|| w.existing_state.probe_causes.get(&n).copied()) {
-            cause = Some(crate::units::merge(cause, c));
-        }
+    Ok(true)
+}
+
+fn key_identity(r: KeyRes) -> Option<(Digest, KeyKind)> {
+    match r {
+        KeyRes::Key { id, kind, .. } => Some((id, kind)),
+        KeyRes::None(_) => None,
     }
-    cause
+}
+
+fn key_has_cause(r: KeyRes) -> bool {
+    match r {
+        KeyRes::Key { cause, .. } => cause.is_some(),
+        KeyRes::None(_) => true,
+    }
 }
 
 /// A walk of `input` under `table`, `ro`, and `existing` lists, its units
@@ -305,6 +396,28 @@ fn fresh<'a>(
     w.existing_local = existing_local;
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
+    w.ensure_ns_table();
+    w
+}
+
+/// [`fresh`] with a counterfactual `probe_override` active from the start
+/// (before `ensure_ns_table` runs).
+fn fresh_with_override<'a>(
+    input: &Input<'a>,
+    ro: crate::ReadOnly<'a>,
+    table: &'a RuleTable,
+    existing: &'a [Digest],
+    existing_local: &'a [ExistingLocal],
+    probe_override: (bool, HashSet<DeclId>),
+) -> Walk<'a> {
+    let mut w = Walk::new(input, table);
+    w.read_only = ro;
+    w.existing = existing;
+    w.existing_local = existing_local;
+    w.existing_state.probe_override = Some(probe_override);
+    crate::units::collect(&mut w);
+    crate::local::number_all(&mut w);
+    w.ensure_ns_table();
     w
 }
 
@@ -347,6 +460,29 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
                 ));
             }
         }
+        let (local, files) = match u.entity {
+            Some(e) if u.kind != KeyKind::Namespace && !w.is_program_wide(e, u.kind) => {
+                let chain = w.chain(e);
+                let mut files = BTreeSet::new();
+                if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
+                    for decl in chain {
+                        let loc = w.sm.expansion_loc(w.ast.decls.get(decl).loc());
+                        let Some(fid) = w.buffer_of(loc) else {
+                            files.clear();
+                            break;
+                        };
+                        let path = (w.subject_path)(fid);
+                        if path.is_empty() {
+                            files.clear();
+                            break;
+                        }
+                        files.insert(path);
+                    }
+                }
+                (true, files.into_iter().collect())
+            }
+            _ => (false, Vec::new()),
+        };
         out.push(Record {
             id: u.key,
             key,
@@ -354,15 +490,19 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             class: u.class,
             name,
             indeterminate: u.cause.is_some(),
+            local,
+            files,
         });
     }
     out.sort_by(|a, b| {
-        (a.id, &a.name, a.class, a.kind, a.indeterminate, &a.key).cmp(&(
+        (a.id, &a.name, a.class, a.kind, a.indeterminate, a.local, &a.files, &a.key).cmp(&(
             b.id,
             &b.name,
             b.class,
             b.kind,
             b.indeterminate,
+            b.local,
+            &b.files,
             &b.key,
         ))
     });
@@ -586,6 +726,105 @@ mod tests {
             assert_eq!(rm.id, want.id(), "its id is the unit's (fallback) key");
             let rs = recs.iter().find(|r| r.kind == KeyKind::Class).expect("S");
             assert_eq!(rs.key.as_ref().map(Key::id), Some(parent));
+        })
+        .expect("the snippet parses");
+    }
+
+    // WP-144: the independent counterfactual oracle in `key_agreement`
+    // catches a missing probe-abort cause on any key that differs between
+    // the two counterfactual resolutions (aborted entity forced existing vs
+    // not existing), without calling `ns_own_view_res`.
+    #[test]
+    fn counterfactual_oracle_catches_missing_cause() {
+        use slip_model::keys::Rule;
+        let files = [(
+            "main.cpp",
+            "namespace other { int y() { return 1; } }\n\
+             namespace acme {\n\
+               template <class T> auto f(T t) -> decltype([] { return 1; }(), t.size());\n\
+               int g() { return 2; }\n\
+             }\n",
+        )];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = RuleTable::new(vec![Rule {
+            kind: KeyKind::Namespace,
+            parent: Parent::Root,
+            name: Name::Identifier(b"acme".to_vec()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(b"legacy".to_vec()),
+        }])
+        .unwrap();
+        slip_kiln::snippet::parse(&snippet, |p| {
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let plain =
+                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
+                    .unwrap();
+            let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
+            let existing = [other_y];
+            // Normal walk passes `key_agreement` (including counterfactuals).
+            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                .expect("real walk passes counterfactual oracle");
+
+            // Collect `memo` and `views`, strip the cause from `acme`'s key,
+            // and verify `check_counterfactuals` rejects it.
+            let opts = crate::Options {
+                rules: &rules,
+                read_only: crate::ReadOnly::NO_FILE,
+                existing: &existing,
+                existing_local: &[],
+                detail: crate::Detail::None,
+                names: false,
+                rule_use: false,
+            };
+            let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
+                let acme = w.entity(named(w, "acme", DeclKind::Namespace));
+                let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+                memo.sort_by_key(|&(e, _)| e.index());
+                let views: Vec<_> =
+                    w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)).collect();
+                (memo, views, acme)
+            });
+            let had = super::check_counterfactuals(
+                &input,
+                &rules,
+                crate::ReadOnly::NO_FILE,
+                &existing,
+                &[],
+                &memo,
+                &views,
+            )
+            .expect("real memo passes");
+            assert!(had, "expected aborted probe to be detected");
+            for (e, r) in &mut memo {
+                if *e == acme
+                    && let KeyRes::Key { id, kind, .. } = *r
+                {
+                    *r = KeyRes::Key { id, kind, cause: None };
+                }
+            }
+            let err = super::check_counterfactuals(
+                &input,
+                &rules,
+                crate::ReadOnly::NO_FILE,
+                &existing,
+                &[],
+                &memo,
+                &views,
+            )
+            .expect_err("stripping acme's cause must be caught by counterfactual oracle");
+            assert!(err.contains("acme") && err.contains("carries no cause"), "{err}");
         })
         .expect("the snippet parses");
     }
