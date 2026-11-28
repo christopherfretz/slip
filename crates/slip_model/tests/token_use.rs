@@ -1,6 +1,8 @@
 //! Tests for the verify shard section `token_use` (id 36, WP-154 §5.5).
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::formats::{content_id, dump, undump};
@@ -358,7 +360,25 @@ fn token_use_round_trip_all_states_and_six_reasons() {
             TokenSeen { token: 3, entries: vec![vouched_entry()] },
         ],
     };
-    round_trip(&shard_with(Phase::Verify, Status::Ok, Some(tu)));
+    let s = shard_with(Phase::Verify, Status::Ok, Some(tu));
+    round_trip(&s);
+
+    // WP-154 FR1 (SF4): pin verify shard golden with section 36 `token_use`.
+    let bytes = s.to_bytes();
+    let text = dump(&bytes).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/shard-token-use.json");
+    if std::env::var_os("SLIP_BLESS").is_some() {
+        fs::write(&path, &text).unwrap();
+    } else {
+        let expected = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}; run with SLIP_BLESS=1 to create", path.display()));
+        assert_eq!(
+            text, expected,
+            "shard-token-use.json differs from its golden; SLIP_BLESS=1 rewrites it"
+        );
+    }
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+    assert_eq!(Shard::from_json(&parse(&text)).unwrap(), s);
 }
 
 // Every invariant check of `token_use` (WP-154 §5.5), verified in binary (exact

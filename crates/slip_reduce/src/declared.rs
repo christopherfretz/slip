@@ -93,9 +93,8 @@ pub fn declared(set: &EditSet, ownership: &Ownership) -> Result<Option<Declared>
     let has_dependent =
         set.edits.iter().any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })));
     let tokens = if has_dependent {
-        let found = landings::landings(set).map_err(|e| e.to_string())?;
-        found
-            .dependent
+        landings::dependent_landings(set)
+            .map_err(|e| e.to_string())?
             .into_iter()
             .map(|l| Token {
                 file: set.files[l.file].path.clone(),

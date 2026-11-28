@@ -1319,6 +1319,30 @@ fn golden_declared_v4_binary_and_json() {
     assert_eq!(undump(&parse(&text)).unwrap(), bytes);
 }
 
+// WP-154 FR1 (SF4): binary and JSON goldens for `DECL` version 5
+// (`declared-v5.bin`, `declared-v5.json`), with `files` (v3), `existing` /
+// `existing_local` (v4), and `tokens` (v5).
+#[test]
+fn golden_declared_v5_binary_and_json() {
+    let x = golden_declared()
+        .with_files(Some(files3()))
+        .with_existing(vec![d(10), d(11)], vec![local(12, "/src/a.cpp"), local(12, "/src/b.cpp")])
+        .unwrap()
+        .with_tokens(vec![
+            tok(b"/src/a.h", 10, 11, b"f", b"h"),
+            tok(b"/src/b.h", 0, 3, b"old", b"bar"),
+        ]);
+    x.validate().unwrap();
+    let bytes = x.to_bytes();
+    assert_eq!(bytes[12..16], 5u32.to_le_bytes());
+    golden("declared-v5.bin", &bytes);
+    let text = dump(&bytes).unwrap();
+    golden("declared-v5.json", text.as_bytes());
+    assert_eq!(Declared::from_bytes(&bytes).unwrap(), x);
+    assert_eq!(Declared::from_json(&parse(&text)).unwrap(), x);
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+}
+
 // ---------------------------------------------------------------------------
 // WP-154 §5.1: version 5 (`tokens`; bumped from 4 after WP-144 took DECL 4)
 

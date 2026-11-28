@@ -1369,7 +1369,8 @@ fn round_trips() {
     round_trip(&x);
 }
 
-// spec/model.md §10, spec/landed/edits/WP-061.md §6: the renderings, pinned.
+// spec/model.md §10, spec/landed/edits/WP-061.md §6, WP-154 FR1 (SF4): the
+// renderings, pinned.
 #[test]
 fn goldens() {
     fn one<T: Kind>(name: &str, x: &T) {
@@ -1381,10 +1382,74 @@ fn goldens() {
     }
     one("editset.json", &sample());
     one("editset-refused.json", &refused());
+    one("editset-v4.json", &sample_v4());
     one("overlay.json", &overlay());
     one("result.json", &result());
     one("result-refused.json", &refused_result());
+    one("result-v3.json", &result_v3());
     one("transform-run.json", &run());
+}
+
+fn sample_v4() -> EditSet {
+    use slip_model::editset::UnresolvedReason;
+    let mut x = sample();
+    x.edits[0].pieces.push(Piece::Dependent { text: b"h".to_vec(), was: b"f".to_vec() });
+    let u0 = x.unresolved[0];
+    x.unresolved_reasons = vec![
+        UnresolvedReason {
+            place: u0,
+            reason: Reason::OutcomeOnly,
+            text: "S<int>: no unit writes the name".to_owned(),
+            observers: 2,
+            first: vec![d(0xa0), d(0xa1)],
+        },
+        UnresolvedReason {
+            place: u0,
+            reason: Reason::OutcomeOnly,
+            text: "S<long>: no unit writes the name".to_owned(),
+            observers: 1,
+            first: vec![d(0xa2)],
+        },
+    ];
+    x
+}
+
+fn result_v3() -> TransformResult {
+    use slip_model::result::{FailedTokenRow, TokenSummary, Tokens, residue_reasons};
+    let mut x = result();
+    x.residue[0].reasons = residue_reasons::NOT_INSTANTIATED | residue_reasons::OUTCOME_ONLY;
+    x.tokens = Tokens {
+        tokens: vec![
+            TokenSummary {
+                token: 0,
+                read: 4,
+                vouched: 1,
+                covered: 1,
+                not_instantiated: 1,
+                outcome_only: 2,
+                reason: "S<int>: no unit writes the name".to_owned(),
+            },
+            TokenSummary {
+                token: 2,
+                read: 3,
+                vouched: 3,
+                covered: 0,
+                not_instantiated: 0,
+                outcome_only: 0,
+                reason: String::new(),
+            },
+        ],
+        failed: vec![FailedTokenRow {
+            token: 0,
+            spec: Some(d(0x41)),
+            spec_name: "call<X>".to_owned(),
+            found: Some(d(0x42)),
+            name: "X::h".to_owned(),
+            observers: 2,
+            first: d(0xa0),
+        }],
+    };
+    x
 }
 
 // spec/edits.md §8.5 (WP-111, WP-154): `RSLT` reads versions 2 and 3;
@@ -3715,11 +3780,205 @@ fn result_v3_tokens_and_residue_reasons_round_trip_and_invariants() {
     );
     // Verified verdict with a failed token row is refused.
     let mut v = result_in(State::Verified);
+    v.tokens.tokens.push(TokenSummary {
+        token: 0,
+        read: 2,
+        vouched: 2,
+        covered: 0,
+        not_instantiated: 0,
+        outcome_only: 0,
+        reason: String::new(),
+    });
     v.tokens.failed.push(x.tokens.failed[0].clone());
     let err = v.validate().unwrap_err();
     assert!(
         err.contains("sections.result.tokens.failed[0]")
             && err.contains("a verified verdict has a failed token row"),
         "{err}"
+    );
+
+    // Independent raw v3 encoder returning bytes and JSON path -> file offset
+    // map, so binary Malformed errors are checked at their exact byte offset.
+    let raw_v3 = |r: &TransformResult| -> (Vec<u8>, std::collections::HashMap<String, usize>) {
+        const S: &str = "sections.result";
+        let mut raw = Raw::new();
+        raw.e.uv(r.scheme).digest(&r.plan).uv(r.round).digest(&r.transform).digest(&r.edits);
+        raw.opt_digest(r.declared.as_ref());
+        raw.opt_digest(r.overlay.as_ref());
+        raw.e.uv(r.state as u64).bool(r.partial).bool(r.allow_unparsed);
+        raw.opt(r.verdict.as_ref(), |raw, v| {
+            raw.e.uv(*v as u64);
+        });
+        let t = &r.tally;
+        for v in [
+            t.selected,
+            t.unparsed,
+            t.failed_runs,
+            t.error_reports,
+            t.verified,
+            t.unchanged,
+            t.mismatch,
+            t.not_parsed,
+            t.unverifiable,
+            t.never_parsed,
+            t.failed,
+        ] {
+            raw.e.uv(v);
+        }
+        raw.e.count(r.agreement.len());
+        for a in &r.agreement {
+            raw.e.uv(a.rule).digest(&a.observer).uv(a.direct).uv(a.kept_via);
+        }
+        raw.e.count(r.unused.len());
+        for &u in &r.unused {
+            raw.e.uv(u);
+        }
+        raw.e.uv(r.spellings.obligations).uv(r.spellings.passed).count(r.spellings.failed.len());
+        for f in &r.spellings.failed {
+            raw.e.uv(f.obligation).uv(f.why as u64).uv(f.observers);
+            raw.opt_digest(f.first.as_ref());
+            raw.opt_digest(f.found.as_ref());
+            raw.e.str(&f.name);
+        }
+        raw.e.count(r.residue.len());
+        for (i, e) in r.residue.iter().enumerate() {
+            raw.e.uv(e.category as u64).bytes(&e.file).uv(e.lo).uv(e.hi).uv(e.line).uv(e.column);
+            raw.mark(format!("{S}.residue[{i}].reasons"));
+            raw.e.uv(e.reasons);
+        }
+        raw.e.count(r.exempt.len());
+        for k in &r.exempt {
+            raw.e.digest(k);
+        }
+        raw.mark(format!("{S}.tokens"));
+        raw.e.count(r.tokens.tokens.len());
+        for (i, ts) in r.tokens.tokens.iter().enumerate() {
+            raw.mark(format!("{S}.tokens.tokens[{i}]"));
+            raw.e
+                .uv(ts.token)
+                .uv(ts.read)
+                .uv(ts.vouched)
+                .uv(ts.covered)
+                .uv(ts.not_instantiated)
+                .uv(ts.outcome_only);
+            raw.mark(format!("{S}.tokens.tokens[{i}].reason"));
+            raw.e.str(&ts.reason);
+        }
+        raw.e.count(r.tokens.failed.len());
+        for (i, fr) in r.tokens.failed.iter().enumerate() {
+            raw.mark(format!("{S}.tokens.failed[{i}]"));
+            raw.e.uv(fr.token);
+            raw.opt_digest(fr.spec.as_ref());
+            raw.e.str(&fr.spec_name);
+            raw.opt_digest(fr.found.as_ref());
+            raw.e.str(&fr.name);
+            raw.mark(format!("{S}.tokens.failed[{i}].observers"));
+            raw.e.uv(fr.observers).digest(&fr.first);
+        }
+        let mut w = Writer::new(*b"RSLT", 3);
+        w.section(1, raw.e.as_bytes());
+        let bytes = w.finish();
+        let base = payload_at(&bytes, 1);
+        let marks = raw.marks.into_iter().map(|(k, v)| (k, base + v)).collect();
+        (bytes, marks)
+    };
+
+    let check_bad_bin_and_json = |y: &TransformResult, path: &str, want: &str| {
+        let err = y.validate().expect_err(want);
+        assert!(err.contains(path) && err.contains(want), "validate: {err}");
+        let (raw_bytes, marks) = raw_v3(y);
+        let off = marks[path];
+        let be = TransformResult::from_bytes(&raw_bytes).expect_err(want);
+        assert_eq!((be.kind, be.offset, be.what), (ErrorKind::Malformed, off, want), "bin: {path}");
+        let je = TransformResult::from_json(&y.to_json()).expect_err(want);
+        assert_eq!((je.path.as_str(), je.message.as_str()), (path, want), "json: {path}");
+    };
+
+    // WP-154 FR1 (SF1): a failed token row whose `token` has no matching
+    // summary in `tokens.tokens` is refused (both when `tokens.tokens` is
+    // non-empty and when it is empty; the empty case also kills mutant X02
+    // because `to_json()` must still emit version 3 instead of silently
+    // dropping `failed` at version 2).
+    let mut bad_missing_summary = x.clone();
+    bad_missing_summary.tokens.failed[0].token = 1; // summaries have 0 and 2, not 1
+    check_bad_bin_and_json(
+        &bad_missing_summary,
+        "sections.result.tokens.failed[0]",
+        "failed token row names a token with no summary",
+    );
+
+    let mut bad_empty_summaries = x.clone();
+    bad_empty_summaries.residue[0].reasons = 0;
+    bad_empty_summaries.tokens.tokens.clear();
+    assert_eq!(
+        bad_empty_summaries.to_json().get("version"),
+        Some(&Value::Int(3)),
+        "non-empty tokens.failed must still emit version 3 (kills X02)"
+    );
+    check_bad_bin_and_json(
+        &bad_empty_summaries,
+        "sections.result.tokens.failed[0]",
+        "failed token row names a token with no summary",
+    );
+
+    // WP-154 FR1 (SF3): when `state == State::Verified`, every token summary
+    // must have `read == vouched + covered`; an unvouched token (either
+    // `not_instantiated` or `outcome_only`) is refused in binary and JSON.
+    let mut verified_ok = result_in(State::Verified);
+    verified_ok.tokens.tokens = vec![
+        TokenSummary {
+            token: 0,
+            read: 0,
+            vouched: 0,
+            covered: 0,
+            not_instantiated: 0,
+            outcome_only: 0,
+            reason: String::new(),
+        },
+        TokenSummary {
+            token: 1,
+            read: 3,
+            vouched: 2,
+            covered: 1,
+            not_instantiated: 0,
+            outcome_only: 0,
+            reason: String::new(),
+        },
+    ];
+    verified_ok.validate().unwrap();
+    let vok_bytes = verified_ok.to_bytes();
+    assert_eq!(TransformResult::from_bytes(&vok_bytes).unwrap(), verified_ok);
+    assert_eq!(TransformResult::from_json(&verified_ok.to_json()).unwrap(), verified_ok);
+
+    let mut verified_unvouched_ni = verified_ok.clone();
+    verified_unvouched_ni.tokens.tokens[1] = TokenSummary {
+        token: 1,
+        read: 3,
+        vouched: 1,
+        covered: 1,
+        not_instantiated: 1,
+        outcome_only: 0,
+        reason: String::new(),
+    };
+    check_bad_bin_and_json(
+        &verified_unvouched_ni,
+        "sections.result.tokens.tokens[1]",
+        "a verified result has a token that is not vouched or covered",
+    );
+
+    let mut verified_unvouched_oo = verified_ok;
+    verified_unvouched_oo.tokens.tokens[0] = TokenSummary {
+        token: 0,
+        read: 1,
+        vouched: 0,
+        covered: 0,
+        not_instantiated: 0,
+        outcome_only: 1,
+        reason: "S<int>: no unit writes the name".to_owned(),
+    };
+    check_bad_bin_and_json(
+        &verified_unvouched_oo,
+        "sections.result.tokens.tokens[0]",
+        "a verified result has a token that is not vouched or covered",
     );
 }

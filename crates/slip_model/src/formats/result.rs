@@ -378,6 +378,12 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
                 "reason is present without outcome_only or absent with it",
             ));
         }
+        if x.state == State::Verified && unvouched != 0 {
+            return Some((
+                Loc::Token(i),
+                "a verified result has a token that is not vouched or covered",
+            ));
+        }
     }
     let fr = &x.tokens.failed;
     for (i, f) in fr.iter().enumerate() {
@@ -391,6 +397,9 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
         }
         if f.observers == 0 {
             return Some((Loc::TokenFailedObservers(i), "failed token row observers is 0"));
+        }
+        if ts.binary_search_by_key(&f.token, |t| t.token).is_err() {
+            return Some((Loc::TokenFailed(i), "failed token row names a token with no summary"));
         }
     }
     if version >= 3 && !needs_v3(x) {
@@ -1158,4 +1167,64 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
     Ok((x, s.extras))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-154 FR1 (SF1 / X02): `needs_v3` and the encoder/renderer must emit
+    /// version 3 (not silently drop `failed` at version 2) even when
+    /// `tokens.tokens` is empty and only `tokens.failed` is non-empty, and the
+    /// reader rejects that malformed container at `sections.result.tokens.failed[0]`.
+    #[test]
+    fn needs_v3_and_encode_preserve_failed_rows_without_summaries() {
+        let d = |b: u8| Digest([b; 32]);
+        let x = TransformResult {
+            scheme: SCHEME,
+            plan: d(1),
+            round: 1,
+            transform: d(2),
+            edits: d(3),
+            declared: Some(d(4)),
+            overlay: Some(d(5)),
+            state: State::NotVerified,
+            partial: false,
+            allow_unparsed: false,
+            verdict: Some(RunVerdict::NotVerified),
+            tally: Tally { selected: 1, mismatch: 1, ..Tally::default() },
+            agreement: Vec::new(),
+            unused: Vec::new(),
+            spellings: Spellings::default(),
+            residue: Vec::new(),
+            exempt: Vec::new(),
+            tokens: Tokens {
+                tokens: Vec::new(),
+                failed: vec![FailedTokenRow {
+                    token: 0,
+                    spec: Some(d(0x41)),
+                    spec_name: "call<X>".to_owned(),
+                    found: Some(d(0x42)),
+                    name: "X::h".to_owned(),
+                    observers: 1,
+                    first: d(0xa0),
+                }],
+            },
+        };
+        assert!(needs_v3(&x), "non-empty tokens.failed requires version 3");
+        assert_eq!(version_of(&x), 3);
+        let bytes = encode(&x, &[]);
+        assert_eq!(&bytes[12..16], &3u32.to_le_bytes());
+        let err = decode(&bytes).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Malformed);
+        assert_eq!(err.what, "failed token row names a token with no summary");
+
+        let json = render(&x, &[]);
+        assert_eq!(json.get("version"), Some(&Value::Int(3)));
+        let jerr = read(&json).unwrap_err();
+        assert_eq!(
+            (jerr.path.as_str(), jerr.message.as_str()),
+            ("sections.result.tokens.failed[0]", "failed token row names a token with no summary")
+        );
+    }
 }

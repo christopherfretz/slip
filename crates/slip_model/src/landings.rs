@@ -7,7 +7,7 @@
 //! stack.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use crate::edits::{KeyId, Piece};
@@ -146,95 +146,449 @@ impl Layout<'_> {
     /// Computes every spelled and dependent landing across all files that have
     /// an edit, without reading any file bytes.
     pub fn landings(&self) -> Landings {
-        type ExpDep = (u64, u64, Vec<u8>, Vec<u8>, usize);
-        let n = self.edits();
-        let mut exp_spelled: Vec<Vec<(u64, u64, KeyId)>> = vec![Vec::new(); n];
-        let mut exp_dep: Vec<Vec<ExpDep>> = vec![Vec::new(); n];
+        let mut spelled = Vec::new();
+        let mut dependent = Vec::new();
+        self.collect_landings(true, true, |s| spelled.push(s), |d| dependent.push(d));
+        Landings { spelled, dependent }
+    }
 
-        for &e in &self.order {
-            let mut pos = 0u64;
-            let mut sp = Vec::new();
-            let mut dp = Vec::new();
-            let mut copy = self.copy_at[e];
-            for p in &self.set.edits[e].pieces {
-                match p {
-                    Piece::Literal(b) => {
-                        pos += b.len() as u64;
-                    }
-                    Piece::Spelled { key, text } => {
-                        let hi = pos + text.len() as u64;
-                        sp.push((pos, hi, *key));
-                        pos = hi;
-                    }
-                    Piece::Identifier { text, key } => {
-                        let hi = pos + text.len() as u64;
-                        if let Some(key) = key {
-                            sp.push((pos, hi, *key));
-                        }
-                        pos = hi;
-                    }
-                    Piece::Dependent { text, was } => {
-                        let hi = pos + text.len() as u64;
-                        dp.push((pos, hi, was.clone(), text.clone(), e));
-                        pos = hi;
-                    }
-                    Piece::Copy(_) => {
-                        let c = &self.copies[copy];
-                        copy += 1;
-                        let mut at = c.lo;
-                        for &m in self.carried(c) {
-                            let me = self.edit(m);
-                            pos += me.lo - at;
-                            for &(lo, hi, key) in &exp_spelled[m] {
-                                sp.push((lo + pos, hi + pos, key));
+    /// Streams every spelled landing across all files that have an edit,
+    /// without allocating or cloning dependent landings.
+    pub fn for_each_spelled(&self, on_spelled: impl FnMut(SpelledLanding)) {
+        self.collect_landings(true, false, on_spelled, |_| {});
+    }
+
+    /// Computes every dependent landing across all files that have an edit,
+    /// without allocating spelled landings.
+    pub fn dependent_landings(&self) -> Vec<DependentLanding> {
+        let mut dependent = Vec::new();
+        self.collect_landings(false, true, |_| {}, |d| dependent.push(d));
+        dependent
+    }
+
+    /// Shared landing traversal: visits each edited file in file order,
+    /// expands carried edits lazily in post-order, and releases each edit's
+    /// cached landings at its last use (matching `slip_apply::compose::Work`).
+    /// Returns the peak number of simultaneously cached edit expansions.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "iterative post-order expansion with release-on-last-use"
+    )]
+    fn collect_landings(
+        &self,
+        want_spelled: bool,
+        want_dependent: bool,
+        mut on_spelled: impl FnMut(SpelledLanding),
+        mut on_dependent: impl FnMut(DependentLanding),
+    ) -> usize {
+        // Intermediate dependent landing: (lo, hi, edit_idx, piece_idx), Copy
+        // with no heap allocations until final emission.
+        type ExpDep = (u64, u64, usize, usize);
+        if !want_spelled && !want_dependent {
+            return 0;
+        }
+
+        // Fast path: when no edit has any `Piece::Copy`, every effective edit
+        // is a root edit used once. Stream directly with zero scratch memory.
+        if self.copies.is_empty() {
+            for f in 0..self.set.files.len() {
+                let Some(post_size) = self.post_sizes[f] else { continue };
+                let mut pos = 0u64;
+                let mut at = 0u64;
+                for &m in &self.children[self.root(f)] {
+                    let me = self.edit(m);
+                    pos += me.lo - at;
+                    let start = pos;
+                    for p in &me.pieces {
+                        match p {
+                            Piece::Literal(b) => pos += b.len() as u64,
+                            Piece::Spelled { key, text } => {
+                                let hi = pos + text.len() as u64;
+                                if want_spelled {
+                                    on_spelled(SpelledLanding { file: f, lo: pos, hi, key: *key });
+                                }
+                                pos = hi;
                             }
-                            for (lo, hi, was, now, edit) in &exp_dep[m] {
-                                dp.push((lo + pos, hi + pos, was.clone(), now.clone(), *edit));
+                            Piece::Identifier { text, key } => {
+                                let hi = pos + text.len() as u64;
+                                if want_spelled && let Some(key) = key {
+                                    on_spelled(SpelledLanding { file: f, lo: pos, hi, key: *key });
+                                }
+                                pos = hi;
                             }
-                            pos += self.lengths[m];
-                            at = me.hi;
+                            Piece::Dependent { text, was } => {
+                                let hi = pos + text.len() as u64;
+                                if want_dependent {
+                                    on_dependent(DependentLanding {
+                                        file: f,
+                                        lo: pos,
+                                        hi,
+                                        was: was.clone(),
+                                        now: text.clone(),
+                                        edit: m,
+                                    });
+                                }
+                                pos = hi;
+                            }
+                            Piece::Copy(_) => unreachable!("copies is empty"),
                         }
-                        pos += c.hi - at;
+                    }
+                    debug_assert_eq!(
+                        pos - start,
+                        self.lengths[m],
+                        "expansion landing length matches planned length"
+                    );
+                    at = me.hi;
+                }
+                pos += self.set.files[f].size - at;
+                debug_assert_eq!(pos, post_size, "post-image landing length matches planned size");
+            }
+            return 0;
+        }
+
+        let n = self.edits();
+        let mut mark = vec![0u32; n];
+        let mut epoch = 0u32;
+        let mut uses = vec![0usize; n];
+        let mut exp_spelled: HashMap<usize, Vec<(u64, u64, KeyId)>> = HashMap::new();
+        let mut exp_dep: HashMap<usize, Vec<ExpDep>> = HashMap::new();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut dfs: Vec<(usize, bool)> = Vec::new();
+        let mut peak_live = 0usize;
+
+        let is_cached = |e: usize,
+                         es: &HashMap<usize, Vec<(u64, u64, KeyId)>>,
+                         ed: &HashMap<usize, Vec<ExpDep>>| {
+            (want_spelled && es.contains_key(&e)) || (want_dependent && ed.contains_key(&e))
+        };
+
+        for f in 0..self.set.files.len() {
+            let Some(post_size) = self.post_sizes[f] else { continue };
+            epoch += 1;
+            let roots = &self.children[self.root(f)];
+            for &r in roots {
+                mark[r] = epoch;
+                uses[r] = 1;
+                stack.push(r);
+            }
+            while let Some(e) = stack.pop() {
+                for c in self.copies_of(e) {
+                    for &m in self.carried(c) {
+                        if mark[m] != epoch {
+                            mark[m] = epoch;
+                            uses[m] = 0;
+                            stack.push(m);
+                        }
+                        uses[m] += 1;
                     }
                 }
             }
-            debug_assert_eq!(
-                pos, self.lengths[e],
-                "expansion landing length matches planned length"
-            );
-            exp_spelled[e] = sp;
-            exp_dep[e] = dp;
-        }
 
-        let mut spelled = Vec::new();
-        let mut dependent = Vec::new();
-        for f in 0..self.set.files.len() {
-            let Some(post_size) = self.post_sizes[f] else { continue };
+            let ensure_expanded = |target: usize,
+                                   uses: &mut [usize],
+                                   exp_spelled: &mut HashMap<usize, Vec<(u64, u64, KeyId)>>,
+                                   exp_dep: &mut HashMap<usize, Vec<ExpDep>>,
+                                   dfs: &mut Vec<(usize, bool)>,
+                                   peak_live: &mut usize| {
+                if is_cached(target, exp_spelled, exp_dep) {
+                    return;
+                }
+                dfs.clear();
+                dfs.push((target, false));
+                while let Some((e, ready)) = dfs.pop() {
+                    if is_cached(e, exp_spelled, exp_dep) {
+                        continue;
+                    }
+                    if !ready {
+                        dfs.push((e, true));
+                        for c in self.copies_of(e).iter().rev() {
+                            for &m in self.carried(c).iter().rev() {
+                                if !is_cached(m, exp_spelled, exp_dep) {
+                                    dfs.push((m, false));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let mut pos = 0u64;
+                    let mut sp = Vec::new();
+                    let mut dp = Vec::new();
+                    let mut copy = self.copy_at[e];
+                    for (pi, p) in self.set.edits[e].pieces.iter().enumerate() {
+                        match p {
+                            Piece::Literal(b) => pos += b.len() as u64,
+                            Piece::Spelled { key, text } => {
+                                let hi = pos + text.len() as u64;
+                                if want_spelled {
+                                    sp.push((pos, hi, *key));
+                                }
+                                pos = hi;
+                            }
+                            Piece::Identifier { text, key } => {
+                                let hi = pos + text.len() as u64;
+                                if want_spelled && let Some(key) = key {
+                                    sp.push((pos, hi, *key));
+                                }
+                                pos = hi;
+                            }
+                            Piece::Dependent { text, .. } => {
+                                let hi = pos + text.len() as u64;
+                                if want_dependent {
+                                    dp.push((pos, hi, e, pi));
+                                }
+                                pos = hi;
+                            }
+                            Piece::Copy(_) => {
+                                let c = &self.copies[copy];
+                                copy += 1;
+                                let mut at = c.lo;
+                                for &m in self.carried(c) {
+                                    let me = self.edit(m);
+                                    pos += me.lo - at;
+                                    debug_assert!(uses[m] > 0, "edit {m} used after last use");
+                                    uses[m] -= 1;
+                                    let release = uses[m] == 0;
+                                    if want_spelled {
+                                        if release {
+                                            let ms = exp_spelled.remove(&m).unwrap_or_else(|| {
+                                                unreachable!("edit {m} expanded before use")
+                                            });
+                                            sp.extend(
+                                                ms.into_iter()
+                                                    .map(|(lo, hi, key)| (lo + pos, hi + pos, key)),
+                                            );
+                                        } else {
+                                            let ms = exp_spelled.get(&m).unwrap_or_else(|| {
+                                                unreachable!("edit {m} expanded before use")
+                                            });
+                                            sp.extend(
+                                                ms.iter().map(|&(lo, hi, key)| {
+                                                    (lo + pos, hi + pos, key)
+                                                }),
+                                            );
+                                        }
+                                    }
+                                    if want_dependent {
+                                        if release {
+                                            let md = exp_dep.remove(&m).unwrap_or_else(|| {
+                                                unreachable!("edit {m} expanded before use")
+                                            });
+                                            dp.extend(md.into_iter().map(
+                                                |(lo, hi, edit, piece)| {
+                                                    (lo + pos, hi + pos, edit, piece)
+                                                },
+                                            ));
+                                        } else {
+                                            let md = exp_dep.get(&m).unwrap_or_else(|| {
+                                                unreachable!("edit {m} expanded before use")
+                                            });
+                                            dp.extend(md.iter().map(|&(lo, hi, edit, piece)| {
+                                                (lo + pos, hi + pos, edit, piece)
+                                            }));
+                                        }
+                                    }
+                                    pos += self.lengths[m];
+                                    at = me.hi;
+                                }
+                                pos += c.hi - at;
+                            }
+                        }
+                    }
+                    debug_assert_eq!(
+                        pos, self.lengths[e],
+                        "expansion landing length matches planned length"
+                    );
+                    if want_spelled {
+                        exp_spelled.insert(e, sp);
+                    }
+                    if want_dependent {
+                        exp_dep.insert(e, dp);
+                    }
+                    *peak_live = (*peak_live).max(exp_spelled.len().max(exp_dep.len()));
+                }
+            };
+
+            let emit_cached =
+                |m: usize,
+                 pos: u64,
+                 uses: &mut [usize],
+                 exp_spelled: &mut HashMap<usize, Vec<(u64, u64, KeyId)>>,
+                 exp_dep: &mut HashMap<usize, Vec<ExpDep>>,
+                 on_spelled: &mut dyn FnMut(SpelledLanding),
+                 on_dependent: &mut dyn FnMut(DependentLanding)| {
+                    debug_assert!(uses[m] > 0, "edit {m} used after last use");
+                    uses[m] -= 1;
+                    let release = uses[m] == 0;
+                    if want_spelled {
+                        if release {
+                            let ms = exp_spelled
+                                .remove(&m)
+                                .unwrap_or_else(|| unreachable!("edit {m} expanded before use"));
+                            for (lo, hi, key) in ms {
+                                on_spelled(SpelledLanding {
+                                    file: f,
+                                    lo: lo + pos,
+                                    hi: hi + pos,
+                                    key,
+                                });
+                            }
+                        } else {
+                            let ms = exp_spelled
+                                .get(&m)
+                                .unwrap_or_else(|| unreachable!("edit {m} expanded before use"));
+                            for &(lo, hi, key) in ms {
+                                on_spelled(SpelledLanding {
+                                    file: f,
+                                    lo: lo + pos,
+                                    hi: hi + pos,
+                                    key,
+                                });
+                            }
+                        }
+                    }
+                    if want_dependent {
+                        let mut emit_one = |(lo, hi, edit, piece): ExpDep| {
+                            let Piece::Dependent { text, was } =
+                                &self.set.edits[edit].pieces[piece]
+                            else {
+                                unreachable!("exp_dep points to a dependent piece");
+                            };
+                            on_dependent(DependentLanding {
+                                file: f,
+                                lo: lo + pos,
+                                hi: hi + pos,
+                                was: was.clone(),
+                                now: text.clone(),
+                                edit,
+                            });
+                        };
+                        if release {
+                            let md = exp_dep
+                                .remove(&m)
+                                .unwrap_or_else(|| unreachable!("edit {m} expanded before use"));
+                            for item in md {
+                                emit_one(item);
+                            }
+                        } else {
+                            let md = exp_dep
+                                .get(&m)
+                                .unwrap_or_else(|| unreachable!("edit {m} expanded before use"));
+                            for &item in md {
+                                emit_one(item);
+                            }
+                        }
+                    }
+                };
+
             let mut pos = 0u64;
             let mut at = 0u64;
-            for &m in &self.children[self.root(f)] {
-                let me = self.edit(m);
-                pos += me.lo - at;
-                for &(lo, hi, key) in &exp_spelled[m] {
-                    spelled.push(SpelledLanding { file: f, lo: lo + pos, hi: hi + pos, key });
+            for &r in roots {
+                let re = self.edit(r);
+                pos += re.lo - at;
+                debug_assert!(uses[r] > 0, "root edit {r} used after last use");
+                if uses[r] == 1 && !is_cached(r, &exp_spelled, &exp_dep) {
+                    // Single-use root edit: stream its pieces directly without
+                    // caching `r` itself in `exp_spelled`/`exp_dep`.
+                    uses[r] = 0;
+                    let start = pos;
+                    let mut copy = self.copy_at[r];
+                    for p in &re.pieces {
+                        match p {
+                            Piece::Literal(b) => pos += b.len() as u64,
+                            Piece::Spelled { key, text } => {
+                                let hi = pos + text.len() as u64;
+                                if want_spelled {
+                                    on_spelled(SpelledLanding { file: f, lo: pos, hi, key: *key });
+                                }
+                                pos = hi;
+                            }
+                            Piece::Identifier { text, key } => {
+                                let hi = pos + text.len() as u64;
+                                if want_spelled && let Some(key) = key {
+                                    on_spelled(SpelledLanding { file: f, lo: pos, hi, key: *key });
+                                }
+                                pos = hi;
+                            }
+                            Piece::Dependent { text, was } => {
+                                let hi = pos + text.len() as u64;
+                                if want_dependent {
+                                    on_dependent(DependentLanding {
+                                        file: f,
+                                        lo: pos,
+                                        hi,
+                                        was: was.clone(),
+                                        now: text.clone(),
+                                        edit: r,
+                                    });
+                                }
+                                pos = hi;
+                            }
+                            Piece::Copy(_) => {
+                                let c = &self.copies[copy];
+                                copy += 1;
+                                let mut cat = c.lo;
+                                for &m in self.carried(c) {
+                                    let me = self.edit(m);
+                                    pos += me.lo - cat;
+                                    ensure_expanded(
+                                        m,
+                                        &mut uses,
+                                        &mut exp_spelled,
+                                        &mut exp_dep,
+                                        &mut dfs,
+                                        &mut peak_live,
+                                    );
+                                    emit_cached(
+                                        m,
+                                        pos,
+                                        &mut uses,
+                                        &mut exp_spelled,
+                                        &mut exp_dep,
+                                        &mut on_spelled,
+                                        &mut on_dependent,
+                                    );
+                                    pos += self.lengths[m];
+                                    cat = me.hi;
+                                }
+                                pos += c.hi - cat;
+                            }
+                        }
+                    }
+                    debug_assert_eq!(
+                        pos - start,
+                        self.lengths[r],
+                        "expansion landing length matches planned length"
+                    );
+                } else {
+                    ensure_expanded(
+                        r,
+                        &mut uses,
+                        &mut exp_spelled,
+                        &mut exp_dep,
+                        &mut dfs,
+                        &mut peak_live,
+                    );
+                    emit_cached(
+                        r,
+                        pos,
+                        &mut uses,
+                        &mut exp_spelled,
+                        &mut exp_dep,
+                        &mut on_spelled,
+                        &mut on_dependent,
+                    );
+                    pos += self.lengths[r];
                 }
-                for (lo, hi, was, now, edit) in &exp_dep[m] {
-                    dependent.push(DependentLanding {
-                        file: f,
-                        lo: lo + pos,
-                        hi: hi + pos,
-                        was: was.clone(),
-                        now: now.clone(),
-                        edit: *edit,
-                    });
-                }
-                pos += self.lengths[m];
-                at = me.hi;
+                at = re.hi;
             }
             pos += self.set.files[f].size - at;
             debug_assert_eq!(pos, post_size, "post-image landing length matches planned size");
+            debug_assert!(
+                exp_spelled.is_empty() && exp_dep.is_empty(),
+                "every cached expansion was released at its last use"
+            );
         }
-        Landings { spelled, dependent }
+        peak_live
     }
 }
 
@@ -347,6 +701,12 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
 /// reading any file bytes.
 pub fn landings(set: &EditSet) -> Result<Landings, LayoutError> {
     Ok(layout(set)?.landings())
+}
+
+/// Computes all dependent landings of an accepted edit set without reading any
+/// file bytes or allocating spelled landings.
+pub fn dependent_landings(set: &EditSet) -> Result<Vec<DependentLanding>, LayoutError> {
+    Ok(layout(set)?.dependent_landings())
 }
 
 fn order(lay: &Layout<'_>) -> Result<Vec<usize>, LayoutError> {
@@ -485,4 +845,97 @@ fn lengths(lay: &mut Layout<'_>) -> Result<(), LayoutError> {
         lay.post_sizes[f] = Some(size);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edits::{Place, tiers};
+    use crate::editset::SCHEME;
+    use crate::{Digest, FileRef};
+
+    /// WP-154 FR1 (SF2): on a deep chain of copies, each carried edit's cached
+    /// landings are released at its last use, so peak live cached expansions
+    /// stays O(1) (at most 2) rather than O(depth).
+    #[test]
+    fn copy_chain_releases_cached_landings_at_last_use() {
+        let depth = 200usize;
+        let d = |b: u8| Digest([b; 32]);
+        let mut files = Vec::with_capacity(depth);
+        let mut edits = Vec::with_capacity(depth * 2);
+        for f in 0..depth {
+            files.push(FileRef {
+                path: format!("/c/f{f:03}.cpp").into_bytes(),
+                size: 100,
+                content: d((f & 0xff) as u8),
+            });
+            if f + 1 < depth {
+                edits.push(Edit {
+                    file: f as u64,
+                    lo: 0,
+                    hi: 100,
+                    pieces: vec![Piece::Literal(b"x".to_vec())],
+                    subjects: vec![],
+                    tiers: tiers::T0,
+                    macro_site: None,
+                    notes: vec![],
+                    observers: 1,
+                    votes: 1,
+                    first: vec![],
+                });
+            }
+            let mut pieces = Vec::new();
+            if f > 0 {
+                pieces.push(Piece::Copy(Place { file: (f - 1) as u64, lo: 5, hi: 95 }));
+            }
+            pieces.push(Piece::Spelled { key: d(0x22), text: b"s".to_vec() });
+            pieces.push(Piece::Dependent { text: b"h".to_vec(), was: b"f".to_vec() });
+            edits.push(Edit {
+                file: f as u64,
+                lo: 10,
+                hi: 20,
+                pieces,
+                subjects: vec![],
+                tiers: tiers::T0,
+                macro_site: None,
+                notes: vec![],
+                observers: 1,
+                votes: 1,
+                first: vec![],
+            });
+        }
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: d(1),
+            round: 1,
+            transform: d(2),
+            basis: d(3),
+            state: SetState::Accepted,
+            files,
+            subjects: vec![],
+            rules: vec![],
+            edits,
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+        };
+        let lay = layout(&set).unwrap();
+        let mut spelled = 0usize;
+        let mut dep = 0usize;
+        let peak_live = lay.collect_landings(true, true, |_| spelled += 1, |_| dep += 1);
+        assert_eq!(spelled, depth);
+        assert_eq!(dep, depth);
+        assert!(
+            peak_live <= 2,
+            "expected peak_live <= 2 with release-on-last-use, got {peak_live}"
+        );
+    }
 }

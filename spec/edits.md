@@ -2044,10 +2044,13 @@ verdict `not_verified`; `incomplete` never with it, and with the verdict
 `tokens.tokens` strictly ascending by `token`, `vouched + covered <=
 read`, `not_instantiated <= unvouched`, `outcome_only <= unvouched`, and
 `not_instantiated + outcome_only >= unvouched` (where `unvouched = read -
-(vouched + covered)`), `reason` empty iff `outcome_only == 0`,
-`tokens.failed` strictly ascending by `(token, spec, spec_name, found,
-name)` with `observers >= 1`; and version 3 iff `tokens` is not empty or
-some `residue` has `reasons != 0`. The format checks nothing else: not a
+(vouched + covered)`), `reason` empty iff `outcome_only == 0`, and when
+`state` is `verified`, every entry has `read == vouched + covered`
+(otherwise the run ends `verified_with_residue`); `tokens.failed`
+strictly ascending by `(token, spec, spec_name, found, name)` with
+`observers >= 1` and each entry's `token` present in `tokens.tokens`;
+and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
+0`. The format checks nothing else: not a
 residue's range against its file, nor whether a `verified_with_residue`
 has a reason (a refusal is in the edit set), which is conclude's (below).
 (The rows on failed spellings, on a residue's range, line and column, on

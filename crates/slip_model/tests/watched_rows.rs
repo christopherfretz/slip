@@ -1,6 +1,8 @@
 //! Tests for the map shard section `watched_rows` (id 37, WP-154 §5.5).
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::GroupClass;
@@ -221,10 +223,27 @@ fn watched_rows_round_trip_and_from_records_merge() {
 
     // Explicit read-back check that every `specs` entry survives binary & JSON
     // decoding intact (kills any mutation that drops `specs` on read).
-    let back = Shard::from_bytes(&s.to_bytes()).unwrap();
+    let bytes = s.to_bytes();
+    let back = Shard::from_bytes(&bytes).unwrap();
     let got = back.watched_rows.unwrap();
     assert_eq!(got.entries[0].specs, wr.entries[0].specs);
     assert_eq!(got.entries[2].specs, wr.entries[2].specs);
+
+    // WP-154 FR1 (SF4): pin map shard golden with section 37 `watched_rows`.
+    let text = dump(&bytes).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/shard-watched-rows.json");
+    if std::env::var_os("SLIP_BLESS").is_some() {
+        fs::write(&path, &text).unwrap();
+    } else {
+        let expected = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}; run with SLIP_BLESS=1 to create", path.display()));
+        assert_eq!(
+            text, expected,
+            "shard-watched-rows.json differs from its golden; SLIP_BLESS=1 rewrites it"
+        );
+    }
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+    assert_eq!(Shard::from_json(&parse(&text)).unwrap(), s);
 }
 
 // Every invariant check of `watched_rows` (WP-154 §5.5), verified in binary

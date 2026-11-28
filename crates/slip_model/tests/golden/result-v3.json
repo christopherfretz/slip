@@ -1,0 +1,149 @@
+{
+  "kind": "RSLT",
+  "version": 3,
+  "sections": {
+    "result": {
+      "scheme": 1,
+      "plan": "0101010101010101010101010101010101010101010101010101010101010101",
+      "round": 2,
+      "transform": "0202020202020202020202020202020202020202020202020202020202020202",
+      "edits": "0505050505050505050505050505050505050505050505050505050505050505",
+      "declared": "0606060606060606060606060606060606060606060606060606060606060606",
+      "overlay": "0707070707070707070707070707070707070707070707070707070707070707",
+      "state": "not_verified",
+      "partial": true,
+      "allow_unparsed": false,
+      "verdict": "not_verified",
+      "tally": {
+        "selected": 12,
+        "unparsed": 1,
+        "failed_runs": 2,
+        "error_reports": 3,
+        "verified": 4,
+        "unchanged": 1,
+        "mismatch": 1,
+        "not_parsed": 1,
+        "unverifiable": 1,
+        "never_parsed": 1,
+        "failed": 2
+      },
+      "agreement": [
+        {
+          "rule": 0,
+          "observer": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "direct": 2,
+          "kept_via": 0
+        },
+        {
+          "rule": 1,
+          "observer": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+          "direct": 0,
+          "kept_via": 3
+        }
+      ],
+      "unused": [
+        1,
+        4
+      ],
+      "spellings": {
+        "obligations": 5,
+        "passed": 3,
+        "failed": [
+          {
+            "obligation": 1,
+            "why": "denotes_other",
+            "observers": 2,
+            "first": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+            "found": "1313131313131313131313131313131313131313131313131313131313131313",
+            "name": "n::g"
+          },
+          {
+            "obligation": 4,
+            "why": "unseen",
+            "observers": 0,
+            "first": null,
+            "found": null,
+            "name": "n::h"
+          }
+        ]
+      },
+      "residue": [
+        {
+          "category": "dependent",
+          "file": "/s/a.cc",
+          "lo": 3,
+          "hi": 4,
+          "line": 1,
+          "column": 4,
+          "reasons": 3
+        },
+        {
+          "category": "mention",
+          "file": "/s/a.cc",
+          "lo": 9,
+          "hi": 10,
+          "line": 2,
+          "column": 1,
+          "reasons": 0
+        },
+        {
+          "category": "not_compiled",
+          "file": "/s/a.h",
+          "lo": 0,
+          "hi": 1,
+          "line": 1,
+          "column": 1,
+          "reasons": 0
+        },
+        {
+          "category": "not_planned",
+          "file": {
+            "hex": "2f732fff7a2e68"
+          },
+          "lo": 5,
+          "hi": 6,
+          "line": 1,
+          "column": 6,
+          "reasons": 0
+        }
+      ],
+      "exempt": [
+        "2020202020202020202020202020202020202020202020202020202020202020",
+        "2121212121212121212121212121212121212121212121212121212121212121"
+      ],
+      "tokens": {
+        "tokens": [
+          {
+            "token": 0,
+            "read": 4,
+            "vouched": 1,
+            "covered": 1,
+            "not_instantiated": 1,
+            "outcome_only": 2,
+            "reason": "S<int>: no unit writes the name"
+          },
+          {
+            "token": 2,
+            "read": 3,
+            "vouched": 3,
+            "covered": 0,
+            "not_instantiated": 0,
+            "outcome_only": 0,
+            "reason": ""
+          }
+        ],
+        "failed": [
+          {
+            "token": 0,
+            "spec": "4141414141414141414141414141414141414141414141414141414141414141",
+            "spec_name": "call<X>",
+            "found": "4242424242424242424242424242424242424242424242424242424242424242",
+            "name": "X::h",
+            "observers": 2,
+            "first": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -107,17 +107,16 @@ pub fn build_into(
         *slot = Some(out_files.len() as u64);
         out_files.push(entry);
     }
-    let landings = lay.landings();
-    let mut spellings: Vec<Obligation> = landings
-        .spelled
-        .into_iter()
-        .map(|s| Obligation {
+    drop(work);
+    let mut spellings = Vec::new();
+    lay.for_each_spelled(|s| {
+        spellings.push(Obligation {
             file: overlay_index[s.file].expect("every landing is in an edited file"),
             lo: s.lo,
             hi: s.hi,
             key: s.key,
-        })
-        .collect();
+        });
+    });
     spellings.sort_unstable();
     assert!(
         spellings.windows(2).all(|w| w[0] < w[1]),
