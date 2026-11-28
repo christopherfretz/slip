@@ -1,0 +1,12 @@
+# All files owned: `Dep` and `h` also move cleanly; only `f` is indeterminate.
+removed acme::Dep
+removed acme::h(double)
+removed acme::h(int)
+added acme::Dep
+added acme::h(double)
+added acme::h(int)
+removed u(acme::Dep *)
+added u(acme::Dep *)
+changed template <class> int call_r1(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
