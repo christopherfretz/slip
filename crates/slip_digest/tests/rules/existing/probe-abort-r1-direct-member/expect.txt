@@ -1,0 +1,9 @@
+# WP-144 S1: `acme` is cleanly decided with two view keys (`acme` and `legacy`),
+# so `o`'s key signature `decltype(acme::x(t))` routes direct member `x` through `route()`.
+# `route()` must call `entity_view_res(x)` and merge `x`'s probe cause into `route_cause`,
+# making `o`'s key indeterminate (pinned by `key_agreement`'s counterfactual oracle;
+# `acme`, `Dep`, `k`, `g`, `u` stay clean).
+indeterminate template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)
+indeterminate template <class> decltype(acme::x(t)) o(type-parameter-0-0)
+indeterminate template <class> decltype(legacy::x(t)) o(type-parameter-0-0)
