@@ -565,9 +565,11 @@ the same bytes.
 | 16 | coverage | — | reserved (M4, with the preprocessing record) |
 | 17 | — | — | retired (WP-139): `edits` before `instances`; no writer writes it |
 | 18 | facts | — | reserved (M3) |
-| 19 | digests | no | `Digests` (`digest.md` §11; §8.2) |
+| 19 | — | — | retired (WP-143): `digests` before alternates (`alt`); no writer writes it |
 | 20 | reports | — | reserved and not planned: a transform's reports are part of `edits` (32) |
 | 21 | verdict | no | `Verdict` (`verify.md` §6; §8.3) |
+| 22 | digests | no | `Digests` (`digest.md` §11; §8.2), with optional `alt` (WP-143) |
+| 23 | surplus | no | `list<Surplus>` (`verify.md` §9.1, §9.4; WP-143): per-rule surplus reference counts; phase `verify`, status `ok` |
 | 24 | binding | no | `Binding` (`verify.md` §9.1): the declared changes, the overlay and the pre round a verify shard was made with; phase `verify` |
 | 25 | — | — | retired (WP-111): `rule_use` before `kept_via` and `kept`; no writer writes it |
 | 26 | spellings | no | `Spellings` (`verify.md` §10.4): the spelled-entity checks of this observer; phase `verify` |
@@ -607,11 +609,11 @@ harness gates on counters exactly (`spec/harness.md`).
 A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
-A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 22, 23 and 30 are
+A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
+reader knows: a file with one is `UnknownSection`. Id 30 is
 not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
-34 by WP-144 and 35 by WP-150, without a change of the
+22 and 23 by WP-143, 34 by WP-144 and 35 by WP-150, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -621,11 +623,16 @@ is refused by `verify.md` §9.3 as not this run's). A
 section whose payload changes takes a new id and the old one is retired,
 so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
-`instances`, `edits.md` §4.5). An `edits` section
-in a shard of phase `verify`, or a `binding`, `rule_use`, `spellings`,
+`instances`, `edits.md` §4.5; WP-143: 19 to 22, when `Digests` gained
+`alt`, `digest.md` §11). `Shard::VERSION` stays 2 (it moves only for
+cross-section presence semantics such as WP-112's required `names`), and
+`digests::SCHEME` stays 3 (no stream, key or table row changes; every
+shard of the old `digests` payload is already refused by retired id 19).
+An `edits` section
+in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
 `rebuilt_use`, `existing_use` or `ownership` section in a shard of phase `map`, is `Malformed` at
 the first byte of the section's payload, JSON path `sections.<name>`.
-So are `edits`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use` and `ownership` in a shard
+So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use` and `ownership` in a shard
 whose status is not `ok`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7 and
@@ -666,12 +673,18 @@ Checked in this order, the two counter rules for each counter in turn.
 
 ### 8.2 The `digests` section
 
-**Binary form.** Each record is its fields in the order of `digest.md` §11,
-in the encodings of §2: `GroupClass` is an enumeration, `units` an `opt`. A
-group is `class`, `file`, `count`, `indeterminate` (`uv`), `digest`,
-`units`. `tu_digest` hashes the `list<GroupSum>`: the count, then per group
+**Binary form.** Section 22 (id 19 retired by WP-143). Each record is
+its fields in the order of `digest.md` §11, in the encodings of §2:
+`GroupClass` is an enumeration, `units` and `alt` are `opt`. A group is
+`class`, `file`, `count`, `indeterminate` (`uv`), `digest`, `units`.
+`tu_digest` hashes the `list<GroupSum>`: the count, then per group
 `uv(class)`, `bytes(file)`, `uv(count)`, `uv(indeterminate)`, `digest`.
-`scheme` is `slip_model::digests::SCHEME`, 3 (WP-155; `digest.md` §11).
+After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
+tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
+(`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
+(`class`, `file`, `written_key`, `written_digest`, `alt_key`,
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 3 (WP-155;
+`digest.md` §11).
 
 **Invariants.** The section's payload starts at offset `P` (the `scheme`
 field).
@@ -690,16 +703,31 @@ field).
 | 6d | `indeterminate` is the number of `units` with flag bit 0 set | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6e | `digest` = `group_digest(units)` | the group's `digest` field | `sections.digests.groups[i].digest` |
 | 7 | `tu` = `tu_digest(groups)` | the `tu` field (`P` + 1 while `scheme` < 128, one byte) | `sections.digests.tu` |
+| 8a | when `alt` is present, `alt.alternates` is non-empty | the `alternates` count | `sections.digests.alt.alternates` |
+| 8b | `alt.alternates` strictly ascending by all fields | the later alternate's first byte | `sections.digests.alt.alternates[i]` |
+| 8c | each alternate's `class` is `declared` or `tu` (never `derived`), its `(class, file)` is in `groups`, `(alt_key, alt_digest) != (written_key, written_digest)`, and if that group has `units`, `(written_key, written_digest)` is a determinate unit of `units` | the `class` field, the `file` field, or the alternate's first byte | `sections.digests.alt.alternates[i].class`, `.file`, or `sections.digests.alt.alternates[i]` |
+| 8d | `alt.groups` strictly ascending by `(class, file)` | the later `AltGroupSum`'s first byte | `sections.digests.alt.groups[i]` |
+| 8e | each `AltGroupSum` has `class` `declared` or `tu`, names a group of `groups` with `indeterminate == 0` that has at least one alternate, and has `count` ≥ 1 | the `AltGroupSum`'s first byte or `count` field | `sections.digests.alt.groups[i]` or `.count` |
+| 8f | every determinate group with alternates has an `AltGroupSum`; if its `units` is present, `(count, digest)` equals `(alt_units.len(), group_digest(&alt_units))` for `alt_units = alt_group_units(units, group_alts)` | the `alt.groups` count or the `AltGroupSum`'s `count`/`digest` field | `sections.digests.alt.groups` or `sections.digests.alt.groups[i].count`/`.digest` |
+| 8g | `alt.tu` = `tu_alt_digest(groups, alt.groups)` | the `alt.tu` field | `sections.digests.alt.tu` |
 
 Rules 5a and 5b are each checked over every group; rules 6a–6e are each
-checked over every group whose `units` is present, in turn (§5.4). Rule 5b
+checked over every group whose `units` is present, in turn (§5.4); rules
+8a–8g are checked in order when `alt` is present. Rule 5b
 applies to every group, and is the only check of `indeterminate` for a
 group without a unit list. A `derived` group may have an empty or a
-non-empty `file` (builtins have the empty path). Rules 6e and 7 are
-computed by every reader: stored digests that do not match their content
-are rejected. Rule 6a orders by `(key, digest)`, not by `Unit`'s full order
-with `flags`: two units of one group with the same key and digest are
-rejected whatever their flags (`digest.md` §11: they are one unit).
+non-empty `file` (builtins have the empty path). Rules 6e, 7, 8f and 8g
+are computed by every reader: stored digests that do not match their
+content are rejected. Rule 6a orders by `(key, digest)`, not by `Unit`'s
+full order with `flags`: two units of one group with the same key and
+digest are rejected whatever their flags (`digest.md` §11: they are one
+unit).
+
+**Section 23 (`surplus`, WP-143).** `list<Surplus>` (`rule: uv`,
+`references: uv`). Present only when phase is `verify` and status is
+`ok`, non-empty (`sections.surplus`), strictly ascending by `rule`
+(`sections.surplus[i]`), and each `references` ≥ 1
+(`sections.surplus[i].references`).
 
 ### 8.3 The `verdict` section
 
@@ -1454,11 +1482,13 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `kind` is the four-letter kind; `version` the number 1.
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
-- The shard's `"digests"` and `"verdict"` come after `"counters"`. Their
-  members are named as the fields of `digest.md` §11 and `verify.md` §6
+- The shard's `"verdict"` (21), `"digests"` (22) and `"surplus"` (23)
+  come after `"counters"`, in ascending id order. Their members are named
+  as the fields of `verify.md` §6, `digest.md` §11 and `verify.md` §9.1
   (`Finding.where` is `"where"`), in field order, all required. A group's
   members are `"class"`, `"file"`, `"count"`, `"indeterminate"`,
-  `"digest"`, `"units"`.
+  `"digest"`, `"units"`; `"digests"` has `"scheme"`, `"tu"`, `"groups"`,
+  `"alt"` (`null` when absent).
 
 ### 10.2 Reading
 

@@ -791,7 +791,7 @@ fn synthetic_shard_with(
     .map(|name| Counter { name: name.to_owned(), value: 0 })
     .collect();
     counters.sort();
-    let digests = Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: Vec::new() };
+    let digests = Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: Vec::new(), alt: None };
     let shard = Shard {
         observer,
         phase: Phase::Verify,
@@ -811,6 +811,7 @@ fn synthetic_shard_with(
         negatives: None,
         found: None,
         digests: Some(digests),
+        surplus: None,
         verdict: Some(Verdict {
             kind: verdict_kind,
             pre: Digest([0x11; 32]),

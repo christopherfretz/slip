@@ -3,7 +3,7 @@
 //! offsets and paths are `spec/landed/edits/WP-060.md` §5, the JSON form
 //! its §2.
 
-use crate::agreement::{Binding, RuleUse, Use};
+use crate::agreement::{Binding, RuleUse, Surplus, Use};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -15,6 +15,8 @@ use super::common::{
 };
 
 /// The section ids (`spec/model.md` §8).
+/// Section 23, `surplus` (WP-143): informational per-rule surplus reference counts.
+pub(super) const SURPLUS: u64 = 23;
 pub(super) const BINDING: u64 = 24;
 /// `rule_use` with `kept_via` and `kept` (WP-111). Id 25, its payload
 /// before them, is retired: no writer writes it, and a shard with it is
@@ -28,6 +30,8 @@ pub(super) enum Loc {
     RuleUse,
     Use(usize),
     Kept(usize),
+    Surplus,
+    SurplusEntry(usize),
 }
 
 impl Loc {
@@ -37,6 +41,8 @@ impl Loc {
             Loc::RuleUse => "sections.rule_use".to_owned(),
             Loc::Use(i) => format!("sections.rule_use.uses[{i}]"),
             Loc::Kept(i) => format!("sections.rule_use.kept[{i}]"),
+            Loc::Surplus => "sections.surplus".to_owned(),
+            Loc::SurplusEntry(i) => format!("sections.surplus[{i}]"),
         }
     }
 }
@@ -76,6 +82,32 @@ pub(super) fn rule_use_violation(
     }
     if let Some(i) = (1..r.kept.len()).find(|&i| r.kept[i - 1] >= r.kept[i]) {
         return Some((Loc::Kept(i), "kept is not strictly ascending"));
+    }
+    None
+}
+
+/// `surplus` (WP-143, `spec/model.md` §8, `spec/verify.md` §9.1): phase
+/// `verify`, status `ok`, non-empty, strictly ascending by `rule`, every
+/// `references > 0`.
+pub(super) fn surplus_violation(
+    s: &[Surplus],
+    phase: Phase,
+    status: Status,
+) -> Option<(Loc, &'static str)> {
+    if phase != Phase::Verify {
+        return Some((Loc::Surplus, "a surplus section in a shard whose phase is not verify"));
+    }
+    if status != Status::Ok {
+        return Some((Loc::Surplus, "a surplus section in a shard whose status is not ok"));
+    }
+    if s.is_empty() {
+        return Some((Loc::Surplus, "an empty surplus section must be omitted"));
+    }
+    if let Some(i) = (1..s.len()).find(|&i| s[i - 1].rule >= s[i].rule) {
+        return Some((Loc::SurplusEntry(i), "surplus entries are not strictly ascending by rule"));
+    }
+    if let Some(i) = s.iter().position(|x| x.references == 0) {
+        return Some((Loc::SurplusEntry(i), "a surplus entry has references 0"));
     }
     None
 }
@@ -120,11 +152,43 @@ pub(super) struct Offsets {
 impl Offsets {
     pub(super) fn of(&self, l: Loc) -> usize {
         match l {
-            Loc::Binding | Loc::RuleUse => self.section,
-            Loc::Use(i) => self.uses[i],
+            Loc::Binding | Loc::RuleUse | Loc::Surplus => self.section,
+            Loc::Use(i) | Loc::SurplusEntry(i) => self.uses[i],
             Loc::Kept(i) => self.kept[i],
         }
     }
+}
+
+pub(super) fn encode_surplus(e: &mut Encoder, s: &[Surplus]) {
+    e.count(s.len());
+    for x in s {
+        e.uv(x.rule).uv(x.references);
+    }
+}
+
+pub(super) fn decode_surplus(d: &mut Decoder<'_>) -> Result<(Vec<Surplus>, Offsets)> {
+    let mut o = Offsets { section: d.offset(), ..Offsets::default() };
+    let list =
+        dec_list(d, Some(&mut o.uses), |d| Ok(Surplus { rule: d.uv()?, references: d.uv()? }))?;
+    Ok((list, o))
+}
+
+pub(super) fn render_surplus(s: &[Surplus]) -> Value {
+    Value::Array(
+        s.iter()
+            .map(|x| object(vec![("rule", json_uv(x.rule)), ("references", json_uv(x.references))]))
+            .collect(),
+    )
+}
+
+pub(super) fn read_surplus(v: &Value, at: &At<'_>) -> JResult<Vec<Surplus>> {
+    read_list(v, at, |v, at| {
+        let [rule, references] = read_record(v, at, ["rule", "references"])?;
+        Ok(Surplus {
+            rule: read_uv(rule, &at.key("rule"))?,
+            references: read_uv(references, &at.key("references"))?,
+        })
+    })
 }
 
 pub(super) fn decode_rule_use(d: &mut Decoder<'_>) -> Result<(RuleUse, Offsets)> {

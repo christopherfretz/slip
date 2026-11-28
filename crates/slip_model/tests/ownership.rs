@@ -59,6 +59,7 @@ fn verify_shard(ownership: Option<Vec<Digest>>) -> Shard {
         inputs: None,
         counters: Vec::new(),
         digests: None,
+        surplus: None,
         verdict: None,
         edits: None,
         binding: None,
