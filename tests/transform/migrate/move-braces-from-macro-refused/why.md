@@ -5,4 +5,4 @@ Pre-image: `dep/ns.h` defines `DEP_BEGIN_NS` / `DEP_END_NS`; `a.cpp` defines
 `mover()` inside that block.
 Expected refusal: `refuse(macro_body)` at `a.cpp:2:1` pinning `legacy::mover`.
 Editing the read-only macro is forbidden; leaving the block unrenamed while
-reselling uses would leave `mover` in `legacy`.
+respelling uses would leave `mover` in `legacy`.

@@ -11,7 +11,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `stay-s2-declared-never-defined` | §4 S2; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-s2-policy-moves` | §4 S2; §3.1 (`moves`); §5.1 M1 | `M4-C1` |
 | `stay-s3-policy-entry` | §4 S3; §3.1 (`stay`); §5.1 M3; §6.2 R4 | `M4-C1` |
-| `stay-s3-policy-names-nothing` | §3.1 (`policy: <entry> names no entity`) | `M4-S0` |
+| `stay-s3-policy-names-nothing` | §3.1 (`policy: <entry> names no entity`) | `M4-C1` |
 | `stay-s7-specialisation-of-pinned-template` | §4 S7; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-member-stays-with-unit` | §2 (unit of movement); §4; §5.1 M4, M5 | `M4-C1` |
 | `stay-nested-namespace-view` | §2 (view); §4; §5.1 M3 | `M4-C1` |
@@ -56,3 +56,20 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `shape-rangefor_begin` | §15.1 (`stays()`); §4 S4; §5.1 M4; §6.2 R6c | `M4-R2` |
 | `shape-udir_qualified` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 | `shape-udir_in_namespace` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
+
+## Refusal anchors
+
+Rule: a refusal's `<file>:<line>:<col>` anchor is the 1-based line and column of
+the first token of the construct its reason names.
+
+| Reason | Anchor construct (first token) |
+|---|---|
+| `conditional_split` | the stayer member whose wrap crosses a conditional boundary |
+| `include_split` | the `#include` directive |
+| `inline_mismatch` | the inner namespace opening (`inline` or `namespace`) |
+| `inline_reopening` | the inner namespace opening (`namespace`) |
+| `linkage_block` | the `extern "C" {` linkage specification (`extern`) |
+| `macro_body` | the macro expansion |
+| `mixed_declaration` | the multi-declarator declaration |
+| `mixed_expansion` | the macro invocation |
+| `operator_captured` | the operator token |

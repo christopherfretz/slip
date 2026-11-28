@@ -168,6 +168,8 @@ pub struct Test {
     pub symlinks: Vec<Symlink>,
     /// `policy`: policy file in the test directory, passed as `--policy`.
     pub policy: Option<String>,
+    /// `stderr`: required lines that must appear in the run's standard error.
+    pub stderr: Vec<String>,
     pub xfail: Option<String>,
     /// `cdb.json` exists.
     pub cdb: bool,
@@ -268,7 +270,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        d.line(n, line, &pre).map_err(|e| format!("test.txt:{n}: {e}"))?;
+        d.line(n, line, &area, &pre).map_err(|e| format!("test.txt:{n}: {e}"))?;
     }
     if let Some(policy) = &d.policy {
         check_policy_file(dir, policy)?;
@@ -294,23 +296,9 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         ));
     }
 
-    let tu = if let Some(tu) = d.tu {
-        tu
-    } else {
-        // `*.cpp` exactly, as §6.2 writes it: the runner judges bytes.
-        let tu: Vec<String> = pre
-            .iter()
-            .filter(|(p, e)| {
-                matches!(e, Entry::File { .. })
-                    && p.as_bytes().ends_with(b".cpp")
-                    && !p.starts_with("dep/")
-            })
-            .map(|(p, _)| p.clone())
-            .collect();
-        if tu.is_empty() {
-            return Err("pre/ has no *.cpp outside dep/ and `tu` is not given".into());
-        }
-        tu
+    let tu = match d.tu {
+        Some(tu) => tu,
+        None => default_tu(&pre)?,
     };
     let owned = if d.owned.is_empty() { vec![".".to_owned()] } else { d.owned };
     let readonly = if d.readonly.is_empty() && pre_dir.join("dep").is_dir() {
@@ -345,6 +333,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         require,
         symlinks,
         policy: d.policy,
+        stderr: d.stderr,
         xfail: d.xfail,
         cdb: dir.join("cdb.json").is_file(),
         expect: dir.join("expect.txt").is_file(),
@@ -352,7 +341,27 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         timeout: d.timeout.unwrap_or(DEFAULT_TIMEOUT),
     };
     check_post(&parsed, &pre)?;
+    if parsed.area == "migrate" && parsed.expect {
+        check_migrate_expect(&dir.join("expect.txt"))?;
+    }
     Ok(parsed)
+}
+
+fn default_tu(pre: &Files) -> Result<Vec<String>, String> {
+    // `*.cpp` exactly, as §6.2 writes it: the runner judges bytes.
+    let tu: Vec<String> = pre
+        .iter()
+        .filter(|(p, e)| {
+            matches!(e, Entry::File { .. })
+                && p.as_bytes().ends_with(b".cpp")
+                && !p.starts_with("dep/")
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    if tu.is_empty() {
+        return Err("pre/ has no *.cpp outside dep/ and `tu` is not given".into());
+    }
+    Ok(tu)
 }
 
 fn area_and_name(dir: &Path) -> Result<(String, String), String> {
@@ -549,6 +558,7 @@ struct Directives {
     require: Vec<Capability>,
     symlinks: Vec<(usize, Symlink)>,
     policy: Option<String>,
+    stderr: Vec<String>,
     xfail: Option<String>,
     post_none: bool,
     timeout: Option<u64>,
@@ -572,7 +582,7 @@ fn words(value: &str) -> Result<Vec<String>, String> {
 
 impl Directives {
     #[allow(clippy::too_many_lines, reason = "one arm per directive of spec/harness.md §6.2")]
-    fn line(&mut self, line_no: usize, line: &str, pre: &Files) -> Result<(), String> {
+    fn line(&mut self, line_no: usize, line: &str, area: &str, pre: &Files) -> Result<(), String> {
         let Some((name, value)) = line.split_once(": ") else {
             return Err(format!("`{line}` is not `<name>: <value>`"));
         };
@@ -682,6 +692,9 @@ impl Directives {
                 if reason.trim().is_empty() {
                     return Err(format!("oracle: `{word}` needs a reason"));
                 }
+                if area == "migrate" && oracle == Oracle::Clang {
+                    return Err("oracle: `no-clang` is forbidden in area `migrate`".into());
+                }
                 if self.oracle_off.iter().any(|(o, _)| *o == oracle) {
                     return Err(format!("oracle: `{word}` given twice"));
                 }
@@ -736,6 +749,7 @@ impl Directives {
                 }
                 once(&mut self.policy, "policy", value.to_owned())?;
             }
+            "stderr" => self.stderr.push(value.to_owned()),
             "xfail" => once(&mut self.xfail, "xfail", value.to_owned())?,
             "post" => {
                 if value != "none" {
@@ -762,6 +776,49 @@ impl Directives {
         }
         Ok(())
     }
+}
+
+/// Checks that every line of a `migrate` fixture's `expect.txt` is one of the
+/// two normative report lines: `state <state>` or
+/// `refuse(<reason>) <file>:<l>:<c> pin <e1>, <e2>|none`.
+fn check_migrate_expect(path: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("expect.txt: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| "expect.txt: not UTF-8".to_owned())?;
+    for (i, line) in text.lines().enumerate() {
+        if !is_normative_migrate_line(line) {
+            return Err(format!(
+                "expect.txt:{}: `{line}` is not a normative migrate line \
+                 (`state <state>` or `refuse(<reason>) <file>:<l>:<c> pin <e1>, <e2>|none`)",
+                i + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_normative_migrate_line(line: &str) -> bool {
+    if let Some(state) = line.strip_prefix("state ") {
+        return super::run::STATES.contains(&state);
+    }
+    let Some(rest) = line.strip_prefix("refuse(") else { return false };
+    let Some((reason, rest)) = rest.split_once(") ") else { return false };
+    if reason.is_empty()
+        || !reason.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return false;
+    }
+    let Some((loc, pins)) = rest.split_once(" pin ") else { return false };
+    let Some((file_and_line, col)) = loc.rsplit_once(':') else { return false };
+    let Some((file, line_no)) = file_and_line.rsplit_once(':') else { return false };
+    let pos_int = |s: &str| {
+        !s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && s.parse::<usize>().is_ok_and(|n| n > 0)
+    };
+    if file.is_empty() || file.contains([' ', '\t']) || !pos_int(line_no) || !pos_int(col) {
+        return false;
+    }
+    !pins.is_empty() && pins.trim() == pins && !pins.starts_with(',') && !pins.ends_with(',')
 }
 
 /// `edits §9.3`: a spec name of lower-case letters, digits and `-`, a
