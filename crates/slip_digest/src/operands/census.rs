@@ -19,9 +19,14 @@ pub(crate) enum Disposition {
     Computed(&'static str),
     /// The unit's own stream walks it (expressions, declarations).
     Stream(&'static str),
+    /// Not read: no stream walks it, so every name written in it is a
+    /// ledger entry, unmet and written at site 9 or covered by the
+    /// trigger named (`spec/digest.md` §2.4); a type name alone in it is
+    /// the named limit of §2.3.
+    Ledger(&'static str),
 }
 
-use Disposition::{Computed, NodeType, Read, Stream};
+use Disposition::{Computed, Ledger, NodeType, Read, Stream};
 
 /// One row: the owner (an `ExprKind`, `Owner.map` of a cold map, or a
 /// Kiln type's path), the word (`a`, `b`, `aux`, `ty`, `value`, or a
@@ -94,6 +99,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     ("ColdDeclData.conversion_spec_target", "value", Computed("a conversion's target")),
     ("ColdDeclData.init_fp", "value", Computed("a floating-point override")),
     ("ColdDeclData.subst_failed", "value", Computed("a substitution failure")),
+    (
+        "ColdDeclData.written_decl_type",
+        "value",
+        Ledger("a deduced declaration's type as written (Kiln WP-3640); T4 for its concept-ids"),
+    ),
     // The fields of declarations' and expressions' payloads and side
     // records (Kiln's schema descriptors).
     ("kiln_ast::decl::BaseSpec", "ty", Read("bases_of")),
@@ -101,6 +111,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "kiln_ast::decl::ColdDeclData",
         "conversion_spec_target",
         Computed("a conversion's target, substituted"),
+    ),
+    (
+        "kiln_ast::decl::ColdDeclData",
+        "written_decl_type",
+        Ledger("a deduced declaration's type as written (Kiln WP-3640); T4 for its concept-ids"),
     ),
     ("kiln_ast::decl::DeclNode", "ty", Read("signature, function_type")),
     ("kiln_ast::decl::EnumData", "int_type", Read("underlying_of")),
