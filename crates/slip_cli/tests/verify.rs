@@ -2545,3 +2545,63 @@ fn wp144_declare_existing_and_verify_end_to_end() {
     assert!(out.stdout.contains("exemption existing "), "{out:?}");
     assert!(out.stdout.contains("exemption existing_local "), "{out:?}");
 }
+
+// WP-144 (PR 2c, D11): `slip declare` threads `existing` and `existing_local`
+// into `post_mapped` when resolving `created` / `kept` lines. A newly created
+// function in the target namespace taking an existing program-wide type
+// (`acme::T`) or local type (`acme::(anonymous namespace)::L`) must get its
+// `created` key with `T` / `L` unmapped so `slip verify` verifies cleanly.
+#[test]
+fn wp144_declare_existing_threaded_into_post_mapped() {
+    let f = Fixture::new("wp144-declare-existing-post-mapped");
+    f.write(
+        "s/a.cpp",
+        "namespace acme {\n\
+           struct T {};\n\
+           namespace { struct L {}; }\n\
+         }\n\
+         namespace legacy {\n\
+           int g(acme::T) { return 1; }\n\
+           namespace { int k() { return 0; } }\n\
+         }\n\
+         int u() { return legacy::g(acme::T{}) + legacy::k(); }\n",
+    );
+    f.write(
+        "post/a.cpp",
+        "namespace acme {\n\
+           struct T {};\n\
+           int g(T) { return 1; }\n\
+           int added_fn(T) { return 2; }\n\
+           namespace {\n\
+             struct L {};\n\
+             int k() { return 0; }\n\
+             int added_local(L) { return 3; }\n\
+           }\n\
+         }\n\
+         int u() { return acme::g(acme::T{}) + acme::k(); }\n",
+    );
+    f.db(&["a.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s"]);
+    f.write(
+        "t.txt",
+        "relocate legacy => :: acme\n\
+         existing acme::T\n\
+         existing acme::(anonymous namespace)::L\n\
+         created acme::added_fn(acme::T)\n\
+         created acme::(anonymous namespace)::added_local(acme::(anonymous namespace)::L)\n",
+    );
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(out.stderr, "", "{out:?}");
+    assert!(out.stdout.contains("created 2\n"), "{out:?}");
+    assert!(out.stdout.contains("existing 1\nexisting_local 1\n"), "{out:?}");
+
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+}

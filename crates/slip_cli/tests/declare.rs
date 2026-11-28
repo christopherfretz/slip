@@ -1535,6 +1535,153 @@ fn wp144_existing_resolution_and_errors() {
     }
 }
 
+fn pr2c_fixture() -> (Vec<Record>, Vec<Record>, Key) {
+    let legacy = key(KeyKind::Namespace, Parent::Root, ident("legacy"), None);
+    let other = key(KeyKind::Namespace, Parent::Root, ident("other"), None);
+    let acme = key(KeyKind::Namespace, Parent::Root, ident("acme"), None);
+    let mid = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("mid"), None);
+    let newlib = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("newlib"), None);
+    let sub = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("sub"), None);
+    let old_sub = key(KeyKind::Namespace, Parent::Root, ident("old_sub"), None);
+    let x = key(KeyKind::Function, Parent::Unit(acme.id()), ident("x"), Some(Digest([1; 32])));
+    let cls = key(KeyKind::Class, Parent::Unit(acme.id()), ident("C"), None);
+    let method = key(KeyKind::Function, Parent::Unit(cls.id()), ident("m"), Some(Digest([2; 32])));
+    let field = key(KeyKind::Field, Parent::Unit(cls.id()), ident("v"), None);
+    let inner_cls = key(KeyKind::Class, Parent::Unit(cls.id()), ident("Inner"), None);
+    let mixed =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("mixed"), Some(Digest([3; 32])));
+    let later_no_file = key(
+        KeyKind::Function,
+        Parent::Unit(acme.id()),
+        ident("later_no_file"),
+        Some(Digest([4; 32])),
+    );
+    let acme_old = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("old"), None);
+    let pre = vec![
+        rec(&legacy, "legacy"),
+        rec(&other, "other"),
+        rec(&acme, "acme"),
+        rec(&mid, "acme::mid"),
+        rec(&newlib, "acme::newlib"),
+        rec(&sub, "acme::sub"),
+        rec(&old_sub, "old_sub"),
+        rec(&acme_old, "acme::old"),
+        rec(&x, "acme::x(int)"),
+        rec(&cls, "acme::C"),
+        rec(&method, "acme::C::m()"),
+        rec(&field, "acme::C::v"),
+        rec(&inner_cls, "acme::C::Inner"),
+        // S-C: mixed local + program-wide records with one key.
+        local_rec(&mixed, "acme::mixed()", &["/s/a.cpp"]),
+        rec(&mixed, "acme::mixed()"),
+        // D10: first local record has valid file, later local record has empty `files`.
+        local_rec(&later_no_file, "acme::later_no_file()", &["/s/a.cpp"]),
+        local_rec(&later_no_file, "acme::later_no_file()", &[]),
+    ];
+    let post_only_mid = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("post_mid"), None);
+    let post = vec![
+        rec(&acme, "acme"),
+        rec(&mid, "acme::mid"),
+        rec(&post_only_mid, "acme::post_mid"),
+        rec(&sub, "acme::sub"),
+        rec(&other, "other"),
+    ];
+    (pre, post, cls)
+}
+
+// WP-144 (PR 2c): S-A (ancestor of rule target / `to_parent`), S-B (first
+// error in file order), S-C (mixed local / program-wide key across units),
+// D10 (empty `files` on a later local record), and P5 (`existing` refused on
+// a class member while accepted on the class itself).
+#[test]
+fn wp144_pr2c_existing_followups() {
+    let (pre, post, cls) = pr2c_fixture();
+    let go = |text: &str| resolve(&read(text).unwrap(), &pre, &post);
+
+    // S-A: refuse `existing` when a rule's target (or its parent chain, or
+    // `to_parent` chain) lies under the listed namespace, in either line order.
+    for (text, line) in [
+        ("relocate legacy => acme :: inner\nexisting acme\n", 2),
+        ("existing acme\nrelocate legacy => acme :: inner\n", 1),
+        ("relocate legacy => acme::mid :: inner\nexisting acme\n", 2),
+        ("relocate legacy => acme::mid :: inner\nexisting acme::mid\n", 2),
+        ("relocate legacy => acme::post_mid :: inner\nexisting acme\n", 2),
+        ("relocate legacy => :: other\nrelocate acme::old => :: moved\nexisting acme\n", 3),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "S-A: {text}: {e}");
+    }
+    // Sibling and unrelated namespaces under `relocate legacy => acme :: inner` still work.
+    for text in [
+        "relocate legacy => acme :: inner\nexisting acme::newlib\n",
+        "relocate legacy => acme :: inner\nexisting other\n",
+    ] {
+        let r = go(text).unwrap_or_else(|e| panic!("S-A sibling/unrelated: {text}: {e}"));
+        assert_eq!(r.existing.len(), 1, "{text}");
+    }
+
+    // S-B: errors are reported first in file order across all checks.
+    for (text, line, kind) in [
+        // Line 1 `existing acme` fails via line 3, beating line 2 `NoUnit`.
+        ("existing acme\nchanged nothing\nrelocate legacy => :: acme\n", 1, ErrorKind::Refused),
+        // Line 1 `existing` without a namespace rule beats line 2 `NoUnit`.
+        ("existing acme::x(int)\nchanged nothing\n", 1, ErrorKind::Refused),
+        // Line 1 `existing acme::sub` fails via line 4, beating line 2 `existing acme` via line 3.
+        (
+            "existing acme::sub\nexisting acme\nrelocate legacy => :: acme\nrelocate old_sub => acme :: sub\n",
+            1,
+            ErrorKind::Refused,
+        ),
+        // Earlier `NoUnit` on line 1 still beats line 2 `Refused`.
+        ("changed nothing\nexisting acme\nrelocate legacy => :: acme\n", 1, ErrorKind::NoUnit),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, kind), "S-B: {text}: {e}");
+    }
+
+    // S-C: mixed local / program-wide key is refused with the true reason
+    // (not the untrue "in no file" message), in either record order.
+    let e = go("relocate legacy => :: acme\nexisting acme::mixed()\n").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "S-C: {e}");
+    assert!(
+        e.detail.contains("local")
+            && e.detail.contains("program-wide")
+            && !e.detail.contains("in no file"),
+        "S-C untrue message: {e}"
+    );
+    let mut rev_pre = pre.clone();
+    rev_pre.reverse();
+    let e_rev = resolve(
+        &read("relocate legacy => :: acme\nexisting acme::mixed()\n").unwrap(),
+        &rev_pre,
+        &post,
+    )
+    .unwrap_err();
+    assert_eq!((e_rev.line, e_rev.kind), (2, ErrorKind::Refused), "S-C rev: {e_rev}");
+    assert!(
+        e_rev.detail.contains("local") && e_rev.detail.contains("program-wide"),
+        "S-C rev message: {e_rev}"
+    );
+
+    // D10: empty `files` on a later local record (not the first) is refused.
+    let e = go("relocate legacy => :: acme\nexisting acme::later_no_file()\n").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "D10: {e}");
+    assert!(e.detail.contains("in no file"), "D10 message: {e}");
+
+    // P5: `existing` on a class member (method, field, nested class) is refused;
+    // the enclosing class itself is accepted.
+    for text in [
+        "relocate legacy => :: acme\nexisting acme::C::m()\n",
+        "relocate legacy => :: acme\nexisting acme::C::v\n",
+        "relocate legacy => :: acme\nexisting acme::C::Inner\n",
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "P5: {text}: {e}");
+    }
+    let ok_cls = go("relocate legacy => :: acme\nexisting acme::C\n").expect("class in ns allowed");
+    assert_eq!(ok_cls.existing, vec![cls.id()]);
+}
+
 /// Parses multi-file snippet with canonical absolute `/case/<name>` subject
 /// paths and runs `f` on the walk stack.
 fn with_files<R: Send>(

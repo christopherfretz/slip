@@ -310,6 +310,73 @@ fn wp144_record_local_and_files() {
     assert_eq!(macro_fn.files, vec![b"main.cpp".to_vec()]);
 }
 
+// WP-144 (PR 2c, D13): a local entity whose chain has both a real-file
+// declaration and a declaration in a non-file (`<…>`) buffer (`buffer_of ==
+// None`) or in a file with an empty `subject_path` clears `files` to empty
+// (tested in both declaration orders so one always inserts the real file
+// before hitting the invalid buffer/path), matching `Walk::existing`'s
+// "every declaration" rule.
+#[test]
+fn wp144_record_local_no_buffer_and_empty_path_clears_files() {
+    let files = [
+        (
+            "main.cpp",
+            "#include \"<nobuf_first>.h\"\n\
+             #include \"empty_first.h\"\n\
+             namespace acme {\n\
+               static int no_buf_first() { return 1; }\n\
+               static int empty_path_first() { return 2; }\n\
+               static int no_buf_second();\n\
+               static int empty_path_second();\n\
+             }\n\
+             #include \"<nobuf_second>.h\"\n\
+             #include \"empty_second.h\"\n",
+        ),
+        ("<nobuf_first>.h", "namespace acme { static int no_buf_first(); }\n"),
+        ("<nobuf_second>.h", "namespace acme { static int no_buf_second() { return 3; } }\n"),
+        ("empty_first.h", "namespace acme { static int empty_path_first(); }\n"),
+        ("empty_second.h", "namespace acme { static int empty_path_second() { return 4; } }\n"),
+    ];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let (recs, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        let paths: Vec<Vec<u8>> =
+            p.sm.file_ids()
+                .map(|f| match p.path(f) {
+                    Some("empty_first.h" | "empty_second.h") | None => Vec::new(),
+                    Some(s) => s.as_bytes().to_vec(),
+                })
+                .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let recs = common::on_walk_stack(|| {
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast, sm, subject_path: &path };
+            records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[])
+        });
+        (recs, p.errors)
+    })
+    .expect("parses");
+    assert_eq!(errors, 0);
+    let recs = recs.expect("records");
+    for name in [
+        "acme::no_buf_first()",
+        "acme::no_buf_second()",
+        "acme::empty_path_first()",
+        "acme::empty_path_second()",
+    ] {
+        let r = named(&recs, name);
+        assert!(r.local, "{name} must be local: {r:?}");
+        assert!(r.files.is_empty(), "{name} must clear files on invalid decl: {r:?}");
+    }
+}
+
 /// Pairs for which `records` is `Err`, with the reason: each is a finding
 /// about the walk (a key that is not the same when computed again).
 const ALLOWED_ERR: &[(&str, &str)] = &[];

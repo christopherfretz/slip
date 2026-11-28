@@ -282,12 +282,15 @@ pub fn key_agreement(
     Ok(memo.len() + views.len())
 }
 
-/// Independent counterfactual oracle for WP-144 probe aborts: rebuilds
-/// `ns_table` and recomputes keys with aborted entities forced not-existing
-/// (`false`) and then forced existing (`true`) — both all-at-once and
-/// individually when several entities abort — and requires a cause on every
-/// key or view key whose `(id, kind)` (or presence) differs between the
-/// counterfactuals. Returns `true` iff any probe aborted.
+/// Independent counterfactual oracle for WP-144 probe aborts (including
+/// `KEY_CYCLE` aborts in `listed_res`, `existing_res`, and `probe_u`):
+/// rebuilds `ns_table` and recomputes keys with aborted entities forced
+/// not-existing (`false`), forced existing (`true`), and — when several
+/// entities abort — every single-entity toggle (`only a existing`, and
+/// `all except a existing` when >2 entities abort), with no cap on the
+/// number of aborted entities. Requires a cause on every key or view key
+/// whose `(id, kind)` (or presence) differs between the counterfactuals.
+/// Returns `true` iff any probe aborted.
 #[allow(clippy::too_many_arguments, reason = "oracle inputs mirroring key_agreement")]
 fn check_counterfactuals(
     input: &Input<'_>,
@@ -309,7 +312,7 @@ fn check_counterfactuals(
     let none_keys: Vec<KeyRes> = memo.iter().map(|&(e, _)| cf_none.key(e)).collect();
     let none_views: Vec<Option<KeyRes>> =
         views.iter().map(|&(n, b, is_own, _)| (!is_own).then(|| cf_none.view_key(n, b))).collect();
-    let aborted: Vec<DeclId> = cf_none.existing_state.override_hits.iter().copied().collect();
+    let mut aborted: BTreeSet<DeclId> = cf_none.existing_state.override_hits.clone();
     if aborted.is_empty() {
         return Ok(false);
     }
@@ -351,9 +354,10 @@ fn check_counterfactuals(
         (true, HashSet::new()),
     );
     check_against("all existing", &mut cf_all)?;
+    aborted.extend(cf_all.existing_state.override_hits.iter().copied());
     if aborted.len() > 1 {
-        for &a in aborted.iter().take(16) {
-            let mut cf_single = fresh_with_override(
+        for &a in &aborted {
+            let mut cf_only = fresh_with_override(
                 input,
                 read_only,
                 rules,
@@ -361,7 +365,20 @@ fn check_counterfactuals(
                 existing_local,
                 (false, HashSet::from([a])),
             );
-            check_against(&format!("{} existing", name(a)), &mut cf_single)?;
+            check_against(&format!("{} existing", name(a)), &mut cf_only)?;
+        }
+    }
+    if aborted.len() > 2 {
+        for &a in &aborted {
+            let mut cf_except = fresh_with_override(
+                input,
+                read_only,
+                rules,
+                existing,
+                existing_local,
+                (true, HashSet::from([a])),
+            );
+            check_against(&format!("all except {} existing", name(a)), &mut cf_except)?;
         }
     }
     Ok(true)
@@ -812,5 +829,176 @@ mod tests {
             assert!(err.contains("acme") && err.contains("carries no cause"), "{err}");
         })
         .expect("the snippet parses");
+    }
+
+    // WP-144 PR 2c (oracle upgrade): `probe_override` toggles `KEY_CYCLE`
+    // aborts in `listed_res` and `existing_res` (recording `override_hits` and
+    // returning the forced value with no cause instead of aborting).
+    #[test]
+    fn counterfactual_oracle_toggles_key_cycle() {
+        use slip_model::keys::Rule;
+        use std::collections::HashSet;
+
+        let cyc_files = [(
+            "main.cpp",
+            "namespace other { int y() { return 1; } }\n\
+             namespace acme { int g() { return 2; } }\n",
+        )];
+        let cyc_snippet = slip_kiln::snippet::Snippet {
+            files: &cyc_files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let acme_rule = Rule {
+            kind: KeyKind::Namespace,
+            parent: Parent::Root,
+            name: Name::Identifier(b"acme".to_vec()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(b"legacy".to_vec()),
+        };
+        let cyc_rules = RuleTable::new(vec![acme_rule]).unwrap();
+        slip_kiln::snippet::parse(&cyc_snippet, |p| {
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let plain =
+                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
+                    .unwrap();
+            let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
+            let existing = [other_y];
+            for default in [false, true] {
+                let mut w = Walk::new(&input, &cyc_rules);
+                w.read_only = crate::ReadOnly::NO_FILE;
+                w.existing = &existing;
+                w.existing_state.probe_override = Some((default, HashSet::new()));
+                let acme = w.entity(named(&w, "acme", DeclKind::Namespace));
+                let g = w.entity(named(&w, "g", DeclKind::Function));
+                // Simulate in-progress KEY_CYCLE on `listed_res(acme)` and `existing_res(g)`.
+                w.existing_state.listed_in_progress.insert(acme);
+                w.existing_state.in_progress.insert(g);
+                assert_eq!(w.listed_res(acme), (default, None));
+                assert_eq!(w.existing_res(g), (default, None));
+                assert!(w.existing_state.override_hits.contains(&acme));
+                assert!(w.existing_state.override_hits.contains(&g));
+                // Flipping `acme` and `g` reverses both cycle answers.
+                w.existing_state.probe_override = Some((default, HashSet::from([acme, g])));
+                assert_eq!(w.listed_res(acme), (!default, None));
+                assert_eq!(w.existing_res(g), (!default, None));
+            }
+        })
+        .expect("cycle snippet parses");
+    }
+
+    // WP-144 PR 2c (oracle upgrade): `check_counterfactuals` toggles all
+    // aborted entities beyond 16 (here 18 separate namespaces, catching a
+    // stripped cause on the 18th).
+    #[test]
+    fn counterfactual_oracle_toggles_beyond_16() {
+        use slip_model::keys::Rule;
+        use std::collections::HashSet;
+        use std::fmt::Write as _;
+
+        let mut src = String::from("namespace other { int y() { return 1; } }\n");
+        let mut rules_vec = Vec::new();
+        for i in 1..=18 {
+            writeln!(
+                src,
+                "namespace acme_{i} {{\n\
+                   template <class T> auto f{i}(T t) -> decltype([] {{ return {i}; }}(), t.size());\n\
+                   int g{i}() {{ return {i}; }}\n\
+                 }}"
+            )
+            .unwrap();
+            rules_vec.push(Rule {
+                kind: KeyKind::Namespace,
+                parent: Parent::Root,
+                name: Name::Identifier(format!("acme_{i}").into_bytes()),
+                disc: None,
+                to_parent: Parent::Root,
+                to_name: Name::Identifier(format!("legacy_{i}").into_bytes()),
+            });
+        }
+        let many_rules = RuleTable::new(rules_vec).unwrap();
+        let many_files = [("main.cpp", src.as_str())];
+        let many_snippet = slip_kiln::snippet::Snippet {
+            files: &many_files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&many_snippet, |p| {
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let plain =
+                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
+                    .unwrap();
+            let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
+            let existing = [other_y];
+            let opts = crate::Options {
+                rules: &many_rules,
+                read_only: crate::ReadOnly::NO_FILE,
+                existing: &existing,
+                existing_local: &[],
+                detail: crate::Detail::None,
+                names: false,
+                rule_use: false,
+            };
+            let (mut memo, views, acme_18) = crate::walk::run_with(&input, &opts, |w, _, _| {
+                let acme_18 = w.entity(named(w, "acme_18", DeclKind::Namespace));
+                let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+                memo.sort_by_key(|&(e, _)| e.index());
+                let views: Vec<_> =
+                    w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)).collect();
+                (memo, views, acme_18)
+            });
+            // Confirm `cf_none` detects all 18 aborted entities (>16).
+            let mut probe_check = super::fresh_with_override(
+                &input,
+                crate::ReadOnly::NO_FILE,
+                &many_rules,
+                &existing,
+                &[],
+                (false, HashSet::new()),
+            );
+            for &(e, _) in &memo {
+                let _ = probe_check.key(e);
+            }
+            assert_eq!(probe_check.existing_state.override_hits.len(), 18);
+
+            // Real walk passes all counterfactual checks (including all 18 single toggles).
+            assert!(
+                super::check_counterfactuals(
+                    &input,
+                    &many_rules,
+                    crate::ReadOnly::NO_FILE,
+                    &existing,
+                    &[],
+                    &memo,
+                    &views,
+                )
+                .expect("18-abort walk passes")
+            );
+            // Stripping `acme_18`'s cause is caught.
+            for (e, r) in &mut memo {
+                if *e == acme_18
+                    && let KeyRes::Key { id, kind, .. } = *r
+                {
+                    *r = KeyRes::Key { id, kind, cause: None };
+                }
+            }
+            let err = super::check_counterfactuals(
+                &input,
+                &many_rules,
+                crate::ReadOnly::NO_FILE,
+                &existing,
+                &[],
+                &memo,
+                &views,
+            )
+            .expect_err("stripping acme_18's cause must be caught");
+            assert!(err.contains("acme_18") && err.contains("carries no cause"), "{err}");
+        })
+        .expect("many snippet parses");
     }
 }

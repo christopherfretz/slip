@@ -669,38 +669,73 @@ fn admitted(
 }
 
 /// Whether namespace `k` (from the pre-images) is matched by a rule in
-/// `table`, mapping its parent chain through `table` as a post-image
-/// namespace's parent is mapped (`spec/verify.md` §2.3, WP-144).
-fn namespace_matched_by_rule(k: &Key, pre: &Index<'_>, table: &RuleTable) -> bool {
+/// `table`, or encloses a rule's target or `to_parent` chain, mapping its
+/// parent chain through `table` as a post-image namespace's parent is mapped
+/// (`spec/verify.md` §2.3, WP-144).
+fn namespace_matched_by_rule(
+    k: &Key,
+    pre: &Index<'_>,
+    post: &Index<'_>,
+    table: &RuleTable,
+    target_parents: &[Parent],
+) -> bool {
     if table.is_empty() {
         return false;
     }
     let mut probes = Vec::new();
     let mapped_parent = map_parent(k.parent, pre, table, &mut probes);
     let probe = Key { parent: mapped_parent, ..k.clone() };
-    table.map_traced(probe).1.is_some()
+    if table.map_traced(probe.clone()).1.is_some() {
+        return true;
+    }
+    let k_id = k.id();
+    let probe_id = probe.id();
+    let under = |mut p: Parent| -> bool {
+        for _ in 0..PARENT_LIMIT {
+            let Parent::Unit(id) = p else { return false };
+            if id == k_id || id == probe_id {
+                return true;
+            }
+            let Some(pk) = post.keys.get(&id).or_else(|| pre.keys.get(&id)) else {
+                return false;
+            };
+            p = pk.parent;
+        }
+        false
+    };
+    target_parents.iter().copied().any(under)
+        || table.rules().iter().any(|r| under(r.parent) || under(r.to_parent))
 }
 
 /// Checks every `existing` namespace recorded so far against `table`,
 /// returning `Refused` at the earliest offending line if a `relocate`
-/// line's rule matches it.
+/// line's rule matches it or lies under it.
 fn check_existing_namespaces(
     existing_ns: &[(u64, String, Key)],
     pre: &Index<'_>,
+    post: &Index<'_>,
     table: &RuleTable,
+    target_parents: &[Parent],
 ) -> Result<(), LineError> {
     for (n, text, k) in existing_ns {
-        if namespace_matched_by_rule(k, pre, table) {
+        if namespace_matched_by_rule(k, pre, post, table, target_parents) {
             return Err(error(
                 *n,
                 ErrorKind::Refused,
                 format!(
-                    "namespace `{text}` is matched by a `relocate` rule and cannot be listed whole in `existing`"
+                    "namespace `{text}` is matched by or encloses a `relocate` rule and cannot be listed whole in `existing`"
                 ),
             ));
         }
     }
     Ok(())
+}
+
+/// Keeps the earliest error in file order (§2.3).
+fn record_err(first: &mut Option<LineError>, e: LineError) {
+    if first.as_ref().is_none_or(|cur| e.line < cur.line) {
+        *first = Some(e);
+    }
 }
 
 /// State accumulated across `existing` lines in [`resolve_with`].
@@ -713,16 +748,77 @@ struct ExistingState {
     namespaces: Vec<(u64, String, Key)>,
 }
 
+/// Validates and inserts a local `existing` entity's `(key, file)` entries
+/// across all matching pre-image records (`spec/verify.md` §2.3, WP-144).
+fn record_existing_local(
+    n: u64,
+    e: &Entity,
+    id: Digest,
+    matching: &[&Record],
+    out: &mut ExistingState,
+) -> Result<(), LineError> {
+    if matching.iter().any(|r| !r.local) {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!(
+                "`{}` is local in some pre-images and program-wide in others: it cannot be listed in `existing`",
+                e.text
+            ),
+        ));
+    }
+    if matching.iter().any(|r| r.files.is_empty()) {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!(
+                "the local entity `{}` has a declaration in no file: it cannot be listed in `existing`",
+                e.text
+            ),
+        ));
+    }
+    let mut files = BTreeSet::new();
+    for r in matching {
+        for f in &r.files {
+            if !is_canonical(f) {
+                return Err(error(
+                    n,
+                    ErrorKind::Refused,
+                    format!(
+                        "the local entity `{}` lies in `{}`, which is not a canonical absolute path",
+                        e.text,
+                        String::from_utf8_lossy(f)
+                    ),
+                ));
+            }
+            files.insert(f.clone());
+        }
+    }
+    if !out.local_keys.insert(id) {
+        return Err(error(
+            n,
+            ErrorKind::Duplicate,
+            format!("a second `existing` line for `{}`", e.text),
+        ));
+    }
+    for file in files {
+        out.local.insert(ExistingLocal { key: id, file });
+    }
+    Ok(())
+}
+
 /// Resolves one `existing <entity>` line in `pre` (`spec/verify.md` §2.3,
-/// WP-144), checking `Refused` (unnamed or matched by a `relocate` rule),
-/// `DependencyEntity`, local files (`Refused` if missing or non-canonical),
-/// and `Duplicate`.
+/// WP-144), checking `Refused` (unnamed namespace, non-namespace parent such
+/// as a class member, mixed local/program-wide across units, local files
+/// missing or non-canonical), `DependencyEntity`, and `Duplicate`.
+/// Target-namespace conflict against `relocate` rules is checked in
+/// [`finish_existing`] once all rules are known so the earliest failing line
+/// is reported.
 fn resolve_existing(
     n: u64,
     e: &Entity,
     pre: &Index<'_>,
     facts: &Facts,
-    table: &RuleTable,
     out: &mut ExistingState,
 ) -> Result<(), LineError> {
     out.first.get_or_insert(n);
@@ -731,24 +827,12 @@ fn resolve_existing(
     let Some(k) = first.key.clone() else {
         unreachable!("resolve_all_in gives records with a Key")
     };
-    if k.kind == KeyKind::Namespace {
-        if k.name == Name::Anonymous {
-            return Err(error(
-                n,
-                ErrorKind::Refused,
-                format!("an unnamed namespace (`{}`) cannot be listed whole in `existing`", e.text),
-            ));
-        }
-        if namespace_matched_by_rule(&k, pre, table) {
-            return Err(error(
-                n,
-                ErrorKind::Refused,
-                format!(
-                    "namespace `{}` is matched by a `relocate` rule and cannot be listed whole in `existing`",
-                    e.text
-                ),
-            ));
-        }
+    if k.kind == KeyKind::Namespace && k.name == Name::Anonymous {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!("an unnamed namespace (`{}`) cannot be listed whole in `existing`", e.text),
+        ));
     }
     if facts.c_linkage_rebuilt.contains(&first.id) {
         return Err(error(
@@ -770,6 +854,22 @@ fn resolve_existing(
             ),
         ));
     }
+    if k.kind != KeyKind::Namespace {
+        let non_ns_parent = match k.parent {
+            Parent::Unit(pid) => pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace),
+            Parent::Root | Parent::CLinkage | Parent::Builtin => false,
+        };
+        if non_ns_parent || k.kind == KeyKind::Field {
+            return Err(error(
+                n,
+                ErrorKind::Refused,
+                format!(
+                    "`{}` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead",
+                    e.text
+                ),
+            ));
+        }
+    }
     if k.kind == KeyKind::Namespace {
         if !out.keys.insert(first.id) {
             return Err(error(
@@ -780,43 +880,7 @@ fn resolve_existing(
         }
         out.namespaces.push((n, e.text.clone(), k));
     } else if matching.iter().any(|r| r.local) {
-        if matching.iter().any(|r| r.files.is_empty()) {
-            return Err(error(
-                n,
-                ErrorKind::Refused,
-                format!(
-                    "the local entity `{}` has a declaration in no file: it cannot be listed in `existing`",
-                    e.text
-                ),
-            ));
-        }
-        let mut files = BTreeSet::new();
-        for r in &matching {
-            for f in &r.files {
-                if !is_canonical(f) {
-                    return Err(error(
-                        n,
-                        ErrorKind::Refused,
-                        format!(
-                            "the local entity `{}` lies in `{}`, which is not a canonical absolute path",
-                            e.text,
-                            String::from_utf8_lossy(f)
-                        ),
-                    ));
-                }
-                files.insert(f.clone());
-            }
-        }
-        if !out.local_keys.insert(first.id) {
-            return Err(error(
-                n,
-                ErrorKind::Duplicate,
-                format!("a second `existing` line for `{}`", e.text),
-            ));
-        }
-        for file in files {
-            out.local.insert(ExistingLocal { key: first.id, file });
-        }
+        record_existing_local(n, e, first.id, &matching, out)?;
     } else if !out.keys.insert(first.id) {
         return Err(error(
             n,
@@ -834,25 +898,30 @@ fn build_table(rules: &[Rule], n: u64) -> Result<RuleTable, LineError> {
 }
 
 /// Final `existing` checks after all `relocate` lines have been read:
-/// at least one namespace rule must exist, and no `relocate` rule may
-/// match a listed namespace.
+/// at least one namespace rule must exist (unless a namespace `relocate`
+/// line itself failed earlier), and no `relocate` rule may match or lie
+/// under a listed namespace.
 fn finish_existing(
     existing: &ExistingState,
     pre: &Index<'_>,
+    post: &Index<'_>,
     table: &RuleTable,
+    target_parents: &[Parent],
+    relocate_ns_failed: bool,
 ) -> Result<(), LineError> {
     let Some(first_n) = existing.first else {
         return Ok(());
     };
-    if !table.rules().iter().any(|r| r.kind == KeyKind::Namespace) {
+    if !relocate_ns_failed && !table.rules().iter().any(|r| r.kind == KeyKind::Namespace) {
         return Err(error(first_n, ErrorKind::Refused, "existing without a namespace rule"));
     }
-    check_existing_namespaces(&existing.namespaces, pre, table)
+    check_existing_namespaces(&existing.namespaces, pre, post, table, target_parents)
 }
 
 /// `RuleTable` has no insertion, so the table a `relocate` line's parent is
 /// mapped by is built again from the rules above it, and only when that
 /// line has a parent and a rule was added since.
+#[allow(clippy::too_many_lines, reason = "file-order error tracking across line kinds")]
 pub fn resolve_with(
     lines: &[(u64, Line)],
     pre: &[Record],
@@ -866,21 +935,64 @@ pub fn resolve_with(
     let (mut table, mut stale) = (RuleTable::empty(), false);
     let (mut changed, mut removed) = (BTreeSet::new(), BTreeSet::new());
     let mut existing = ExistingState::default();
+    let mut target_parents: Vec<Parent> = Vec::new();
+    let mut first_err: Option<LineError> = None;
+    let mut relocate_ns_failed = false;
     for &(n, ref l) in lines {
         match l {
             Line::Relocate { entity, parent, name } => {
-                let r = resolve_in(entity, &pre, "pre-images").map_err(|(k, d)| error(n, k, d))?;
+                let r = match resolve_in(entity, &pre, "pre-images") {
+                    Ok(r) => r,
+                    Err((k, d)) => {
+                        record_err(&mut first_err, error(n, k, d));
+                        relocate_ns_failed = true;
+                        continue;
+                    }
+                };
                 let k = r.key.clone().expect("resolve_in gives a record with a Key");
-                let new_name = relocated_name(n, entity, name.as_deref(), r.id, &k, facts)?;
+                let is_ns = k.kind == KeyKind::Namespace;
+                let new_name = match relocated_name(n, entity, name.as_deref(), r.id, &k, facts) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        record_err(&mut first_err, e);
+                        relocate_ns_failed |= is_ns;
+                        continue;
+                    }
+                };
                 let friends = undefined_friends(r, &k, &pre, facts);
                 if stale && (parent.is_some() || (!friends.is_empty() && new_name != k.name)) {
-                    table = build_table(&rules, n)?;
-                    stale = false;
+                    match build_table(&rules, n) {
+                        Ok(t) => {
+                            table = t;
+                            stale = false;
+                        }
+                        Err(e) => {
+                            record_err(&mut first_err, e);
+                            relocate_ns_failed |= is_ns;
+                            continue;
+                        }
+                    }
                 }
                 let mut probes = Vec::new();
                 let c_linkage = k.parent == Parent::CLinkage;
-                let p = parent.as_ref().map(|p| resolve_in(p, &post, "post-images"));
-                let new_parent = match p.transpose().map_err(|(k, d)| error(n, k, d))? {
+                let p = match parent
+                    .as_ref()
+                    .map(|p| resolve_in(p, &post, "post-images"))
+                    .transpose()
+                {
+                    Ok(p) => p,
+                    Err((k, d)) => {
+                        record_err(&mut first_err, error(n, k, d));
+                        relocate_ns_failed |= is_ns;
+                        continue;
+                    }
+                };
+                let raw_parent = match p {
+                    _ if c_linkage => Parent::CLinkage,
+                    None => Parent::Root,
+                    Some(r) => Parent::Unit(r.id),
+                };
+                let new_parent = match p {
                     _ if c_linkage => Parent::CLinkage,
                     None => Parent::Root,
                     Some(r) => map_parent(Parent::Unit(r.id), &post, &table, &mut probes),
@@ -897,6 +1009,7 @@ pub fn resolve_with(
                     unwritten.push(n);
                     continue;
                 }
+                let mut line_failed = false;
                 for (i, rule) in
                     with_friends(main, &friends, &post, &table, &mut probes).into_iter().enumerate()
                 {
@@ -905,17 +1018,35 @@ pub fn resolve_with(
                     } else {
                         format!("`{}`'s undefined friend declaration", entity.text)
                     };
-                    rule_checks(n, &rule, &of, &looked)?;
-                    if friend_rules.contains(&rule)
-                        || !admitted(n, &rule, i > 0, &of, &rules, &mut matches, &mut produced)?
-                    {
+                    if let Err(e) = rule_checks(n, &rule, &of, &looked) {
+                        record_err(&mut first_err, e);
+                        line_failed = true;
+                        break;
+                    }
+                    if friend_rules.contains(&rule) {
                         continue;
+                    }
+                    match admitted(n, &rule, i > 0, &of, &rules, &mut matches, &mut produced) {
+                        Ok(false) => continue,
+                        Ok(true) => {}
+                        Err(e) => {
+                            record_err(&mut first_err, e);
+                            line_failed = true;
+                            break;
+                        }
                     }
                     if i > 0 {
                         friend_rules.insert(rule.clone());
                     }
                     rules.push(rule);
                     stale = true;
+                }
+                if line_failed {
+                    relocate_ns_failed |= is_ns;
+                    continue;
+                }
+                if !c_linkage && raw_parent != Parent::Root {
+                    target_parents.push(raw_parent);
                 }
                 if !probes.is_empty() {
                     let what = match parent {
@@ -924,28 +1055,39 @@ pub fn resolve_with(
                     };
                     looked.push((n, what, probes));
                 }
-                if k.kind == KeyKind::Namespace && !existing.namespaces.is_empty() && stale {
-                    table = build_table(&rules, n)?;
-                    stale = false;
-                    check_existing_namespaces(&existing.namespaces, &pre, &table)?;
+            }
+            Line::Changed(e) => {
+                if let Err(e) = exemption(n, e, &pre, "pre-images", &mut changed, "changed") {
+                    record_err(&mut first_err, e);
                 }
             }
-            Line::Changed(e) => exemption(n, e, &pre, "pre-images", &mut changed, "changed")?,
-            Line::Removed(e) => exemption(n, e, &pre, "pre-images", &mut removed, "removed")?,
-            Line::Existing(e) => {
-                if stale {
-                    table = build_table(&rules, n)?;
-                    stale = false;
+            Line::Removed(e) => {
+                if let Err(e) = exemption(n, e, &pre, "pre-images", &mut removed, "removed") {
+                    record_err(&mut first_err, e);
                 }
-                resolve_existing(n, e, &pre, facts, &table, &mut existing)?;
+            }
+            Line::Existing(e) => {
+                if let Err(e) = resolve_existing(n, e, &pre, facts, &mut existing) {
+                    record_err(&mut first_err, e);
+                }
             }
             Line::Created(_) | Line::Kept(_) => {}
         }
     }
     if stale {
-        table = build_table(&rules, lines.last().map_or(0, |(n, _)| *n))?;
+        match build_table(&rules, lines.last().map_or(0, |(n, _)| *n)) {
+            Ok(t) => table = t,
+            Err(e) => record_err(&mut first_err, e),
+        }
     }
-    finish_existing(&existing, &pre, &table)?;
+    if let Err(e) =
+        finish_existing(&existing, &pre, &post, &table, &target_parents, relocate_ns_failed)
+    {
+        record_err(&mut first_err, e);
+    }
+    if let Some(e) = first_err {
+        return Err(e);
+    }
     Ok(Resolved {
         rules: table,
         changed: changed.into_iter().collect(),
