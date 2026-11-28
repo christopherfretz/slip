@@ -1,0 +1,5 @@
+# WP-141 T5 (O1): pre-image deletes using namespace legacy; and post-image adds using
+# namespace acme; in the same scope of the same file (indistinguishable from a redirect).
+alternate <using_directive acme> => <using_directive legacy>
+use 1 via 1 direct 0
+surplus 1 1
