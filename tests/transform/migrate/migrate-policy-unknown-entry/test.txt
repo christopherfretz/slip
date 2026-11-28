@@ -4,4 +4,5 @@ spec: namespace-migration §20
 run: migrate --from legacy --to acme
 state: usage
 policy: policy.txt
+stderr: policy: allow-overload legacy::swap: unknown entry
 xfail: needs M4-C1

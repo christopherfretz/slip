@@ -394,7 +394,7 @@ its attribute would be a finding.
 | `mixed_declaration` | one declaration with several declarators declares a stayer and a mover | the movers it declares |
 | `conditional_split` | the two insertion points of a wrap are in different conditional groups, or a `#if`, `#else` or `#endif` lies between a run's members and the brace M4 would rely on (under M4's byte reading that brace is never relied on across a directive; the clause is the guard that an implementation which decides M4 otherwise must refuse rather than write a half-wrap) | the movers of the block |
 | `inline_reopening` | the block reopens an inline namespace without the keyword, and the first opening of that namespace in some observer is in a read-only file: the movers' view would not be inline | the movers of the block |
-| `inline_mismatch` | the moved namespace is inline and the destination's namespace of that name is declared non-inline in some observer, or the reverse (the post-image is ill-formed: "cannot be reopened as inline") | the movers of that namespace |
+| `inline_mismatch` | the moved namespace is inline and the destination's namespace of that name is declared non-inline in some observer, or the reverse. Forward, the post-image is ill-formed ("cannot be reopened as inline"); in the reverse it is well-formed, clang only warns, but the inline namespace's members become reachable through the destination, which changes lookup (WP-177 review) | the movers of that namespace |
 | `include_split` | an owned or rebuilt file included at member level declares a stayer and a mover there | the movers it declares |
 | `linkage_block` | the stayer is inside a `extern "C" { … }` block that also holds movers, inside the namespace | the movers in the linkage block |
 
@@ -719,7 +719,7 @@ definition nobody expanded unable to slip through an edit).
 | Shape | Rule |
 |---|---|
 | `#define BEGIN_NS namespace legacy {` in an owned file | the body token `legacy` is the block name of every expansion. Each expansion votes M1's rename unless **its** block is all stayers in every observer (then it votes `keep`). Unanimous rename: the definition is edited, and **the stayers of each expanded block are wrapped at tier 0 in the expanding file**, with the full wrap (M4's omissions need a brace in the file): `s13` shows the form is well-formed, and one stayer no longer pins every block the macro opens (review 1, MF6). The wrap's halves spell the chain the expansion opened, from the block's Kiln row. Not unanimous (some block is all stayers): those blocks are wrapped whole instead and vote rename, so the vote is always unanimous unless an expansion's block cannot be wrapped (§5.3), which is that block's refusal. |
-| the same in a read-only file | every member of such a block is a dependency entity by S1 (its namespace's name token is not the member's name token, so this is **not** automatic): the block cannot be renamed, so its movers are pinned with reason `macro_body`. The libc++ case. |
+| the same in a read-only file | the block's name token is in a read-only body, so the block cannot be renamed. Its members are still owned (S1 reads the member's own tokens, which are in the expanding file), but none can leave the block: its movers are pinned with reason `macro_body`. The libc++ case. |
 | `#define QUAL(x) legacy::x` in an owned file | **`crossing`** (R12, §9.2 item 5; WP-178 ruling 5, replacing revision 1's "tier 2 references; unanimous iff …"): the qualifier is in the body and the identifier in an argument, so no claim covers the name. An expansion whose referent stays (`QUAL(dep)`) needs no edit and is silent. One whose referent moves is `refuse(crossing)`, pin set `{E}`, whether or not every other expansion's referent moves too. By hand: pass the whole name (`#define QUAL(x) x`, `QUAL(legacy::mine)`), which is tier 1. A body that spells the **whole** name (`#define GET() legacy::mine`) is §9.2's tier 2. |
 | `#define DECLARE(T) template <> struct legacy::Traits<T> { … }` | body tokens name a dependency's template: no edit wanted by any expansion; the arguments are tier 1. |
 | an owned macro whose body is a whole stayer or mover declaration | wrapped as a unit by its invocation (§5.3). |
@@ -1408,7 +1408,7 @@ path**; shared #3)
 - Does: `tests/transform/migrate/<case>/` with pre-image, policy,
   expected edit set or refusal, expected verify verdict, **written from
   this document before the transform exists**: §4 and §5 (about 40
-  cases), review 2's eleven shapes with their `static_assert`s, and the
+  cases), review 2's ten shapes (all but `b3_memset` and `xf_bool_to_enum`) with their `static_assert`s, and the
   runner (skips cases whose package has not landed; fails on an
   unexpected pass).
 - Needs: nothing. Each expected post-image is checked with

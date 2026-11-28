@@ -56,6 +56,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `test` | `cargo test` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
+| `clang-lint` | `cargo xtask transform --clang-lint` over `migrate` fixtures (§6.4) | no |
 
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
@@ -78,6 +79,10 @@ exit status 2, nothing runs.
   test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
+- `clang-lint` runs `cargo xtask transform --clang-lint` (§6.3, §6.4)
+  over the `migrate` fixtures and fails if clang is absent, no `migrate`
+  fixture is found, or any fixture's `pre/` or expected `post/` is
+  rejected or uncompiled.
 
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
 repository root with the inherited environment and output. A cargo that
@@ -428,12 +433,13 @@ and lines starting with `#` are skipped:
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
 | `owned`, `readonly` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
 | `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
-| `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test | all on |
+| `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test (`no-clang` is forbidden in area `migrate`) | all on |
 | `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
 | `symlink` | `<link> -> <target>`: a symbolic link the runner creates in the work tree before each run (relative `<link>` not colliding with `pre/` or another symlink, relative `<target>` staying inside the tree and passing through no other declared symlink; never stored in git; may repeat) | none |
 | `post` | `none`: the run may write and writes nothing (below) | absent |
 | `timeout` | the seconds each invocation (of `slip`, and of clang by the clang oracle) may take, 1 to 86400 | 600 |
 | `policy` | a plain file name in the test directory (not one of the fixed entries), passed to `slip` as `--policy <path>` | absent |
+| `stderr` | a required line of standard error (matched verbatim or after a leading `slip: ` prefix); may repeat | none |
 | `xfail` | the reason the test is expected to fail | absent |
 
 Without `cdb.json`, each main file has the command
@@ -468,7 +474,8 @@ cargo xtask transform [--only <substring>]… [--bless] [-j <n>] [--no-clang] [-
 scripted stand-in. `--no-clang` is §6.4's. `--clang-lint` runs the clang
 oracle (§6.4) over every `migrate` fixture's `pre/` and expected `post/`
 (or every test matching `--only`) without building or running `slip`,
-failing if clang rejects any command or leaves a `post/` file uncompiled.
+failing if no test is selected, clang is absent, or clang rejects any
+command or leaves a `post/` file uncompiled.
 The tests are the directories `tests/transform/<area>/<name>/`; any other
 entry there (a file other than `INDEX.md` inside an area, a symbolic link)
 is an error of discovery, and `--only` that selects no test is an error.
@@ -533,7 +540,13 @@ For each test, in byte order of paths:
    own record, a `FAIL` that says so.
 5. **Compared**: the exit status; the state; standard output with
    `expect.txt`, after replacing every 64-digit id by `<id>` and the
-   tree's path by `@ROOT@`; the tree, entry by entry, with the expected
+   tree's path by `@ROOT@` (exact line-by-line equality outside area
+   `migrate`; in area `migrate`, each line of `expect.txt` — which must
+   be a normative `state <state>` or
+   `refuse(<reason>) <file>:<l>:<c> pin <e1>, <e2>|none` line — must
+   appear in standard output as a set); any required `stderr:` lines
+   against normalised standard error (verbatim or after a leading
+   `slip: ` prefix); the tree, entry by entry, with the expected
    post-image (a file or directory added, missing, different in bytes or
    mode, or of another kind — a symbolic link in place of a file — fails).
    The first difference of each is printed. **Writing**: whether the run
@@ -565,6 +578,8 @@ tree the result permits and is the verified overlay's (so `post/` holds
 only what verification proved); a test that may write, whose result
 does not permit writing or whose overlay changes nothing, and whose run
 wrote nothing must say `post: none`. It never changes `test.txt`.
+`--bless` is refused with an `ERROR` naming the case for area `migrate`,
+whose oracles are written by hand.
 
 ### 6.4 Oracles
 

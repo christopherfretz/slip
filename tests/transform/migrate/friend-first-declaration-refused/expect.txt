@@ -1,1 +1,1 @@
-refuse(friend_first_declaration) box.h:5:24 pin legacy::Box
+refuse(friend_first_declaration) box.h:5:3 pin legacy::Box

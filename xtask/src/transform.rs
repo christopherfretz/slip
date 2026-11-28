@@ -318,8 +318,12 @@ pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
             }
         })
         .collect();
-    if !opts.only.is_empty() && selected.is_empty() {
-        println!("clang-lint: --only {} matches no test", opts.only.join(" --only "));
+    if selected.is_empty() {
+        if opts.only.is_empty() {
+            println!("clang-lint: no migrate tests found");
+        } else {
+            println!("clang-lint: --only {} matches no test", opts.only.join(" --only "));
+        }
         return false;
     }
     let Some(clang) = find_clang(&|n| std::env::var_os(n)) else {
@@ -604,8 +608,10 @@ fn one(
     };
     let work = base.join(&test.area).join(&test.name);
     let report = run::run_test(&test, slip, &work, clang, bless);
-    // A work directory refused by the runner was never made: keep nothing.
-    let made = tree::check_work_dir(&work, &test.area, &test.name, &test.dir).is_ok();
+    // A work directory refused by the runner (or never created, e.g. refused
+    // `--bless`) was never made: keep nothing.
+    let made =
+        tree::check_work_dir(&work, &test.area, &test.name, &test.dir).is_ok() && work.exists();
     (report, made.then_some(work))
 }
 

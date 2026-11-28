@@ -11,7 +11,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `stay-s2-declared-never-defined` | §4 S2; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-s2-policy-moves` | §4 S2; §3.1 (`moves`); §5.1 M1 | `M4-C1` |
 | `stay-s3-policy-entry` | §4 S3; §3.1 (`stay`); §5.1 M3; §6.2 R4 | `M4-C1` |
-| `stay-s3-policy-names-nothing` | §3.1 (`policy: <entry> names no entity`) | `M4-S0` |
+| `stay-s3-policy-names-nothing` | §3.1 (`policy: <entry> names no entity`) | `M4-C1` |
 | `migrate-policy-unknown-entry` | §3.1, §4 S5, §20 (`policy: <line>: unknown entry`; ruling 4) | `M4-C1` |
 | `stay-s7-specialisation-of-pinned-template` | §4 S7; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-member-stays-with-unit` | §2 (unit of movement); §4; §5.1 M4, M5 | `M4-C1` |
@@ -19,6 +19,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `move-block-renamed` | §5.1 M1 | `M4-M1a` |
 | `move-nested-form` | §5.1 M1; §8 | `M4-M1a` |
 | `move-all-stayers-untouched` | §5.1 M2 | `M4-M1a` |
+| `move-all-stayers-with-skipped-group-before` | §5.1 M4 (byte-defined); §5.2 (mixed, skipped group uncovered) | `M4-M1b` |
+| `move-all-stayers-with-skipped-group-after` | §5.1 M4 (byte-defined); §5.2 (mixed, skipped group uncovered) | `M4-M1b` |
 | `move-out-of-line-qualifier` | §5.1 M5; §6.2 R3 | `M4-M1a` |
 | `move-unnamed-inside` | §5.1 M1; §8 (unnamed namespaces inside) | `M4-M1a` |
 | `move-extern-c-inside` | §5.1 M1; §8 (`extern "C"` inside the root) | `M4-M1a` |
@@ -186,12 +188,35 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `planted-hash-value-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
 | `planted-cpo` | §1.3 O5; §6.2 R6a (ii), R4 | `M4-R2` |
 
-## Omitted (for the designer)
+## Refusal anchors
 
-- `move-all-stayers-with-skipped-group` (09 §5.1 M2/M4, §5.2, §5.3 `conditional_split`):
-  two readings of M4 + `conditional_split` disagree on whether a skipped conditional group
-  between a sole visible stayer and the root opening's brace yields a wrap or
-  `refuse(conditional_split)`. Left out per WP-177 STOP.
+Rule: a refusal's `<file>:<line>:<col>` anchor is the 1-based line and column of
+the first token of the construct its reason names.
+
+| Reason | Anchor construct (first token) |
+|---|---|
+| `adl_captured` | the unqualified callee name |
+| `adl_only` | the unqualified callee name |
+| `conditional_split` | the stayer member whose wrap crosses a conditional boundary |
+| `crossing` | the macro expansion |
+| `dependent` | the dependent unqualified name |
+| `dependent_adl` | the dependent unqualified name |
+| `dependent_split` | the dependent unqualified name |
+| `divergent` | the reference whose observers vote differently |
+| `friend_first_declaration` | the `friend` declaration (`friend`) |
+| `implicit_split` | the implicit-lookup construct (`for` or `auto`) |
+| `include_split` | the `#include` directive |
+| `inline_mismatch` | the inner namespace opening (`inline` or `namespace`) |
+| `inline_reopening` | the inner namespace opening (`namespace`) |
+| `linkage_block` | the `extern "C" {` linkage specification (`extern`) |
+| `macro_body` | the macro expansion |
+| `mixed_declaration` | the multi-declarator declaration |
+| `mixed_expansion` | the macro invocation |
+| `not_owned` | the reference or call in the read-only file |
+| `operator_captured` | the operator token |
+| `operator_split` | the operator token |
+| `operator_unknown` | the operator token |
+| `using_captured` | the `using` declaration (`using`) |
 
 ## Dropped (by designer ruling)
 
