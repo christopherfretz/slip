@@ -39,33 +39,43 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
             existing:       list<KeyId>           version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
             existing_local: list<ExistingLocal>   version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
+            tokens:         list<Token>           version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+
 ExistingLocal := key: KeyId, file: bytes          canonical absolute subject path, as an `Ownership` entry is
+Token         := file: path                       post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
+                 lo:   uv                         byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
+                 hi:   uv
+                 was:  bytes                      plain identifier (`spec/edits.md` §4.2): spelling before the edit
+                 now:  bytes                      plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
 ```
 
 `kept` and `files` are version 2 of the container (WP-110); a version 1
-`DECL` is read as one with `kept`, `existing` and `existing_local` empty
-and `files` absent, and a version 1 `DECL` with a rule is refused.
-`kept`, `existing` and `existing_local` are sorted and have no duplicate,
-like the other lists. `files` is part of the rule table's identity (below).
+`DECL` is read as one with `kept`, `existing`, `existing_local` and
+`tokens` empty and `files` absent, and a version 1 `DECL` with a rule is
+refused. `kept`, `existing`, `existing_local` and `tokens` are sorted and
+have no duplicate, like the other lists. `files` is part of the rule
+table's identity (below).
 
 Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
-by `(key, file)`); a key may be in more than one of
+by `(key, file)`, `tokens` by `(file, lo)` with no shared byte); a key may be in more than one of
 the exemption lists and in `kept`. Every `KeyId` is in the key space
 of the pre-image: for an entity a rule renames, the key it had before. The
-container form is kind `DECL`, versions 1 to 4 (one required section
+container form is kind `DECL`, versions 1 to 5 (one required section
 `declared`, id 1, holding this record); its JSON rendering follows
 `spec/model.md` §10, with members `rules`, `changed`, `created`,
 `removed`, in version 2 `kept` and `files` (`null`, or `{"owned": [...],
 "readonly": [...]}`, each path in the form of `spec/model.md` §10 for
-bytes), in version 3 `"rebuilt"` inside `files`, and in version 4
-`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`). `files`
-is encoded as `opt` of the record `owned: list<bytes>, readonly:
-list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 and 4, which may
-be empty in version 4). A writer writes version 4 when `existing` or
-`existing_local` is not empty, else version 3 when `files.rebuilt` is not
-empty, else version 2; `dump` and `undump` keep a file's version, so a
-version 1, 2 or 3 file's rendering keeps its version and members.
+bytes), in version 3 `"rebuilt"` inside `files`, in version 4
+`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`), and in
+version 5 `"tokens"` (`[{"file", "lo", "hi", "was", "now"}, ...]`).
+`files` is encoded as `opt` of the record `owned: list<bytes>, readonly:
+list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 to 5, which may
+be empty in versions 4 and 5). A writer writes version 5 iff `tokens` is
+not empty (WP-154), else version 4 iff `existing` or `existing_local` is
+not empty (WP-144), else version 3 iff `files.rebuilt` is not empty
+(WP-118), else version 2; `dump` and `undump` keep a file's version, so a
+version 1, 2, 3 or 4 file's rendering keeps its version and members.
 `files`, `existing` and `existing_local` are part of the rule table's
 identity. `rules_id` is:
 
@@ -78,9 +88,17 @@ identity. `rules_id` is:
   existing_local)` when `existing` or `existing_local` is not empty
 
 (rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
-as `list<digest>`, `existing_local` as `list<ExistingLocal>`). A `DECL`
-with neither `existing` entry has the exact bytes and `rules_id` of
-version 2 or 3; a reader reads versions 1 to 3 with both lists empty.
+as `list<digest>`, `existing_local` as `list<ExistingLocal>`). `tokens`
+is not part of `rules_id` (it is not a rule); a verify shard names the
+`DECL` container it was made with (`Binding.declared`, §9.1), whose
+content id covers `tokens`. **A container with tokens is bound to one
+post-image**: each token names a byte range of a post-image file, so the
+container cannot be reused across a different post-image (on another image
+a range that does not match a dependent entry's name token is inert, never
+wrong). `tokens` does not require `rules`, `files` or `existing` to be
+present. A `DECL` with no `tokens` has the exact bytes and `rules_id` of
+version 2, 3 or 4; a reader reads versions 1 to 4 as `tokens` empty and
+versions 1 to 3 as both `existing` lists empty.
 
 **The reader's checks**, in this order, each with its message; a binary
 reader reports `Malformed` at the offset named, a JSON reader at the path
@@ -100,25 +118,26 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    `owned is empty` (at `owned`); `not a canonical absolute path`,
    `owned is not strictly ascending` (at the entry); the same two for
    `readonly`; `a readonly entry is also in owned` (at the `readonly`
-   entry); then for `rebuilt` (versions 3 and 4): the same two rows,
+   entry); then for `rebuilt` (versions 3 to 5): the same two rows,
    `a rebuilt entry is /`, `a rebuilt entry is also in owned`, `a rebuilt
    entry is also in readonly` (at the `rebuilt` entry); and (version 3
    alone) `a version 3 container has no rebuilt entry`, at the list, or
    **at the `files` tag** when a version 3 container has no `files` at
-   all (there is then no list to point at); `a version 2 container has a
-   rebuilt entry` for a value in memory written as version 2.
+   all (versions 4 and 5 may have empty `rebuilt`); `a version 2 container
+   has a rebuilt entry` for a value in memory written as version 2.
 4a. `existing` and `existing_local` (WP-144): `existing is not strictly
    ascending` (at the later key); for each entry of `existing_local`,
    `not a canonical absolute path` (at the entry's `file`) and
    `existing_local is not strictly ascending` (at the later entry);
-   `a version 4 container has no existing entry` (at `existing`, for a
-   version 4 container with both lists empty); `a version 2 container has
-   an existing entry` and `a version 3 container has an existing entry`
-   (for a value in memory checked against version 2 or 3); and `existing
-   without a namespace rule` (at `existing` or `existing_local`, when
-   either list is not empty and `rules` has no rule of kind `namespace`:
-   the lists then say nothing, and a second encoding of one meaning is
-   refused, as `files without a rule` is).
+   (version 4 alone) `a version 4 container has no existing entry` (at
+   `existing`, for a version 4 container with both lists empty; version 5
+   may have both empty); `a version 2 container has an existing entry`
+   and `a version 3 container has an existing entry` (for a value in
+   memory checked against version 2 or 3); and `existing without a
+   namespace rule` (at `existing` or `existing_local`, when either list
+   is not empty and `rules` has no rule of kind `namespace`: the lists
+   then say nothing, and a second encoding of one meaning is refused, as
+   `files without a rule` is).
 5. `a version 1 container has a rule`, at the first rule.
 6. `rules without files`, and `files without a rule`, at `files` (its
    tag byte). `files`
@@ -126,6 +145,19 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    is mapped and the files are not read (§2.1), so a second encoding of
    the empty table, with another `rules_id`, is refused rather than
    given a meaning.
+7. Each token of `tokens` in turn (version 5, WP-154 §5.1), at the
+   token (`sections.declared.tokens[i]`): `not a canonical absolute path`
+   (including `/` which is not a file); `lo is not below hi`; `was is not
+   a plain identifier`; `now is not a plain identifier`; `now is not hi -
+   lo bytes long`; `was is now`.
+8. `tokens` order and disjointness, at the later token
+   (`sections.declared.tokens[i]`): `tokens are not strictly ascending`
+   by `(file, lo)`, then `two tokens share a byte` (`prev.file == cur.file
+   && prev.hi > cur.lo`).
+9. `a version 5 container without a token`, at the `tokens` count
+   (`sections.declared.tokens`); and for a value in memory written before
+   version 5, `a container before version 5 has a token` at
+   `tokens[0]`.
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -2767,6 +2799,17 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Dependent tokens not witnessed in a matched unit** (WP-154). A
+  declared `Token` (§2) excuses only the spelling of the dependent name
+  at that post-image byte range, and is vouched in an observer only when
+  every specialisation the front end records for its entry is witnessed
+  by a matched unit, no pre-image specialisation vanished, and no unit
+  writes an unexplained binding at the entry's location. An entry that is
+  not instantiated (and not covered by another observer) or is
+  outcome-only stays unverified and is reported as residue (`incomplete`
+  in the tree form), never silently `verified`. Specialisations made
+  only outside the run remain outside verification, like any template
+  instantiation.
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
@@ -3011,9 +3054,46 @@ observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
 `surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
-`rebuilt_use`**, **34, `existing_use`** and **35, `ownership`**. (Id 22 is
-`digests`, §8.2; 26 is `spellings`, §10.4; 25 is retired, below; 30 is not
-assigned.)
+`rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
+`token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
+retired, below; 30 is not assigned.)
+
+```
+TokenUse   := tokens: list<TokenSeen>       strictly ascending by `token`
+TokenSeen  := token:   uv                   index into `Declared.tokens`
+              entries: list<EntrySeen>      in the table's order; at least one
+EntrySeen  := rows:      uv                 rows of the entry that have an entity
+              known:     bool               whether the entry's before-set was found
+              vanished:  list<Gone>         sorted by (spec, name), no two equal; empty if not `known`
+              witnessed: uv                 at most `rows`
+              unrowed:   uv                 writes at the entry's name location no row explains
+              missing:   opt<Missing>       present iff the entry is outcome-only (priority order below)
+              context:   str                advisory context name, or empty
+              homes:     list<Home>         strictly ascending by (key, ordinal)
+              failed:    list<FailedRow>    in the rows' order; at most `rows`
+Gone       := spec: KeyId, name: str
+Missing    := spec: opt<KeyId>, spec_name: str, why: MissingWhy, unit: opt<KeyId>, unit_name: str
+MissingWhy := no_unit = 1 | unit_not_matched = 2 | ambiguous = 3
+            | row_vanished = 4 | no_row = 5 | unseated = 6
+Home       := key: KeyId, digest: Digest, ordinal: uv
+FailedRow  := spec: opt<KeyId>, spec_name: str, found: opt<KeyId>, name: str
+```
+
+Section **36, `token_use`** (WP-154 §5.5), in an `ok` shard of phase
+`verify` when `Declared.tokens` is not empty. Format invariants (checked
+after `ownership` in shard section order, `spec/model.md` §8): phase is
+`verify`, status is `ok`; `tokens` strictly ascending by `token`; each
+`entries` non-empty; for each entry: `vanished` empty when `known` is
+false, `vanished` strictly ascending by `(spec, name)`, `witnessed <=
+rows`, `missing` present iff the entry is outcome-only with the `why` and
+optional fields dictated by the priority order (`!vanished.is_empty()` ⇒
+`row_vanished` with `spec` present and `unit`/`unit_name` absent/empty;
+else `unrowed != 0` ⇒ `no_row` with `spec`/`spec_name` absent/empty and
+`unit` present; else `witnessed < rows` ⇒ `no_unit`/`ambiguous` with
+`unit`/`unit_name` absent/empty or `unit_not_matched` with `unit`
+present; else `!known` ⇒ `unseated` with `spec`/`spec_name`/`unit`/`unit_name`
+absent/empty; else `missing` absent), `homes` strictly ascending by
+`(key, ordinal)`, and `failed.len() <= rows`.
 
 ```
 Surplus := rule: uv, references: uv
@@ -3730,10 +3810,11 @@ trusted.
 ### 11.1 `Declared.assumptions` (`DECL` section id 3)
 
 `DECL` carries root assumptions in optional critical section id `3`
-(`"assumptions"`), leaving section id `1` (`declared`) unchanged and section
-id `2` reserved (`tokens`). Section `3` is present if and only if
-`Declared.assumptions` is non-empty (an empty section `3` is `Malformed`:
-`"assumptions section is empty"`). `Declared::VERSION` remains `4`.
+(`"assumptions"`), leaving section id `1` (`declared`, versions 1 to 5,
+including WP-154's `tokens` in version 5) unchanged and section id `2`
+unused. Section `3` is present if and only if `Declared.assumptions` is
+non-empty (an empty section `3` is `Malformed`: `"assumptions section is
+empty"`). `Declared::VERSION` remains `5` (unchanged by WP-186).
 
 Each entry is a `RootAssumption { shape: RootShape, value: AssumedValue, reason: String }`:
 
