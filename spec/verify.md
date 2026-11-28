@@ -2580,6 +2580,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
+| `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped` | ownership record counts for section 35 (`model.md` §8.9, WP-150 stage 2): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, and `Fixed` display names clipped to at most 4096 bytes; all five emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the eight by kind always (the job writes them with
@@ -2915,9 +2916,9 @@ folded observer matched are listed in the report like a `kept` key with 0
 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **24,
-`binding`**, **29, `rule_use`**, **33, `rebuilt_use`**, and **34,
-`existing_use`**. (Ids 22 and 23 are not assigned; 26
-is `spellings`, §10.4; 25 is retired, below.)
+`binding`**, **29, `rule_use`**, **33, `rebuilt_use`**, **34,
+`existing_use`** and **35, `ownership`**. (Ids 22, 23 and 30 are not
+assigned; 26 is `spellings`, §10.4; 25 is retired, below.)
 
 - `binding` is present in every shard a verify job writes, whatever the
   parse's outcome and whatever the rules, and is taken from `Job.post`:
@@ -2936,6 +2937,12 @@ is `spellings`, §10.4; 25 is retired, below.)
   unknown: a shard written before WP-111 is refused by its section 25,
   not read with a payload it does not have. `spec/landed/verify/
   WP-111.md` §5.)
+- `ownership` (section 35, WP-150 stage 2, `spec/model.md` §8.9) is
+  present when the outcome is `ok` and the rule table is not empty (empty
+  `[]` when the observer has no ownership list entries), and absent
+  otherwise. Each digest names a content-addressed `OwnershipList` blob
+  in the store. Stage 2 records and validates the section only; the
+  cross-observer fold and verdict change are stage 3.
 
 With the binding a verify shard says which declared changes, which
 overlay and which pre shards it was made with; M1's shards did not
@@ -3140,11 +3147,15 @@ the level their chain climbs.
 if a worker wrote it (its status is not `failed`), its `binding` is the
 run's (the same `declared`, the same `overlay` or the same absence of
 one, the same `pre`); and if it is `ok` and the run's rules are not
-empty, it has a `rule_use` whose `rules` is the run's `rules_id`. A shard
-that fails either is not this run's: the observer is `failed` (§7), as
+empty, it has a `rule_use` whose `rules` is the run's `rules_id` and an
+`ownership` section (section 35, empty when the observer has no entries,
+WP-150 stage 2). A shard
+that fails any of these is not this run's: the observer is `failed` (§7), as
 for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
-`Declared.kept`, and one whose `spellings`
+`Declared.kept`, an `ok` shard with an `ownership` section (section 35,
+which holds only `OwnershipList` blob content ids) when the run has no
+rules, and one whose `spellings`
 is absent although the overlay has obligations, present although it has
 none, or refused by the fold (§10.4). A shard a worker wrote without a
 `binding` is never this run's, whatever the image and the rules (the

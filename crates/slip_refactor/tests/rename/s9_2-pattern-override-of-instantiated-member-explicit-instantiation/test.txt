@@ -1,4 +1,4 @@
-spec: edits.md §9.5 unreachable, WP-120 item 1 (a): an explicit instantiation of the member of the template a candidate is (no name in either table) flags its follower unreachable
+spec: edits.md §9.2, §9.3 (WP-120 item 1 (a), WP-149: an explicit instantiation of the member of the template a candidate is, now served by SpecTarget and declaration row, follower reachable)
 from: n::D::f
 to: g
 kind: function
