@@ -1,0 +1,4 @@
+transform <id>
+report - note "yes: kPicked + 1 == 101"
+report - note "yes: kPicked == 100"
+report - note "yes: kWasConst == true"

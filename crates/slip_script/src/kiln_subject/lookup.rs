@@ -28,10 +28,10 @@ use slip_kiln::kiln::ast::names::DeclNameView;
 
 use slip_kiln::kiln::ast::templates::SpecKind;
 
-use super::KilnSubject;
+use super::View;
 use super::entities::value_kind;
 
-/// Steps [`KilnSubject::written_scope`] takes at most: each leaves an
+/// Steps [`View::written_scope`] takes at most: each leaves an
 /// instantiation for what it was made from, as `slip_kiln::written`'s
 /// `origin` does.
 const WRITTEN_LIMIT: u32 = 256;
@@ -47,12 +47,12 @@ pub(super) struct Index {
     linkage: HashMap<u32, u32>,
 }
 
-impl KilnSubject<'_> {
+impl View<'_, '_> {
     /// §6.1: the entities `components` names from the global namespace, in
     /// unit order of their first declarations. No component is `::`
     /// alone, which is the global namespace.
     pub(super) fn lookup_entities(&self, components: &[&[u8]]) -> Vec<DeclId> {
-        let ast = self.ast();
+        let ast = self.ast;
         if components.is_empty() {
             return vec![ast.tu];
         }
@@ -95,7 +95,7 @@ impl KilnSubject<'_> {
     /// (the members written in its definition), or a typedef name for
     /// linkage purposes (the class it names). `None` for anything else.
     pub(super) fn lookup_in_scope(&self, scope: DeclId, identifier: &[u8]) -> Option<Vec<DeclId>> {
-        let ast = self.ast();
+        let ast = self.ast;
         let scope =
             if self.is_scope(scope) || self.kind(scope) == DeclKind::ClassTemplateSpecialization {
                 scope
@@ -123,21 +123,20 @@ impl KilnSubject<'_> {
         Some(found)
     }
 
-    /// §6.1 rule 8: the declaration whose written definition holds the
-    /// members of `scope` as a scope. An explicit specialisation, a partial
-    /// specialisation and anything that is no specialisation: itself. An
-    /// instantiation of a class template (implicit, or an explicit
-    /// instantiation declaration or definition): the definition it was
-    /// instantiated from, the primary template's pattern or a partial
-    /// specialisation (Kiln's `SpecInfo::from`); none when it was named and
-    /// never instantiated (`from` is still the template). A member class
-    /// of an instantiated class: the member of the template it was
-    /// instantiated from (`MemberSpecInfo::instantiated_from`). Repeated
-    /// until none applies, as `slip_kiln::written::origin` is, so that a
-    /// member class of a member class of a template comes from the
-    /// template's.
+    /// §6.1 rule 8, answered from the pre-evaluation snapshot when one has
+    /// been taken.
     fn written_scope(&self, scope: DeclId) -> Option<DeclId> {
-        let ast = self.ast();
+        if let Some(snap) = self.s.snapshot.get()
+            && let super::values::SnapScope::Cached(cached) = snap.written_scope(scope)
+        {
+            return cached;
+        }
+        self.written_scope_raw(scope)
+    }
+
+    /// Raw §6.1 rule 8 over the live AST.
+    pub(super) fn written_scope_raw(&self, scope: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
         let mut d = scope;
         for _ in 0..WRITTEN_LIMIT {
             let next = match (ast.spec_info(d), ast.member_spec_info(d)) {
@@ -163,10 +162,10 @@ impl KilnSubject<'_> {
 
     /// The index of `scope`, built on first use.
     fn index(&self, scope: DeclId) -> Arc<Index> {
-        let cached = self.scopes().get(&scope.index()).map(Arc::clone);
+        let cached = self.s.scopes().get(&scope.index()).map(Arc::clone);
         cached.unwrap_or_else(|| {
             let built = Arc::new(self.build_index(scope));
-            self.scopes().insert(scope.index(), Arc::clone(&built));
+            self.s.scopes().insert(scope.index(), Arc::clone(&built));
             built
         })
     }
@@ -194,11 +193,12 @@ impl KilnSubject<'_> {
     /// Adds to `index` the members of `scope` itself; returns the scopes it
     /// contains transparently.
     fn own_members(&self, scope: DeclId, index: &mut Index) -> Vec<DeclId> {
-        let ast = self.ast();
+        let ast = self.ast;
+        let limit = self.s.decl_limit;
         let namespace = matches!(self.kind(scope), DeclKind::TranslationUnit | DeclKind::Namespace);
         let bodies: Vec<DeclId> = match self.kind(scope) {
             DeclKind::TranslationUnit => vec![ast.tu],
-            DeclKind::Namespace => ast.redecls_of(scope).collect(),
+            DeclKind::Namespace => ast.redecls_of(scope).filter(|d| d.index() <= limit).collect(),
             _ => self.class_definition(scope).into_iter().collect(),
         };
         let mut transparent: Vec<DeclId> = Vec::new();
@@ -206,11 +206,14 @@ impl KilnSubject<'_> {
         // friends may be members of it).
         let mut classes: Vec<DeclId> = Vec::new();
         let mut consider = |d: DeclId, classes: &mut Vec<DeclId>| {
-            if !value_kind(self.kind(d)) {
+            if d.index() > limit || !value_kind(self.kind(d)) {
                 return;
             }
             let w = self.as_written(d);
-            if self.scope_of(w) != Some(scope) || self.instantiated_or_implicit(w) {
+            if w.index() > limit
+                || self.scope_of(w) != Some(scope)
+                || self.instantiated_or_implicit(w)
+            {
                 return;
             }
             let e = self.entity(w);
@@ -235,6 +238,9 @@ impl KilnSubject<'_> {
         let mut contexts = bodies;
         while let Some(c) = contexts.pop() {
             for m in ast.decls.members(c) {
+                if m.index() > limit {
+                    continue;
+                }
                 // A friend declaration is in a class's member list, never
                 // in a namespace's, and declares no member of the class:
                 // its wrapper is no value kind, so `consider` skips it.
@@ -250,6 +256,9 @@ impl KilnSubject<'_> {
         while let Some(c) = classes.pop() {
             let Some(body) = self.class_definition(c) else { continue };
             for m in ast.decls.members(body) {
+                if m.index() > limit {
+                    continue;
+                }
                 if self.kind(m) == DeclKind::Friend {
                     if let Some(x) = self.befriended(m) {
                         consider(x, &mut Vec::new());
@@ -270,9 +279,18 @@ impl KilnSubject<'_> {
     }
 
     /// The definition whose member list holds the members of class (or
-    /// class template, or enumeration) entity `e`, if it has one.
+    /// class template, or enumeration) entity `e`, if it has one, answered
+    /// from the pre-evaluation snapshot when one has been taken.
     fn class_definition(&self, e: DeclId) -> Option<DeclId> {
-        let ast = self.ast();
+        if let Some(snap) = self.s.snapshot.get() {
+            return snap.class_definition(e);
+        }
+        self.class_definition_raw(e)
+    }
+
+    /// Raw pre-snapshot `class_definition` over the live AST.
+    pub(super) fn class_definition_raw(&self, e: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
         match self.kind(e) {
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization | DeclKind::Enum => {
                 ast.definition(e)
@@ -289,7 +307,7 @@ impl KilnSubject<'_> {
     /// specialisation a `CXXRecord` or `Var` with a partial specialisation
     /// link), not a template parameter, written.
     fn findable(&self, w: DeclId) -> bool {
-        let ast = self.ast();
+        let ast = self.ast;
         let specialisation = ast.spec_info(w).is_some()
             || ast.partial_spec_info(w).is_some()
             || ast.member_spec_info(w).is_some();

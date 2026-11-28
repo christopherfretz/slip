@@ -20,7 +20,7 @@ use slip_model::{Counter, Digest};
 
 use crate::effects::{Effect, Effects};
 use crate::output::{Changed, Edit, Piece, Report, RunOutput};
-use crate::subject::{Entity, File, PlaceOf, Range, Subject, Value};
+use crate::subject::{ConstVal, Entity, File, IntVal, PlaceOf, Range, Subject, Value};
 use crate::wire::{self, Errc, Operation};
 
 /// Where a host call writes its answer (Kiln's `HostOut`, without its
@@ -63,6 +63,10 @@ pub struct Limits {
     /// Failures whose text and record are kept: the first this many, and
     /// the most recent (§3.5 rule 3).
     pub kept_failures: u64,
+    /// Distinct constant values held by the host (`value` handles, §5.6, §7.7).
+    pub values: u64,
+    /// Bytes held across constant values (string bytes and wide-integer limbs, §7.7).
+    pub value_bytes: u64,
 }
 
 impl Default for Limits {
@@ -80,6 +84,8 @@ impl Default for Limits {
             text_total: 1 << 26,
             name_bytes: 1 << 12,
             kept_failures: 1 << 16,
+            values: 1 << 22,
+            value_bytes: 1 << 28,
         }
     }
 }
@@ -148,14 +154,37 @@ pub(crate) enum Answer {
     Word(u64),
     /// Convention V: a handle, or 0.
     Info(Option<Value>),
+    /// Convention V: a `value` handle, or 0.
+    Const(Option<ConstVal>),
     /// Convention B: handles.
     Values(Vec<Value>),
+    /// Convention B: raw 64-bit integers.
+    RawInts(Vec<u64>),
     /// Convention B: two integers, or none.
     Range(Option<Range>),
     /// Convention B: bytes.
     Bytes(Vec<u8>),
     /// Convention V: an effect, validated, to record (§7).
     Effect(Effect),
+}
+
+/// Interning key for host-side `value` handles: distinguishes subject types
+/// on integer values (keeping `subject_type` intact) while `==` compares
+/// mathematical value via [`ConstVal::eq`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ConstKey {
+    val: ConstVal,
+    subject_type: Option<u32>,
+}
+
+impl ConstKey {
+    fn of(val: &ConstVal) -> ConstKey {
+        let subject_type = match val {
+            ConstVal::Int(i) => i.subject_type(),
+            _ => None,
+        };
+        ConstKey { val: val.clone(), subject_type }
+    }
 }
 
 /// The host of one run.
@@ -188,6 +217,10 @@ pub struct Host<'s> {
     transform: Digest,
     /// What the effects hold and recorded (§7).
     pub(crate) effects: Effects,
+    /// Host-side constant values issued in this run (`TAG_VALUE`, §5.6).
+    const_values: Vec<ConstVal>,
+    const_index: HashMap<ConstKey, u64>,
+    const_bytes: u64,
 }
 
 impl fmt::Debug for Host<'_> {
@@ -217,6 +250,9 @@ impl<'s> Host<'s> {
             spelled: BTreeSet::new(),
             transform,
             effects: Effects::default(),
+            const_values: Vec::new(),
+            const_index: HashMap::new(),
+            const_bytes: 0,
         }
     }
 
@@ -362,6 +398,7 @@ impl<'s> Host<'s> {
             Counter { name: "api.edits".to_owned(), value: out.edits.len() as u64 },
             Counter { name: "api.reports".to_owned(), value: out.reports.len() as u64 },
         ];
+        let asked_const_value = self.used.contains_key("constant_value_of");
         for (name, n) in self.used {
             counters.push(Counter { name: format!("api.op.{name}"), value: n });
         }
@@ -378,6 +415,10 @@ impl<'s> Host<'s> {
         let one_shot = self.subject.one_shot_key_servers();
         if one_shot > 0 {
             counters.push(Counter { name: "api.one_shot_key_servers".to_owned(), value: one_shot });
+        }
+        let const_evals = self.subject.const_evals();
+        if const_evals > 0 || asked_const_value {
+            counters.push(Counter { name: "api.const_evals".to_owned(), value: const_evals });
         }
         counters.sort();
         out.counters = counters;
@@ -450,6 +491,22 @@ impl<'s> Host<'s> {
         match self.value_arg(h)? {
             Value::Entity(e) => Ok(e),
             v => Err(self.wrong_kind(v, "an entity")),
+        }
+    }
+
+    /// A `value` handle that may be null (`0` -> `Ok(None)`) or live; any
+    /// forged handle is `invalid_handle`.
+    fn const_arg_opt(&self, h: u64) -> Step<Option<&ConstVal>> {
+        if h == 0 {
+            return Ok(None);
+        }
+        if wire::handle_tag(h) != Some(wire::TAG_VALUE) {
+            return refuse(Errc::InvalidHandle, "not the handle of a value");
+        }
+        let index = wire::handle_index(h);
+        match usize::try_from(index).ok().and_then(|i| self.const_values.get(i)) {
+            Some(v) => Ok(Some(v)),
+            None => refuse(Errc::InvalidHandle, "a value this run was not given"),
         }
     }
 
@@ -693,6 +750,69 @@ impl<'s> Host<'s> {
                 let r = self.range_arg(ints[0], ints[1])?;
                 Answer::Word(u64::from(s.owned(r.file)))
             }
+            wire::OP_CONSTANT_VALUE_OF => {
+                let v = self.value_arg(ints[0])?;
+                let Value::Expression(x) = v else {
+                    return Err(self.wrong_kind(v, "an expression"));
+                };
+                Answer::Const(s.constant_value_of(x))
+            }
+            wire::OP_VALUE_BOOL => match ints[0] {
+                0 => Answer::Const(Some(ConstVal::Bool(false))),
+                1 => Answer::Const(Some(ConstVal::Bool(true))),
+                _ => return refuse(Errc::InvalidArgument, "a boolean is 0 or 1"),
+            },
+            wire::OP_VALUE_INT => {
+                Answer::Const(Some(ConstVal::Int(IntVal::from_i64(ints[0] as i64))))
+            }
+            wire::OP_VALUE_STRING => Answer::Const(Some(ConstVal::String(bytes.to_vec()))),
+            wire::OP_VALUE_KIND => match self.const_arg_opt(ints[0])? {
+                Some(v) => Answer::Word(v.kind_code()),
+                None => Answer::Word(wire::VKIND_NONE),
+            },
+            wire::OP_VALUE_AS_BOOL => match self.const_arg_opt(ints[0])? {
+                Some(ConstVal::Bool(b)) => Answer::Word(u64::from(*b)),
+                Some(other) => {
+                    return refuse(
+                        Errc::WrongKind,
+                        format!("expected a boolean; given {}", other.kind_name()),
+                    );
+                }
+                None => return refuse(Errc::WrongKind, "expected a boolean; given null"),
+            },
+            wire::OP_VALUE_AS_INT => match self.const_arg_opt(ints[0])? {
+                Some(ConstVal::Int(i)) => match i.to_i64() {
+                    Some(n) => Answer::RawInts(vec![n as u64]),
+                    None => {
+                        return refuse(
+                            Errc::LimitExceeded,
+                            "integer value does not fit in long long",
+                        );
+                    }
+                },
+                Some(other) => {
+                    return refuse(
+                        Errc::WrongKind,
+                        format!("expected an integer; given {}", other.kind_name()),
+                    );
+                }
+                None => return refuse(Errc::WrongKind, "expected an integer; given null"),
+            },
+            wire::OP_VALUE_AS_STRING => match self.const_arg_opt(ints[0])? {
+                Some(ConstVal::String(b)) => Answer::Bytes(b.clone()),
+                Some(other) => {
+                    return refuse(
+                        Errc::WrongKind,
+                        format!("expected a string; given {}", other.kind_name()),
+                    );
+                }
+                None => return refuse(Errc::WrongKind, "expected a string; given null"),
+            },
+            wire::OP_VALUE_EQUAL => {
+                let a = self.const_arg_opt(ints[0])?;
+                let b = self.const_arg_opt(ints[1])?;
+                Answer::Word(u64::from(a == b))
+            }
             wire::OP_CALLS_TO => {
                 let e = self.entity_arg(ints[0])?;
                 match s.calls_to(e) {
@@ -789,6 +909,31 @@ impl<'s> Host<'s> {
                     live(*v)?;
                 }
             }
+            Answer::Const(Some(cv)) => {
+                let key = ConstKey::of(cv);
+                if !self.const_index.contains_key(&key) {
+                    if self.const_values.len() as u64 >= self.limits.values {
+                        return refuse(
+                            Errc::LimitExceeded,
+                            format!(
+                                "more than {} constant values in one run (§7.7)",
+                                self.limits.values
+                            ),
+                        );
+                    }
+                    let extra = cv.held_bytes();
+                    if self.const_bytes.saturating_add(extra) > self.limits.value_bytes {
+                        return refuse(
+                            Errc::LimitExceeded,
+                            format!(
+                                "more than {} bytes in constant values in one run (§7.7)",
+                                self.limits.value_bytes
+                            ),
+                        );
+                    }
+                }
+            }
+            Answer::RawInts(xs) => too_many(xs.len())?,
             Answer::Values(vs) => {
                 too_many(vs.len())?;
                 let mut seen = HashSet::with_capacity(vs.len());
@@ -812,8 +957,8 @@ impl<'s> Host<'s> {
                 }
             }
             Answer::Bytes(b) => too_many(b.len())?,
-            // Validated where it was made (`effects.rs`).
-            Answer::Effect(_) => {}
+            // Null constant or effect already validated where made (`effects.rs`).
+            Answer::Const(None) | Answer::Effect(_) => {}
         }
         Ok(answer)
     }
@@ -839,9 +984,18 @@ impl<'s> Host<'s> {
                 };
                 return Ok(wire::value_word(h));
             }
+            Answer::Const(cv) => {
+                debug_assert_eq!(row.convention, wire::Convention::V, "{}", row.name);
+                let h = match cv {
+                    Some(v) => self.issue_const(v)?,
+                    None => 0,
+                };
+                return Ok(wire::value_word(h));
+            }
             Answer::Values(vs) => {
                 (vs.into_iter().map(|v| self.issue(v)).collect::<Result<Vec<_>, _>>()?, Vec::new())
             }
+            Answer::RawInts(xs) => (xs, Vec::new()),
             Answer::Range(None) => (Vec::new(), Vec::new()),
             Answer::Range(Some(r)) => {
                 let f = u64::from(self.issue_file(r.file)?);
@@ -880,6 +1034,22 @@ impl<'s> Host<'s> {
         self.issued[sort].push(n);
         self.index_of[sort].insert(n, index);
         Ok(wire::handle(v.tag(), index))
+    }
+
+    /// The handle of constant value `v`, issuing one the first time.
+    fn issue_const(&mut self, v: ConstVal) -> Result<u64, String> {
+        let key = ConstKey::of(&v);
+        if let Some(&index) = self.const_index.get(&key) {
+            return Ok(wire::handle(wire::TAG_VALUE, index));
+        }
+        let index = self.const_values.len() as u64;
+        if index > wire::INDEX_MASK {
+            return Err("more than 2^48 value handles".to_owned());
+        }
+        self.const_bytes = self.const_bytes.saturating_add(v.held_bytes());
+        self.const_values.push(v);
+        self.const_index.insert(key, index);
+        Ok(wire::handle(wire::TAG_VALUE, index))
     }
 
     /// The file handle of live file `f`, issuing one the first time. `Err`

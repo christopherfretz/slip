@@ -1,0 +1,9 @@
+transform <id>
+report - note "yes: Green == 7"
+report - note "yes: Mode::Big == 0xffffffffu"
+report - note "yes: Mode::Fast == 1"
+report - note "yes: Neg == -3"
+report - note "yes: Red == 0"
+report - note "yes: Wide::Top != LLONG_MIN"
+report - note "yes: Wide::Top is integer and equal to itself"
+report - note "yes: as_integer(Wide::Top) throws limit_exceeded"

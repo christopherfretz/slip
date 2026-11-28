@@ -403,6 +403,15 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 35 | `extent_of` | reference or expression | | B: a range or nothing |
 | 36 | `source_text_of` | `r` | | B: bytes |
 | 37 | `is_editable` | `r` | | V: 0 or 1 |
+| 38 | `constant_value_of` | expression | | V: value or 0 |
+| 39 | `value_bool` | flag | | V: value |
+| 40 | `value_int` | integer | | V: value |
+| 41 | `value_string` | | bytes | V: value |
+| 42 | `value_kind` | value | | V: kind (0 to 4) |
+| 43 | `value_as_bool` | value | | V: 0 or 1 |
+| 44 | `value_as_int` | value | | B: one integer |
+| 45 | `value_as_string` | value | | B: bytes |
+| 46 | `value_equal` | lhs, rhs | | V: 0 or 1 |
 | 48 | `calls_to` | function | | B: integers, expressions |
 | 49 | `callee_of` | call | | V: entity |
 | 50 | `callee_reference_of` | call | | V: reference |
@@ -459,6 +468,7 @@ fits the value of convention V. 0 is the null handle of every sort.
 | 4 | expression |
 | 5 | code |
 | 6 | group |
+| 7 | value |
 
 A file handle is a nonzero 32-bit number; a range is a file handle and two
 32-bit byte offsets.
@@ -722,6 +732,63 @@ use that resolves to an explicit specialisation is a reference to the
 template. A member that only an explicit specialisation of a class
 template declares comes from no member of the template: it is its own
 origin.
+
+### 5.6 `value`
+
+```cpp
+class value {
+public:
+  constexpr value() noexcept;
+  constexpr explicit operator bool() const noexcept;   // false iff null
+};
+
+consteval value constant(bool);
+consteval value constant(long long);
+consteval value constant(std::string_view);
+consteval bool operator==(value, value);
+
+consteval bool is_boolean(value);
+consteval bool as_boolean(value);
+consteval bool is_integer(value);
+consteval long long as_integer(value);
+consteval bool is_string(value);
+consteval std::string as_string(value);
+```
+
+1. A `value` is a host-side handle to a constant value of the subject
+   universe, or null (default-constructed: "not a constant" or "not known
+   to be constant"). It is trivially copyable and belongs to the run that
+   produced it (§5.2); a forged non-null handle is `invalid_handle`.
+2. **Kinds.** A non-null `value` has one of four kinds:
+   - a **boolean** (`bool`);
+   - an **integer** (any integral or enumeration type of the subject, of
+     arbitrary width, keeping its subject type and signedness);
+   - a **string** (a narrow character array or string literal, holding its
+     exact byte sequence including any embedded NUL bytes);
+   - **other** (any other constant of the subject, such as a floating-point
+     value, pointer, null pointer, member pointer or aggregate: non-null,
+     all three `is_*` predicates false, comparable with `operator==` only).
+3. `constant(bool)`, `constant(long long)` and `constant(std::string_view)`
+   produce host-side `value` handles of boolean, integer and string kind
+   respectively; `constant(std::string_view)` preserves embedded NUL bytes.
+4. `is_boolean(v)`, `is_integer(v)` and `is_string(v)` return `false` for
+   a null `value` and never throw except `invalid_handle` for a forged
+   handle.
+5. `as_boolean(v)`, `as_integer(v)` and `as_string(v)` throw `wrong_kind`
+   if `v` is null or does not have the requested kind. `as_integer(v)`
+   throws `limit_exceeded` when `v`'s mathematical value does not fit in
+   signed `long long` (for instance an `unsigned long long` with its top
+   bit set, or an `unsigned __int128` outside `[LLONG_MIN, LLONG_MAX]`);
+   `is_integer(v)` is still `true` and `operator==` compares the exact
+   arbitrary-width value.
+6. `operator==(a, b)`: two null values are equal; a null and a non-null
+   value are unequal; booleans compare by truth value; integers compare by
+   exact mathematical value across widths and signedness (so an unsigned
+   value whose top bit is set is never equal to a negative signed value,
+   and two enumerators or integers of different widths compare by their
+   exact integer value); strings compare byte-for-byte including embedded
+   NUL bytes; values of kind "other" compare by the subject's interned
+   constant identity; values of different kinds are unequal.
 
 ## 6. Queries
 
@@ -1069,6 +1136,52 @@ Not normative; `kiln-landed-2026-11.md` has the detail and the places.
 | `extent_of` of an expression | `Ast::begin_loc`, `Ast::end_loc` | an end that is exact or absent for every expression kind |
 | `source_text_of`, `is_editable` | the source manager; Slip's own ownership | nothing |
 | tier 1 ranges | the source manager's expansion records (argument or body) | which other uses an argument has (not needed by version 0) |
+
+### 6.9 Constant values
+
+```cpp
+consteval value constant_value_of(info expression);
+```
+
+1. **Run-time semantics.** `constant_value_of(e)` returns the `value` (§5.6)
+   that expression `e` would have when evaluated **at run time**, if the
+   subject's rules fix a constant value, or null (`value{}`) otherwise.
+   Evaluation is **not manifestly constant-evaluated**:
+   `std::is_constant_evaluated()` is `false`, `if consteval` takes its
+   `else` branch, and a call of an immediate (`consteval`) function is
+   evaluated as the constant it is. The initialiser of a `constexpr`
+   variable is manifestly constant-evaluated in its own right and keeps
+   that mode when the variable is read; the mode belongs to the
+   expression's own context, never to the fact that a transform asked.
+2. `e` must be a live expression (`wrong_kind` for any other sort,
+   `invalid_handle` for null or forged). A value-dependent,
+   type-dependent or instantiation-dependent expression returns null.
+3. **Memoisation.** Evaluation is memoised per `(unit, expression)`:
+   asking `constant_value_of` for the same expression more than once
+   evaluates it at most once (`api.const_evals`, §7.6).
+4. **Query-order independence (snapshot).** Constant evaluation may
+   instantiate templates and define implicit or defaulted members inside
+   the subject front end. Every listing and structural query of §6
+   (`lookup`, `declarations_of`, `parameters_of`, `references_to`,
+   `calls_to`, `arguments_as_written`, `is_definition`, and the rest)
+   answers from a snapshot of the subject tables as they were when the
+   unit finished: nothing created or mutated by `constant_value_of` ever
+   becomes visible to any query.
+5. **Interim before Kiln request KS5.** Until KS5 lands (retained
+   post-parse evaluation with a formalised non-manifest mode and overlay
+   isolation), `constant_value_of(e)` returns a value only where the host
+   can prove that manifest vs non-manifest mode makes no difference: `e`
+   is non-dependent and either contains no call, or contains only calls
+   every one of whose bodies is visible in the subject unit and contains,
+   transitively over visible bodies (cycle-safe), no
+   `std::is_constant_evaluated`, no `__builtin_is_constant_evaluated`, and
+   no `if consteval` / `if !consteval`. Reading a `constexpr` variable is
+   not a call for this rule (its initialiser keeps its own mode).
+   Everywhere else — including direct calls to `is_constant_evaluated`,
+   calls whose body (directly or transitively) tests `is_constant_evaluated`
+   or uses `if consteval`, calls with non-visible bodies, virtual calls,
+   and indirect calls — `constant_value_of` returns **null**, never
+   guessing and never returning a value computed in the wrong mode.
 
 ## 7. Effects
 
@@ -1566,7 +1679,9 @@ Changed := key: KeyId;  place: (file, lo, hi);  reason: text                    
    `api.unresolved_spelling_matches` (§6.5 rule 6),
    `api.one_shot_key_servers` when it is not 0 (key questions of §7.5 a
    subject answered outside the run's own key server, each at the cost
-   of the unit's keys computed again), and one
+   of the unit's keys computed again), `api.const_evals` when
+   `constant_value_of` was called or evaluated (number of uncached
+   constant evaluations performed on the subject, §6.9 rule 3), and one
    `api.op.<name>` per operation that succeeded at least once, counting
    its calls that succeeded. `api.host_calls` counts every call, failed
    ones too: it is the evaluator's number, as `api.steps` and
@@ -1578,6 +1693,8 @@ Changed := key: KeyId;  place: (file, lo, hi);  reason: text                    
 | Limit | Value |
 |---|---|
 | code values | 2^22 |
+| constant values (§5.6) | 2^22 |
+| bytes in constant values, in total | 2^28 |
 | bytes of text in pieces, in total: literal bytes and the text of spelled and identifier pieces | 2^28 |
 | pieces, in total | 2^22 |
 | pieces in one code value | 2^16 |
@@ -1641,6 +1758,7 @@ namespace slip { inline namespace v0 { /* every name of this specification */ } 
 | `__slip_lib_meta_edits` | `202611L` | §7.3 to §7.5 |
 | `__slip_lib_meta_scope_lookup` | `202611L` | §6.1 rule 8 |
 | `__slip_lib_meta_identifier` | `202611L` | §7.1 rule 7 |
+| `__slip_lib_meta_values` | `202611L` | §5.6, §6.9 |
 
 1. A macro is defined by `<slip/meta.h>` exactly when the feature is
    present. Its value is the year and month in which the feature's
@@ -1821,7 +1939,7 @@ else: `insert`, `remove`, `create_file`, `before`, `after`, `relocate`,
 `contribute`, `holds`, `guard`, `fact`, `on`, `file`, `file_of`,
 `path_of`, `type_of`, `operands_of`, `object_of`, `origin_of`,
 `template_of`, `enclosing_declaration_of`, `statements_of`,
-`constant_value_of`, `expansions_of`, `tokens_of`.
+`expansions_of`, `tokens_of`.
 
 ## Tests
 

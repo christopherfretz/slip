@@ -78,7 +78,7 @@ fn written_words(options: ParseOptions<'_>) -> &'static [&'static str] {
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
 #[derive(Default)]
-struct TokenStarts(std::sync::Mutex<std::collections::HashMap<FileId, Arc<[u32]>>>);
+pub(crate) struct TokenStarts(std::sync::Mutex<std::collections::HashMap<FileId, Arc<[u32]>>>);
 
 impl TokenStarts {
     /// The starts of `file`, made by `lex` the first time.
@@ -107,6 +107,17 @@ impl std::fmt::Debug for Tokens<'_> {
 }
 
 impl<'u> Tokens<'u> {
+    /// Builds a [`Tokens`] view over parts that outlive any borrow of `Ast`.
+    pub(crate) fn new(
+        sm: &'u SourceManager,
+        interner: &'u Interner,
+        lex: LexOptions,
+        split_greaters: &'u FxHashSet<Loc>,
+        starts: &'u TokenStarts,
+    ) -> Tokens<'u> {
+        Tokens { sm, interner, lex, split_greaters, starts }
+    }
+
     /// The unit's source manager.
     pub fn sm(&self) -> &'u SourceManager {
         self.sm

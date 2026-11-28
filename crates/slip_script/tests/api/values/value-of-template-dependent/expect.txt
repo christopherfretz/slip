@@ -1,0 +1,6 @@
+transform <id>
+report - note "yes: dependent arg 0 is null"
+report - note "yes: dependent arg 1 is null"
+report - note "yes: dependent arg 2 is null"
+report - note "yes: dependent arg 3 is null"
+report - note "yes: four template-dependent calls"

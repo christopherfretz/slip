@@ -22,15 +22,17 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::ast::{Ast, ConstValueId, DeclId, ExprId};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::FileRef;
 use slip_model::keys::Rule;
 
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    ConstVal, Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject,
+    Unqualified, Value,
 };
 use crate::wire::{self, Errc};
 
@@ -39,10 +41,48 @@ mod entities;
 mod keys;
 mod lookup;
 mod references;
+mod values;
 
 pub use calls::{CallSite, ExtentCensus, NoExtent};
 pub use keys::{Keyed, Why};
 pub use references::name_token;
+
+/// Retained evaluation backend for [`KilnSubject::from_evaluated`]: provides
+/// synchronised read access to the AST and non-manifest constant folding
+/// through Kiln's retained `Sema`.
+pub(super) trait EvalBackend: Sync {
+    fn with_ast_dyn(&self, f: &mut dyn FnMut(&Ast));
+    fn try_fold_with_dyn(&self, e: ExprId, f: &mut dyn FnMut(&Ast, Option<ConstValueId>));
+}
+
+impl EvalBackend for slip_kiln::snippet::Evaluated<'_, '_, '_> {
+    fn with_ast_dyn(&self, f: &mut dyn FnMut(&Ast)) {
+        self.with_ast(|ast| f(ast));
+    }
+
+    fn try_fold_with_dyn(&self, e: ExprId, f: &mut dyn FnMut(&Ast, Option<ConstValueId>)) {
+        self.try_fold_with(e, |ast, cid| f(ast, cid));
+    }
+}
+
+/// How [`KilnSubject`] reaches the unit's AST.
+#[derive(Clone, Copy)]
+pub(super) enum AstSource<'u> {
+    /// A finished, read-only AST (no retained `Sema`).
+    Shared(&'u Ast),
+    /// A finished unit whose `Sema` is retained behind a mutex for
+    /// `constant_value_of` (`docs/wp/WP-184.md`).
+    Retained(&'u dyn EvalBackend),
+}
+
+/// A borrowed read view of [`KilnSubject`] together with its locked `&Ast`.
+/// Internal helpers take `View` rather than calling [`KilnSubject::with_ast`]
+/// so the `Sema` lock is never re-entered.
+#[derive(Clone, Copy)]
+pub(super) struct View<'a, 'u> {
+    pub(super) s: &'a KilnSubject<'u>,
+    pub(super) ast: &'a Ast,
+}
 
 /// Unit order (§1): `slip_kiln::ranges`' comparator (WP-084), which
 /// replaced WP-083's own, except that an invalid location (a declaration
@@ -60,7 +100,16 @@ type SubjectFile<'u> = (Vec<u8>, Cow<'u, [u8]>);
 
 /// The subject over one unit of Kiln, for entities, lookup and structure.
 pub struct KilnSubject<'u> {
-    ast: &'u Ast,
+    source: AstSource<'u>,
+    /// The translation unit's declaration id (cached so callers never need
+    /// the AST lock just for `tu`).
+    tu: DeclId,
+    /// Number of declarations in the AST when the unit finished (`08` §7.2
+    /// rule 7): nothing added afterwards by `constant_value_of` is visible
+    /// to any listing query.
+    decl_limit: u32,
+    /// Number of expressions in the AST when the unit finished.
+    expr_limit: u32,
     sm: &'u SourceManager,
     /// Per buffer (in `SourceManager::file_ids` order), its subject path
     /// (its real path for a unit of the run); `None` for a buffer that is
@@ -79,9 +128,6 @@ pub struct KilnSubject<'u> {
     names: references::Names,
     /// The unit's tokens, for the end of a token (`calls.rs`).
     tokens: slip_kiln::Tokens<'u>,
-    /// Kiln's exact written expression extents (`kiln_parse::ExprExtents`,
-    /// Kiln WP-2327), built on first use (`calls.rs`).
-    expr_extents: OnceLock<slip_kiln::kiln::parse::ExprExtents<'u>>,
     /// The unit's written references, read when the subject is made (the
     /// unit is not kept); a reference is numbered by its index here, plus
     /// one (`calls.rs`).
@@ -99,12 +145,18 @@ pub struct KilnSubject<'u> {
     key_tables: OnceLock<keys::Tables>,
     /// What the subject keeps of its key servers (`keys.rs`).
     key_state: keys::KeyState,
+    /// Pre-evaluation snapshot of mutable declaration facts (`values.rs`).
+    snapshot: OnceLock<values::Snapshot>,
+    /// Memoised `constant_value_of` answers by `ExprId::index()` (`values.rs`).
+    const_memo: Mutex<HashMap<u32, Option<ConstVal>>>,
+    /// Count of uncached `constant_value_of` evaluations (`api.const_evals`).
+    const_evals: AtomicU64,
 }
 
 impl std::fmt::Debug for KilnSubject<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KilnSubject")
-            .field("declarations", &self.ast.decls.len())
+            .field("declarations", &self.decl_limit)
             .field("scopes_indexed", &self.scopes().len())
             .field("names", &self.names)
             .finish_non_exhaustive()
@@ -122,7 +174,14 @@ impl<'u> KilnSubject<'u> {
         unit: &'u slip_kiln::Unit<'u>,
         owned: &'u (dyn Fn(&[u8]) -> bool + Sync),
     ) -> Result<KilnSubject<'u>, String> {
-        KilnSubject::from_parts(unit, |f| unit.real_path(f).map(Cow::Borrowed), owned)
+        KilnSubject::from_unit(
+            AstSource::Shared(unit.ast()),
+            unit.sm(),
+            unit,
+            |f| unit.real_path(f).map(Cow::Borrowed),
+            unit.tokens(),
+            owned,
+        )
     }
 
     /// The subject over a snippet's unit (`slip_kiln::snippet`, for tests):
@@ -134,20 +193,47 @@ impl<'u> KilnSubject<'u> {
         p: &'u slip_kiln::snippet::Parsed<'u>,
         owned: &'u (dyn Fn(&[u8]) -> bool + Sync),
     ) -> Result<KilnSubject<'u>, String> {
-        KilnSubject::from_parts(
-            p.unit(),
+        let unit = p.unit();
+        KilnSubject::from_unit(
+            AstSource::Shared(p.ast),
+            p.sm,
+            unit,
             |id| p.path(id).map(|x| Cow::Owned(x.as_bytes().to_vec())),
+            unit.tokens(),
             owned,
         )
     }
 
+    /// The subject over a finished snippet unit with retained semantic state
+    /// (`slip_kiln::snippet::parse_with_eval`), supporting `constant_value_of`
+    /// with snapshot isolation (`docs/wp/WP-184.md`).
+    pub fn from_evaluated(
+        eval: &'u slip_kiln::snippet::Evaluated<'_, '_, '_>,
+        owned: &'u (dyn Fn(&[u8]) -> bool + Sync),
+    ) -> Result<KilnSubject<'u>, String> {
+        let tokens = eval.tokens();
+        eval.with_unit(|unit| {
+            KilnSubject::from_unit(
+                AstSource::Retained(eval),
+                eval.sm,
+                unit,
+                |id| eval.path(id).map(|x| Cow::Owned(x.as_bytes().to_vec())),
+                tokens,
+                owned,
+            )
+        })
+    }
+
     /// The subject over `unit`, with `path`, the subject path of each of
     /// its buffers that is a file of the subject (asked once per buffer,
-    /// here). It keeps the unit's AST, source manager and tokens, and
-    /// what it reads from the unit's tables, not the unit.
-    fn from_parts(
-        unit: &'u slip_kiln::Unit<'u>,
+    /// here). Reads the unit's tables directly through `unit.ast()` without
+    /// acquiring the `EvalBackend` lock.
+    fn from_unit(
+        source: AstSource<'u>,
+        sm: &'u SourceManager,
+        unit: &slip_kiln::Unit<'_>,
         path: impl Fn(FileId) -> Option<Cow<'u, [u8]>>,
+        tokens: slip_kiln::Tokens<'u>,
         owned: &'u (dyn Fn(&[u8]) -> bool + Sync),
     ) -> Result<KilnSubject<'u>, String> {
         if !slip_kiln::written::recorded(unit) {
@@ -155,17 +241,21 @@ impl<'u> KilnSubject<'u> {
                         declaration-extent tables (ParseOptions::written)"
                 .to_owned());
         }
-        let (ast, sm): (&'u Ast, &'u SourceManager) = (unit.ast(), unit.sm());
+        let ast = unit.ast();
+        let decl_limit = u32::try_from(ast.decls.len()).unwrap_or(u32::MAX);
+        let expr_limit = u32::try_from(ast.exprs.len()).unwrap_or(u32::MAX);
         let mut s = KilnSubject {
-            ast,
+            source,
+            tu: ast.tu,
+            decl_limit,
+            expr_limit,
             sm,
             paths: sm.file_ids().map(path).collect(),
             owned,
             files: (0..sm.file_count()).map(|_| OnceLock::new()).collect(),
             parm_owner: OnceLock::new(),
             scopes: Mutex::new(HashMap::new()),
-            tokens: unit.tokens(),
-            expr_extents: OnceLock::new(),
+            tokens,
             refs: slip_kiln::written::written_refs(unit),
             ref_names: OnceLock::new(),
             calls: OnceLock::new(),
@@ -174,14 +264,39 @@ impl<'u> KilnSubject<'u> {
             key_tables: OnceLock::new(),
             key_state: keys::KeyState::default(),
             names: references::Names::default(),
+            snapshot: OnceLock::new(),
+            const_memo: Mutex::new(HashMap::new()),
+            const_evals: AtomicU64::new(0),
         };
-        s.names = references::Names::build(&s, unit);
-        let live: std::collections::HashSet<u32> = (1..=u32::try_from(ast.decls.len())
-            .unwrap_or(u32::MAX))
-            .filter(|&n| s.decl(n).is_some_and(|d| s.is_declaration(d)))
-            .collect();
+        s.names = references::Names::build(View { s: &s, ast }, unit);
+        let live: std::collections::HashSet<u32> = {
+            let v = View { s: &s, ast };
+            (1..=decl_limit).filter(|&n| v.decl(n).is_some_and(|d| v.is_declaration(d))).collect()
+        };
         s.names.add_declaration_tiers(|d| live.contains(&d));
         Ok(s)
+    }
+
+    /// Runs `f` with read access to the unit's AST.
+    pub(super) fn with_ast<R>(&self, f: impl FnOnce(&Ast) -> R) -> R {
+        match self.source {
+            AstSource::Shared(ast) => f(ast),
+            AstSource::Retained(eval) => {
+                let mut f = Some(f);
+                let mut out = None;
+                eval.with_ast_dyn(&mut |ast| {
+                    if let Some(f) = f.take() {
+                        out = Some(f(ast));
+                    }
+                });
+                out.expect("EvalBackend::with_ast_dyn invokes its closure once")
+            }
+        }
+    }
+
+    /// Runs `f` with a [`View`] holding the locked `&Ast`.
+    pub(super) fn view<R>(&self, f: impl FnOnce(View<'_, 'u>) -> R) -> R {
+        self.with_ast(|ast| f(View { s: self, ast }))
     }
 
     /// The scope indexes (a poisoned lock is as good: an index is inserted
@@ -195,10 +310,16 @@ impl<'u> KilnSubject<'u> {
         self.paths.get(id.index()).and_then(|p| p.as_deref())
     }
 
+    /// The declaration numbered `n` within the unit-finish snapshot, without
+    /// acquiring the AST lock.
+    pub(super) fn decl_id(&self, n: u32) -> Option<DeclId> {
+        (n >= 1 && n <= self.decl_limit).then(|| DeclId::new(n))
+    }
+
     /// The subject's number for entity `e`'s declaration that is the
     /// entity. For tests and for WP-085: `e` must be live.
     pub fn entity_number(&self, d: DeclId) -> Entity {
-        Entity(self.entity(d).index())
+        self.view(|v| Entity(v.entity(d).index()))
     }
 
     /// The buffer of file `f` with its path and bytes, when `f` is a file
@@ -243,9 +364,11 @@ impl<'u> KilnSubject<'u> {
 impl Subject for KilnSubject<'_> {
     fn is_live(&self, v: Value) -> bool {
         match v {
-            Value::Entity(Entity(n)) => self.decl(n).is_some_and(|d| self.is_entity(d)),
+            Value::Entity(Entity(n)) => {
+                self.view(|view| view.decl(n).is_some_and(|d| view.is_entity(d)))
+            }
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).is_some_and(|d| self.is_declaration(d))
+                self.view(|view| view.decl(n).is_some_and(|d| view.is_declaration(d)))
             }
             Value::Reference(r) => self.reference_is_live(r),
             Value::Expression(Expression(n)) => self.expression_live(n),
@@ -259,34 +382,40 @@ impl Subject for KilnSubject<'_> {
     fn kind_bits(&self, v: Value) -> u64 {
         v.sort_bit()
             | match v {
-                Value::Entity(Entity(n)) => self.decl(n).map_or(0, |d| self.entity_kinds(d)),
-                Value::Declaration(Declaration(n)) => {
-                    if self.decl(n).is_some_and(|d| self.is_definition(d)) {
+                Value::Entity(Entity(n)) => {
+                    self.view(|view| view.decl(n).map_or(0, |d| view.entity_kinds(d)))
+                }
+                Value::Declaration(Declaration(n)) => self.view(|view| {
+                    if view.decl(n).is_some_and(|d| view.is_definition(d)) {
                         wire::KIND_DEFINITION
                     } else {
                         0
                     }
-                }
+                }),
                 Value::Expression(Expression(n)) if self.is_call(n) => wire::KIND_CALL,
                 Value::Reference(_) | Value::Expression(_) => 0,
             }
     }
 
     fn lookup(&self, _global: bool, components: &[&[u8]]) -> Vec<Entity> {
-        self.lookup_entities(components).into_iter().map(|d| Entity(d.index())).collect()
+        self.view(|v| {
+            v.lookup_entities(components).into_iter().map(|d| Entity(d.index())).collect()
+        })
     }
 
     fn lookup_in(&self, scope: Entity, identifier: &[u8]) -> Option<Vec<Entity>> {
-        let d = self.decl(scope.0)?;
-        let found = self.lookup_in_scope(d, identifier)?;
-        Some(found.into_iter().map(|d| Entity(d.index())).collect())
+        self.view(|v| {
+            let d = v.decl(scope.0)?;
+            let found = v.lookup_in_scope(d, identifier)?;
+            Some(found.into_iter().map(|d| Entity(d.index())).collect())
+        })
     }
 
     fn identifier(&self, v: Value) -> Option<Vec<u8>> {
         match v {
-            Value::Entity(Entity(n)) | Value::Declaration(Declaration(n)) => {
-                Some(self.decl(n).map(|d| self.identifier_of(d)).unwrap_or_default())
-            }
+            Value::Entity(Entity(n)) | Value::Declaration(Declaration(n)) => Some(
+                self.view(|view| view.decl(n).map(|d| view.identifier_of(d)).unwrap_or_default()),
+            ),
             Value::Reference(r) => Some(self.reference_identifier(r)),
             Value::Expression(_) => None,
         }
@@ -294,55 +423,59 @@ impl Subject for KilnSubject<'_> {
 
     fn display(&self, v: Value) -> String {
         match v {
-            Value::Entity(Entity(n)) => match self.decl(n) {
-                Some(d) => slip_digest::display_name(self.ast, d),
+            Value::Entity(Entity(n)) => self.view(|view| match view.decl(n) {
+                Some(d) => slip_digest::display_name(view.ast, d),
                 None => format!("entity {n}"),
-            },
-            Value::Declaration(Declaration(n)) => match self.decl(n) {
+            }),
+            Value::Declaration(Declaration(n)) => self.view(|view| match view.decl(n) {
                 Some(d) => format!(
                     "a declaration of {} at {}",
-                    slip_digest::display_name(self.ast, self.entity(d)),
-                    self.describe_loc(self.ast.decls.get(d).loc())
+                    slip_digest::display_name(view.ast, view.entity(d)),
+                    self.describe_loc(view.ast.decls.get(d).loc())
                 ),
                 None => format!("declaration {n}"),
-            },
+            }),
             Value::Reference(r) => self.reference_display(r),
             Value::Expression(Expression(n)) => self.expression_display(n),
         }
     }
 
     fn parent(&self, e: Entity) -> Option<Entity> {
-        self.decl(e.0).and_then(|d| self.parent_decl(d)).map(|p| Entity(p.index()))
+        self.view(|v| v.decl(e.0).and_then(|d| v.parent_decl(d)).map(|p| Entity(p.index())))
     }
 
     fn parameters(&self, v: Value) -> Option<Vec<Entity>> {
-        let f = match v {
-            // §6.4 rule 2: an entity's are those of its first declaration
-            // in unit order (one Kiln made, for an entity with none written).
-            Value::Entity(Entity(n)) => {
-                let e = self.decl(n)?;
-                self.function_of(self.first_written(e).unwrap_or(e))?
-            }
-            Value::Declaration(Declaration(n)) => self.function_of(self.decl(n)?)?,
-            Value::Reference(_) | Value::Expression(_) => return None,
-        };
-        Some(self.parameters_of(f).into_iter().map(|p| Entity(p.index())).collect())
+        self.view(|view| {
+            let f = match v {
+                // §6.4 rule 2: an entity's are those of its first declaration
+                // in unit order (one Kiln made, for an entity with none written).
+                Value::Entity(Entity(n)) => {
+                    let e = view.decl(n)?;
+                    view.function_of(view.first_written(e).unwrap_or(e))?
+                }
+                Value::Declaration(Declaration(n)) => view.function_of(view.decl(n)?)?,
+                Value::Reference(_) | Value::Expression(_) => return None,
+            };
+            Some(view.parameters_of(f).into_iter().map(|p| Entity(p.index())).collect())
+        })
     }
 
     fn declarations(&self, e: Entity) -> Result<Vec<Declaration>, Errc> {
-        let Some(d) = self.decl(e.0) else { return Ok(Vec::new()) };
-        if self.entity_kinds(d) & wire::KIND_PARAMETER != 0 {
-            return Err(Errc::Unsupported);
-        }
-        Ok(self.written_declarations(d).into_iter().map(|x| Declaration(x.index())).collect())
+        self.view(|v| {
+            let Some(d) = v.decl(e.0) else { return Ok(Vec::new()) };
+            if v.entity_kinds(d) & wire::KIND_PARAMETER != 0 {
+                return Err(Errc::Unsupported);
+            }
+            Ok(v.written_declarations(d).into_iter().map(|x| Declaration(x.index())).collect())
+        })
     }
 
     fn entity_of(&self, d: Declaration) -> Entity {
-        self.decl(d.0).map_or(Entity(self.ast.tu.index()), |x| Entity(self.entity(x).index()))
+        self.view(|v| v.decl(d.0).map_or(Entity(self.tu.index()), |x| Entity(v.entity(x).index())))
     }
 
     fn origin(&self, e: Entity) -> Entity {
-        self.decl(e.0).map_or(e, |d| Entity(self.origin_decl(d).index()))
+        self.view(|v| v.decl(e.0).map_or(e, |d| Entity(v.origin_decl(d).index())))
     }
 
     fn references_to(&self, e: Entity) -> Vec<Reference> {
@@ -357,7 +490,7 @@ impl Subject for KilnSubject<'_> {
         Ok(match v {
             Value::Reference(r) => self.reference_name_range(r),
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).and_then(|d| self.declaration_name_range(d))
+                self.decl_id(n).and_then(|d| self.declaration_name_range(d))
             }
             Value::Entity(_) | Value::Expression(_) => None,
         })
@@ -383,14 +516,17 @@ impl Subject for KilnSubject<'_> {
     }
 
     fn calls_to(&self, e: Entity) -> Result<Vec<Expression>, Errc> {
-        let k = self.decl(e.0).map_or(0, |d| self.entity_kinds(d));
-        let template_of_function = self.decl(e.0).is_some_and(|d| {
-            self.kind(d) == slip_kiln::kiln::ast::decl::DeclKind::FunctionTemplate
-        });
-        if k & wire::KIND_FUNCTION == 0 && !template_of_function {
-            return Err(Errc::WrongKind);
-        }
-        Ok(self.decl(e.0).map_or_else(Vec::new, |d| self.calls_of(self.origin_decl(d))))
+        let origin = self.view(|v| {
+            let k = v.decl(e.0).map_or(0, |d| v.entity_kinds(d));
+            let template_of_function = v.decl(e.0).is_some_and(|d| {
+                v.kind(d) == slip_kiln::kiln::ast::decl::DeclKind::FunctionTemplate
+            });
+            if k & wire::KIND_FUNCTION == 0 && !template_of_function {
+                return Err(Errc::WrongKind);
+            }
+            Ok(v.decl(e.0).map(|d| v.origin_decl(d)))
+        })?;
+        Ok(origin.map_or_else(Vec::new, |o| self.calls_of(o)))
     }
 
     fn callee(&self, x: Expression) -> Option<Entity> {
@@ -403,6 +539,14 @@ impl Subject for KilnSubject<'_> {
 
     fn arguments(&self, x: Expression) -> Option<Vec<Expression>> {
         self.arguments_of(x)
+    }
+
+    fn constant_value_of(&self, x: Expression) -> Option<ConstVal> {
+        self.eval_constant_value(x)
+    }
+
+    fn const_evals(&self) -> u64 {
+        self.const_evals_count()
     }
 
     fn unresolved_named(&self, identifier: &[u8]) -> Option<u64> {
@@ -423,11 +567,11 @@ impl Subject for KilnSubject<'_> {
     }
 
     fn qualified(&self, e: Entity) -> Option<Vec<Vec<u8>>> {
-        self.decl(e.0).and_then(|d| self.qualified_decl(d))
+        self.view(|v| v.decl(e.0).and_then(|d| v.qualified_decl(d)))
     }
 
     fn unqualified(&self, e: Entity) -> Option<Unqualified> {
-        self.decl(e.0).and_then(|d| self.unqualified_decl(d))
+        self.view(|v| v.decl(e.0).and_then(|d| v.unqualified_decl(d)))
     }
 
     fn references_at(&self, r: Range) -> Vec<Reference> {
@@ -439,11 +583,14 @@ impl Subject for KilnSubject<'_> {
     }
 
     fn declarations_named_at(&self, r: Range) -> Vec<Declaration> {
-        self.declarations_with_name(r)
-            .into_iter()
-            .filter(|&n| self.decl(n).is_some_and(|d| self.is_declaration(d)))
-            .map(Declaration)
-            .collect()
+        let candidates = self.declarations_with_name(r);
+        self.view(|v| {
+            candidates
+                .into_iter()
+                .filter(|&n| v.decl(n).is_some_and(|d| v.is_declaration(d)))
+                .map(Declaration)
+                .collect()
+        })
     }
 
     fn found_directly(&self, r: Reference) -> bool {
@@ -451,7 +598,7 @@ impl Subject for KilnSubject<'_> {
     }
 
     fn entity_key(&self, e: Entity) -> Option<slip_model::Digest> {
-        let d = self.decl(e.0).filter(|&d| self.is_entity(d))?;
+        let d = self.view(|v| v.decl(e.0).filter(|&d| v.is_entity(d)))?;
         self.entity_key_of(d)
     }
 
@@ -465,7 +612,7 @@ impl Subject for KilnSubject<'_> {
     }
 
     fn rename_rule(&self, e: Entity, new_identifier: &[u8]) -> Result<Rule, Errc> {
-        match self.decl(e.0).filter(|&d| self.is_entity(d)) {
+        match self.view(|v| v.decl(e.0).filter(|&d| v.is_entity(d))) {
             Some(d) => self.rename_rule_of(d, new_identifier),
             None => Err(Errc::Unsupported),
         }
@@ -474,11 +621,13 @@ impl Subject for KilnSubject<'_> {
     fn place(&self, v: Value) -> PlaceOf {
         match v {
             // §7.4 rule 3: an entity's is its first written declaration's.
-            Value::Entity(Entity(n)) => match self.decl(n).and_then(|d| self.first_written(d)) {
-                Some(d) => self.declaration_place(d),
-                None => PlaceOf::Nowhere,
-            },
-            Value::Declaration(Declaration(n)) => match self.decl(n) {
+            Value::Entity(Entity(n)) => {
+                match self.view(|view| view.decl(n).and_then(|d| view.first_written(d))) {
+                    Some(d) => self.declaration_place(d),
+                    None => PlaceOf::Nowhere,
+                }
+            }
+            Value::Declaration(Declaration(n)) => match self.decl_id(n) {
                 Some(d) => self.declaration_place(d),
                 None => PlaceOf::Unnamed,
             },

@@ -14,7 +14,8 @@ use slip_model::{Digest, FileRef};
 
 use crate::host::Out;
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    ConstVal, Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject,
+    Unqualified, Value,
 };
 use crate::wire::{self, Errc};
 
@@ -158,12 +159,14 @@ pub struct FakeExpression {
     pub call: Option<FakeCall>,
     /// `Subject::unit_keys`. Default `Err(Unsupported)`.
     pub unit_keys: Result<Vec<Digest>, Errc>,
+    /// `Subject::constant_value_of`. Default `None`.
+    pub value: Option<ConstVal>,
 }
 
 impl FakeExpression {
     /// An expression that is not a call, written at `extent`.
     pub fn at(extent: Option<Range>) -> FakeExpression {
-        FakeExpression { extent, call: None, unit_keys: Err(Errc::Unsupported) }
+        FakeExpression { extent, call: None, unit_keys: Err(Errc::Unsupported), value: None }
     }
 }
 
@@ -663,6 +666,10 @@ impl Subject for FakeSubject {
             size: file.text.len() as u64,
             content: slip_model::hash::content_digest(&file.text),
         }
+    }
+
+    fn constant_value_of(&self, x: Expression) -> Option<ConstVal> {
+        self.expressions[x.0 as usize].value.clone()
     }
 }
 

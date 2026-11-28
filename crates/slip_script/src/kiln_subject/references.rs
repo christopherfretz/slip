@@ -36,7 +36,7 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, FileRange, Tier};
 use slip_kiln::written::{self, DeclNameKind, Role, WrittenRef};
 
-use super::KilnSubject;
+use super::{KilnSubject, View};
 use crate::subject::{Entity, PlaceOf, Range, Reference};
 
 /// A range given out (by `name_range` or `extent`), with its tier.
@@ -171,18 +171,18 @@ fn returned_role(role: Role) -> bool {
 }
 
 impl Names {
-    /// Reads the unit's tables (module documentation). `s` is the subject
-    /// being made, without its names yet: only what needs no name is
-    /// asked of it.
-    pub(super) fn build(s: &KilnSubject<'_>, unit: &Unit<'_>) -> Names {
+    /// Reads the unit's tables (module documentation). `v` is a view of
+    /// the subject being made, without its names yet: only what needs no
+    /// name is asked of it.
+    pub(super) fn build(v: View<'_, '_>, unit: &Unit<'_>) -> Names {
         let mut names = Names {
             written: written_bits(unit),
-            decls: decl_places(s, unit),
+            decls: decl_places(v, unit),
             unresolved: unresolved_counts(unit),
-            origins: origins(s, unit),
+            origins: origins(v, unit),
             ..Names::default()
         };
-        names.add_references(s, unit);
+        names.add_references(v, unit);
         names
     }
 
@@ -203,7 +203,7 @@ impl Names {
 
     /// The references of §6.5 rule 3, one per written name (module
     /// documentation).
-    fn add_references(&mut self, s: &KilnSubject<'_>, unit: &Unit<'_>) {
+    fn add_references(&mut self, v: View<'_, '_>, unit: &Unit<'_>) {
         let sm = unit.sm();
         let refs = written::written_refs(unit);
         let declarative = Declarative::build(unit, &refs);
@@ -213,17 +213,17 @@ impl Names {
             if !returned_role(r.role) || declarative.holds(&r) {
                 continue;
             }
-            let referent = s.entity(r.referent);
-            if !s.is_entity(referent) {
+            let referent = v.entity(r.referent);
+            if !v.is_entity(referent) {
                 continue;
             }
-            let mut x = s.make_ref(unit, &r, referent);
+            let mut x = v.make_ref(unit, &r, referent);
             x.entry = j;
-            x.origin = origin_of(s, unit, referent);
+            x.origin = origin_of(v, unit, referent);
             let key = Key {
                 origin: x.origin.index(),
                 spelled: sm.offset_of(sm.spelling_loc(r.name.lo)),
-                invocation: s.invocation(r.name.lo),
+                invocation: v.s.invocation(r.name.lo),
                 name: x.name.map(|g| g.0),
                 extent: x.extent.map(|g| g.0),
                 direct: x.direct,
@@ -250,18 +250,18 @@ impl Names {
 
 /// §5.5: `slip_kiln::written::origin` of `d`, as an entity of the subject
 /// (`d` itself when that is none).
-fn origin_of(s: &KilnSubject<'_>, unit: &Unit<'_>, d: DeclId) -> DeclId {
-    let o = s.entity(written::origin(unit, d));
-    if s.is_entity(o) { o } else { d }
+fn origin_of(v: View<'_, '_>, unit: &Unit<'_>, d: DeclId) -> DeclId {
+    let o = v.entity(written::origin(unit, d));
+    if v.is_entity(o) { o } else { d }
 }
 
 /// The origin of every entity that is not its own.
-fn origins(s: &KilnSubject<'_>, unit: &Unit<'_>) -> HashMap<u32, DeclId> {
+fn origins(v: View<'_, '_>, unit: &Unit<'_>) -> HashMap<u32, DeclId> {
     let mut out = HashMap::new();
     for n in 1..=u32::try_from(unit.ast().decls.len()).unwrap_or(u32::MAX) {
-        let Some(d) = s.decl(n) else { break };
-        if s.entity(d) == d && s.is_entity(d) {
-            let o = origin_of(s, unit, d);
+        let Some(d) = v.decl(n) else { break };
+        if v.entity(d) == d && v.is_entity(d) {
+            let o = origin_of(v, unit, d);
             if o != d {
                 out.insert(n, o);
             }
@@ -288,7 +288,7 @@ fn written_bits(unit: &Unit<'_>) -> Vec<u64> {
 
 /// The name range of each declaration `decl_names` gives (§6.6 rule 1),
 /// or its nearest place.
-fn decl_places(s: &KilnSubject<'_>, unit: &Unit<'_>) -> HashMap<u32, Place> {
+fn decl_places(v: View<'_, '_>, unit: &Unit<'_>) -> HashMap<u32, Place> {
     let mut out = HashMap::new();
     for n in written::decl_names(unit) {
         let loc = unit.ast().decls.get(n.decl).loc();
@@ -296,17 +296,18 @@ fn decl_places(s: &KilnSubject<'_>, unit: &Unit<'_>) -> HashMap<u32, Place> {
             // Kiln K3: a later declaration overwrote the row, whose name is
             // then another declaration's token. Refused: no name range,
             // and the nearest place is the declaration's own token.
-            out.insert(n.decl.index(), Place { name: None, nearest: s.own_token(unit, loc) });
+            out.insert(n.decl.index(), Place { name: None, nearest: v.s.own_token(unit, loc) });
             continue;
         }
-        let ident = s.identifier_of(n.decl);
-        let name = s.given(name_token(unit, n.name, &ident));
+        let ident = v.identifier_of(n.decl);
+        let name = v.s.given(name_token(unit, n.name, &ident));
         let nearest = match name {
             Some(_) => None,
-            None => s
-                .given(ranges::file_range_of_span(unit.sm(), n.name))
-                .map(|g| g.0)
-                .or_else(|| s.invocation(n.name.lo)),
+            None => {
+                v.s.given(ranges::file_range_of_span(unit.sm(), n.name))
+                    .map(|g| g.0)
+                    .or_else(|| v.s.invocation(n.name.lo))
+            }
         };
         out.insert(n.decl.index(), Place { name, nearest });
     }
@@ -570,13 +571,15 @@ impl KilnSubject<'_> {
         let span = self.sm.expansion_span(at);
         self.given(ranges::file_range_of_span(self.sm, span)).map(|g| g.0)
     }
+}
 
+impl View<'_, '_> {
     /// The reference an entry gives, before it is joined with others.
     fn make_ref(&self, unit: &Unit<'_>, r: &WrittenRef, referent: DeclId) -> Ref {
         let ident = self.identifier_of(referent);
-        let mut name = self.given(name_token(unit, r.name, &ident));
+        let mut name = self.s.given(name_token(unit, r.name, &ident));
         let destructor = self.kind(referent) == DeclKind::CXXDestructor;
-        let extent = self.given(extent_span(unit, r, destructor));
+        let extent = self.s.given(extent_span(unit, r, destructor));
         if let (Some(n), Some(x)) = (name, extent)
             && !within(n.0, x.0)
         {
@@ -588,10 +591,11 @@ impl KilnSubject<'_> {
         let nearest = match extent {
             Some(_) => None,
             None => self
-                .given(ranges::file_range_of_span(self.sm, Span::new(r.first, r.name.hi)))
+                .s
+                .given(ranges::file_range_of_span(self.s.sm, Span::new(r.first, r.name.hi)))
                 .or(name)
                 .map(|g| g.0)
-                .or_else(|| self.invocation(r.name.lo)),
+                .or_else(|| self.s.invocation(r.name.lo)),
         };
         Ref {
             referent,
@@ -605,7 +609,9 @@ impl KilnSubject<'_> {
             entry: 0,
         }
     }
+}
 
+impl KilnSubject<'_> {
     fn names(&self) -> &Names {
         &self.names
     }
@@ -640,23 +646,25 @@ impl KilnSubject<'_> {
     }
 
     pub(super) fn reference_identifier(&self, r: Reference) -> Vec<u8> {
-        self.reference(r).map(|x| self.identifier_of(x.referent)).unwrap_or_default()
+        self.reference(r).map(|x| self.view(|v| v.identifier_of(x.referent))).unwrap_or_default()
     }
 
     pub(super) fn reference_display(&self, r: Reference) -> String {
         match self.reference(r) {
-            Some(x) => format!(
-                "a reference to {} at {}",
-                slip_digest::display_name(self.ast, x.referent),
-                self.describe_loc(x.first)
-            ),
+            Some(x) => self.with_ast(|ast| {
+                format!(
+                    "a reference to {} at {}",
+                    slip_digest::display_name(ast, x.referent),
+                    self.describe_loc(x.first)
+                )
+            }),
             None => format!("reference {}", r.0),
         }
     }
 
     /// §6.5 rule 2.
     pub(super) fn referent_of(&self, r: Reference) -> Entity {
-        self.reference(r).map_or(Entity(self.ast.tu.index()), |x| Entity(x.referent.index()))
+        self.reference(r).map_or(Entity(self.tu.index()), |x| Entity(x.referent.index()))
     }
 
     /// §6.5 rule 1: the references whose referent's origin (§5.5, the
@@ -810,8 +818,11 @@ impl KilnSubject<'_> {
         // as the extent table records them, or its location's invocation.
         // A row whose name does not start at the declaration's own
         // location is another declaration's (Kiln K3): not looked at.
-        let loc = self.ast.decls.get(d).loc();
-        let named = self.ast.decl_extent(d).map(|x| x.name).filter(|n| n.lo == loc);
+        let (loc, named) = self.with_ast(|ast| {
+            let loc = ast.decls.get(d).loc();
+            let named = ast.decl_extent(d).map(|x| x.name).filter(|n| n.lo == loc);
+            (loc, named)
+        });
         let nearest = named
             .and_then(|n| self.given(ranges::file_range_of_span(self.sm, n)).map(|g| g.0))
             .or_else(|| self.invocation(loc));

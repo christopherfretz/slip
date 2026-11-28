@@ -11,15 +11,15 @@
 
 use std::cmp::Ordering;
 
+use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{
     DeclFlags, DeclKind, DefinitionBits, EnumData, FriendTarget, NamespaceData, TemplLinkKind,
     VarStorage,
 };
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_kiln::kiln::ast::{Ast, DeclId};
 
-use super::KilnSubject;
+use super::View;
 use crate::subject::Unqualified;
 use crate::wire;
 
@@ -97,14 +97,11 @@ fn see_through(k: DeclKind) -> bool {
     matches!(k, DeclKind::LinkageSpec | DeclKind::Export | DeclKind::RequiresExprBody)
 }
 
-impl<'u> KilnSubject<'u> {
-    pub(super) fn ast(&self) -> &'u Ast {
-        self.ast
-    }
-
-    /// The declaration numbered `n`, when `n` is one of the arena's.
+impl View<'_, '_> {
+    /// The declaration numbered `n`, when `n` is within the unit-finish
+    /// snapshot (`1..=decl_limit`).
     pub(super) fn decl(&self, n: u32) -> Option<DeclId> {
-        (n >= 1 && n as usize <= self.ast.decls.len()).then(|| DeclId::new(n))
+        self.s.decl_id(n)
     }
 
     pub(super) fn kind(&self, d: DeclId) -> DeclKind {
@@ -134,7 +131,7 @@ impl<'u> KilnSubject<'u> {
     /// A live entity (§5.2): a value kind, and the declaration that is
     /// its entity.
     pub(super) fn is_entity(&self, d: DeclId) -> bool {
-        value_kind(self.kind(d)) && self.entity(d) == d
+        d.index() <= self.s.decl_limit && value_kind(self.kind(d)) && self.entity(d) == d
     }
 
     /// A live declaration: written, of a value kind, not a template's
@@ -143,6 +140,9 @@ impl<'u> KilnSubject<'u> {
     /// and not a function parameter (§6.4 rule 3: `declarations_of` a
     /// parameter is `unsupported`, so no query yields one).
     pub(super) fn is_declaration(&self, d: DeclId) -> bool {
+        if d.index() > self.s.decl_limit {
+            return false;
+        }
         let k = self.kind(d);
         value_kind(k)
             && k != DeclKind::TranslationUnit
@@ -157,7 +157,7 @@ impl<'u> KilnSubject<'u> {
     /// one Kiln made: Kiln's declaration-extent table's answer
     /// (`references.rs`, `written_by_table`; WP-085).
     pub(super) fn written(&self, d: DeclId) -> bool {
-        self.written_by_table(d)
+        self.s.written_by_table(d)
     }
 
     /// How many steps a walk up a chain of contexts or origins may take: a
@@ -165,7 +165,7 @@ impl<'u> KilnSubject<'u> {
     /// make. No answer of the subject is cut short by it on a well-formed
     /// AST (landed decision 18).
     pub(super) fn chain_bound(&self) -> usize {
-        self.ast.decls.len() + 2
+        self.s.decl_limit as usize + 2
     }
 
     /// Implicit, or made by instantiation: never written, never walked.
@@ -196,7 +196,9 @@ impl<'u> KilnSubject<'u> {
             Some(p) => ast.redecls_of(p).map(|x| self.as_written(x)).collect(),
             None => ast.redecls_of(e).collect(),
         };
-        out.retain(|&d| self.is_declaration(d) && self.entity(d) == e);
+        out.retain(|&d| {
+            d.index() <= self.s.decl_limit && self.is_declaration(d) && self.entity(d) == e
+        });
         out.sort_by(|&a, &b| self.decl_order(a, b));
         out.dedup();
         out
@@ -210,8 +212,10 @@ impl<'u> KilnSubject<'u> {
                 Some(p) => Box::new(ast.redecls_of(p).map(|x| self.as_written(x))),
                 None => Box::new(ast.redecls_of(e)),
             };
-        all.filter(|&d| self.is_declaration(d) && self.entity(d) == e)
-            .min_by(|&a, &b| self.decl_order(a, b))
+        all.filter(|&d| {
+            d.index() <= self.s.decl_limit && self.is_declaration(d) && self.entity(d) == e
+        })
+        .min_by(|&a, &b| self.decl_order(a, b))
     }
 
     /// Unit order of two declarations (§1): by first token when Kiln
@@ -230,9 +234,10 @@ impl<'u> KilnSubject<'u> {
             Some(x) if x.own.lo.is_valid() => x.own.lo,
             _ => ast.decls.get(d).loc(),
         };
-        self.order(first(a), first(b))
-            .then_with(|| self.order(own(a), own(b)))
-            .then_with(|| self.order(ast.decls.get(a).loc(), ast.decls.get(b).loc()))
+        self.s
+            .order(first(a), first(b))
+            .then_with(|| self.s.order(own(a), own(b)))
+            .then_with(|| self.s.order(ast.decls.get(a).loc(), ast.decls.get(b).loc()))
             .then(a.cmp(&b))
     }
 
@@ -280,8 +285,17 @@ impl<'u> KilnSubject<'u> {
         }
     }
 
-    /// Whether written declaration `d` is a definition ([basic.def]/2).
+    /// Whether written declaration `d` is a definition ([basic.def]/2),
+    /// answered from the pre-evaluation snapshot when one has been taken.
     pub(super) fn is_definition(&self, d: DeclId) -> bool {
+        if let Some(snap) = self.s.snapshot.get() {
+            return snap.is_definition(d);
+        }
+        self.is_definition_raw(d)
+    }
+
+    /// Raw pre-snapshot `is_definition` over the live AST.
+    pub(super) fn is_definition_raw(&self, d: DeclId) -> bool {
         let ast = self.ast;
         let k = self.kind(d);
         match k {
@@ -296,7 +310,7 @@ impl<'u> KilnSubject<'u> {
             | DeclKind::FunctionTemplate
             | DeclKind::VarTemplate
             | DeclKind::TypeAliasTemplate => match ast.template_info(d).and_then(|t| t.pattern) {
-                Some(p) => self.is_definition(p),
+                Some(p) => self.is_definition_raw(p),
                 None => false,
             },
             DeclKind::Var | DeclKind::VarTemplateSpecialization => self.is_var_definition(d),
@@ -376,15 +390,13 @@ impl<'u> KilnSubject<'u> {
         self.is_entity(p).then_some(p)
     }
 
-    /// The template whose template-head declares template parameter `p`
-    /// (Kiln gives a template parameter the template's context, not the
-    /// template, as `ctx`: `kiln_ast/src/templates.rs` `TemplateParamList`).
-    /// The map is built once, on first use.
-    fn template_parm_owner(&self, p: DeclId) -> Option<DeclId> {
-        let map = self.parm_owner.get_or_init(|| {
+    /// Builds or fetches the template-parameter owner map over `1..=decl_limit`.
+    pub(super) fn init_parm_owner(&self) -> &std::collections::HashMap<u32, u32> {
+        self.s.parm_owner.get_or_init(|| {
             let ast = self.ast;
             let mut map = std::collections::HashMap::new();
-            for d in ast.decls.ids() {
+            for n in 1..=self.s.decl_limit {
+                let d = DeclId::new(n);
                 let lists: Vec<_> = if let Some(t) = ast.template_info(d) {
                     vec![t.params]
                 } else if let Some((_, pi)) = ast.partial_spec_info(d) {
@@ -399,8 +411,15 @@ impl<'u> KilnSubject<'u> {
                 }
             }
             map
-        });
-        map.get(&p.index()).map(|&t| DeclId::new(t))
+        })
+    }
+
+    /// The template whose template-head declares template parameter `p`
+    /// (Kiln gives a template parameter the template's context, not the
+    /// template, as `ctx`: `kiln_ast/src/templates.rs` `TemplateParamList`).
+    /// The map is built once, on first use.
+    fn template_parm_owner(&self, p: DeclId) -> Option<DeclId> {
+        self.init_parm_owner().get(&p.index()).map(|&t| DeclId::new(t))
     }
 
     /// The function declaration whose parameters `parameters_of` gives for
@@ -431,7 +450,7 @@ impl<'u> KilnSubject<'u> {
     /// specialisation's included; a member of an instantiation's is the
     /// member it was instantiated from.
     pub(super) fn origin_decl(&self, e: DeclId) -> DeclId {
-        self.names.origin(e)
+        self.s.names.origin(e)
     }
 
     /// Whether `e` is a scope `lookup` walks into (§6.1 rule 4).

@@ -73,6 +73,17 @@ enum : unsigned {
   __op_source_text_of = 36,
   __op_is_editable = 37,
 
+  // Provisional operation numbers for API-V1 (WP-184; final numbers assigned at merge).
+  __op_constant_value_of = 38,
+  __op_value_bool = 39,
+  __op_value_int = 40,
+  __op_value_string = 41,
+  __op_value_kind = 42,
+  __op_value_as_bool = 43,
+  __op_value_as_int = 44,
+  __op_value_as_string = 45,
+  __op_value_equal = 46,
+
   __op_calls_to = 48,
   __op_callee_of = 49,
   __op_callee_reference_of = 50,
@@ -107,6 +118,15 @@ enum : __u64 {
 
   __kind_definition = 1ull << 16,
   __kind_call = 1ull << 17,
+};
+
+// Kinds returned by __op_value_kind (spec/api.md §5.6).
+enum : __u64 {
+  __vkind_none = 0,
+  __vkind_bool = 1,
+  __vkind_int = 2,
+  __vkind_string = 3,
+  __vkind_other = 4,
 };
 
 }  // namespace slip::__l0
