@@ -14,8 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, names, negatives, open, read_container, rebuilt_use, render_container, seal, spellings,
-    token_use, verdict, watched,
+    found, names, negatives, open, ownership, read_container, rebuilt_use, render_container, seal,
+    spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -33,6 +33,7 @@ const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
+const OWNERSHIP: u64 = ownership::ID;
 const TOKEN_USE: u64 = token_use::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 
@@ -60,6 +61,7 @@ enum Loc {
     Found(found::Loc),
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
+    Ownership(ownership::Loc),
     TokenUse(token_use::Loc),
     WatchedRows(watched::Loc),
 }
@@ -83,6 +85,7 @@ impl Loc {
             Loc::Found(l) => l.path(),
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
+            Loc::Ownership(l) => l.path(),
             Loc::TokenUse(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
         }
@@ -204,6 +207,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Edits(l), what));
     }
+    // `ownership`, id 35 (WP-150).
+    if let Some(o) = &s.ownership
+        && let Some((l, what)) = ownership::violation(o, phase, status)
+    {
+        return Some((Loc::Ownership(l), what));
+    }
     if let Some(t) = &s.token_use
         && let Some((l, what)) = token_use::violation(t, phase, status)
     {
@@ -274,6 +283,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
+        (OWNERSHIP, section(s.ownership.as_ref(), |e, x| ownership::encode(e, x))),
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
     ];
@@ -317,6 +327,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             EDITS,
             REBUILT_USE,
             EXISTING_USE,
+            OWNERSHIP,
             TOKEN_USE,
             WATCHED_ROWS,
         ],
@@ -341,6 +352,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         edits,
         rebuilt_use,
         existing_use,
+        ownership,
         token_use,
         watched_rows,
     ] = opened.sections;
@@ -466,6 +478,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (ownership, ownership_at) = match ownership {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = ownership::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (token_use, token_use_at) = match token_use {
         None => (None, None),
         Some(mut d) => {
@@ -501,6 +521,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         found,
         rebuilt_use,
         existing_use,
+        ownership,
         token_use,
         watched_rows,
     };
@@ -549,6 +570,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an existing_use violation without existing_use"),
                 |o| o.of(l),
             ),
+            Loc::Ownership(l) => ownership_at.as_ref().map_or_else(
+                || unreachable!("an ownership violation without ownership"),
+                |o| o.of(l),
+            ),
             Loc::TokenUse(l) => token_use_at.as_ref().map_or_else(
                 || unreachable!("a token_use violation without token_use"),
                 |o| o.of(l),
@@ -566,7 +591,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 17] = [
+const SECTION_NAMES: [SectionName; 18] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -582,6 +607,7 @@ const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
+    SectionName { id: OWNERSHIP, name: "ownership", required: false },
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
 ];
@@ -648,6 +674,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.existing_use {
         sections.push(("existing_use", existing_use::render(x)));
     }
+    if let Some(x) = &s.ownership {
+        sections.push(("ownership", ownership::render(x)));
+    }
     if let Some(x) = &s.token_use {
         sections.push(("token_use", token_use::render(x)));
     }
@@ -658,6 +687,7 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.
+#[allow(clippy::too_many_lines, reason = "one block per section of spec/model.md §8")]
 pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let s = read_container(v, Shard::KIND, Shard::VERSION, &SECTION_NAMES)?;
     if s.version < FIRST_READ {
@@ -679,6 +709,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         edits,
         rebuilt_use,
         existing_use,
+        ownership,
         token_use,
         watched_rows,
     ] = s.known
@@ -731,6 +762,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use.map(|v| rebuilt_use::read(v, &sections.key("rebuilt_use"))).transpose()?;
     let existing_use =
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
+    let ownership =
+        ownership.map(|v| ownership::read(v, &sections.key("ownership"))).transpose()?;
     let token_use =
         token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
     let watched_rows =
@@ -754,6 +787,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         found,
         rebuilt_use,
         existing_use,
+        ownership,
         token_use,
         watched_rows,
     };

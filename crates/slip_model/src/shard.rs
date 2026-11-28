@@ -103,12 +103,17 @@ pub struct Shard {
     /// (`spec/verify.md` §9.1, work package WP-144); only for phase
     /// `Verify` and status `Ok`, and absent when it would be empty.
     pub existing_use: Option<ExistingUse>,
+    /// Section 35: the content ids of the observer's ownership list blobs,
+    /// strictly ascending (`spec/model.md` §8.9, work package WP-150);
+    /// only for phase `Verify` and status `Ok`, always present (empty when
+    /// the observer has no entries) in a run with rules.
+    pub ownership: Option<Vec<Digest>>,
     /// Section 36: what the verify walk saw of the run's declared dependent
     /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
     /// and status `Ok`.
     pub token_use: Option<TokenUse>,
     /// Section 37: what the map walk saw of watched dependent entries
-    /// (`spec/model.md` §8, WP-154 §5.5); only for phase `Map` and status `Ok`.
+    /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,
 }
 

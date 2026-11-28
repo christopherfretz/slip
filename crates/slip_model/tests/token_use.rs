@@ -49,6 +49,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
         token_use,
         watched_rows: None,
     }

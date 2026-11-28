@@ -514,6 +514,7 @@ impl World {
                             found: None,
                             rebuilt_use: None,
                             existing_use: None,
+                            ownership: None,
                             token_use: None,
                             watched_rows: None,
                         };
@@ -673,6 +674,7 @@ impl World {
                 found: None,
                 rebuilt_use: None,
                 existing_use: None,
+                ownership: None,
                 token_use: None,
                 watched_rows: None,
             };
@@ -1779,6 +1781,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             found: None,
             rebuilt_use: None,
             existing_use: None,
+            ownership: None,
             token_use: None,
             watched_rows: None,
         };
@@ -2077,6 +2080,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
         token_use: None,
         watched_rows: None,
     }
