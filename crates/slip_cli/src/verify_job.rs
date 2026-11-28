@@ -512,8 +512,8 @@ fn overlay_walk<'o>(
         let l = &loaded;
         let mut options = l.parse_options();
         options.lookups = true;
-        options.written = has_ns;
-        options.pp_record = has_ns;
+        options.written |= has_ns;
+        options.pp_record |= has_ns;
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
