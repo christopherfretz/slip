@@ -2386,31 +2386,35 @@ mod tests {
             std: "c++20",
         };
         let rules = slip_model::keys::RuleTable::empty();
-        slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
-            let (ast, sm) = (p.ast, p.sm);
-            std::thread::scope(|s| {
-                std::thread::Builder::new()
-                    .stack_size(crate::STACK_SIZE)
-                    .spawn_scoped(s, || {
-                        let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
-                        let input = crate::Input { ast, sm, subject_path: &path };
-                        let options = crate::Options {
-                            rules: &rules,
-                            read_only: crate::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            detail: crate::Detail::All,
-                            names: true,
-                            rule_use: false,
-                        };
-                        let out = crate::digest(&input, &options);
-                        out.counters.iter().map(|c| (c.name.clone(), c.value)).collect()
-                    })
-                    .expect("spawn")
-                    .join()
-                    .expect("join")
-            })
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let (ast, sm) = (p.ast, p.sm);
+                std::thread::scope(|s| {
+                    std::thread::Builder::new()
+                        .stack_size(crate::STACK_SIZE)
+                        .spawn_scoped(s, || {
+                            let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
+                            let input = crate::Input { ast, sm, subject_path: &path };
+                            let options = crate::Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: crate::Detail::All,
+                                names: true,
+                                rule_use: false,
+                            };
+                            let out = crate::digest(&input, &options);
+                            out.counters.iter().map(|c| (c.name.clone(), c.value)).collect()
+                        })
+                        .expect("spawn")
+                        .join()
+                        .expect("join")
+                })
+            },
+        )
         .expect("parse")
     }
 

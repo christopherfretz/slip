@@ -512,7 +512,12 @@ impl Key {
     /// part is refused, [`Rule::refusal`]), so it is a function of the
     /// parent's key in either image (`spec/verify.md` §4 step 3).
     pub fn operands_of(parent: Digest) -> Key {
-        Key { kind: KeyKind::Operands, parent: Parent::Unit(parent), name: Name::Operands, disc: None }
+        Key {
+            kind: KeyKind::Operands,
+            parent: Parent::Unit(parent),
+            name: Name::Operands,
+            disc: None,
+        }
     }
 }
 

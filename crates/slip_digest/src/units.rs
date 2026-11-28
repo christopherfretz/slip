@@ -2005,7 +2005,9 @@ CB<lib::X> cb;
             .causes
             .iter()
             .filter(|&&(_, c)| c == crate::walk::UNHELD)
-            .map(|&(k, _)| out.names.iter().find(|&&(nk, _)| nk == k).map_or("", |(_, s)| s.as_str()))
+            .map(|&(k, _)| {
+                out.names.iter().find(|&&(nk, _)| nk == k).map_or("", |(_, s)| s.as_str())
+            })
             .collect();
         assert_eq!(unheld, ["<order>"], "{:?}", out.causes);
     }

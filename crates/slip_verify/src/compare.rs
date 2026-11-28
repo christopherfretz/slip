@@ -679,7 +679,9 @@ fn operand_parents(
 ) -> HashMap<Digest, (bool, bool)> {
     let mut out: HashMap<Digest, (bool, bool)> = derived
         .iter()
-        .filter(|(_, pk, qk)| (pk.is_empty() || qk.is_empty()) && pk.iter().chain(*qk).any(|o| o.operand))
+        .filter(|(_, pk, qk)| {
+            (pk.is_empty() || qk.is_empty()) && pk.iter().chain(*qk).any(|o| o.operand)
+        })
         .map(|&(key, _, _)| (key, (false, false)))
         .collect();
     if out.is_empty() {
@@ -703,7 +705,11 @@ fn operand_parents(
 /// `pre_only`, else in the post-image only) goes with its parent: the
 /// parent has a unit, among the groups given, in that image and none in
 /// the other. A parent among none of them is in both images.
-fn removed_with_parent(parents: &HashMap<Digest, (bool, bool)>, key: Digest, pre_only: bool) -> bool {
+fn removed_with_parent(
+    parents: &HashMap<Digest, (bool, bool)>,
+    key: Digest,
+    pre_only: bool,
+) -> bool {
     match parents.get(&key) {
         Some(&(pre, post)) => {
             if pre_only {
