@@ -1918,9 +1918,8 @@ pub(crate) const UNWALKED_LOCAL: Cause = Cause::Unsupported("operands/unwalked-l
 
 /// Whether the written name of entry `r`, held by `held`, of local entity
 /// `d` that no numbering met is named from inside the expression that
-/// declares `d` (the coordinator's ruling 3 of fix round 4): `d` is a
-/// requires-expression's parameter, or it is declared in a
-/// lambda-expression and named from inside it: `d` is
+/// declares `d` (the coordinator's ruling 3 of fix round 4): `d` is
+/// declared in a lambda-expression and named from inside it: `d` is
 /// a closure type, or a context of `d` is (its call operator, a local of
 /// its body: the innermost such closure is the region), and the
 /// declaration holding the name is the region or under it, or under the
@@ -1939,12 +1938,6 @@ pub(crate) const UNWALKED_LOCAL: Cause = Cause::Unsupported("operands/unwalked-l
 /// type is indeterminate where it is). The names of such an expression
 /// that bind outside it are written as any other.
 fn self_contained(ast: &Ast, d: DeclId, r: WrittenRefId, held: Option<DeclId>) -> bool {
-    // A requires-expression's parameter is in scope in its requirements
-    // only, so every name of it is inside the requires-expression.
-    if ast.decls.get(d).ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::RequiresExprBody)
-    {
-        return true;
-    }
     let mut region = None;
     let mut x = Some(d);
     for _ in 0..MAX_DEPTH {
@@ -2028,10 +2021,11 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
         // A local that no numbering of the unit met is declared inside an
         // expression no stream walks. Named from inside that expression
         // ([`self_contained`]: a lambda's closure, its call operator or a
-        // local of its body, a requires-expression's parameter), it is not
-        // written (the coordinator's ruling
+        // local of its body), it is not written (the coordinator's ruling
         // 3 of fix round 4); otherwise it is the named limit
-        // `UNWALKED_LOCAL`.
+        // `UNWALKED_LOCAL`. A parameter, a requires-expression's among
+        // them, is written by its depth and index (`write_ref`, S6) and
+        // never comes here.
         Op::Name(d, r, held) => {
             es.uv(u64::from(NAME));
             let mut ns = Stream::new();

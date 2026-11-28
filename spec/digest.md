@@ -715,8 +715,7 @@ is not self-contained). A local no numbering met is declared in an
 expression no stream walks; it is **self-contained**, and its entry is
 neither written nor refused (counted in
 `digest.operands.names.self_contained`; WP-156 fix round 4, ruling 3),
-when it is a requires-expression's parameter (in scope in its
-requirements only), or when it is declared in a lambda-expression
+when it is declared in a lambda-expression
 (the innermost closure among it and its contexts) and the entry's
 holder is that closure or inside it, is inside the closure's owner
 (`Ast::closure_owner`, when that is no namespace), or is a context of
@@ -728,9 +727,12 @@ or reaches it through an object of a type the closure declares, whose
 write is indeterminate wherever no numbering met it. The names inside
 such an expression that bind outside it are entries as any other. What
 stays refused is a local of an unwalked expression that is no lambda
-and no requires-expression (a GNU statement expression, which its
+(a GNU statement expression, which its
 unit's spelling refuses first: `tests/indeterminate/_/operands-unwalked-local-statement-expression`),
-and a lambda's local named from a holder none of these is.
+and a lambda's local named from a holder none of these is. A
+parameter, a requires-expression's among them, is no such local: an
+operand writes it by its depth and index (S6;
+`tests/equal/_/operands-requires-param-bound`).
 
 **Named limits that stay `equal`**, each with a pinned pair
 (`tests/equal/_/limit-operands-*`): a type name alone in an operand
