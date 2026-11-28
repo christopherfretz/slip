@@ -18,6 +18,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `move-block-renamed` | §5.1 M1 | `M4-M1a` |
 | `move-nested-form` | §5.1 M1; §8 | `M4-M1a` |
 | `move-all-stayers-untouched` | §5.1 M2 | `M4-M1a` |
+| `move-all-stayers-with-skipped-group-before` | §5.1 M4 (byte-defined); §5.2 (mixed, skipped group uncovered) | `M4-M1b` |
+| `move-all-stayers-with-skipped-group-after` | §5.1 M4 (byte-defined); §5.2 (mixed, skipped group uncovered) | `M4-M1b` |
 | `move-out-of-line-qualifier` | §5.1 M5; §6.2 R3 | `M4-M1a` |
 | `move-unnamed-inside` | §5.1 M1; §8 (unnamed namespaces inside) | `M4-M1a` |
 | `move-extern-c-inside` | §5.1 M1; §8 (`extern "C"` inside the root) | `M4-M1a` |
@@ -54,10 +56,3 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `shape-rangefor_begin` | §15.1 (`stays()`); §4 S4; §5.1 M4; §6.2 R6c | `M4-R2` |
 | `shape-udir_qualified` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 | `shape-udir_in_namespace` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
-
-## Omitted (for the designer)
-
-- `move-all-stayers-with-skipped-group` (09 §5.1 M2/M4, §5.2, §5.3 `conditional_split`):
-  two readings of M4 + `conditional_split` disagree on whether a skipped conditional group
-  between a sole visible stayer and the root opening's brace yields a wrap or
-  `refuse(conditional_split)`. Left out per WP-177 STOP.
