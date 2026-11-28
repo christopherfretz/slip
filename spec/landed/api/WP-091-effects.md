@@ -130,6 +130,11 @@ directories are in `spec/landed/api/WP-091-queries.md`.
 | §7.7 | `effects/s7.7-failures-whose-text-is-kept` |  |
 | §7.7 | `effects/s7.7-pieces-in-one-code-value` |  |
 | §7.7 | `effects/s7.7-pieces-in-total` |  |
+| §7.8 rule 2 | `stances/stance-guard-unsupported-before-guards` |  |
+| §7.8 rule 4 | `stances/stance-refuse-is-a-finding` |  |
+| §7.8 rule 5 | `stances/stance-keep-macro-invocation` |  |
+| §7.8 rule 5 | `stances/stance-refuse-macro-body` |  |
+| §7.8 rule 6 | `stances/stance-keep-and-same-edit` |  |
 | §10.1 | `examples/swap/call-in-a-macro-argument` |  |
 | §10.1 | `examples/swap/call-made-by-a-macro` |  |
 | §10.1 | `examples/swap/file-not-owned` |  |
@@ -151,7 +156,7 @@ directories are in `spec/landed/api/WP-091-queries.md`.
 | §10.2 | `examples/rename/use-through-a-using-declaration` |  |
 | §10.2 | `examples/rename/variable-of-the-same-name` |  |
 
-76 directories, 1 xfail.
+81 directories, 1 xfail.
 <!-- /api-table -->
 
 `effects/s5.4-r4-an-edit-of-a-tier-1-range` is in the §5.4 table of
