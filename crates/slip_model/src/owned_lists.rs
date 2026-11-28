@@ -1,5 +1,5 @@
 //! Section 43 (`owned_lists`) of a map shard and its content-addressed
-//! [`OwnedList`] blob (`spec/model.md` §8, §8.10; work package WP-172 stage 1).
+//! [`OwnedList`] blob (`spec/model.md` §8, §8.11; work package WP-172 stage 1).
 //!
 //! Plain data. The binary and JSON forms and the reader's invariants live in
 //! `formats::owned_lists`.
@@ -9,7 +9,7 @@ use crate::keys::Key;
 use crate::wire::Error;
 
 /// One candidate entity in a [`Space`] of an [`OwnedList`]
-/// (`spec/model.md` §8.10).
+/// (`spec/model.md` §8.11).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Entry {
     /// Its pre-image `KeyId` (under the empty rule table).
@@ -24,7 +24,7 @@ pub struct Entry {
     pub name: String,
 }
 
-/// One namespace in an [`OwnedList`] (`spec/model.md` §8.10).
+/// One namespace in an [`OwnedList`] (`spec/model.md` §8.11).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Space {
     /// The namespace's `Key` under no rule (`kind == KeyKind::Namespace`;
@@ -41,7 +41,7 @@ pub struct Space {
     pub local: Vec<Entry>,
 }
 
-/// One owned file's owned list blob (`spec/model.md` §8.10), published under
+/// One owned file's owned list blob (`spec/model.md` §8.11), published under
 /// its content digest (`Store::publish_blob`) and named from section 43 of a
 /// map shard.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -54,7 +54,7 @@ pub struct OwnedList {
     pub spaces: Vec<Space>,
 }
 
-/// Section 43 (`owned_lists`) of a map shard (`spec/model.md` §8, §8.10).
+/// Section 43 (`owned_lists`) of a map shard (`spec/model.md` §8, §8.11).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnedLists {
     /// Content id of the encoded `Ownership` (version 3 form) the lists were

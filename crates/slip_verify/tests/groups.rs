@@ -344,6 +344,8 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
         owned_lists: None,
     };
     shard.validate()?;

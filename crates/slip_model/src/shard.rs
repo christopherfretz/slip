@@ -9,7 +9,9 @@ use crate::edits::Edits;
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
 use crate::spellings::Spellings;
+use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
+use crate::watched::WatchedRows;
 use crate::{Digest, FileRef};
 
 /// A parallel phase.
@@ -112,9 +114,16 @@ pub struct Shard {
     /// only for phase `Verify` and status `Ok`, always present (empty when
     /// the observer has no entries) in a run with rules.
     pub ownership: Option<Vec<Digest>>,
+    /// Section 36: what the verify walk saw of the run's declared dependent
+    /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
+    /// and status `Ok`.
+    pub token_use: Option<TokenUse>,
+    /// Section 37: what the map walk saw of watched dependent entries
+    /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
+    pub watched_rows: Option<WatchedRows>,
     /// Section 43: the content id of the run's `Ownership` blob and the
     /// content ids of the observer's `OwnedList` blobs, strictly ascending
-    /// (`spec/model.md` §8.10, work package WP-172); only for phase `Map` and
+    /// (`spec/model.md` §8.11, work package WP-172); only for phase `Map` and
     /// status `Ok`, present iff the map job carried the run's files (empty
     /// `lists` is valid).
     pub owned_lists: Option<OwnedLists>,

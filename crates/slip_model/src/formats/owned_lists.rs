@@ -1,8 +1,8 @@
 //! Section 43 (`owned_lists`) of a map shard and the [`OwnedList`] blob
-//! format (`spec/model.md` §8, §8.10; work package WP-172 stage 1).
+//! format (`spec/model.md` §8, §8.11; work package WP-172 stage 1).
 //!
-//! Section 43 (WP-150 took section 35; 36..=42 are left unassigned for
-//! parallel branches) holds `files: digest` (the content id of the encoded
+//! Section 43 (WP-150 took section 35; WP-154 took sections 36 and 37;
+//! 38..=42 are left unassigned for parallel branches) holds `files: digest` (the content id of the encoded
 //! `Ownership` in version 3 form) and `lists: list<digest>` (the content ids
 //! of the observer's [`OwnedList`] blobs in strictly ascending order; empty
 //! `[]` is valid so absence never reads as "nothing owned here"). Phase must
@@ -61,7 +61,7 @@ impl Loc {
     }
 }
 
-/// Section 43's invariants (`spec/model.md` §8, §8.10): phase `map`,
+/// Section 43's invariants (`spec/model.md` §8, §8.11): phase `map`,
 /// status `ok`, then list ids strictly ascending.
 pub(super) fn violation(
     x: &OwnedLists,
@@ -127,7 +127,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<OwnedLists> {
 }
 
 // ---------------------------------------------------------------------------
-// OwnedList blob format (`spec/model.md` §8.10)
+// OwnedList blob format (`spec/model.md` §8.11)
 
 const LINE_COL: &str = "line is 0 and column is not, or column is 0 and line is not";
 const LONG: &str = "longer than 4096 bytes";
@@ -204,7 +204,7 @@ impl ListOffsets {
     }
 }
 
-/// The reader rows of `OwnedList` (`spec/model.md` §8.10), in order.
+/// The reader rows of `OwnedList` (`spec/model.md` §8.11), in order.
 fn list_violation(list: &OwnedList) -> Option<(ListLoc, &'static str)> {
     // 1. `file` non-empty.
     if list.file.is_empty() {
@@ -330,7 +330,7 @@ fn read_entry(v: &Value, at: &At<'_>) -> JResult<Entry> {
 }
 
 impl OwnedList {
-    /// The blob format number this crate writes and reads (`spec/model.md` §8.10).
+    /// The blob format number this crate writes and reads (`spec/model.md` §8.11).
     pub const FORMAT: u64 = 1;
 
     /// Encodes the owned list blob. Debug-asserts [`Self::validate`].
@@ -357,7 +357,7 @@ impl OwnedList {
     }
 
     /// Decodes an owned list blob, checking the format rule, every wire
-    /// encoding and every reader row of `spec/model.md` §8.10.
+    /// encoding and every reader row of `spec/model.md` §8.11.
     pub fn from_bytes(bytes: &[u8]) -> Result<OwnedList> {
         let mut d = Decoder::new(bytes);
         let format = d.uv()?;
@@ -389,7 +389,7 @@ impl OwnedList {
         Ok(list)
     }
 
-    /// The JSON rendering (`spec/model.md` §8.10, §10).
+    /// The JSON rendering (`spec/model.md` §8.11, §10).
     pub fn to_json(&self) -> Value {
         let spaces = self
             .spaces
@@ -411,7 +411,7 @@ impl OwnedList {
         ])
     }
 
-    /// Reads the JSON rendering (`spec/model.md` §8.10, §10), checking the
+    /// Reads the JSON rendering (`spec/model.md` §8.11, §10), checking the
     /// same format rule and invariants as [`Self::from_bytes`].
     pub fn from_json(v: &Value) -> JResult<OwnedList> {
         let root = At::Root;
@@ -444,7 +444,7 @@ impl OwnedList {
         Ok(list)
     }
 
-    /// Checks the invariants of `spec/model.md` §8.10 for a value built in
+    /// Checks the invariants of `spec/model.md` §8.11 for a value built in
     /// memory.
     pub fn validate(&self) -> std::result::Result<(), String> {
         list_violation(self).map_or(Ok(()), |(l, what)| Err(format!("{}: {what}", l.path())))

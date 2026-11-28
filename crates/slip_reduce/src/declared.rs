@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, Token};
+use slip_model::edits::Piece;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::keys::{Rule, RuleTable};
+use slip_model::landings;
 use slip_model::transform::Ownership;
 
 /// §6.2's `rule_conflict`: two rules with one `(parent, kind, name, disc)`
@@ -70,10 +72,12 @@ pub(crate) fn union_of(set: &EditSet) -> BTreeSet<Rule> {
 }
 
 /// §6.2, from an edit set and the request's `ownership`: `None` for a
-/// refused one. `Err` if the set does not validate, or its rules conflict
-/// (reduce refuses such a set). A `Declared` with rules holds the run's
-/// files, which are the request's ownership (`spec/verify.md` §2,
-/// WP-110); one without rules holds none.
+/// refused one. `Err` if the set does not validate, its rules conflict
+/// (reduce refuses such a set), or its dependent pieces have no layout. A
+/// `Declared` with rules holds the run's files, which are the request's
+/// ownership (`spec/verify.md` §2, WP-110); one without rules holds none.
+/// Dependent pieces in the edits derive `tokens` from their landings
+/// (`spec/landed/edits/WP-154.md` §5.2); `set.instances` is never read.
 pub fn declared(set: &EditSet, ownership: &Ownership) -> Result<Option<Declared>, String> {
     set.validate()?;
     if set.state == SetState::Refused {
@@ -86,7 +90,24 @@ pub fn declared(set: &EditSet, ownership: &Ownership) -> Result<Option<Declared>
     let table = RuleTable::new(rules.into_iter().collect()).map_err(|e| e.to_string())?;
     let changed: BTreeSet<_> = set.changed.iter().filter(|c| c.in_force).map(|c| c.key).collect();
     let files = (!table.is_empty()).then(|| ownership.clone());
+    let has_dependent =
+        set.edits.iter().any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })));
+    let tokens = if has_dependent {
+        landings::dependent_landings(set)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|l| Token {
+                file: set.files[l.file].path.clone(),
+                lo: l.lo,
+                hi: l.hi,
+                was: l.was,
+                now: l.now,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     Declared::new(table.rules().to_vec(), changed.into_iter().collect(), Vec::new(), Vec::new())
-        .map(|d| Some(d.with_files(files)))
+        .map(|d| Some(d.with_files(files).with_tokens(tokens)))
         .map_err(|e| e.to_string())
 }

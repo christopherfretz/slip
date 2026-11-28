@@ -75,6 +75,8 @@ fn map_shard(owned_lists: Option<OwnedLists>) -> Shard {
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
         owned_lists,
     }
 }
