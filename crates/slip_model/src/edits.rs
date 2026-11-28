@@ -142,7 +142,10 @@ pub enum Reason {
     /// instantiation by a non-subject declaration named like the new name
     /// (§9.4). Added by WP-152, without a change of version.
     CapturedAtInstance = 14,
-    // 15 is reserved for WP-149 (`unsupported_role`); unlisted until it merges.
+    /// A written reference to a subject in a syntactic role the rename's
+    /// table does not serve for that target kind (§9.3, §9.5). Added by
+    /// WP-149, without a change of version.
+    UnsupportedRole = 15,
     /// A dependent name whose rows all bind a subject, of which some row has
     /// no witness in this observer (`spec/landed/edits/WP-154.md` §5.2). The
     /// one reason a claim of stance `unresolved` may carry. Added by WP-154.

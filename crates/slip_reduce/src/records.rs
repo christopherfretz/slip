@@ -419,10 +419,12 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     .get(v as usize)
     .copied()
     // 12 is unlisted (`spec/edits.md` §4.2); `rebuilt` is 13 (WP-118),
-    // `captured_at_instance` is 14 (WP-152), 15 is reserved, `outcome_only` is 16 (WP-154).
+    // `captured_at_instance` is 14 (WP-152), `unsupported_role` is 15 (WP-149),
+    // `outcome_only` is 16 (WP-154).
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
+        15 => Some(Reason::UnsupportedRole),
         16 => Some(Reason::OutcomeOnly),
         _ => None,
     })

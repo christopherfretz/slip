@@ -612,8 +612,7 @@ list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
 reader knows: a file with one is `UnknownSection`. Ids 22, 23, 30 and 35
-are not assigned on this branch (22/23 and 35 are assigned to in-flight
-packages). Sections 17, 24, 25 and 26 were added by M2, 28 by work
+are unassigned (22, 23 and 35 are reserved for in-flight packages). Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 34 by WP-144, and 36 and 37 by WP-154, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
