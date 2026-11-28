@@ -105,6 +105,7 @@ fn ok_shard(job: &Job) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     }
 }
 

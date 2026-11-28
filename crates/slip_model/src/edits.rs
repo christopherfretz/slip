@@ -135,6 +135,10 @@ pub enum Reason {
     /// instantiation by a non-subject declaration named like the new name
     /// (§9.4). Added by WP-152, without a change of version.
     CapturedAtInstance = 14,
+    /// A written reference to a subject in a syntactic role the rename's
+    /// table does not serve for that target kind (§9.3, §9.5). Added by
+    /// WP-149, without a change of version.
+    UnsupportedRole = 15,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

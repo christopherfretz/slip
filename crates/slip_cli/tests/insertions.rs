@@ -201,6 +201,7 @@ fn map_shard(
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     };
     shard.validate().unwrap();
     shard
@@ -476,6 +477,7 @@ fn insert_spelled_obligation_unseen_fails() {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     };
     verify_shard.validate().unwrap();
     let mut report = Report::new(

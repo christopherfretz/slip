@@ -116,6 +116,7 @@ fn make_shard(
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())

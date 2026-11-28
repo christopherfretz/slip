@@ -519,6 +519,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
+        15 => Some(Reason::UnsupportedRole),
         _ => None,
     })
 }

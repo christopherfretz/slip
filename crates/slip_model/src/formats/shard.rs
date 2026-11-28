@@ -14,8 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, insertions, names, negatives, open, read_container, rebuilt_use, render_container, seal,
-    spellings, verdict,
+    found, insertions, names, negatives, open, ownership, read_container, rebuilt_use,
+    render_container, seal, spellings, verdict,
 };
 
 const HEADER: u64 = 1;
@@ -33,6 +33,7 @@ const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
+const OWNERSHIP: u64 = ownership::ID;
 const INSERTIONS: u64 = insertions::ID;
 
 use super::MESSAGE_MAX;
@@ -59,6 +60,7 @@ enum Loc {
     Found(found::Loc),
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
+    Ownership(ownership::Loc),
     Insertions(insertions::Loc),
 }
 
@@ -81,6 +83,7 @@ impl Loc {
             Loc::Found(l) => l.path(),
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
+            Loc::Ownership(l) => l.path(),
             Loc::Insertions(l) => l.path(),
         }
     }
@@ -95,7 +98,7 @@ pub(super) fn is_counter_name(name: &str) -> bool {
 }
 
 /// The first violation of the shard's invariants, in section order.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, reason = "one check per section of spec/model.md §8")]
 fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     let failed = s.outcome.status == Status::Failed;
     if s.outcome.status == Status::Ok && !s.outcome.message.is_empty() {
@@ -195,16 +198,24 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Found(l), what));
     }
-    // `edits`, id 32 since WP-139, followed by `insertions`, id 38 (WP-174).
-    if let Some(e) = &s.edits {
-        if let Some((l, what)) = edits::violation(e, edits::Context { phase, status }) {
-            return Some((Loc::Edits(l), what));
-        }
-        if e.has_insertions()
-            && let Some((l, what)) = insertions::violation(e)
-        {
-            return Some((Loc::Insertions(l), what));
-        }
+    // `edits`, id 32 since WP-139.
+    if let Some(e) = &s.edits
+        && let Some((l, what)) = edits::violation(e, edits::Context { phase, status })
+    {
+        return Some((Loc::Edits(l), what));
+    }
+    // `ownership`, id 35 (WP-150).
+    if let Some(o) = &s.ownership
+        && let Some((l, what)) = ownership::violation(o, phase, status)
+    {
+        return Some((Loc::Ownership(l), what));
+    }
+    // `insertions`, id 38 (WP-174): last.
+    if let Some(e) = &s.edits
+        && e.has_insertions()
+        && let Some((l, what)) = insertions::violation(e)
+    {
+        return Some((Loc::Insertions(l), what));
     }
     None
 }
@@ -266,6 +277,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
+        (OWNERSHIP, section(s.ownership.as_ref(), |e, x| ownership::encode(e, x))),
         (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
     ];
     for (id, bytes) in &optional {
@@ -308,6 +320,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             EDITS,
             REBUILT_USE,
             EXISTING_USE,
+            OWNERSHIP,
             INSERTIONS,
         ],
     )?;
@@ -331,6 +344,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         edits,
         rebuilt_use,
         existing_use,
+        ownership,
         insertions_sec,
     ] = opened.sections;
 
@@ -474,6 +488,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (ownership, ownership_at) = match ownership {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = ownership::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -493,6 +515,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         found,
         rebuilt_use,
         existing_use,
+        ownership,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -539,6 +562,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an existing_use violation without existing_use"),
                 |o| o.of(l),
             ),
+            Loc::Ownership(l) => ownership_at.as_ref().map_or_else(
+                || unreachable!("an ownership violation without ownership"),
+                |o| o.of(l),
+            ),
             Loc::Insertions(l) => insertions_at.as_ref().map_or_else(
                 || unreachable!("an insertions violation without insertions"),
                 |o| o.of(l),
@@ -552,7 +579,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 16] = [
+const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -568,6 +595,7 @@ const SECTION_NAMES: [SectionName; 16] = [
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
+    SectionName { id: OWNERSHIP, name: "ownership", required: false },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
 ];
 
@@ -633,6 +661,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.existing_use {
         sections.push(("existing_use", existing_use::render(x)));
     }
+    if let Some(x) = &s.ownership {
+        sections.push(("ownership", ownership::render(x)));
+    }
     if let Some(x) = &s.edits
         && x.has_insertions()
     {
@@ -664,6 +695,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         edits,
         rebuilt_use,
         existing_use,
+        ownership,
         insertions_sec,
     ] = s.known
     else {
@@ -727,6 +759,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use.map(|v| rebuilt_use::read(v, &sections.key("rebuilt_use"))).transpose()?;
     let existing_use =
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
+    let ownership =
+        ownership.map(|v| ownership::read(v, &sections.key("ownership"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -746,6 +780,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         found,
         rebuilt_use,
         existing_use,
+        ownership,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

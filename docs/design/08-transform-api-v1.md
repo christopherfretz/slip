@@ -4070,6 +4070,14 @@ packages.
 | 7 | API-D2 (TB), API-G1, API-L2, API-P1 |  |
 | 8 | API-D3 (TB), API-L1 |  |
 
+**Wave 1 is cut** (2026-11-28), as work packages: API-T1 =
+[WP-181](../wp/WP-181.md), API-C2 = [WP-182](../wp/WP-182.md), API-E5 =
+[WP-183](../wp/WP-183.md), API-V1 = [WP-184](../wp/WP-184.md), API-D1a
+= [WP-185](../wp/WP-185.md), API-D4a = [WP-186](../wp/WP-186.md). 09's
+wave 1 is WP-174 to WP-180 (M4-F1 = 174, F2 = 175, R3a = 176, H1a =
+177, H1b = 178, VD = 179, V4 = 180). API-D1b, API-D1c and API-D4b
+were released by the coordinator after reading revision 5.
+
 **Released and held** (the coordinator's ruling on review 4). Wave 1
 is cut when this document merges: **API-T1, API-C2, API-E5**; **API-V1** when KS5 has
 been sent (it has a STOP for the non-manifest mode); **API-D1a** (with
@@ -4101,7 +4109,7 @@ has a package that swaps the interim for it (noted where).
 
 ### 16.2 The packages
 
-**API-T1. The written tree: parent map, `syntax`, `part`, expressions and
+**API-T1 ([WP-181](../wp/WP-181.md)). The written tree: parent map, `syntax`, `part`, expressions and
 declarations** (M; needs nothing; **cut now**)
 - Does: §3.1 for expressions, declarations and references;
   `syntax_of`, `operator_of`, `parent_node_of`, `part_of`, `child_of`,
@@ -4176,7 +4184,7 @@ declarations** (M; needs nothing; **cut now**)
 - Cost: each index one pass over the reference table, built on first
   use; `how_found` O(1).
 
-**API-V1. Values and `constant_value_of`** (M; needs nothing; **cut when
+**API-V1 ([WP-184](../wp/WP-184.md)). Values and `constant_value_of`** (M; needs nothing; **cut when
 KS5 has been sent**)
 - Does: §7.1 and §7.2 rules 1 and 7: run-time semantics; the subject's
   semantic state retained for evaluation; the snapshot, so that no
@@ -4255,7 +4263,7 @@ needs API-T1, API-V1)
 - STOP: none beyond the common ones.
 - Cost: one byte per piece.
 
-**API-C2. Fragments: the header's compile-time checks** (S; needs nothing;
+**API-C2 ([WP-182](../wp/WP-182.md)). Fragments: the header's compile-time checks** (S; needs nothing;
 **cut now**)
 - Does: `fixed_text`, the seven templates, the `consteval` lexer of
   §5.2 rule 4's table, as header code with tests that are *expected
@@ -4411,7 +4419,7 @@ needs API-E2b, API-C3)
   rejected except a wrap beside a copy of the node elsewhere).
 - Cost: none.
 
-**API-E5. Stances: `keep` and `refuse`** (S; needs nothing; **cut now**)
+**API-E5 ([WP-183](../wp/WP-183.md)). Stances: `keep` and `refuse`** (S; needs nothing; **cut now**)
 - Does: the two verbs with `stance_options` in their signatures. Only
   the default guard is accepted: any other throws `unsupported` until
   API-F2, which implements guarded stances and removes the throw.
@@ -4626,7 +4634,7 @@ KR12)
 - STOP: a shape where the braces written depend on a configuration
   (it must be refused).
 
-**API-D1a. The tree digest and the spine** (M; **TB**; needs nothing;
+**API-D1a ([WP-185](../wp/WP-185.md)). The tree digest and the spine** (M; **TB**; needs nothing;
 **released**)
 - Does: the tree digest (balanced Merkle over children) of an entity
   and of a subtree at a place, computed in the walk that computes the
@@ -4788,7 +4796,7 @@ API-C4)
 - STOP: KQ1's field list does not separate a class's layout fields
   (then this needs Kiln; stop).
 
-**API-D4a. Typed claims, root assumptions, the trusted base's checker**
+**API-D4a ([WP-186](../wp/WP-186.md)). Typed claims, root assumptions, the trusted base's checker**
 (L; **TB**; needs nothing; **released**; the evaluator swaps to KS6.
 What needs the site classes of API-D1c and the justifications of API-V4,
 rule 8's verdict and the `verdict-*` and `ledger-*`-dependent tests,

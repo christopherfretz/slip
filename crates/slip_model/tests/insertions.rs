@@ -108,6 +108,7 @@ fn shard_with(edits: Edits) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     }
 }
 

@@ -126,8 +126,8 @@ pub(crate) fn run(
     let (hits, looked) = target::seeds(&mut ctx);
     families::collect(&mut ctx);
     followers::collect(&mut ctx);
-    spec_members::collect(&mut ctx);
-    subjects::flag_unreachable(&mut ctx);
+    spec_members::collect(&mut ctx, &hits);
+    subjects::flag_unreachable(&mut ctx, &hits);
     subjects::flag_name_taken(&mut ctx);
 
     decls::claim(&mut ctx);

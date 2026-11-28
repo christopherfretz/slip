@@ -13,7 +13,11 @@ edits <id>
 state refused
 edit 0 in 0 file(s); shared 0; most observers 0; nested 0
 kept 0; unresolved 0
+reports: note 1, review 0, error 0
 refused subject_unsupported 1
+refused site_refused 1
 result <id>
 state refused
 refusal subject_unsupported: a::f (1 observer(s), first a.cpp)
+refusal site_refused unsupported_role: a.cpp:2:14: a::f (1 observer(s), first a.cpp)
+report note: a.cpp:2:14: written reference role `type` is not served by rename (1 observer(s), first a.cpp)
