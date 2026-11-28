@@ -1462,18 +1462,58 @@ fn s2_1_rule_naming_a_dependency_entity_matches_nothing() {
 // that two views key): `old` relocated into `fresh`, which read-only
 // `dep/d.h` also opens, with an owned alias and an owned using-directive
 // redirected from `old` to `fresh`. A reference writes the namespace's own
-// key (the dependency's `fresh`), so the relocation alone is `mismatch`:
-// `changed L` (the alias has a key of its own) and the directive removed
-// and added (it is keyed by its content). Declared, `changed L`, and the
-// directive's pre-image unit removed and its post-image unit created, it
-// is `verified`: what a user can declare today to get past each.
+// WP-140 / WP-143: `using namespace old;` and `namespace L = old;`
+// redirected to `fresh` (which `dep/d.h` also opens). Before WP-143 both
+// mismatched without declarations; with WP-143 alternates, `relocate old
+// => :: fresh` alone verifies (and reports the informational `surplus`
+// count for the two owned references). When `old` also has a dependency
+// part (`dep/old.h`, A4 + C2), neither reference is whole for `old`, so
+// both still fail closed without declarations, and declaring `changed L`,
+// `removed <using_directive old>`, `created <using_directive fresh>`
+// verifies.
 #[test]
 fn wp140_redirected_references_declared() {
+    // Part 1 (WP-143 turnover): no dependency `old` -> verifies without
+    // declarations, and reports `surplus rule 0 references 2 observers 1`.
     let f = Fixture::new("wp140-references");
     f.both("dep/d.h", "namespace fresh { struct D {}; }\n");
     let pre = "#include \"dep/d.h\"\nnamespace old { int f(int x) { return x; } }\nnamespace L = old;\nusing namespace old;\nint u0() { return L::f(1) + f(2); }\n";
     f.write("s/u0.cpp", pre);
     f.write("post/u0.cpp", &pre.replace("old", "fresh"));
+    f.db(&["u0.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate old => :: fresh\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
+    assert!(out.stdout.contains("\nsurplus rule 0 references 2 observers 1\n"), "{out:?}");
+    assert_eq!(
+        json::write_compact(get(&report, "agreement.surplus")).unwrap(),
+        r#"[{"rule":0,"references":2,"observers":1}]"#
+    );
+
+    // Part 2 (A4 + C2): `old` also has a dependency part -> fails closed
+    // without declarations; declaring `changed L` and the directive's
+    // removal/creation verifies.
+    let f = Fixture::new("wp140-references-both-deps");
+    f.both("dep/d.h", "namespace fresh { struct D {}; }\n");
+    f.both("dep/old.h", "namespace old { int dep_fn(); }\n");
+    let pre = "#include \"dep/d.h\"\n#include \"dep/old.h\"\nnamespace old { int f(int x) { return x; } }\nnamespace L = old;\nusing namespace old;\nint u0() { return L::f(1) + f(2); }\n";
+    f.write("s/u0.cpp", pre);
+    f.write(
+        "post/u0.cpp",
+        &pre.replace("namespace old", "namespace fresh")
+            .replace("= old", "= fresh")
+            .replace("using namespace old", "using namespace fresh"),
+    );
     f.db(&["u0.cpp"]);
     let plan = f.parse();
     let mut s = Vec::new();

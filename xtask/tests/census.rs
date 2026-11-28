@@ -83,7 +83,7 @@ fn digests_of(indeterminate: u64) -> Digests {
         digest: d(1),
         units: None,
     }];
-    Digests { scheme: digests::SCHEME, tu: digests::tu_digest(&groups), groups }
+    Digests { scheme: digests::SCHEME, tu: digests::tu_digest(&groups), groups, alt: None }
 }
 
 fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> Shard {
@@ -116,6 +116,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         negatives: (status != Status::Failed).then(Vec::new),
         found: None,
         rebuilt_use: None,
+        surplus: None,
     }
 }
 

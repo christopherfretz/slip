@@ -33,5 +33,6 @@ pub mod spelling;
 
 pub use compare::{
     AtSums, CompareError, Comparison, Exemptions, at_sums, comparable, compare_groups,
-    names_changed, unverifiable, verdict, verified,
+    compare_groups_with_alternates, names_changed, taken_alternates, unverifiable, verdict,
+    verified,
 };

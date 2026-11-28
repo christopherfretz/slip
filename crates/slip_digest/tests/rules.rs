@@ -307,11 +307,86 @@ struct Expected {
     /// The `relied` and `declares` lines (WP-118), their words joined by
     /// one space.
     rebuilt: BTreeSet<String>,
+    /// `alternate <written> => <alt>` lines (WP-143): every alternate step 1a
+    /// takes against the pre-image.
+    alternates: BTreeSet<String>,
+    /// `opening <namespace>` lines (WP-143 F3): expected missing owned-opening notes.
+    openings: BTreeSet<String>,
+    /// `surplus <rule_line> <count>` lines (WP-143 Item 5), optional.
+    surplus: Vec<(usize, u64)>,
 }
 
 fn expected(dir: &Path, file: &str) -> Result<Expected, String> {
     let text = std::fs::read_to_string(dir.join(file)).unwrap_or_default();
     expected_text(&text, file)
+}
+
+fn parse_wp143_line(
+    l: &str,
+    file: &str,
+    n: usize,
+    alternates: &mut BTreeSet<String>,
+    openings: &mut BTreeSet<String>,
+    surplus: &mut Vec<(usize, u64)>,
+) -> Result<bool, String> {
+    if let Some(rest) = l.strip_prefix("alternate ") {
+        if !rest.contains(" => ") {
+            return Err(format!("{file}:{n}: `{l}` is not `alternate <written> => <alt>`"));
+        }
+        alternates.insert(rest.trim().to_owned());
+        return Ok(true);
+    }
+    if let Some(ns) = l.strip_prefix("opening ") {
+        openings.insert(ns.trim().to_owned());
+        return Ok(true);
+    }
+    if let Some(rest) = l.strip_prefix("surplus ") {
+        let w: Vec<&str> = rest.split_whitespace().collect();
+        let parsed = match w.as_slice() {
+            [line, count] => line.parse::<usize>().ok().zip(count.parse::<u64>().ok()),
+            _ => None,
+        };
+        surplus
+            .push(parsed.ok_or_else(|| {
+                format!("{file}:{n}: `{l}` is not `surplus <rule_line> <count>`")
+            })?);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn parse_rebuilt_line(
+    l: &str,
+    file: &str,
+    n: usize,
+    rebuilt: &mut BTreeSet<String>,
+) -> Result<bool, String> {
+    if !l.starts_with("relied ") && !l.starts_with("declares ") {
+        return Ok(false);
+    }
+    let w: Vec<&str> = l.split_whitespace().collect();
+    let ok = match w.as_slice() {
+        ["relied", _, ..] => true,
+        ["declares", _, "rule", rule, "mapped", mapped, "left", left, rest @ ..] => {
+            [rule, mapped, left].iter().all(|v| v.parse::<u64>().is_ok())
+                && match rest {
+                    [] => true,
+                    ["left_kept", kept] => kept.parse::<u64>().is_ok_and(|k| k > 0),
+                    _ => false,
+                }
+        }
+        _ => false,
+    };
+    if !ok {
+        return Err(format!(
+            "{file}:{n}: `{l}` is not `relied <file>…` or `declares <file> rule <n> \
+             mapped <n> left <n> [left_kept <n>]`"
+        ));
+    }
+    if !rebuilt.insert(w.join(" ")) {
+        return Err(format!("{file}:{n}: `{l}` is given twice"));
+    }
+    Ok(true)
 }
 
 fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
@@ -324,39 +399,26 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
             || l == "lists empty"
             || l.starts_with("relied ")
             || l.starts_with("declares ")
+            || l.starts_with("alternate ")
+            || l.starts_with("opening ")
+            || l.starts_with("surplus ")
     })?;
     let mut rebuilt = BTreeSet::new();
+    let mut alternates = BTreeSet::new();
+    let mut openings = BTreeSet::new();
+    let mut surplus = Vec::new();
     let mut uses = Vec::new();
     let (mut collisions, mut refused) = (0, None);
     let mut lists: Option<Vec<String>> = None;
     for (n, l) in own {
+        if parse_wp143_line(&l, file, n, &mut alternates, &mut openings, &mut surplus)? {
+            continue;
+        }
         if l == "lists empty" {
             lists.get_or_insert_with(Vec::new);
             continue;
         }
-        if l.starts_with("relied ") || l.starts_with("declares ") {
-            let w: Vec<&str> = l.split_whitespace().collect();
-            let ok = match w.as_slice() {
-                ["relied", _, ..] => true,
-                ["declares", _, "rule", rule, "mapped", mapped, "left", left, rest @ ..] => {
-                    [rule, mapped, left].iter().all(|v| v.parse::<u64>().is_ok())
-                        && match rest {
-                            [] => true,
-                            ["left_kept", kept] => kept.parse::<u64>().is_ok_and(|k| k > 0),
-                            _ => false,
-                        }
-                }
-                _ => false,
-            };
-            if !ok {
-                return Err(format!(
-                    "{file}:{n}: `{l}` is not `relied <file>…` or `declares <file> rule <n> \
-                     mapped <n> left <n> [left_kept <n>]`"
-                ));
-            }
-            if !rebuilt.insert(w.join(" ")) {
-                return Err(format!("{file}:{n}: `{l}` is given twice"));
-            }
+        if parse_rebuilt_line(&l, file, n, &mut rebuilt)? {
             continue;
         }
         if l.starts_with("made ") || l.starts_with("fixed ") {
@@ -400,7 +462,18 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
             format!("expect.txt:{n}: `{l}` is not `use <line> via <n> direct <n> [kept_via <n>]`")
         })?);
     }
-    Ok(Expected { lines, exact, uses, collisions, refused, lists, rebuilt })
+    Ok(Expected {
+        lines,
+        exact,
+        uses,
+        collisions,
+        refused,
+        lists,
+        rebuilt,
+        alternates,
+        openings,
+        surplus,
+    })
 }
 
 /// The lines of `rules.txt` (absent: none).
@@ -598,6 +671,7 @@ fn post_side(
                 made: Vec::new(),
                 fixed: Vec::new(),
                 rebuilt: RebuiltOutput::default(),
+                namespace_surplus: Vec::new(),
                 ..first.clone()
             };
             if !off.rule_use.is_empty()
@@ -605,6 +679,7 @@ fn post_side(
                 || !off.made.is_empty()
                 || !off.fixed.is_empty()
                 || off.rebuilt != RebuiltOutput::default()
+                || !off.namespace_surplus.is_empty()
                 || cleared != off
             {
                 return Err("the post-image under its table: rule_use on and off differ".into());
@@ -659,31 +734,199 @@ fn declared(d: &Digested, key: &slip_model::Digest) -> Vec<(GroupClass, slip_mod
         .collect()
 }
 
-/// The judgment of a case (the head of this file).
-fn judge(e: &Expected, a: &Digested, b: &Digested) -> Result<(), String> {
-    let lines = common::pairs::without_names(&e.lines);
-    if lines.is_empty() {
-        if e.exact {
-            return Err("`exact derived` in an equal case".into());
+/// Declared and `tu` units of `b` after step 1a (`spec/verify.md` §4,
+/// WP-143) against `a`, grouped by key: `(class, digest, flags)` sorted.
+fn declared_after_step1a(
+    a: &Digested,
+    b: &Digested,
+) -> std::collections::BTreeMap<slip_model::Digest, Vec<(GroupClass, slip_model::Digest, u64)>> {
+    let alts = b.output.digests.alt.as_ref().map_or(&[][..], |x| x.alternates.as_slice());
+    let mut out: std::collections::BTreeMap<
+        slip_model::Digest,
+        Vec<(GroupClass, slip_model::Digest, u64)>,
+    > = std::collections::BTreeMap::new();
+    for g in &b.output.digests.groups {
+        if g.class == GroupClass::Derived {
+            continue;
         }
-        let (ia, _) = hard(a);
-        let (ib, _) = hard(b);
-        let mut problems: Vec<String> =
-            ia.iter().map(|n| format!("side A: indeterminate {n}")).collect();
-        problems.extend(ib.iter().map(|n| format!("side B: indeterminate {n}")));
+        let q_units = g.units.as_deref().unwrap_or(&[]);
+        let p_units = a
+            .output
+            .digests
+            .groups
+            .iter()
+            .find(|pg| pg.class == g.class && pg.file == g.file)
+            .and_then(|pg| pg.units.as_deref())
+            .unwrap_or(&[]);
+        let group_alts: Vec<_> =
+            alts.iter().filter(|x| x.class == g.class && x.file == g.file).collect();
+        let in_pg = |k, d| p_units.binary_search_by_key(&(k, d), |u| (u.key, u.digest)).is_ok();
+        let active_in_qg = |k, d| {
+            q_units
+                .binary_search_by_key(&(k, d), |u| (u.key, u.digest))
+                .ok()
+                .is_some_and(|i| !q_units[i].is_indeterminate())
+        };
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for x in group_alts {
+            if !active_in_qg(x.written_key, x.written_digest) {
+                continue;
+            }
+            if in_pg(x.alt_key, x.alt_digest) {
+                if !in_pg(x.written_key, x.written_digest) {
+                    removed.push((x.written_key, x.written_digest));
+                }
+                added.push((x.alt_key, x.alt_digest));
+            }
+        }
+        let mut after: Vec<slip_model::digests::Unit> =
+            q_units.iter().copied().filter(|u| !removed.contains(&(u.key, u.digest))).collect();
+        for (key, digest) in added {
+            after.push(slip_model::digests::Unit { key, digest, flags: 0 });
+        }
+        after.sort_unstable_by_key(|u| (u.key, u.digest));
+        after.dedup_by(|x, y| {
+            if y.key == x.key && y.digest == x.digest {
+                y.flags |= x.flags;
+                true
+            } else {
+                false
+            }
+        });
+        for u in after {
+            out.entry(u.key).or_default().push((g.class, u.digest, u.flags));
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_unstable();
+    }
+    out
+}
+
+/// Checks `slip_verify::at_sums` and `compare_groups_with_alternates` agree
+/// over `G` and over all groups on `(a, b)` (WP-143 exactness on real C++).
+fn check_verify_exactness(a: &Digested, b: &Digested) -> Result<(), String> {
+    let pre = &a.output.digests;
+    let post = &b.output.digests;
+    slip_verify::comparable(pre, post).map_err(|e| format!("comparable: {e}"))?;
+    let pre_all: Vec<&_> = pre.groups.iter().collect();
+    let post_all: Vec<&_> = post.groups.iter().collect();
+    let alts = post.alt.as_ref().map_or(&[][..], |x| x.alternates.as_slice());
+    let ex = slip_verify::Exemptions::none();
+    let full = slip_verify::compare_groups_with_alternates(&pre_all, &post_all, alts, &ex)
+        .map_err(|e| format!("compare_groups_with_alternates(all): {e}"))?;
+    match slip_verify::at_sums(pre, post) {
+        slip_verify::AtSums::Equal => {
+            if !full.findings.is_empty() || full.only_pre != 0 || full.only_post != 0 {
+                return Err(format!(
+                    "at_sums returned Equal, but full comparison gave findings={:?}, only_pre={}, only_post={}",
+                    full.findings, full.only_pre, full.only_post
+                ));
+            }
+        }
+        slip_verify::AtSums::Differing(g) => {
+            let in_g = |grp: &&slip_model::digests::Group| {
+                g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
+            };
+            let pre_g: Vec<&_> = pre.groups.iter().filter(in_g).collect();
+            let post_g: Vec<&_> = post.groups.iter().filter(in_g).collect();
+            let restricted =
+                slip_verify::compare_groups_with_alternates(&pre_g, &post_g, alts, &ex)
+                    .map_err(|e| format!("compare_groups_with_alternates(G): {e}"))?;
+            if restricted != full {
+                return Err(format!(
+                    "at_sums restriction to G disagreed with full comparison:\n  restricted={restricted:?}\n  full={full:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn judge_equal_case(
+    e: &Expected,
+    a: &Digested,
+    b: &Digested,
+    alt_problems: Vec<String>,
+) -> Result<(), String> {
+    if e.exact {
+        return Err("`exact derived` in an equal case".into());
+    }
+    let (ia, _) = hard(a);
+    let (ib, _) = hard(b);
+    let mut problems: Vec<String> =
+        ia.iter().map(|n| format!("side A: indeterminate {n}")).collect();
+    problems.extend(ib.iter().map(|n| format!("side B: indeterminate {n}")));
+    problems.extend(alt_problems);
+    if b.output.digests.alt.is_none() {
         if let Err(p) = common::pairs::judge_equal(a, b) {
             problems.push(p);
         }
-        problems.extend(common::pairs::judge_names(&e.lines, a, b, true));
-        return if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) };
+    } else {
+        let pre_all: Vec<&_> = a.output.digests.groups.iter().collect();
+        let post_all: Vec<&_> = b.output.digests.groups.iter().collect();
+        let alts = b.output.digests.alt.as_ref().map_or(&[][..], |x| x.alternates.as_slice());
+        let cmp = slip_verify::compare_groups_with_alternates(
+            &pre_all,
+            &post_all,
+            alts,
+            &slip_verify::Exemptions::none(),
+        )
+        .map_err(|err| format!("compare_groups_with_alternates: {err}"))?;
+        if !cmp.findings.is_empty() || cmp.only_pre != 0 || cmp.only_post != 0 {
+            let names: Vec<String> = cmp
+                .findings
+                .iter()
+                .map(|f| {
+                    let nm = f.key.map_or_else(
+                        || "-".to_owned(),
+                        |k| if a.units.contains_key(&k) { a.name(&k) } else { b.name(&k) },
+                    );
+                    format!("{:?} {nm}", f.kind)
+                })
+                .collect();
+            problems.push(format!(
+                "expected equal after step 1a, got findings={names:?}, only_pre={}, only_post={}",
+                cmp.only_pre, cmp.only_post
+            ));
+        }
+    }
+    problems.extend(common::pairs::judge_names(&e.lines, a, b, true));
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// The judgment of a case (the head of this file).
+fn judge(e: &Expected, a: &Digested, b: &Digested) -> Result<(), String> {
+    check_verify_exactness(a, b)?;
+    let taken: BTreeSet<String> =
+        slip_verify::taken_alternates(&a.output.digests, &b.output.digests)
+            .into_iter()
+            .map(|t| format!("{} => {}", b.name(&t.written_key), a.name(&t.alt_key)))
+            .collect();
+    let mut alt_problems = Vec::new();
+    if taken != e.alternates {
+        let missing: Vec<_> = e.alternates.difference(&taken).collect();
+        let extra: Vec<_> = taken.difference(&e.alternates).collect();
+        alt_problems.push(format!(
+            "alternates taken: expected but not taken: {missing:?}; taken but not expected: {extra:?}"
+        ));
+    }
+    let lines = common::pairs::without_names(&e.lines);
+    if lines.is_empty() {
+        return judge_equal_case(e, a, b, alt_problems);
     }
     let (ia, ka) = hard(a);
     let (ib, kb) = hard(b);
     let indet: BTreeSet<_> = ka.union(&kb).copied().collect();
     let mut got: BTreeSet<Expect> = ia.union(&ib).cloned().map(Expect::Indeterminate).collect();
-    let keys: BTreeSet<_> = a.units.keys().chain(b.units.keys()).copied().collect();
+    let db_after = declared_after_step1a(a, b);
+    let keys: BTreeSet<_> =
+        a.units.keys().chain(b.units.keys()).chain(db_after.keys()).copied().collect();
     for k in keys.iter().filter(|k| !indet.contains(k)) {
-        let (da, db) = (declared(a, k), declared(b, k));
+        let mut da = declared(a, k);
+        da.sort_unstable();
+        let db = db_after.get(k).cloned().unwrap_or_default();
         let name = if a.units.contains_key(k) { a.name(k) } else { b.name(k) };
         match (da.is_empty(), db.is_empty()) {
             (true, true) => {}
@@ -726,6 +969,7 @@ fn judge(e: &Expected, a: &Digested, b: &Digested) -> Result<(), String> {
         }
     }
     let mut problems = common::pairs::judge_names(&e.lines, a, b, false);
+    problems.extend(alt_problems);
     if got != lines {
         let missing: Vec<String> = lines.difference(&got).map(Expect::line).collect();
         let extra: Vec<String> = got.difference(&lines).map(Expect::line).collect();
@@ -863,6 +1107,45 @@ fn rebuilt_properties(
     }
 }
 
+fn check_openings_and_surplus(e: &Expected, post: &Post, problems: &mut Vec<String>) {
+    if !e.openings.is_empty() {
+        let got_openings: BTreeSet<String> = post
+            .digested
+            .output
+            .namespace_openings
+            .iter()
+            .map(|o| {
+                assert!(
+                    o.note().contains("add `namespace "),
+                    "F3 note should tell user to add the owned opening: {}",
+                    o.note()
+                );
+                o.namespace.clone()
+            })
+            .collect();
+        if got_openings != e.openings {
+            problems.push(format!("openings: expected {:?}, got {:?}", e.openings, got_openings));
+        }
+    }
+    for &(line, want) in &e.surplus {
+        let Some((_, rule)) = post.table.rules.iter().find(|(l, _)| *l == line) else {
+            problems.push(format!("`surplus {line}`: no rule on line {line} of rules.txt"));
+            continue;
+        };
+        let idx = post.table.table.rules().iter().position(|r| r == rule).map(|i| i as u64);
+        let got = post
+            .digested
+            .output
+            .namespace_surplus
+            .iter()
+            .find(|s| Some(s.rule) == idx)
+            .map_or(0, |s| s.references);
+        if got != want {
+            problems.push(format!("surplus {line}: expected {want}, got {got}"));
+        }
+    }
+}
+
 /// One ownership of a case, judged by `e`.
 fn one(
     dir: &Path,
@@ -887,6 +1170,7 @@ fn one(
     if let Err(p) = judge(e, a, &post.digested) {
         problems.push(p);
     }
+    check_openings_and_surplus(e, &post, &mut problems);
     // An equal case under rules that would be equal without them shows
     // nothing of the rules, unless `rules.txt` says so (`# vacuous`).
     let vacuous_ok = std::fs::read_to_string(dir.join("rules.txt"))

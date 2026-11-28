@@ -228,6 +228,7 @@ fn write_part(
         view: None,
         denotes: None,
         emitted,
+        alternates: Vec::new(),
     }
 }
 
@@ -1107,6 +1108,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         view: None,
         denotes: None,
         emitted: false,
+        alternates: Vec::new(),
     }
 }
 

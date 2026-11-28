@@ -3,7 +3,7 @@
 //! Plain data. The binary and JSON forms are implemented in `formats`
 //! (work package WP-006).
 
-use crate::agreement::{Binding, RebuiltUse, RuleUse};
+use crate::agreement::{Binding, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
@@ -96,6 +96,11 @@ pub struct Shard {
     /// package WP-118); only for phase `Verify` and status `Ok`, and
     /// absent when it would be empty.
     pub rebuilt_use: Option<RebuiltUse>,
+    /// Section 23: per namespace rule, how many owned whole-namespace
+    /// references in this observer name a namespace with a surplus part
+    /// (`spec/verify.md` §8, §9.1; WP-143); only for phase `Verify` and
+    /// status `Ok`, and absent when empty.
+    pub surplus: Option<Vec<Surplus>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

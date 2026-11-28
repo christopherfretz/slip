@@ -1,0 +1,6 @@
+# WP-141 T6 (kills mutation 9): x.h has untouched using namespace acme; (with alternate
+# <using_directive legacy>), while y.h deletes using namespace legacy;. Because step 1a is
+# per group, x.h's alternate does NOT absorb y.h's deletion.
+removed <using_directive legacy>
+use 1 via 1 direct 0
+surplus 1 1

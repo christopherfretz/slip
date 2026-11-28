@@ -15,10 +15,16 @@
 
 use std::collections::BTreeSet;
 
-use slip_model::digests::{Digests, Group, GroupClass, SCHEME, Unit, group_digest, tu_digest};
+use slip_model::digests::{
+    AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, SCHEME, Unit, alt_group_units,
+    group_digest, tu_alt_digest, tu_digest,
+};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
-use slip_verify::{AtSums, Comparison, Exemptions, at_sums, comparable, compare_groups, verdict};
+use slip_verify::{
+    AtSums, Comparison, Exemptions, at_sums, comparable, compare_groups,
+    compare_groups_with_alternates, verdict,
+};
 
 const SEED: u64 = 0x5eed_0016_c0de_f00d;
 const CASES: usize = 12_000;
@@ -237,7 +243,7 @@ fn digests(img: &Image) -> Digests {
         g.indeterminate = units.iter().filter(|u| u.is_indeterminate()).count() as u64;
         g.digest = group_digest(units);
     }
-    Digests { scheme: SCHEME, tu: tu_digest(&groups), groups }
+    Digests { scheme: SCHEME, tu: tu_digest(&groups), groups, alt: None }
 }
 
 fn exemptions(rng: &mut Rng, keys: &BTreeSet<Digest>) -> Exemptions {
@@ -335,6 +341,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
     };
     shard.validate()?;
     cov.used += u64::from(!full.used.is_empty());
@@ -597,4 +604,160 @@ fn s4_4_through_groups() {
     );
     assert_eq!(cmp.findings, vec![finding(FindingKind::Changed, 1, ah, Some(1), None)]);
     assert_eq!((cmp.only_pre, cmp.only_post), (0, 0));
+}
+
+// WP-143 §4.1: restricting §4 + step 1a to `G` (including `tu_alt` and
+// per-group alternate sums) is exact over thousands of generated pairs with
+// alternates: equal sums, equal alternate sums, `tu_alt` fast paths, mixed
+// groups, C1-style overlapping alternates, C7-style partial alternates, and
+// indeterminate groups with alternates.
+fn attach_random_alternates(
+    rng: &mut Rng,
+    pre: &Digests,
+    post: &mut Digests,
+    indet_with_alt: &mut u64,
+) {
+    let mut alts: Vec<Alternate> = Vec::new();
+    for g in &post.groups {
+        if g.class == GroupClass::Derived {
+            continue;
+        }
+        let units = g.units.as_deref().unwrap();
+        let pre_units = pre
+            .groups
+            .iter()
+            .find(|pg| pg.class == g.class && pg.file == g.file)
+            .and_then(|pg| pg.units.as_deref())
+            .unwrap_or(&[]);
+        for u in units {
+            if u.is_indeterminate() || !rng.chance(30) {
+                continue;
+            }
+            let (ak, ad) = if !pre_units.is_empty() && rng.chance(70) {
+                let pick = &pre_units[rng.below(pre_units.len() as u64) as usize];
+                (pick.key, pick.digest)
+            } else {
+                (key(rng.below(12)), dg(rng.below(4)))
+            };
+            if (ak, ad) != (u.key, u.digest) {
+                alts.push(Alternate {
+                    class: g.class,
+                    file: g.file.clone(),
+                    written_key: u.key,
+                    written_digest: u.digest,
+                    alt_key: ak,
+                    alt_digest: ad,
+                });
+            }
+        }
+    }
+    if alts.is_empty() {
+        return;
+    }
+    alts.sort();
+    alts.dedup();
+    let mut alt_groups = Vec::new();
+    for g in &post.groups {
+        let ga: Vec<Alternate> =
+            alts.iter().filter(|a| a.class == g.class && a.file == g.file).cloned().collect();
+        if ga.is_empty() {
+            continue;
+        }
+        if g.indeterminate > 0 {
+            *indet_with_alt += 1;
+            continue;
+        }
+        let au = alt_group_units(g.units.as_deref().unwrap(), &ga);
+        alt_groups.push(AltGroupSum {
+            class: g.class,
+            file: g.file.clone(),
+            count: au.len() as u64,
+            digest: group_digest(&au),
+        });
+    }
+    let tu_alt = tu_alt_digest(&post.groups, &alt_groups);
+    post.alt = Some(AltDigests { tu: tu_alt, groups: alt_groups, alternates: alts });
+}
+
+#[test]
+fn s4_1_restriction_to_g_exact_with_alternates() {
+    let mut rng = Rng(0x1430_a17e_c0de_5eed);
+    let (mut alt_equal_tu, mut alt_group_skipped, mut mixed_group, mut indet_with_alt) =
+        (0u64, 0u64, 0u64, 0u64);
+    for case in 0..4_000 {
+        let pre_img = base(&mut rng);
+        let mut post_img = pre_img.clone();
+        let mut next_key = 32u64;
+        let mut dummy = Coverage::default();
+        for _ in 0..rng.below(4) {
+            edit(&mut rng, &mut post_img, &mut next_key, &mut dummy);
+        }
+        let pre = digests(&pre_img);
+        let mut post = digests(&post_img);
+        attach_random_alternates(&mut rng, &pre, &mut post, &mut indet_with_alt);
+        comparable(&pre, &post).expect("comparable");
+        let keys: BTreeSet<Digest> = pre
+            .groups
+            .iter()
+            .chain(&post.groups)
+            .flat_map(|g| g.units.as_deref().unwrap_or(&[]))
+            .map(|u| u.key)
+            .collect();
+        let ex = exemptions(&mut rng, &keys);
+        let post_alts = post.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+        let all_pre: Vec<&Group> = pre.groups.iter().collect();
+        let all_post: Vec<&Group> = post.groups.iter().collect();
+        let full = compare_groups_with_alternates(&all_pre, &all_post, post_alts, &ex)
+            .expect("full comparison");
+        // Verify order independence on reversed alternates too.
+        let mut rev = post_alts.to_vec();
+        rev.reverse();
+        let full_rev = compare_groups_with_alternates(&all_pre, &all_post, &rev, &ex)
+            .expect("reversed comparison");
+        assert_eq!(full, full_rev, "case {case}: order dependence");
+
+        match at_sums(&pre, &post) {
+            AtSums::Equal => {
+                if pre.tu != post.tu {
+                    alt_equal_tu += 1;
+                }
+                assert!(
+                    full.findings.is_empty()
+                        && full.only_pre == 0
+                        && full.only_post == 0
+                        && full.used.is_empty(),
+                    "case {case}: at_sums Equal disagreed with full: {full:?}"
+                );
+            }
+            AtSums::Differing(g) => {
+                let in_g = |gr: &&Group| {
+                    g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(gr.class, &gr.file)))
+                        .is_ok()
+                };
+                if let Some(a) = &post.alt {
+                    for ag in &a.groups {
+                        let outside = g
+                            .binary_search_by(|(c, f)| {
+                                (*c, f.as_slice()).cmp(&(ag.class, &ag.file))
+                            })
+                            .is_err();
+                        if outside {
+                            alt_group_skipped += 1;
+                        } else {
+                            mixed_group += 1;
+                        }
+                    }
+                }
+                let sel_pre: Vec<&Group> = pre.groups.iter().filter(in_g).collect();
+                let sel_post: Vec<&Group> = post.groups.iter().filter(in_g).collect();
+                let narrow = compare_groups_with_alternates(&sel_pre, &sel_post, post_alts, &ex)
+                    .expect("narrow comparison");
+                assert_eq!(narrow, full, "case {case}: restriction to G disagreed with full");
+            }
+        }
+    }
+    assert!(alt_equal_tu > 0, "must hit tu_alt fast path");
+    assert!(alt_group_skipped > 0, "must hit per-group alt sum skip");
+    assert!(mixed_group > 0, "must hit mixed group in G");
+    assert!(indet_with_alt > 0, "must hit indeterminate group with alternate");
 }

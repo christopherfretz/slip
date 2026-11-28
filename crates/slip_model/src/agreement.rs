@@ -100,3 +100,17 @@ pub struct Declares {
     pub left: u64,
     pub left_kept: u64,
 }
+
+/// One row of section 23, `surplus` (`spec/verify.md` §8, §9.1, §9.4;
+/// WP-143): for one namespace rule, how many owned whole-namespace
+/// references in this observer name a namespace that holds both an owned
+/// part the rule maps and a dependency part (the surplus, T1 and T2).
+/// Purely informational; never affects the verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Surplus {
+    /// The rule's index in `Declared.rules`.
+    pub rule: u64,
+    /// Owned whole-namespace references in this observer with a surplus from
+    /// this rule (at least 1).
+    pub references: u64,
+}

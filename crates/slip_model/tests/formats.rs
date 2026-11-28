@@ -141,6 +141,7 @@ fn sample_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
     }
 }
 
@@ -167,6 +168,7 @@ fn failed_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
     }
 }
 
@@ -474,6 +476,7 @@ fn small_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
     }
 }
 
@@ -1131,7 +1134,7 @@ fn unknown_critical_sections() {
     sections.push((5, Vec::new()));
     let e = Plan::from_bytes(&sealed(*b"PLAN", &sections)).unwrap_err();
     assert_eq!(e.kind, ErrorKind::UnknownSection);
-    for id in [5u64, 16, 18, 20, 22, 23, 30, 63] {
+    for id in [5u64, 16, 17, 18, 19, 20, 25, 30, 63] {
         let mut sections = raw_shard_sections(&small_shard());
         sections.push((id, Vec::new()));
         let bytes = sealed(*b"SHRD", &sections);

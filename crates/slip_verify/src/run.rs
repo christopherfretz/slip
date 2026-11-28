@@ -554,6 +554,10 @@ pub struct Report {
     names: BTreeMap<Digest, NameGroup>,
     /// Section 33's fold (WP-118).
     rebuilt: RebuiltFold,
+    /// Section 23's fold (WP-143 Item 5): per rule, `(references, observers)`
+    /// across `verified` and `mismatch` shards. Purely informational; never
+    /// affects the verdict.
+    surplus: BTreeMap<u64, (u64, u64)>,
     /// Accepted `ok` observers whose `digest.invalid.unmarked` counter (on the
     /// post-image, the pre-image via `verify.invalid.unmarked.pre`, or an
     /// `unchanged` map shard) is non-zero (WP-136, `spec/digest.md` §10): an
@@ -610,6 +614,7 @@ impl Report {
             names: BTreeMap::new(),
             identities: None,
             rebuilt,
+            surplus: BTreeMap::new(),
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
         }
@@ -812,6 +817,20 @@ impl Report {
                     return Err(format!(
                         "the shard's rebuilt_use names rule {}; the run has {n}",
                         d.rule
+                    ));
+                }
+            }
+            if let Some(surplus) = &s.surplus {
+                if !self.has_rules() {
+                    return Err(
+                        "the shard has a surplus section and the run has no rule".to_owned()
+                    );
+                }
+                let n = self.rules as u64;
+                if let Some(x) = surplus.iter().find(|x| x.rule >= n) {
+                    return Err(format!(
+                        "the shard's surplus names rule {}; the run has {n}",
+                        x.rule
                     ));
                 }
             }
@@ -1186,6 +1205,15 @@ impl Report {
                 }
             }
         }
+        // WP-143 Item 5: informational surplus counts over `verified` and
+        // `mismatch` shards, folded per rule.
+        if let (true, Some(surplus)) = (fold, &s.surplus) {
+            for x in surplus {
+                let entry = self.surplus.entry(x.rule).or_default();
+                entry.0 = entry.0.saturating_add(x.references);
+                entry.1 += 1;
+            }
+        }
         // WP-118 R7.3: section 33, whatever the verdict.
         if let Some(r) = &s.rebuilt_use {
             let fold = &mut self.rebuilt;
@@ -1308,6 +1336,13 @@ impl Report {
     /// of `Declared.rules`. Empty for a run without rules.
     pub fn unused(&self) -> Vec<u64> {
         (0u64..).zip(&self.used_rules).filter(|(_, u)| !**u).map(|(i, _)| i).collect()
+    }
+
+    /// Per-rule surplus reference counts folded across `verified` and
+    /// `mismatch` observers (`spec/verify.md` §8, §9.4; WP-143 Item 5):
+    /// `(rule, references, observers)`, ascending by rule; informational.
+    pub fn surplus(&self) -> Vec<(u64, u64, u64)> {
+        self.surplus.iter().map(|(&rule, &(refs, obs))| (rule, refs, obs)).collect()
     }
 
     /// The outcome of every obligation of the overlay (§10.3, §10.6), in
@@ -1555,11 +1590,26 @@ impl Report {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut members = vec![
             ("rules", uv(self.rules as u64)),
             ("stale", Value::Array(stale)),
             ("unused", Value::Array(self.unused().into_iter().map(uv).collect())),
-        ])
+        ];
+        if !self.surplus.is_empty() {
+            let surplus = self
+                .surplus
+                .iter()
+                .map(|(&rule, &(references, observers))| {
+                    obj(vec![
+                        ("rule", uv(rule)),
+                        ("references", uv(references)),
+                        ("observers", uv(observers)),
+                    ])
+                })
+                .collect();
+            members.push(("surplus", Value::Array(surplus)));
+        }
+        obj(members)
     }
 
     /// WP-118 R7.3 `rebuilt`: every entry in its order with the observers
@@ -1870,6 +1920,12 @@ impl Report {
             }
             for r in unused {
                 let _ = writeln!(out, "unused rule {r}");
+            }
+            for (&rule, &(references, observers)) in &self.surplus {
+                let _ = writeln!(
+                    out,
+                    "surplus rule {rule} references {references} observers {observers}"
+                );
             }
             let unverifiable = self.states[State::Unverifiable.index()];
             if unverifiable > 0 {
