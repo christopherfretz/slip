@@ -1,0 +1,4 @@
+spec: edits.md §9.3 (Elaborated: a friend naming a member of every specialisation of a class template with no out-of-line definition; WP-149, was s9_5-unreachable-friend-of-dependent-member-declared-only)
+from: n::S::f
+to: g
+kind: function
