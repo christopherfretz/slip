@@ -105,14 +105,6 @@ pub(crate) fn collect(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
         return;
     }
     let named: HashSet<DeclId> = ctx.named.old.iter().map(|d| d.decl).collect();
-    // Entities explicitly instantiated via `Role::SpecTarget` (WP-149: a
-    // member's explicit instantiation is now recorded in `written_refs` as
-    // well as `decl_names`, so its follower is no longer `unreachable`).
-    let spec_targets: HashSet<DeclId> = hits
-        .iter()
-        .filter(|r| r.role == RefRole::SpecTarget)
-        .map(|r| ctx.keys.entity(r.referent))
-        .collect();
     // Spans of friend references Kiln already resolved via `Role::Elaborated`
     // (WP-149 / Kiln WP-3008: `template <class T> friend void S<T>::f();`
     // resolves directly to the pattern member and is served by `refs::claim`).
@@ -133,7 +125,7 @@ pub(crate) fn collect(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
         }
         if follows_a_pattern(ast, d) {
             let e = ctx.keys.entity(d);
-            let id = resolve(ctx, &mut memo, &named, &spec_targets, e, 0);
+            let id = resolve(ctx, &mut memo, &named, e, 0);
             if ast.decls.get(d).kind() == DeclKind::Using {
                 match id {
                     Some(id) => followers::instantiated_using(ctx, d, id),
@@ -260,7 +252,6 @@ fn resolve(
     ctx: &mut Ctx<'_, '_, '_>,
     memo: &mut HashMap<DeclId, Option<KeyId>>,
     named: &HashSet<DeclId>,
-    spec_targets: &HashSet<DeclId>,
     e: DeclId,
     depth: u32,
 ) -> Option<KeyId> {
@@ -274,7 +265,7 @@ fn resolve(
     }
     let mut of = Vec::new();
     for p in patterns(ctx, e) {
-        if let Some(id) = resolve(ctx, memo, named, spec_targets, p, depth + 1)
+        if let Some(id) = resolve(ctx, memo, named, p, depth + 1)
             && !of.contains(&id)
         {
             of.push(id);
@@ -286,7 +277,7 @@ fn resolve(
     let id = ctx.subjects.add(ctx.keys, e, Role::Follower, ctx.new, &of)?;
     // Its key follows the pattern member's, and its rule agrees with the
     // pattern's (module documentation): no flag for that.
-    if hidden(ctx, named, spec_targets, e) {
+    if hidden(ctx, named, e) {
         ctx.subjects.flag(id, subject_flags::UNREACHABLE);
     }
     memo.insert(e, Some(id));
@@ -299,17 +290,13 @@ fn key_named_old(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> bool {
     ctx.keys.key(e).is_ok_and(|k| matches!(&k.name, Name::Identifier(n) if n.as_slice() == ctx.old))
 }
 
-/// A declaration of follower `e` names it where neither of Kiln's tables
-/// gives the name: an explicit instantiation of the member recorded in
-/// neither `decl_names` nor `Role::SpecTarget` (`spec_targets`), or an
-/// explicit specialisation of it whose row has no `decl_names` entry, or
-/// that no declaration names.
-fn hidden(
-    ctx: &Ctx<'_, '_, '_>,
-    named: &HashSet<DeclId>,
-    spec_targets: &HashSet<DeclId>,
-    e: DeclId,
-) -> bool {
+/// A declaration of follower `e` names it where `decl_names` does not give
+/// the name: an explicit instantiation or explicit specialisation of the
+/// member whose row has no `decl_names` entry, or that no declaration
+/// names. Every explicit instantiation of a member that Kiln records in
+/// `written_refs` (`Role::SpecTarget`) also gets a declaration-extent row
+/// (`note_explicit_inst_named`), so `named` already covers it.
+fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
     let unit = ctx.unit;
     let ast = unit.ast();
     let mut explicit_inst = false;
@@ -330,8 +317,5 @@ fn hidden(
             return true;
         }
     }
-    if explicit_inst && !any && !spec_targets.contains(&e) {
-        return true;
-    }
-    specialised && !any
+    (explicit_inst || specialised) && !any
 }

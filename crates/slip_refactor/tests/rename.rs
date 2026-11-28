@@ -4248,6 +4248,176 @@ fn wp149_role_elaborated_end_to_end() {
     check_elaborated_friend_spelling_holds();
 }
 
+struct FriendInTemplateRow<'a> {
+    name: &'a str,
+    src: &'a [u8],
+    target: &'a [&'a str],
+    want_post_substr: &'a str,
+    want_class_template: &'a str,
+    want_friend_prefix: &'a str,
+}
+
+fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) {
+    let files: [(&str, &[u8]); 1] = [("main.cpp", row.src)];
+    // 1) Check the edit set and post-image text directly.
+    let req = |root: &str| {
+        let c = Case {
+            name: row.name.into(),
+            dir: PathBuf::new(),
+            target: row.target.iter().map(|c| c.as_bytes().to_vec()).collect(),
+            kind: TargetKind::Function,
+            new_name: b"g".to_vec(),
+            args: Vec::new(),
+            dependent: Dependent::Leave,
+            files: Vec::new(),
+        };
+        transform(&c, root)
+    };
+    let (t, shards) = map_shards(row.name, &files, &["main.cpp"], "c++20", &req);
+    let red = reduced(row.name, &t, shards);
+    assert_eq!(
+        red.edits.state,
+        slip_model::editset::SetState::Accepted,
+        "{}: edit set should be accepted: {:?}",
+        row.name,
+        red.edits.refusals
+    );
+    let post = applied(row.name, &red.edits, &files);
+    let post_src = String::from_utf8_lossy(&post[0].1);
+    assert!(
+        post_src.contains(row.want_post_substr),
+        "{}: expected {:?} in post-image:\n{post_src}",
+        row.name,
+        row.want_post_substr
+    );
+
+    // 2) End-to-end verification parses both pre and post with 0 errors and
+    //    reports only the class template and its friend as loud `changed`
+    //    (from `Cause::Unaccounted("spelling/friend-name")`).
+    let r = end_to_end_kind(
+        row.name,
+        &files,
+        &["main.cpp"],
+        row.target,
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(r.refusals.is_empty(), "{}: {:?}", row.name, r.refusals);
+    assert_eq!(
+        r.differences.len(),
+        2,
+        "{}: expected exactly class template + friend changed, got {:?}",
+        row.name,
+        r.differences
+    );
+    assert!(
+        r.differences.iter().any(|d| d == row.want_class_template),
+        "{}: missing {:?} in {:?}",
+        row.name,
+        row.want_class_template,
+        r.differences
+    );
+    assert!(
+        r.differences.iter().any(|d| d.starts_with(row.want_friend_prefix)),
+        "{}: missing prefix {:?} in {:?}",
+        row.name,
+        row.want_friend_prefix,
+        r.differences
+    );
+
+    // 3) Confirm the exact `slip_digest` indeterminate cause on the pre-image:
+    //    both indeterminate units carry `Cause::Unaccounted("spelling/friend-name")`.
+    assert_friend_name_indeterminate_causes(row.name, &files);
+}
+
+fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) {
+    let tree = Tree::new(&common::work_root(), &format!("{name}-cause"), files).unwrap();
+    let root = tree.root().to_str().unwrap().to_owned();
+    let obs = tree.observer("main.cpp", "c++20", &[]);
+    let (_, pre_causes) = tree
+        .parse(&obs, &written_options(), |u| {
+            assert_eq!(u.errors(), 0, "{name}: pre-image has errors");
+            let prefix = format!("{root}/");
+            let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
+            slip_digest::map::with_input(u, &subject, |input| {
+                let none = RuleTable::new(Vec::new()).unwrap();
+                let out = slip_digest::digest(
+                    input,
+                    &slip_digest::Options {
+                        rules: &none,
+                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        detail: slip_digest::Detail::All,
+                        names: true,
+                        rule_use: false,
+                    },
+                );
+                out.causes
+            })
+            .unwrap()
+        })
+        .unwrap();
+    let pre_causes = pre_causes.unwrap();
+    assert_eq!(pre_causes.len(), 2, "{name}: expected 2 indeterminate units, got {pre_causes:?}");
+    assert!(
+        pre_causes
+            .iter()
+            .all(|(_, c)| *c == slip_digest::Cause::Unaccounted("spelling/friend-name")),
+        "{name}: expected spelling/friend-name on both units, got {pre_causes:?}"
+    );
+}
+
+/// WP-149 Fix round 1 (S1) known mismatch: `Role::Elaborated` friends declared
+/// inside a **class template** produce the right edit (and compile cleanly),
+/// while verification reports `changed <class template>` and
+/// `changed <class template>::<friend ...>` today because `slip_digest`'s
+/// `own_spelling::friend_name` marks any friend of a class member, template
+/// specialisation, or function type inside a templated stream indeterminate
+/// with `Cause::Unaccounted("spelling/friend-name")`, and the class template
+/// absorbs that cause through its friend/member key list.
+#[test]
+fn wp149_known_mismatch_elaborated_friend_in_class_template() {
+    let rows = [
+        FriendInTemplateRow {
+            name: "wp149-s1a-empty-args",
+            src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            target: &["n", "f"],
+            want_post_substr: "friend int g<>(int);",
+            want_class_template: "main.cpp: changed n::B",
+            want_friend_prefix: "main.cpp: changed n::B::<friend ",
+        },
+        FriendInTemplateRow {
+            name: "wp149-s1a-explicit-arg",
+            src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<int>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            target: &["n", "f"],
+            want_post_substr: "friend int g<int>(int);",
+            want_class_template: "main.cpp: changed n::B",
+            want_friend_prefix: "main.cpp: changed n::B::<friend ",
+        },
+        FriendInTemplateRow {
+            name: "wp149-s1b-dep-member",
+            src: b"namespace n { template <class T> struct S { int f(T&); }; } template <class V> class X { int p = 4; template <class T> friend int n::S<T>::f(T&); }; template <class T> int n::S<T>::f(T& t) { return t.p; } int u() { X<int> x; n::S<X<int>> s; return s.f(x); }\n",
+            target: &["n", "S", "f"],
+            want_post_substr: "template <class T> friend int n::S<T>::g(T&);",
+            want_class_template: "main.cpp: changed X",
+            want_friend_prefix: "main.cpp: changed X::<friend ",
+        },
+        FriendInTemplateRow {
+            name: "wp149-s1c-member-friend",
+            src: b"namespace n { class X; struct B { int f(const X&); }; template <class T> class Y { int p = 3; friend int B::f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { Y<int> y; return x.p; } } int u() { n::B b; n::X* x = nullptr; return x ? b.f(*x) : 0; }\n",
+            target: &["n", "B", "f"],
+            want_post_substr: "friend int B::g(const X&);",
+            want_class_template: "main.cpp: changed n::Y",
+            want_friend_prefix: "main.cpp: changed n::Y::<friend ",
+        },
+    ];
+    for row in &rows {
+        check_elaborated_friend_in_class_template_row(row);
+    }
+}
+
 /// Trusted-base spelled-entity check (`spec/verify.md` §10) holds on the
 /// `Role::Elaborated` spelled piece emitted for `template <class T> friend
 /// int n::S<T>::f(T&);`.

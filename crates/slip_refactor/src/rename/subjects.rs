@@ -169,13 +169,9 @@ pub(crate) fn flag_unreachable(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
                 Some(
                     SpecKind::ExplicitInstantiationDeclaration
                     | SpecKind::ExplicitInstantiationDefinition,
-                ) => !ast.redecls_of(s).any(|x| {
-                    written::row(unit, x) == Some(DeclNameKind::ExplicitInstantiation)
-                        || ast
-                            .decl_extents
-                            .get(x)
-                            .is_some_and(|ext| spec_target_locs.contains(&ext.name.lo.to_raw()))
-                }),
+                ) => !ast
+                    .redecls_of(s)
+                    .any(|x| written::row(unit, x) == Some(DeclNameKind::ExplicitInstantiation)),
                 Some(SpecKind::ExplicitSpecialization) => {
                     let mut any = false;
                     let mut lost = false;
