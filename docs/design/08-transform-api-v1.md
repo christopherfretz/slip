@@ -1,6 +1,8 @@
 # 08 — The transform API, version 1: structure, fragments, facts
 
-Status: **design (2026-11-28)**, not a specification. It is the design
+Status: **design, revision 2 (2026-11-28)**, after the independent
+review of revision 1 (§19 has the designer's notes on it). Not a
+specification. It is the design
 that [01](01-transform-api.md) §6 and [07](07-reference-transforms.md)
 asked for: everything between version 0 of `<slip/meta.h>`
 (`spec/api.md`) and a transform that manipulates no code as strings.
@@ -21,42 +23,48 @@ string operation on code (§10: the count is zero); that the core is
 small and each primitive is there because it *cannot* be written over
 the others (§2, and a "why primitive" line per function); and that
 transforms nobody asked for compose from it (§11) or name an exact gap
-(§17).
+(§17). Review 1 added a fourth, which outranks the rest: **no path
+ends in a wrong verdict** (§9).
 
 ## 1. The decisions
 
 | # | Decision | Where |
 |---|---|---|
 | D1 | **One written tree, not a query per construct.** Every written node (declaration, statement, expression, clause, reference) has a `syntax`, a parent, and named `part`s. `is_if`, `condition_of` and their kind are L2. | §3 |
-| D2 | **Five edit verbs on nodes**: `replace`, `remove`, `insert`, `reorder`, `requalify`, and two stances, `keep` and `refuse`. Unwrap and wrap are not verbs: they are `replace` with a copy, and the host's checks follow the *category* of what lands, not the name of a function. | §4 |
-| D3 | **List edits are lowered in reduce**, not in map: a list operation is a claim on (list, element), so that two observers, two transforms or two guards removing neighbours give one correct byte edit. | §4.5 |
+| D2 | **Seven edit verbs on nodes**: `replace`, `remove`, `insert`, `reorder`, `requalify`, `reopen` and `insert_using_directive`, and two stances, `keep` and `refuse`. Unwrap and wrap are not verbs: they are `replace` with a copy, and the host's checks follow the *category* of what lands, not the name of a function. | §4 |
+| D3 | **List edits are lowered in reduce**, not in map: a list operation is a claim on (list, element) that carries the observer's whole view of the list, so that two observers, two transforms or two guards removing neighbours give one correct byte edit, and two observers that see different lists are refused. | §4.5 |
 | D4 | **A failed precondition is `errc::refused` with an open `refusal` reason**, thrown at the call, with no effect. L2 catches it to fall back or to block a group; uncaught, it fails the run. Bulk forms record a `refuse` stance and a report instead of throwing. | §4.2 |
-| D5 | **A fragment is a string-literal template argument with typed holes and no free identifier.** Every name in new code is a hole, filled by `spell` (an entity) or `identifier` (data). So nothing in a fragment is ever looked up, anywhere. | §5 |
+| D5 | **A fragment is a string-literal template argument with typed holes and no name of its own.** Every name in new code is a hole, filled by `spell` (an entity), `declare` (an entity the run creates) or `identifier` (a name being declared). Nothing in a fragment's text is ever looked up; the parse at load is the authority for that. | §5 |
 | D6 | **What "does not compile" honestly covers**: hole count and kinds, balanced brackets and the no-free-identifier rule when the transform is compiled; the grammar when the transform is loaded, before any subject is parsed; meaning only at the destination, by the post-image parse and obligations. | §5.4 |
 | D7 | **Requalification is `spell` at a reference, made exact under the run's declared relocations**, with variants chosen in reduce by guards. `requalify(refs)` is its bulk form. The rule set is fixed and conservative; verification proves it. | §6 |
-| D8 | **Values are host-side** (`class value`); `constant_value_of(e, assumptions)` folds under **site assumptions** (this expression has this value). The residual expression is **L2**, built from the fold, `children_of` and `replace` with copies. | §7 |
+| D8 | **Values are host-side** (`class value`); `constant_value_of(e, assumptions)` folds, with run-time semantics, under **site assumptions** (this expression has this value). The residual expression is **L2**, built from the fold, `children_of` and `replace` with copies; each edit that drops code states its **typed justification** as an effect (`.because`). | §7, §9.3 |
 | D9 | **`access_of` is one step and closed-world**: anything not recognised is `other`, which a transform must treat as an escape. | §7.4 |
 | D10 | **Facts are named, keyed by entity key, folded by a host monoid; `holds` of a fact nobody contributed to is false.** A contribution may itself be a guard, which makes boolean facts a stratified fixed point solved in reduce with one parse. | §8 |
 | D11 | **Same edit from several observers: the guards OR. A transform that needs AND says so with a fact.** That is version 0's rule (an observer that does not claim does not vote) carried to guards. | §8.4 |
 | D12 | **Groups are named by an entity** (`group_of(e, tag)`), so they span translation units; a guard on any member is a guard on the group. | §8.5 |
 | D13 | **A `reduce` entry and rounds exist, and are the last resort**: guarded alternatives first, guard-valued contributions second, a round only when *what to edit* is discovered in another unit. Rounds re-run map on the unchanged pre-image; only the last round's edits count. | §8.6 |
-| D14 | **Verification: both answers of 07 §5, staged.** Stage 1: structural edits declare their own site, and the trusted base checks *carried code* (what was copied means what it meant) and lists what was dropped. Stage 2: each drop carries its fold claim, re-evaluated by the trusted base. A normalising walk of the pre-image is rejected. | §9 |
-| D15 | **A layout change is one line**, `expect_layout_changed(class, why)`; the units that differ only through that class are reported as one reviewed block, never as plain `verified`. | §9.4 |
+| D14 | **Verification: both answers of 07 §5, staged.** Stage 1: an exemption is an **edit site and nothing more**; everything outside the sites is aligned through the edit set and must be digest-equal, and `requalify`, `spell` and `identifier` edits get no exemption at all. Stage 2: each drop carries a typed claim that the trusted base derives again from the pre-image; **root assumptions** are reviewed, **derived** ones are proved or listed as unproved. A normalising walk of the pre-image is rejected. | §9 |
+| D15 | **A layout change is one line per class**, `expect_layout_changed(class, why)`; only the listed classes' layout fields are masked, and any other difference is a finding. | §9.4 |
 | D16 | **Version 1 stays in `inline namespace v0`.** Every addition is additive, `spec/api.md` §8.1 rule 4 reserves a new namespace for a change that breaks a promise, and none does. "Version 1" is an API level: `__slip_lib_meta` is raised, and each feature has a macro. | §14 |
+| D17 | **New entities and written types are core.** A `prospective` entity (a namespace member or a local) is declared by one edit and spelled by others; declarators, attributes and types as written are nodes with their own fragment kinds. | §3.4, §5.2, §8.7 |
 
 Rejected, each where it is discussed: a primitive per example
 (`replace_by_branch`, `unwrap`, `wrap`, `remove_argument`); fragments as
 token sequences that are parsed only where they land; fragments whose
 own names are looked up at their definition; a lookup simulation inside
 `spell`; a residual-expression primitive; `get_fact` in map within a
-round; an order among observers; a normalising verifier.
+round; an order among observers; a normalising verifier. And, after
+review 1: an exemption for a whole entity; a fold justification
+inferred from the query history; a free-text waiver; one fold crate
+shared by the host and the trusted base; a using-directive written as
+a fragment.
 
 ## 2. The shape of the core
 
 **The test for a primitive.** A function is in L1 only if it needs
 something a transform cannot have: the subject's model (a query), the
 effect channel (an edit, a fact, a report, a declared change), or a
-check that must not be skippable (hoisting, separators, categories). A
+check that must not be skippable (landings, separators, categories). A
 function that can be written over the others is L2, however common. The
 one exception is cost: a bulk form may be primitive when the loop it
 replaces would run a hundred thousand host calls per translation unit,
@@ -67,7 +75,7 @@ and then a conformance test states that it equals the loop.
 | Layer | Holds | Changes how |
 |---|---|---|
 | L0 | `__slip_*` operations over the one host call | with the host; private |
-| L1 `<slip/meta.h>` | handles, the written tree, values and folds, code and fragments, the five verbs, facts and guards, declared changes | `spec/api.md`, feature macros |
+| L1 `<slip/meta.h>` | handles, the written tree, values and folds, code and fragments, the verbs, justifications, facts and guards, declared changes | `spec/api.md`, feature macros |
 | L2 `<slip/view.h>`, `<slip/fold.h>`, `<slip/refactor.h>`, … | named shapes (`is_if`, `call_on`), algorithms (`simplify`, `relocate_namespace`) | ordinary C++; ships with Slip or with the user |
 | L3 | the user's transform | the user's |
 
@@ -91,7 +99,8 @@ as written, each with an extent.
 
 ```cpp
 consteval bool is_statement(info);
-consteval bool is_clause(info);     // a mem-initialiser, a base-specifier, a capture, a template argument, a handler
+consteval bool is_clause(info);     // a mem-initialiser, a base-specifier, a capture, a template argument, an attribute
+consteval bool is_written_type(info);   // a type as written, or a declarator (§3.4)
 
 enum class syntax : unsigned {      // open
   none = 0,
@@ -109,22 +118,26 @@ enum class syntax : unsigned {      // open
   class_definition, enum_definition, alias_declaration, using_declaration, using_directive,
   namespace_alias, template_declaration, parameter_declaration, enumerator, other_declaration,
   // clauses
-  member_initializer, base_specifier, capture, template_argument,
+  member_initializer, base_specifier, capture, template_argument, attribute,
+  // written types and declarators (§3.4)
+  type_specifier, type_id, pointer_declarator, reference_declarator, array_declarator,
+  function_declarator, name_declarator,
 };
 enum class part : unsigned {        // open
   none = 0,
   // one node
   condition, then_branch, else_branch, body, init, increment, callee, object, left, right,
-  operand, initializer, target, name,
+  operand, initializer, target, name, type, inner, return_type,
   // lists
   arguments, parameters, statements, members, bases, member_initializers, enumerators,
   captures, template_arguments, template_parameters, declarators, specifiers, qualifiers,
+  attributes,
 };
 enum class op : unsigned { none = 0, logical_not, logical_and, logical_or, equal, not_equal,
                            address_of, dereference, comma, assign, other };   // open
 
 consteval syntax syntax_of(info node);
-consteval op     operator_of(info expression);            // `none` for what has no operator
+consteval op     operator_of(info expression);            // the operator as written; `none` for what has none
 consteval info   parent_node_of(info node);               // null for a top-level declaration
 consteval part   part_of(info node);                      // which part of its parent it is
 consteval info   child_of(info node, part);               // null when absent or when the part is a list
@@ -140,7 +153,13 @@ consteval info   enclosing_declaration_of(info node);
    initialiser: none is a node. The node for `fast_path_` in a member
    function is a `name`, not a member access with an invisible object.
    What the compiler added is asked of the node (`access_of`,
-   `callee_of`, `type_entity_of`), never walked.
+   `callee_of`, `type_entity_of`), never walked. In particular
+   `operator_of` is the operator **as written**, and `callee_of` of an
+   operator expression is the function it resolves to, or null for a
+   built-in operator: `a && b` that calls a user's `operator&&` is a
+   `binary` with `logical_and` *and* a callee, and it does not
+   short-circuit. Code that reasons about evaluation asks both
+   (`view::is_logical`, §10).
 2. **A reference is a leaf.** The written name `a::b::f` is one node of
    sort reference; its parent is the expression it names (`name`,
    or `member_access` for the name after `.`), the clause it is the
@@ -178,7 +197,7 @@ consteval info   enclosing_declaration_of(info node);
    a null extent. A node with a null extent is still a node: it can be
    read and walked, and no verb accepts it (§4.6).
 8. `nodes_of(s, within)` is the nodes of one syntax, in source order,
-   inside a node or (null) in the unit. **Why primitive:** it is the
+   inside a node (the node itself included) or (null) in the unit. **Why primitive:** it is the
    selector that makes a coarse transform cheap; written over
    `children_of` it is a walk of the whole unit in the evaluator.
 9. Errors: a null or forged handle is `invalid_handle`; an entity where
@@ -224,6 +243,7 @@ nothing written call no constructor and are not constructions.
 
 ```cpp
 consteval bool is_class(info);  consteval bool is_constructor(info);  consteval bool is_data_member(info);
+consteval bool is_operator(info function);                       // an overloaded operator or a literal operator
 consteval std::vector<info> members_of(info scope_entity);       // direct members this unit declares
 consteval info template_of(info entity);                         // the primary template of a specialisation, or null
 consteval info type_entity_of(info variable_or_expression);      // the class or enumeration its type names, or null
@@ -238,15 +258,63 @@ consteval bool is_dependency(info entity);   // this unit sees a declaration of 
 `type_entity_of` removes references and cv-qualifiers and gives a null
 `info` for anything that is not then a class or an enumeration
 (pointers, built-in types, dependent types). It is the whole of
-"types" in version 1; written types as nodes are §17.
+*resolved* types in version 1; types as written are nodes (§3.4).
 
 **Why primitive:** all are the model. `variables_of`,
 `references_into` and `references_within` could be written as filters
 over `nodes_of` and `references_to`; they are primitive for cost (§13)
 and each has a conformance case that compares it with the filter.
 `is_dependency` is the trusted base's own judgement
-(`spec/verify.md` §2.1), given to the transform so that the two cannot
-differ.
+(`spec/verify.md` §2.1: a declaration in a read-only file, or a
+specialisation of a dependency's template, or an implicit member of a
+dependency's class), computed by the trusted base's function and given
+to the transform, so that the two cannot differ. It is one unit's
+view: "an entity that the dependency declares only in a header this
+observer does not include is owned here", which is why §10.1 folds it.
+`is_operator(function)` is true for an overloaded operator and a
+literal operator.
+
+### 3.4 Written types, declarators and attributes
+
+Review 1 showed three transforms (hoist a loop bound, infer
+`[[nodiscard]]`, virtual dispatch to a variant) stopped by the same
+thing: parts of a declaration that were not nodes. They are core.
+
+1. **A declarator is a node.** In `int *p = 0, **q;` the declaration
+   has `declarators`, two elements. Each is a chain: `pointer_declarator`
+   (part `inner`) down to a `name_declarator` (part `name`, the
+   declaring name), with `initializer` on the outermost. `array_declarator`
+   has `inner` and its bound as `operand`; `function_declarator` has
+   `inner`, `parameters`, `qualifiers` and `return_type` when trailing.
+   So "make `Shape *p` a `Shape p`" is
+   `replace(pointer, copy(child_of(pointer, part::inner)))`, and adding
+   a declarator is `insert(back_of(decl, part::declarators), …)`.
+2. **A type as written is a node.** `type_specifier` is the type part
+   of a declaration's specifiers (a named type with its template
+   arguments, a built-in type, `auto`, `decltype(…)`), with
+   `qualifiers` and, for a named type, the reference as `name` and
+   `template_arguments`. `type_id` is a complete written type with one
+   extent: a template argument, the operand of a cast, `sizeof` or
+   `new`, the right of an alias, a trailing return type. It has a
+   `type` (its specifier) and an `inner` chain of abstract declarators.
+   `child_of(declaration, part::type)` is the declaration's type
+   specifier.
+3. A type whose written form is not contiguous (`int (*f)(int)`) is
+   never one node: it is a specifier and a declarator chain, and edits
+   are made on those. There is no "replace the type of `f`" verb, and
+   that is deliberate: it would have to move tokens round the name.
+4. **Attributes are a list.** A declaration and a statement have
+   `attributes`: the elements are `attribute` clauses (`identifier_of`
+   gives the name, with its namespace). An inserted attribute joins an
+   existing `[[ ]]` or, when there is none, gets its own at the place
+   the grammar gives the declaration's attributes (§4.5).
+5. Semantic types stay small: `type_entity_of`, and the type
+   comparison the host does itself at a landing (§4.3). A transform
+   edits types as written; it does not compute with types as resolved.
+
+Kiln: declarators and named type specifiers are at the pin through
+declaration extents and the written-reference table; everything else
+is request KR13 (§15), with null extents until it lands.
 
 ## 4. Structural edits
 
@@ -257,7 +325,9 @@ struct edit_options {           // extensible
   group atomic = {};
   std::string_view note = {};
   guard when = {};              // §8; the default guard is "always"
+  justification because = {};   // §7.3: why what this edit drops may go
 };
+struct stance_options { guard when = {}; };
 class position;                 // a place between nodes
 consteval position before(info node);
 consteval position after(info node);
@@ -269,8 +339,10 @@ consteval void remove(info node, edit_options = {});
 consteval void insert(position, code, edit_options = {});
 consteval void reorder(info owner, part list, std::span<const unsigned> order, edit_options = {});
 consteval void requalify(std::span<const info> references, edit_options = {});   // §6
-consteval void keep(info node, std::string_view why);
-consteval void refuse(info node, std::string_view why);
+consteval void reopen(info member, code namespace_name, edit_options = {});      // §4.9
+consteval guard insert_using_directive(position, info namespace_entity, edit_options = {});   // §6.4
+consteval void keep(info node, std::string_view why, stance_options = {});
+consteval void refuse(info node, std::string_view why, stance_options = {});
 
 consteval code copy(info owner, part list);   // the elements of a list, as a sequence (§5.1)
 ```
@@ -283,12 +355,14 @@ the verbs lower to.
 |---|---|---|
 | remove a statement | `remove(s)` | verb: needs the list lowering of §4.5 and the checks of §4.3 |
 | remove a list element with its separator | `remove(element)` | the same verb; the element's `part_of` says which list |
-| unwrap a block | `replace(s, copy(block, part::statements))` | **not a verb**: the hoisting checks (§4.4) belong to *statements landing in a sequence*, which also happens on `insert` and on a fragment with a `statements` hole. A function `unwrap` would check one of three doors |
+| unwrap a block | `replace(s, copy(block, part::statements))` | **not a verb**: the landing checks (§4.4) belong to *declarations landing in a scope*, which also happens on `insert` and on a fragment with a `statements` hole. A function `unwrap` would check one of three doors |
 | replace a node by a node, or by a copy | `replace(n, copy(m))` | verb: version 0's `replace` given a node, with the category and type checks of §4.3 |
 | reorder a list | `reorder(owner, part, order)` | verb: `order[i]` is the index of the element that goes to place `i`. It could be written as `replace` of each element by a copy of another; it is a verb so that separators, comments and a simultaneous `remove` in the same list are handled in one place (§4.5) |
-| wrap `f(x)` as `g(f(x))` | `replace(call, expression<"${g}(${x})">(spell(g), copy(call)))` | **not a verb**: it is `replace` with a code that copies the node it replaces. The host recognises that shape and records it as a wrap (§4.7), which lifts version 0's limit (`spec/api.md` §7.1 rule 3a) |
+| wrap `f(x)` as `g(f(x))` | `replace(call, expression<"${g}(${x})">(spell(g), copy(call)))` | **not a verb**: it is `replace` with a code that copies the node it replaces. The host recognises that shape and records it as a wrap (§4.7) |
 | insert | `insert(position, code)` | verb: reserved by version 0; needs separators and the checks of §4.3 and §4.4 |
-| stances | `keep(n, why)`, `refuse(n, why)` | verbs: version 0's claim stances (`spec/edits.md` §4) given to transforms. `keep`: "I examined this and it must stay as it is", which objects to another's edit of it; `refuse`: "this needs an edit I cannot make", which is a finding of the run |
+| put a namespace member under another namespace name, in place | `reopen(member, name)` | verb (review 1, MF5): the closing and opening braces it writes belong to *runs* of neighbouring members, decided in reduce like a list (§4.9). Written as remove-and-insert it reordered declarations and was not atomic |
+| add `using namespace N;` | `insert_using_directive(position, N)` | verb (review 1, MF3): a directive changes what every later unqualified name finds, in every unit that sees the place. Only reduce can prove that it captures nothing, and the verb returns the guard under which it was proved (§6.4) |
+| stances | `keep(n, why, {.when})`, `refuse(n, why, {.when})` | verbs: version 0's claim stances (`spec/edits.md` §4) given to transforms. `keep`: "I examined this and it must stay as it is", which objects to another's edit of it; `refuse`: "this needs an edit I cannot make", which is a finding of the run. Both take a guard: a stance whose guard is false does not exist (§8.4) |
 
 ### 4.2 The error model
 
@@ -296,7 +370,7 @@ the verbs lower to.
 enum class errc : unsigned { /* version 0's six, */ refused = 7 };
 enum class refusal : unsigned {     // open
   none = 0, macro_body, pasted, crossing, directive, not_owned, rebuilt,
-  shadowing, lifetime, jump, category, separator, type, other,
+  shadowing, lifetime, jump, category, separator, type, unproven, other,
 };
 class error { /* version 0's members, */ constexpr refusal why() const noexcept; };
 ```
@@ -316,7 +390,12 @@ class error { /* version 0's members, */ constexpr refusal why() const noexcept;
    at the site, and goes on; it throws only for misuse of the call.
    Reason: a run over a hundred thousand references must not stop at
    the first macro, and must not lose it either.
-5. Rejected: a `can_replace(…)` query beside each verb (two functions
+5. Two refusals are raised in **reduce**, where no transform is
+   running: `list_differs` (§4.5) and a directive that cannot be
+   proved (§6.4, which is not a failure: its guard is false). A reduce
+   refusal is a finding of the run at the site, and the edits of the
+   claim's group are not made.
+6. Rejected: a `can_replace(…)` query beside each verb (two functions
    to keep equal, and the check is the costly part); returning a status
    from verbs (a transform that ignores it has edited approximately in
    its own mind; an exception cannot be ignored silently).
@@ -328,35 +407,61 @@ class error { /* version 0's members, */ constexpr refusal why() const noexcept;
 | the node has an extent, tier 0 or 1, in an owned file | `macro_body`, `pasted`, `crossing`, `not_owned` | §4.6 |
 | no preprocessor directive lies inside the bytes the edit will delete or move, except inside a copied node | `directive` | an `#if` inside a removed argument list would be removed with it |
 | the node is not one the compiler rebuilt (a rewritten operator, a defaulted comparison's synthesised call) | `rebuilt` | it has no written form to edit |
-| **category**: what lands fits the place. An expression place takes `expression`; a statement place takes `statement`, or `statements` if the place is an element of a statement sequence; a list place takes an element of that list's kind; a declaration place takes `declaration` or `declarations` | `category` | `raw` code (§5.1) is accepted anywhere and counted |
-| **type**, when an expression is replaced by exactly one copy of an expression or by a literal: the type of the new one is the type of the old, after the lvalue-to-rvalue conversion if the old one was converted | `type` | a fragment's type is not known in map; it is an obligation at the destination (§9.2) |
-| **precedence**: never fails. The host puts parentheses round an expression fill when its outermost operator binds less tightly than its place requires, and only then. `raw` fills in expression holes are always parenthesised | — | the place's requirement comes from the parent node, or from the fragment's parse |
+| **category**: what lands fits the place. An expression place takes `expression`; a statement place takes `statement`, or `statements` if the place is an element of a statement sequence; a list place takes an element of that list's kind (`element` code made by `copy` of a clause, or the list's own category: `expression` for arguments, `declarator`, `attribute`, `specifier`); a declaration place takes `declaration` or `declarations`; a written-type place takes `type` | `category` | `raw` code (§5.1) is accepted anywhere and counted |
+| **type**, when an expression is replaced by exactly one copy of an expression or by a literal: the new one has the old one's type **and value category**, as the place sees them (after the lvalue-to-rvalue conversion if the old one was converted) | `type` | an lvalue replaced by a prvalue of the same type changes overload resolution and lifetime; it is refused. A fragment's type is not known in map; it is the hole's type at the destination (§9.2) |
+| **justification**: an edit with `.because` has the shape its claim names (§7.3), and the host's own fold agrees with the claim | `invalid_argument` for the shape, `unproven` for the fold | the trusted base derives it again (§9.3) |
+| **precedence**: never fails. The host puts parentheses round an expression fill unless the place provably needs none: the fill is a primary or postfix expression; or its outermost operator binds more tightly than the place requires; or equally tightly on the side the operator's associativity allows. A fill that lands as a template argument and holds `>` or `>>` at its top level is parenthesised. `raw` fills in expression holes are always parenthesised | — | the place's requirement comes from the parent node, or from the fragment's parse |
 
-### 4.4 Statements landing in a sequence: the hoisting checks
+**Tokens never merge.** Apply (not the transform) puts one space
+between the last token before an edit and its first token, and between
+its last and the next, whenever writing them adjacent would lex
+differently from writing them apart: `&` and `&c`, `-` and `-1`, `>`
+and `>`, an identifier and an identifier, a number and an identifier.
+The test is on the two tokens' spellings, by the lexer's maximal-munch
+rule, and it is the trusted base's as well: the post-image is lexed
+again in verify.
 
-When code of category `statements` (or one `statement` that is a
-declaration) lands as elements of a statement sequence `S`, and it
-contains **copies of statements that were in a nested scope** `B` (a
-block, a branch), the host checks the following. `N` is the set of
-names declared directly in the copied statements (variables, structured
-bindings, local types and aliases, using-declarations).
+### 4.4 Declarations landing in a scope: the landing checks
+
+Three things can change what a name means without any name being
+edited: a declaration that arrives in a scope, a declaration whose
+scope grows, and a declaration that a transform invents. The host
+checks all three at the **landing**, whatever verb caused it.
+
+When code lands as elements of a statement sequence `S` (or as members
+of a class or namespace `S`), let `N` be the set of names it declares
+directly there: the declaring names of copied statements that were in
+a nested scope `B`, the names of `declare(e)` fills (§5.2), and the
+`identifier` fills of `name` holes. A declarator or declaration that
+lands inside a statement's own scope (the init-statement of a `for` or
+an `if`, a condition) has that statement as `S`; one that joins an
+existing declaration statement has the sequence that holds it.
 
 | | Check | Fails with |
 |---|---|---|
-| H1 | no identifier of `N` occurs as an identifier token in `S` outside `B` (the expanded token stream, so a macro's tokens count), nor names a parameter of the function when `S` is its body, nor a declaration in the condition or init-statement of the statement `S` is the body of | `shadowing` |
-| H2 | no object declared in the copied statements has a non-trivial destructor, and no reference there extends a temporary that has one, unless the landing is at the end of `S` | `lifetime` |
+| H1 | no identifier of `N` occurs as an identifier token in `S` outside what landed (the expanded token stream, so a macro's tokens count), nor names a parameter of the function when `S` is its body, nor a declaration in the condition or init-statement of the statement `S` is the body of. For a class or namespace `S`: no identifier of `N` is declared in `S` in this observer (other observers: the post-image parse and R5 of §6.2) | `shadowing` |
+| H2 | no object declared in copied statements **whose scope changes** has a non-trivial destructor, and no reference there extends a temporary that has one, unless the landing is at the end of `S` | `lifetime` |
 | H3 | if `N` is not empty: `S` is not the body of a `switch`, and no label lies in `S` | `jump` |
-| H4 | the copied statements hold no using-directive | `shadowing` |
+| H4 | the copied statements hold no using-directive (a directive lands only by its own verb, §6.4) | `shadowing` |
 
 H1 is the operator's requirement (07 §2.1): shadowing on unwrap is
 **detected and diagnosed, not fixed**. It is a token check and not a
-lookup: it refuses some unwraps that would have been right (the same
+lookup: it refuses some landings that would have been right (the same
 identifier used for a member after `.`), and never accepts one that
 changes what a name means, including a dependent name in a template,
 which no lookup at the pin could decide. A scope's end is the end of
-`S`, so nothing outside `S` can be affected. Names *used* in the copied
-statements resolve as before: `S` encloses `B`, and H1 says nothing in
-`S` declares a name that `B`'s own declarations hid.
+`S`, so nothing outside `S` can be affected. Names *used* in the landed
+code resolve as before: `S` encloses `B`, and H1 says nothing in
+`S` declares a name that `B`'s own declarations hid. The same check
+is what makes a new local sound: `hoist` (§11.7) declares `e` in the
+sequence that holds the loop, and H1 refuses if `e` occurs anywhere
+in that sequence.
+
+H1 is necessary for the transform and not sufficient for the proof.
+The proof is the alignment of §9.2: every name outside the landed
+code must still resolve to the same declaration, and the trusted base
+checks that itself. H2 and H3 are checked again by the trusted base
+(§9.2 rule 6) or the landing is listed.
 
 **Why in the host:** the checks need the expanded tokens and destructor
 triviality, and they must not be skippable. They are attached to the
@@ -373,7 +478,8 @@ braces (§10.2).
 
 A list is `arguments`, `parameters`, `statements`, `members`, `bases`,
 `member_initializers`, `enumerators`, `captures`, `template_arguments`,
-`template_parameters` or `declarators` of an owner.
+`template_parameters`, `declarators`, `specifiers`, `qualifiers` or
+`attributes` of an owner.
 
 **The problem that makes this primitive.** Removing argument 2 is "the
 bytes of the argument and the comma before it". Removing arguments 1
@@ -382,11 +488,29 @@ which comma each took. The two removals may come from two observers,
 two transforms, or one transform under two guards that reduce decides.
 No lowering in map is right for all of these.
 
-**So map records list claims, not byte edits.** A list claim is (the
-list's place: its owner's extent and the part; the element's extent;
-the operation: remove, replace, insert at a position, or the list's
-permutation; the guard; the group). Reduce, after guards are decided
-(§8) and equal claims collapsed, lowers each list once:
+**So map records list claims, not byte edits.** A list claim is: the
+list's place (its owner's extent and the part); **the observer's view
+of the list**; the element's extent; the operation (remove, replace,
+insert at a position, or the list's permutation); the guard; the
+group. The view is: the extent of each element in order; the place of
+each separator token; the brackets and the introducer, each present or
+absent; a bit per gap that says whether a preprocessor directive lies
+in it; and the marks of §4.5.2. It is stored once per (observer, list)
+and shared by that observer's claims on the list.
+
+**Views must agree.** Reduce, before it lowers a list, compares the
+views of all the claims on it. Two observers that parsed the list
+differently (an argument under `#if`, a parameter that one
+configuration does not have) give different views: the list is refused
+with `list_differs`, a finding that names both observers, and no claim
+on it is lowered. An observer that makes no claim on the list has no
+vote, as everywhere (§8.4); its protection is its own verification of
+the post-image. The directive bits make the common case cheap to
+state: a list with no directive inside it has one view in every
+observer that sees those bytes, because its tokens are the same.
+
+After guards are decided (§8) and equal claims collapsed, reduce
+lowers each list once:
 
 1. Removed elements form runs. A run that does not reach the end is
    deleted from the start of its first element to the start of the next
@@ -394,41 +518,73 @@ permutation; the guard; the group). Reduce, after guards are decided
    the last kept element before it to the end of its last element.
 2. If no element remains, the list's interior is deleted, and with it
    the **introducer** of a list that has one: the `:` of a
-   mem-initialiser list or of a base clause. Brackets stay (`f()`,
-   `[]`, `<>`). An enumeration, a class body and a block may become
-   empty.
+   mem-initialiser list or of a base clause, the `[[` and `]]` of an
+   attribute-specifier. Brackets stay (`f()`, `[]`, and `<>` of
+   template **arguments**). An enumeration, a class body and a block
+   may become empty.
 3. An inserted element takes a separator from the list's kind (`,` and
-   a space, or a new line with the indentation of its neighbour for
-   statements and members) and, when the list had no element, its
-   introducer.
-4. A permutation rewrites the interior: the elements in the new order,
+   a space; a new line with the indentation of its neighbour for
+   statements and members; a space for specifiers) and, when the list
+   had no element, its introducer and, for attributes, a place: before
+   the declaration's first specifier.
+4. **Several inserts at one position** land in the order of (the
+   transform's place in the run's order, the sequence number of the
+   `insert` call within one evaluation of that transform on one
+   observer). Equal claims from several observers collapse as always.
+   Two claims with the same order key and different content are
+   `divergent`: two observers disagreed about what the same call
+   inserts.
+5. A permutation rewrites the interior: the elements in the new order,
    each a copy by reference (edits inside an element are carried,
    `spec/api.md` §7.1 rule 3), the separators and the comments between
    them kept in their places. A permutation and a removal in one list
    compose (the permutation is applied to what remains). Two different
    permutations of one list are `divergent`.
-5. A statement or member that is alone on its lines goes with its
+6. A statement or member that is alone on its lines goes with its
    lines; a comment on the same line after it goes with it; comments on
    the lines before it stay.
-6. **An optional part** is removed with what introduces it: `remove`
+7. **An optional part** is removed with what introduces it: `remove`
    of an `else_branch` takes the `else`; of an `initializer`, its `=`
-   or its brackets; of a default argument, its `=`. The introducer
-   must be a plain token of the node's tier (`separator` otherwise).
-7. What comes out is ordinary version 0 edits, one per run, and then
+   or its brackets; of a default argument, its `=`. The introducer is
+   found from the neighbours and not from a recorded location: `else`
+   is the last token before the else branch's first token; `=` is the
+   last token before the initialiser's first. It must be a plain token
+   of the node's tier (`separator` otherwise), and the token found
+   must be the expected one or the node has no removable form
+   (`rebuilt`).
+8. What comes out is ordinary version 0 edits, one per run, and then
    version 0's rules apply unchanged (overlap, buried, carried).
 
-Preconditions, in map: the element's separator tokens are plain tokens
-of the same tier as the element (`separator` otherwise: a comma that
-comes from a macro, `__VA_OPT__`); the directive rule of §4.3; a
-parameter may be removed only at a declaration (its uses are the
-transform's business); a removed base, capture or enumerator is removed
-as written and what its absence breaks is found by the post-image
-parse.
+#### 4.5.1 Preconditions, in map
+
+The element's separator tokens are plain tokens of the same tier as
+the element (`separator` otherwise: a comma that comes from a macro,
+`__VA_OPT__`); the directive rule of §4.3; a parameter may be removed
+only at a declaration (its uses are the transform's business); a
+removed base, capture or enumerator is removed as written and what its
+absence breaks is found by the post-image parse.
+
+#### 4.5.2 Packs, variadics and template parameters
+
+- A pack expansion (`args...`, `Ts...`) is **one element**, whatever it
+  expands to. Removing "argument 2" of a call whose written argument 1
+  is a pack is the transform's mistake to avoid: indices are of
+  written elements, and `arguments_as_written` says which are packs.
+- The C variadic tail (`, ...` or ` ...` of a parameter list) is not an
+  element. The view marks it; lowering keeps it and its comma when a
+  parameter remains, and keeps `...` alone when none does.
+- A template **parameter** list may not become empty: `template <>`
+  is an explicit specialisation, another construct. Removing its last
+  parameter is refused in reduce (`category`). A template argument
+  list may become empty (`T<>`).
+- A trailing comma (enumerators, braced lists) is a separator with no
+  element after it; the view marks it and lowering keeps it as found.
 
 A single `remove` of one statement lowers to one edit; the claim form
-costs nothing extra there. Removal of a declarator in `int a, b;` is
-the same mechanism on `declarators`; when no declarator remains the
-whole declaration goes.
+costs one view of the sequence, and a statement sequence's view holds
+only the two neighbours (statements have no separator to share).
+Removal of a declarator in `int a, b;` is the same mechanism on
+`declarators`; when no declarator remains the whole declaration goes.
 
 ### 4.6 Macros
 
@@ -443,13 +599,18 @@ list.
 | all from one macro argument (tier 1) | edited inside the argument, at the expansion. Every substitution of that argument is an observer of the edit: if the parameter is used twice and the node is not the same in both, `crossing` |
 | a list whose elements are tier 0 or 1 and whose separator or bracket comes from a macro | `separator` |
 | partly from an argument and partly not, or from two arguments (tier X) | `crossing` |
-| from a macro's body (tier 2) | **version 1.0: refused**, `macro_body`. **Staged (package M1):** edited at the definition when the node's tokens are a contiguous run of the replacement list that holds no `#` or `##` operand and only whole parameter uses; then every expansion of that definition, in every observer, is a voter, and the edit applies only if all agree (the same node, the same edit). One expansion that disagrees, or an expansion in a file the run does not own a view of, refuses it |
+| from a macro's body (tier 2) | **version 1: refused**, `macro_body`. Editing at the definition, with every expansion a voter, is research that follows M4 (§17, the coordinator's ruling on Q10) |
 | pasted or stringised (tier 3) | `pasted` |
 
-`requalify` and `spell` follow the same table. For the namespace
-migration this is the measured case: [04](04-macros-and-configurations.md)
-puts most references in LLVM at tiers 0 and 1, and tier 2 is the
-research track that package M1 turns into the definition edit.
+`requalify`, `spell` and `reopen` follow the same table. For the
+namespace migration this is the measured case:
+[04](04-macros-and-configurations.md) puts most references in LLVM at
+tiers 0 and 1; tier 2 is refused per site and is one of the four
+things that drive the refusal rate (§6.6).
+
+A code value never holds a macro name of the subject, except inside a
+copy: a fragment's text may not name one (§5.2 rule 4), and a
+justified drop may not contain an invocation (§9.3).
 
 ### 4.7 Wrap, and copies of the replaced node
 
@@ -460,13 +621,17 @@ keeps a wrap as (prefix, the node, suffix). Consequences:
 - a wrap and an edit *properly inside* `n` compose (version 0 already);
 - a wrap and a copy of `n` elsewhere compose: the copy carries the
   inside of `n`, not the wrap (the wrap is of that place);
-- a wrap and one plain replacement of exactly `n` compose: the
-  replacement is what is wrapped. This is the case version 0 rejects;
+- a wrap and a plain replacement of exactly `n` are `divergent`, as
+  version 0 has it. Revision 1 composed them ("the replacement is what
+  is wrapped"); review 1 showed that this contradicts the wrap's own
+  copy obligation, which says the wrapped code is `n` unchanged. A
+  transform that wants both writes one edit;
 - two different wraps of one node are `divergent`: nothing orders
   them. A transform that wants `h(g(f(x)))` writes it as one.
 
 **Why not a verb:** the meaning is fully in `replace` and `copy`; the
-host only has to stop treating the shape as a conflict.
+host only has to stop treating the shape as a conflict with what is
+inside it.
 
 ### 4.8 Layout
 
@@ -478,6 +643,56 @@ token (a raw string, a block comment) are not touched. It is staged
 (package E6); before it lands an unwrapped block keeps its inner
 indentation, which is ugly and correct.
 
+### 4.9 `reopen`: a member under another namespace name, in place
+
+```cpp
+consteval void reopen(info member, code namespace_name, edit_options = {});
+```
+
+`member` is a declaration that is directly a member of a namespace
+definition. After the edit that declaration is, at the same place in
+the file and in the same order among its neighbours, a member of the
+namespace `namespace_name` (category `name`, from `spell`, so §6
+decides its text) and no longer of the definition that held it:
+
+```cpp
+namespace legacy { A a; struct dep_t; B b; }
+// reopen(dep_t's declaration, spell(legacy)) while the block is renamed to acme:
+namespace acme { A a; } namespace legacy { struct dep_t; } namespace acme { B b; }
+```
+
+1. A reopen is a claim on (the namespace definition's `members` list,
+   the member), with the list's view (§4.5), lowered in reduce after
+   guards are decided: maximal runs of neighbouring members reopened
+   under the same name share one closing and one opening. A run at the
+   start or the end of the definition does not leave an empty block
+   behind: the definition's own opening or closing is moved instead.
+2. What is closed and opened is the whole chain of enclosing namespace
+   definitions up to the one the edit's name replaces, each reopened
+   after the run with its name **as the same reduce decides it** (a
+   rename of the block under another guard is composed, not
+   conflicted). Attributes and `inline` of a closed definition are
+   repeated on its reopening.
+3. **The member's bytes are not touched and not moved.** So a
+   directive inside the member is irrelevant, comments stay where they
+   were, and the order of declarations in the file is the order it
+   had. A directive *between* members is where a run stops: a run
+   never spans one (the braces written on one side of an `#if` would
+   not be seen on the other), and a member that an `#if` cuts through
+   is refused (`directive`).
+4. Preconditions: the definition's braces and name are tier 0 in an
+   owned file (`macro_body` otherwise: `_LIBCPP_BEGIN_NAMESPACE_STD`); the
+   member is not in a linkage specification inside the namespace
+   (`category`).
+5. It replaces revision 1's `remove(member)` plus
+   `insert(after(block), …)`, which moved the member to after the
+   block (declaration order changed, which can change meaning), was
+   two edits with no atomicity between them, and refused any member
+   holding a directive.
+
+**Why primitive:** like a list removal, the bytes written depend on
+what the neighbours do under guards that only reduce decides.
+
 ## 5. New code: categories, literals, fragments
 
 ### 5.1 A code value has a category
@@ -485,19 +700,21 @@ indentation, which is ugly and correct.
 ```cpp
 enum class category : unsigned {    // open
   raw = 0, expression, statement, statements, declaration, declarations, type, name, arguments,
-  specifier,
+  specifier, declarator, attribute, element,
 };
 consteval category category_of(code);
 consteval code literal(value);              // §7.1: a boolean, an integer or a string, as a literal
 consteval code copy(info owner, part list); // the elements of a list
+consteval code declare(info prospective_entity);   // its name, at the place that declares it (§8.7)
 ```
 
 | Made by | Category |
 |---|---|
-| `copy(node)` | the node's: `expression`, `statement`, `declaration`; a clause or a reference copies as `raw` unless it is an argument (`expression`) or names a type (`type`) |
+| `copy(node)` | the node's: `expression`, `statement`, `declaration`, `type` (a written type), `declarator`, `attribute`; any other clause copies as `element`, which lands only in a list of the kind it came from (a mem-initialiser into mem-initialisers). A reference copies as `name`, with the reference's own spelled obligation. No copy of a node is `raw` |
 | `copy(owner, part)` | `statements`, `declarations` or `arguments`, by the list |
-| `spell(e)` | `name`; it fills an expression, type, namespace or name hole |
-| `identifier(s)` | `name` |
+| `spell(e)` | `name`; a **use** of the entity. It fills an expression, type, namespace, member or template hole |
+| `declare(e)` | `name`; the **declaring** name of a prospective entity. It fills a `name` hole |
+| `identifier(s)` | `name`; a name being declared that nothing else in the run will spell (a parameter, an enumerator) |
 | `literal(v)` | `expression` |
 | a fragment (§5.2) | the one its template names |
 | `text(s)`, `cat(...)`, `copy(range)` | `raw` |
@@ -515,11 +732,17 @@ template <fixed_text Text, class... Fills> consteval code expression(const Fills
 template <fixed_text Text, class... Fills> consteval code statement(const Fills&...);
 template <fixed_text Text, class... Fills> consteval code declaration(const Fills&...);
 template <fixed_text Text, class... Fills> consteval code type(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code declarator(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code specifier(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code attribute(const Fills&...);
 
 replace(call, expression<"${g}(${x})">(spell(g), copy(call)));
 replace(e,    expression<"static_cast<bool>(${x})">(copy(kept)));
 insert(after(block), declaration<"namespace ${ns:namespace} { ${m:declaration} }">(spell(ns), copy(member)));
 replace(s,    statement<";">());
+insert(back_of(decl, part::declarators), declarator<"${e:name} = ${init}">(declare(e), copy(bound)));
+insert(back_of(fn, part::attributes),   attribute<"nodiscard">());
+replace(base_type, type<"${v:template}<${alts:template_arguments}>">(spell(variant), alternatives));
 ```
 
 1. The text is a string literal as a template argument (`fixed_text` is
@@ -527,51 +750,80 @@ replace(s,    statement<";">());
    pin). It is a value of the transform's compilation, so it can be
    examined when the transform is compiled, and it cannot be assembled
    at run time: **there is no way to make a fragment from a `std::string`**.
-2. **A hole** is `${name}` or `${name:kind}`. Kinds: `expression` (the
-   default), `type`, `namespace`, `name` (an identifier being declared,
-   or a member name after `.` or `->`), `statement`, `statements`,
-   `declaration`, `declarations`, `arguments`. A hole name may occur
+2. **A hole** is `${name}` or `${name:kind}`. A hole name may occur
    more than once; each occurrence gets the same fill. Fills are given
    in the order of each name's first occurrence.
-3. **A fill is a `code`**, or a sequence of `code` for `arguments`,
-   `statements` and `declarations`. Nothing converts implicitly: an
-   `info` is not a fill, because `spell(e)` (name it) and `copy(n)`
-   (carry its text) are different requests and the transform must say
-   which. What each kind accepts:
+3. **A fill is a `code`**, or a sequence of `code` for a list hole.
+   Nothing converts implicitly: an `info` is not a fill, because
+   `spell(e)` (name it) and `copy(n)` (carry its text) are different
+   requests and the transform must say which. The kinds:
 
-   | Hole kind | Accepts |
-   |---|---|
-   | `expression` | category `expression` (a copy, a literal, a fragment), `name` from `spell` |
-   | `type` | category `type`, `name` from `spell` of a type |
-   | `namespace` | `spell` of a namespace |
-   | `name` | `identifier(s)` |
-   | `statement`, `statements`, `declaration`, `declarations`, `arguments` | the same category, or its singular |
+   | Hole kind | Stands where | Accepts |
+   |---|---|---|
+   | `expression` (the default) | an expression | category `expression` (a copy, a literal, a fragment); `spell` of a variable, function or enumerator |
+   | `type` | a type | category `type`; `spell` of a type. `~${t:type}` names a destructor |
+   | `namespace` | a namespace name | `spell` of a namespace |
+   | `template` | a template name before `<` | `spell` of a template |
+   | `template_arguments` | between `<` and `>` | a sequence; each element `type` or `expression` |
+   | `member` | after `.` or `->`, and as a designator `.${f:member} =` | `spell` of a non-static member (it prints the member's identifier and carries the obligation that the access names that member) |
+   | `name` | an identifier being declared | `declare(e)`, `identifier(s)` |
+   | `statement`, `statements`, `declaration`, `declarations`, `arguments` | the same | the same category, or its singular |
 
    Any hole also accepts `raw`, counted. A fill of the wrong category
    throws `invalid_argument` when the fragment is made.
-4. **No free identifier.** Outside holes, the text may hold keywords,
-   literals, operators and punctuation, and nothing else: an identifier
-   that is not a keyword is ill-formed. So `std::move(${x})` is not a
-   fragment; `expression<"${move}(${x})">(spell(std_move), copy(x))` is,
-   with `std_move` from `lookup("std::move")`. This is the rule that
-   makes binding trivial to state: **a fragment has no names of its
-   own**, so there is nothing to look up at its definition, at the
+4. **No name of its own.** Outside holes the text may hold keywords,
+   literals, operators and punctuation, and nothing that is looked up.
+   So `std::move(${x})` is not a fragment;
+   `expression<"${move}(${x})">(spell(std_move), copy(x))` is, with
+   `std_move` from `lookup("std::move")`. **A fragment has no names of
+   its own**, so there is nothing to look up at its definition, at the
    destination or anywhere. Every name arrives through `spell`, which
    is checked at the place it lands (`spec/api.md` §7.2, the spelled
-   obligation), or through `identifier`, which is data.
-5. A new local name (`identifier("tmp")` in a `name` hole) is a
-   declaration like any other at its landing: the hoisting checks of
-   §4.4 apply when it lands in a sequence, and the post-image parse
-   sees a redeclaration. Version 1 has no fresh-name generator;
-   uniqueness is the transform's to choose and the host's to check.
-6. The result's category is the template's. A `statement` fragment
+   obligation), or through `declare` and `identifier`, which declare.
+
+   What that means token by token (review 1, MF9: "identifier that is
+   not a keyword" was wrong in seven ways):
+
+   | Token outside a hole | Rule |
+   |---|---|
+   | a keyword, an alternative token (`and`, `not`) | allowed |
+   | an identifier with special meaning where it stands: `override`, `final`, `import`, `module` | allowed there; the load-time parse decides whether it stood there |
+   | an attribute name, with its namespace, inside `[[ ]]` or an `attribute<>` fragment | allowed: attributes are not looked up. Its arguments follow these rules again |
+   | a literal | allowed, unless it has a user-defined suffix: a suffix is a lookup of `operator""`. Write the call with a `spell` |
+   | an identifier after `.` or `->` | not allowed; a `member` hole |
+   | a designator's identifier | not allowed; a `member` hole |
+   | a macro name of the subject | cannot be recognised when the transform is compiled, and is **refused at load in version 1**: the pattern parse sees an identifier. A `macro` hole spelled through the preprocessing record is §17 |
+   | `this` | allowed; it is a keyword, and the destination decides whether there is one |
+   | any other identifier | ill-formed |
+5. **Two checkers, one authority.** The check when the transform is
+   compiled is a small lexer in `<slip/meta.h>`: it is a conservative
+   approximation (it knows keywords, literal syntax, `[[`, and holes),
+   and it exists to give an error at the fragment's line. **The
+   authority is the parse at load** (§5.4): the fragment is parsed as a
+   pattern, and it is accepted only if that parse *looked up no name*
+   outside what stands for a hole. That is a property of the parse, not
+   of a token list, so a contextual keyword or a construct this table
+   forgot cannot slip through: either the parser asked for a name
+   (rejected) or it did not.
+6. **A declared name is an entity.** `declare(e)` in a `name` hole
+   makes the landing a declaration of the prospective entity `e`
+   (§8.7): the landing checks of §4.4 apply, `expect_created(e, why)`
+   declares it to the verifier, and every *use* elsewhere is
+   `spell(e)`, in this edit or in another, in this unit or in another.
+   A `name` hole that occurs again in the same fragment is, there, a
+   use of the name it declared (`${m:name}` as a parameter and then as
+   an argument, §11.1). Version 1 has no fresh-name generator;
+   uniqueness is the transform's to choose and H1's to check.
+7. The result's category is the template's. A `statement` fragment
    whose text is several statements is ill-formed (write
    `${a:statements}` holes inside a compound, or make two).
-7. A `name` hole that occurs again in the same fragment is, there, a
-   use of the name it declared (`${m:name}` as a parameter and then as
-   an argument, §11.1).
-8. A fifth template, `specifier<"noexcept">()`, makes one keyword
-   specifier or qualifier for the lists of package E7 (§11.3).
+   `declarator<>` is one init-declarator (`${e:name} = ${v}`,
+   `*${p:name}`); `specifier<"noexcept">()` is one keyword specifier
+   or qualifier; `attribute<"nodiscard">()` is one attribute without
+   its brackets (the list supplies them, §4.5).
+8. **Template-ids** are written with two holes: `${t:template}<${a:template_arguments}>`.
+   A non-type argument written in the text (`<3>`) is allowed as a
+   literal; an argument that is an expression of the subject is a fill.
 
 **Why primitive:** a fragment is the only way to make code that is not
 a copy, a name or a literal. Without it every new token would be
@@ -596,10 +848,10 @@ that reason (§14).
 
 | Checked | When | How |
 |---|---|---|
-| holes well-formed; hole count equals fill count; a sequence fill only for a list hole; brackets balanced; no free identifier | **the transform is compiled** | `consteval` code in `<slip/meta.h>` over the text, ending in `static_assert`. A real compile error at the fragment, with the hole or the identifier named |
-| the text is an expression, statement, declaration or type of the grammar | **the transform is loaded**, before any subject is parsed | the host parses each fragment once as a pattern: a synthesised template in which a `type` hole is a type parameter, an `expression` hole a parameter of dependent type, a `namespace` hole a declared namespace, a `statement` hole a call of a dependent name, a `name` hole a fresh identifier. Kiln's parser runs on an in-memory buffer (the source manager takes virtual files at the pin). The same parse gives each hole's required precedence (§4.3) |
+| holes well-formed; hole count equals fill count; a sequence fill only for a list hole; brackets balanced; the token table of §5.2 rule 4 | **the transform is compiled** | `consteval` code in `<slip/meta.h>` over the text, ending in `static_assert`. A real compile error at the fragment, with the hole or the identifier named. Conservative: it may accept what load rejects |
+| the text is of its template's grammar, and its parse looks up no name | **the transform is loaded**, before any subject is parsed | the pattern parse below. The same parse gives each hole's required precedence (§4.3) and the fragment's **shape** |
 | the fills' categories | the fragment is made (a run) | §5.2 rule 3; `invalid_argument` |
-| the code means something where it lands: types, overloads, access, that a spelled name denotes its entity | **the destination**, by `slip verify` | the post-image must parse in every observer; each spelled piece has its obligation; each copy its carried-code obligation (§9.2) |
+| the code means something where it lands: types, overloads, access, that a spelled name denotes its entity | **the destination**, by `slip verify` | the post-image must parse in every observer; each spelled piece has its obligation; each copy its carried-code obligation; **the destination's parse of the fragment has the shape the pattern parse had** (§9.2 rule 5) |
 
 The honest limit: a fragment can be grammatical and wrong in every
 place it lands (`${a} + ${b}` with two pointers), and nothing before
@@ -608,13 +860,46 @@ the place has the subject's types. What the design guarantees is the
 order of failure: shape at compile, grammar at load, meaning at
 verify, and **never an applied edit that did not pass the last**.
 
+**The pattern parse.** The host writes a small translation unit round
+the fragment and parses it with Kiln's public `Parser` over an
+in-memory file (virtual files exist at the pin; `parse_type_id` and
+the statement entry are crate-private, so every host is a whole
+translation unit, which needs no new Kiln surface). Holes become:
+a `type` hole, a type parameter `T_i`; an `expression` hole, a
+parameter of dependent type; `template` with `template_arguments`, a
+template template parameter taking a pack, with a pack of type
+parameters as arguments; a `member` hole, a member name of a dependent
+object; `namespace`, a namespace declared in the host; `name`, a fresh
+identifier; `statement(s)`, a call of a dependent function parameter.
+The host is chosen by the fragment's template:
+
+| Fragment | Host | Notes |
+|---|---|---|
+| `expression`, `statement` | the body of a function template | |
+| `declaration` that parses as a block declaration, `declarator` | the body of a function template | `declarator` after a dependent type: `T_0 ‹text›;` |
+| `declaration`, otherwise | a member of a class template; if that fails, namespace scope | at namespace scope nothing is a template, so `expression` and `type` holes directly in such a fragment are not supported in version 1: the fragment may hold `namespace`, `name`, `declaration(s)` holes. This is what `namespace ${ns:namespace} { ${m:declarations} }` and `using namespace ${ns:namespace};` need |
+| `type` | the right of an alias template | |
+| `specifier`, `attribute` | on a function declared in a class template | |
+
+The first host that parses with no diagnostic is the fragment's; none,
+and the load fails with the diagnostics of the first. **The shape** is
+recorded: for each hole, the syntax and part of the node it became and
+the chain of syntaxes from it to the fragment's root; for the root,
+its syntax. Where the pattern parse and the destination could
+disagree (a `T_i * x` that is a declaration in the pattern and a
+product at the destination; `a < b > c`), the destination's tree is
+compared with the shape in verify, and a difference is a finding. The
+pattern parse is therefore never trusted about the destination; it is
+a filter that rejects early and a statement of intent that is checked
+late.
+
 Finding the fragments at load: the host walks the transform's
-translation unit for specialisations of the four templates and reads
-their text argument (whether Kiln at the pin lists a template's
-specialisations with their arguments is to check in package C3; if not,
-it is request KS7). A fragment first instantiated inside a transform's
-own template, during a run, is parsed then, once, and an ill-formed one
-fails the job, not a site.
+translation unit for specialisations of the seven templates
+(`TemplateTables::specs_of` lists them at the pin, and class-type
+template arguments work there; revision 1's request KS7 is withdrawn)
+and reads their text argument. A fragment first instantiated inside a
+transform's own template, during a run, is parsed then, once, and an
+ill-formed one fails the job, not a site.
 
 ## 6. Requalification
 
@@ -623,14 +908,15 @@ fails the job, not a site.
 01 §9.2 wrote `cat(spell(parent_of(target)), "::")` because `spell`
 could not be asked the real question: *what must be written here so
 that this name denotes what it denoted, after the run's relocations?*
-Version 1 makes `spell` answer that, and adds nothing else to the
-vocabulary but the bulk form:
+Version 1 makes `spell` answer that, and adds the bulk form and the
+one edit that changes lookup for other names:
 
 ```cpp
 consteval void requalify(std::span<const info> references, edit_options = {});
 // for each reference r, in effect:
 //   replace(extent_of(r), spell(referent_of(r)), options)
 // with the differences of §6.3.
+consteval guard insert_using_directive(position, info namespace_entity, edit_options = {});   // §6.4
 
 consteval void expect_relocated(info ns, info new_parent, std::string_view new_identifier, declare_options = {});
 consteval void expect_kept(info entity, std::string_view why, declare_options = {});
@@ -645,6 +931,18 @@ identifier whether or not this unit declares it: the destination is
 often one this unit has never seen, and after the run it must be
 spelled.
 
+**No exemption** (review 1, B1). A `requalify`, a `spell` and an
+`identifier` edit change bytes and nothing else: the entity that holds
+one must have the same digest before and after, under the declared
+rules, exactly as in version 0. They are never an edit site in the
+sense of §9.2. So the motivating case is proved by digest equality of
+every entity in every unit, and by nothing weaker.
+
+**The product path** (the coordinator's ruling on Q6). The namespace
+migration ships as the native transform of milestone M4. The L2
+`relocate_namespace` of §10.1 is its equality test (both must give the
+same edit set on the corpus) and this API's acceptance test.
+
 ### 6.2 What `spell` does under a relocation
 
 The spelling of entity `E` at a place is computed in **post-image
@@ -658,33 +956,61 @@ which moves or stays by the same rule.
 So a spelled piece under a relocation is not one text. It is a
 **decision list**: pairs of (guard, text), resolved in reduce after
 the guards are decided. For one reference there are at most four
-entries (target stays or moves, context stays or moves), and ADL adds
-the associated entities' guards to the conditions, not to the count.
+entries from stays-or-moves (target, context), times the two answers
+of "declared there" (R5) and of a directive's guard (§6.4) where they
+apply; ADL adds the associated entities' guards to the conditions, not
+to the count.
+
+**What stays without being said.** By `spec/verify.md` §2.1 and
+`spec/digest.md` §3.4 (the coordinator's Q5): an explicit or partial
+specialisation of a dependency's template, written in owned code
+inside the old root, is a dependency's entity. It is keyed by its
+template, no rule matches a specialisation, and it cannot move. So
+`is_dependency` is already true for it in the unit that sees it, and
+a transform needs no `template_of` case; revision 1's was redundant.
+One case is *not* settled there: owned code that already lies in the
+destination namespace before the run (WP-144 is `todo`). Until it
+lands, `expect_kept` covers an entity whose pre-image name equals a
+relocated entity's post-image name by reporting the collision as a
+finding of the run; it is an open item of package R1a.
 
 The rules, in order. `W` is the name as written, `E` its referent.
 
 | | Rule |
 |---|---|
 | R1 | **Dependency files are never edited**, and a reference in one is skipped silently: it is not ours and, since rules rename owned entities only, what it denotes does not move. |
-| R2 | **Keep `W` when it still denotes `E`.** `W` is kept when, in the valuation at hand, (a) every component of `W`'s qualifier names a namespace or class whose post-image name is its name now, or `W` is unqualified and was found in a scope that is still an enclosing scope of the context after the run; and (b) the conflict test R5 passes. A kept reference under every valuation is no edit at all. |
-| R3 | **Map the qualifier.** Otherwise, if `W` is qualified, each component is replaced by the post-image spelling of what it named; a leading `::` is kept if written and not added. `legacy::x::T` becomes `acme::x::T` when `T` moves. |
-| R4 | **Qualify what the context left behind.** If `W` is unqualified, found by ordinary lookup in a namespace that will no longer enclose the context (the use moves to `acme`, the target stays in `legacy`; or the reverse), `W` becomes the shortest qualified name that denotes `E` from the context after the run by version 0's spelling rule (`spec/api.md` §7.2: a sibling's name or the fully qualified one). |
-| R5 | **The destination's names.** An unqualified `W` whose context moves into a namespace `D` is kept only if no namespace on the new enclosing chain that was not on the old one declares `W`'s identifier, *in any observer*. The host records, per shard, the identifiers declared in each destination namespace of a declared relocation (`D` and the namespaces inside it that correspond to a nested path), reduce unions them, and the decision list has the entry "declared there". If the identifier is declared there, R4's spelling is used. This is the two-view case: `acme` already exists, a dependency declares `acme::Foo`, and an unqualified `Foo` that meant `::Foo` or `legacy::Foo` would now find it. |
-| R6 | **ADL.** A reference found by argument-dependent lookup (`how_found` is `adl` or `both`) is kept when the callee's namespace and every associated namespace of the call (Kiln records the set, §18.7 of its `spec/ast.md`) move together or stay together. Otherwise a function name is qualified by R4 (which turns ADL off for that call; the callee is fixed, and the verifier checks it is the same function), and **an operator is refused**: `refuse` stance, report at the site. Rewriting `a + b` as `ns::operator+(a, b)` is a different edit, and a transform that wants it writes it. |
+| R2 | **Keep `W` when it still denotes `E`.** `W` is kept when, in the valuation at hand, (a) every component of `W`'s qualifier names a namespace or class whose post-image name is its name now; or `W` is unqualified, was found in a scope that is still an enclosing scope of the context after the run, and R5 passes; or `W` is unqualified and **was found through a using-directive** nominating `N` (Kiln records which), `E` stays a member of what `N` names after the run, the directive itself is in a scope that still applies to the context, and R5 passes. A name found through a directive whose target moves out of `N` is not kept: R4. A kept reference under every valuation is no edit at all. |
+| R3 | **Map the qualifier.** Otherwise, if `W` is qualified, the qualifier becomes the post-image spelling of **the scope `E` is a member of**, written with as many components as `W` had where that still denotes it, and in full otherwise; a leading `::` is kept if written and not added. `legacy::x::T` becomes `acme::x::T` when `T` moves. This is defined by the referent, not component by component, so it has an answer when a namespace is **split** (the component `legacy` names two post-image namespaces; `E` is in exactly one). A component that is a **namespace alias** is kept when the alias, after the run, still names the namespace on `E`'s post-image path (an alias declaration is itself a reference, requalified like any other, so its post-image target is known); otherwise the alias is replaced by the path. |
+| R4 | **Qualify what the context left behind.** If `W` is unqualified, found by ordinary lookup in a namespace that will no longer enclose the context (the use moves to `acme`, the target stays in `legacy`; or the reverse), or R2's directive or R5 clause failed, `W` becomes the shortest qualified name that denotes `E` from the context after the run by version 0's spelling rule (`spec/api.md` §7.2: a sibling's name or the fully qualified one). |
+| R5 | **The destination's names.** An unqualified `W` (an identifier, or an operator, R6b) whose context moves into a namespace `D` is kept only if `W`'s identifier is not in the **destination set** of any namespace on the new enclosing chain that was not on the old one. The destination set of `D`, pre-image, over **every observer**: the identifiers declared in `D`; in the inline namespaces of `D`, transitively; and in every namespace nominated by a using-directive that appears in `D` or in those, transitively (a directive in `D` makes its names visible to unqualified lookup from inside `D`). The host records the set per shard for each destination namespace of a declared relocation, reduce unions them, and the decision list has the entry "declared there". If the identifier is there, R4's spelling is used. This is the two-view case: `acme` already exists, a dependency declares `acme::Foo`, and an unqualified `Foo` that meant `legacy::Foo` would now find both. The set is of identifiers, not entities: it over-qualifies and never under-qualifies. |
+| R6a | **ADL, named functions.** A reference found by argument-dependent lookup (`how_found` is `adl` or `both`) is kept when the callee's namespace and every associated namespace of the call (Kiln records the set, §18.7 of its `spec/ast.md`) move together or stay together, and R5 passes for the name in every associated namespace's destination. Otherwise it is qualified by R4, which turns ADL off for that call; the callee is fixed, and the verifier checks it is the same function. |
+| R6b | **Operators and implicit lookups** (review 1, MF2): `a + b`, `a << b`, `a == b` and their rewritten forms; `begin` and `end` of a range-`for`; `get` of a structured binding; a literal operator; `operator co_await`. They have no written name, so no row in the reference table at the pin, and nothing to requalify: **they cannot be edited, only kept or refused**. Request KR12 (§15) gives each a table entry with its candidate namespaces and ADL set, and then the rule is R6a's condition, with "refuse" where R6a says "qualify". Until KR12, the interim is computed from the tree and is a sufficient condition: such a use is kept when its callee is a member function or a built-in; or the callee's namespace and the context move together or stay together **and** every class-type argument's namespaces do the same; and R5 passes for the operator's name. Anything else gets a `refuse` stance and a report at the expression. A transform that wants `ns::operator+(a, b)` writes that edit. |
 | R7 | **Members, injected names, built-ins** (`how_found` is `member`, `injected`, `builtin`): kept; a qualified member name `a.legacy::B::f()` has its qualifier mapped by R3. |
 | R8 | **Macros**: §4.6. A reference at tier 2 or beyond that needs an edit is refused and reported. One that needs none in every valuation is kept silently. |
 | R9 | **Dependent names.** A name in a template pattern that has no single referent is spelled per the rule that WP-154 settles for the trusted base; until then a dependent name that needs an edit under some valuation is refused and reported. |
+
+**An owned operator stays with its operands.** One consequence is for
+the transform and not for `spell`: an owned `operator==` in `legacy`
+whose parameter types all stay in `legacy` (they are a dependency's)
+is found by ADL through those types only as long as it is in
+`legacy`. If it moved, every use from outside the namespace would
+stop finding it. `refactor::stays` (§10.1) therefore keeps a function
+for which `is_operator` is true when none of its parameter types
+inside the old root moves. The rule is L2; the verifier proves each
+use either way.
 
 **No lookup simulation.** R2 to R6 are sufficient conditions computed
 from what Kiln recorded when it resolved the name (the scope it was
 found in, the using-directive it came through, the ADL set), and from
 the declared relocations. They do not re-run lookup in an imagined
-post-image, and where they cannot be sure they qualify. The proof is
-not the rules: every spelled piece has version 0's obligation ("the
-name at this place denotes this entity"), checked by `slip verify` in
-the real post-image. A rule that is wrong produces a finding, not a
-wrong program that verified. A lookup-at-a-point facility in Kiln
-would let R4 and R5 qualify less; it is §17, not a need.
+post-image, and where they cannot be sure they qualify or refuse. The
+proof is not the rules: every entity that holds a requalified
+reference must have its pre-image digest (§6.1), and that digest has
+every callee, every operator's function and every implicit lookup's
+result in it, whether or not the reference table had a row. A rule
+that is wrong produces a finding, not a wrong program that verified.
+A lookup-at-a-point facility in Kiln would let R4 and R5 qualify
+less; it is §17, not a need.
 
 **Why primitive:** it needs the unit's lookup record, the run's
 declared relocations and the reduce-time choice between variants. None
@@ -698,18 +1024,96 @@ case that it equals the loop.
 all stated in §4.2: it does not throw per element; a reference that R2
 keeps under every valuation makes no claim; a reference that cannot be
 served gets a `refuse` stance and a report. With `o.when`, every
-variant's guard is conjoined with it.
+variant's guard, and every stance's, is conjoined with it. The R6b
+check is part of `requalify(references_within(x))`: the host walks the
+operator and implicit-lookup sites of the same nodes, since there is
+no reference handle to pass.
 
-### 6.4 The motivating case, point by point
+### 6.4 `insert_using_directive`
+
+```cpp
+consteval guard insert_using_directive(position, info namespace_entity, edit_options = {});
+```
+
+A moved file that said `using namespace legacy;` and used names of a
+dependency that stays in `legacy` and names that moved to `acme` wants
+a second directive. That edit changes what **every** unqualified name
+after it finds, so it is the one insertion a transform may not write
+as a fragment (H4, and a `declaration` fragment that parses as a
+using-directive is refused at the landing with `shadowing`).
+
+1. The call records a **directive claim**: the position, the nominated
+   namespace `N` (which may be prospective), the scope `S` the
+   directive would appear in, and the extent of `S` after the
+   position. It returns a guard `g`, an atom that reduce decides.
+2. **`g` is true exactly when reduce can prove the directive captures
+   nothing**: for every observer that sees the position, no
+   unqualified identifier or operator token in `S` after the position
+   (the expanded tokens, nested scopes included) is in the destination
+   set of `N` (R5's set: `N`, its inline namespaces, the namespaces its
+   own directives nominate, over every observer), **except** tokens
+   that are references whose referent is, post-image, a member of that
+   closure. Map records, per observer, the identifier set of the
+   extent (a sorted vector of atoms; it is the same set for every
+   directive at that position). Reduce intersects.
+3. `g` false: no directive is inserted, in any observer, and nothing
+   is refused. `spell` and `requalify` take `g` into their decision
+   lists: under `g`, R2's directive clause may keep an unqualified
+   name whose target is found through the new directive; under `!g`
+   the same name is qualified by R4. So a file whose directive cannot
+   be proved gets `acme::` on the uses that need it, which is always
+   right and merely longer. **If inserting a directive cannot be
+   proved, none is inserted** (the ruling on MF3).
+4. `o.when` is conjoined; the edit takes part in groups like any
+   other.
+5. The existing `using namespace legacy;` is a reference to `legacy`
+   and is requalified like one. When *nothing* that this unit declares
+   stays in `legacy`, the old root may no longer be declared in that
+   unit after the run and the directive would not compile. The
+   host cannot decide that in map (another header may declare a kept
+   member); the post-image parse finds it, per observer. A transform
+   removes the directive under the guard it knows (§10.1 does not;
+   it is a stated limit there).
+6. What is not covered: names found only by ADL after the directive
+   (a directive does not affect ADL); a name in a template that is
+   looked up only at instantiation (dependent names are in the
+   identifier set by their tokens, so they count: the test
+   over-refuses). The proof remains the unit digests.
+
+**Why primitive:** the proof needs every observer's tokens after the
+position and the union of the destination's names, and the answer
+feeds the decision lists of other edits in the same reduce.
+
+### 6.5 The motivating case, point by point
 
 | Requirement of the brief | How it is met |
 |---|---|
 | dependencies keep using the old root | R1; and `expect_relocated` moves owned entities only, as the trusted base's rule does |
-| the new root is already used by dependencies | `namespace_in` names it; R5 handles its names; blocks of the new name already exist and the rename of an owned block joins them |
+| the new root is already used by dependencies | `namespace_in` names it; R5 handles its names, its inline namespaces and its directives; blocks of the new name already exist and the rename of an owned block joins them |
 | some dependencies never migrate | their entities stay; R4 qualifies uses of them from moved code (`legacy::Dep`) |
-| two-view namespaces | a `legacy` block in owned code holding a declaration of a dependency's entity (a forward declaration, a specialisation of its template) is split by L2 (§10.1): the member stays under the old name. Which members stay is a fold, so the split is guarded |
-| every use resolves as before, ADL included | R6 for the edit; the spelled obligation and the unit digests for the proof |
+| two-view namespaces | a `legacy` block in owned code holding a declaration of a dependency's entity (a forward declaration, a specialisation of its template) is split in place by `reopen` (§4.9): the member stays under the old name, at its place. Which members stay is a fold, so the reopen is guarded |
+| every use resolves as before, ADL included | R6a and R6b for the edit; **digest equality of every entity** for the proof (§6.1) |
 
+### 6.6 What a migration refuses, and how often
+
+Review 1 found that revision 1's library would have refused almost
+everywhere on LLVM (a nested namespace, an `#ifndef NDEBUG` in a
+member). Those causes are gone (§4.9, §10.1). What is left to drive
+the refusal rate, per site and never per run:
+
+| Cause | Refused when | Expected weight on LLVM |
+|---|---|---|
+| a reference at tier 2 or 3 that needs an edit | always in version 1 | the largest: [04](04-macros-and-configurations.md) measured the tiers; references that need *no* edit are kept silently, and inside one root most do not |
+| an operator or implicit lookup that fails R6b's interim condition | until KR12 | small inside one root (operands and operator move together); real where an owned operator takes a dependency's types, which `stays` handles |
+| a dependent name that needs an edit | until WP-154 | proportional to qualified dependent names that mention the old root |
+| `list_differs`, or a namespace member cut by a directive | a member list seen differently by two configurations | rare: it needs an `#if` that changes which members a *namespace block that also needs a split* has |
+| the namespace's braces or name come from a macro | always | per macro, not per use; libc++ opens `std` with `_LIBCPP_BEGIN_NAMESPACE_STD`, which is the known case: a reported site for a person |
+
+A directive that cannot be proved is not in the table: it costs
+qualification, not a refusal. The numbers are M4's to measure; what
+this section promises is that no refusal is caused by the *shape* of
+ordinary code (nesting, conditional members, order), only by a macro,
+an unlanded request, or a real disagreement between configurations.
 ## 7. Values, folds, accesses
 
 ### 7.1 Values
@@ -744,13 +1148,26 @@ consteval value constant_value_of(info expression, assumptions = {});
 consteval bool  may_have_side_effects(info expression, assumptions = {});
 ```
 
-1. `constant_value_of(e)` is the value of `e` as a constant expression
-   of the subject, or null. The subject's rules, the subject's
-   evaluator (Kiln's Oven on the subject's own unit).
+1. `constant_value_of(e)` is the value `e` **would have when evaluated
+   at run time**, if the subject's rules fix one, or null. The subject's
+   evaluator is used (Kiln's Oven on the subject's own unit), but the
+   evaluation is **not manifestly constant-evaluated**:
+   `std::is_constant_evaluated()` is `false`, `if consteval` takes its
+   `else`, and a call of an immediate function is evaluated as the
+   constant it is. Review 1 (B2): folding `is_constant_evaluated() ||
+   slow()` to `true` and dropping `slow()` removes the only branch
+   that runs. The initialiser of a `constexpr` variable *is* manifestly
+   constant-evaluated and is evaluated so when the fold reads the
+   variable; the mode belongs to the expression's own context, never
+   to the fact that a transform asked.
 2. **An assumption is about a site**: "this expression node has this
    value". `assume(a, e, v)` returns `a` with that added.
    `constant_value_of(e, a)` evaluates `e` with each assumed node
-   inside it taken as its value, **without evaluating it**.
+   inside it taken as its value, **without evaluating it**. An
+   assumption is never about "every call of `f` in the unit": the
+   transform finds the sites and assumes each (rule 3), which is what
+   keeps `fast_ && other.isOn()` from being folded by an assumption
+   meant for another object's call (§10.2).
 3. **Why sites and not predicates.** 07 wrote
    `assuming(call_to(Switch::isOn, flag), true)`: a predicate over
    calls. A predicate needs a language (which calls, on which objects,
@@ -759,35 +1176,107 @@ consteval bool  may_have_side_effects(info expression, assumptions = {});
    (`calls_to`, the tree, `constant_value_of` of the constructor's
    argument) and assumes each. Every pattern a predicate language could
    express is a loop in L3, and so is every one it could not.
-4. `may_have_side_effects(e, a)` is true unless the host can show that
-   evaluating `e` under `a` writes nothing, calls nothing it cannot see
-   through, throws nothing and reads no volatile object. An assumed
-   node counts as its value: it is not evaluated, so it has no effect.
-   Sub-expressions the assumption makes unevaluated (the right of
-   `true || f()`) do not count. Conservative: `true` is always a
-   permitted answer.
-5. `assume` throws `wrong_kind` for a non-expression, and
+4. `may_have_side_effects(e, a)` is false only if **nothing in Kiln's
+   full tree under `e`**, implicit nodes included and assumed nodes
+   excluded, is one of: a call, of any function, by any syntax (a
+   named call, an overloaded operator, a conversion function, a
+   constructor, an implicit constructor or conversion in an implicit
+   node); the destruction of a temporary whose destructor is not
+   trivial; an assignment, an increment or decrement; `new`, `delete`,
+   `throw`; a read of a volatile object; a statement expression or
+   anything the host does not classify. **Every call is a possible
+   side effect** (review 1, MF1: revision 1 let a `constexpr` function
+   with a visible body through, and it could write through a pointer
+   argument). Sub-expressions that the fold shows unevaluated under `a`
+   (the right of `true || f()`, by rule 1's semantics and for built-in
+   operators only) do not count. KS8 can later prove particular
+   callees pure; until then this is less capable than it could be and
+   not wrong.
+5. **An assumed node absorbs its subtree.** `flag.isOn()` assumed
+   `true` is not evaluated, so neither is anything under it. If the
+   subtree is `registry().lookup("x").isOn()`, the calls of `registry`
+   and `lookup` are dropped with it and no check saw them. That is what
+   the transform asked for; the run output lists, for every root
+   assumption, the calls inside the assumed node (§9.3 rule 4), so a
+   person reviewing "this flag is on" sees what goes with it.
+6. `assume` throws `wrong_kind` for a non-expression, and
    `invalid_argument` if the value's type is not the expression's after
    conversion to a prvalue. Assuming two values for one node is
    `invalid_argument`.
+7. **Answers do not depend on call order** (review 1, MF11). The
+   evaluator can instantiate templates and define implicit members
+   while it folds. The host therefore runs each transform against a
+   snapshot: before the first query of a run on a unit, the tables a
+   query can read (entities, references, templates' specialisation
+   lists, the tree) are frozen at their state after the parse;
+   anything an evaluation adds goes to an overlay that the evaluator
+   sees and **no query lists**. `members_of`, `references_to`,
+   `variables_of` and the digests are the same before and after any
+   number of folds. KS5 (§15) asks Kiln for the contract that makes
+   the overlay cheap; without it the host copies the affected tables.
 
 **The residual is L2.** 07 asked for "the expression that remains".
 There is no such primitive: `<slip/fold.h>` (§10.2) walks the
-expression top-down with `constant_value_of`, `operator_of` and
+expression with `constant_value_of`, `operator_of`, `callee_of` and
 `child_of`, and replaces a node by a copy of the operand that remains
 or by `literal(v)`. It assembles nothing: what remains is a copy of
-what was written. A primitive `residual_of` was rejected because *which*
-simplifications are wanted is policy (drop `true &&`, or also fold
-`x == x`? keep a decided `while (true)`?), and policy that lives in the
-host can only be changed by a release.
+what was written. The host memoises `constant_value_of` per (node,
+assumption set), computed bottom-up, so the library's top-down walk
+costs one evaluation per node (in revision 1 it was quadratic in
+depth). A primitive
+`residual_of` was rejected because *which* simplifications are wanted
+is policy (drop `true &&`, or also fold `x == x`? keep a decided
+`while (true)`?), and policy that lives in the host can only be
+changed by a release.
 
-### 7.3 Use in the reference transforms
+### 7.3 Justifications: the fold claim as an effect
 
-Form 3 of 07 needs "the initialiser is `true` under the flag's
-assumption, whatever its shape": that is
-`constant_value_of(init, a)` with every `isOn()` call on the flag
-assumed. It needs "`fast_ && n_ > 0` becomes `n_ > 0`": that is
-`fold::simplify` with each read of `fast_` assumed `true`.
+Revision 1 let the host infer, from the queries a transform had made,
+why an edit was allowed to drop code. Review 1 asked for the claim to
+be an explicit effect. It is a value the transform makes and attaches:
+
+```cpp
+class justification;
+consteval justification because_neutral(info dropped_operand, assumptions);
+consteval justification because_decided(info condition, assumptions);
+consteval justification because_constant(info replaced, assumptions);
+// in edit_options:  justification because = {};
+```
+
+| Claim | Says | The edit it may be attached to |
+|---|---|---|
+| `because_neutral(x, a)` | `x` is an operand of a **built-in** `&&` or `\|\|` (`callee_of` the operator expression is null); under `a` its value is the operator's neutral value (`true` for `&&`, `false` for `\|\|`); and evaluating it has no side effect | a `replace` of the operator expression whose code carries the other operand by one `copy` |
+| `because_decided(c, a)` | `c` is the condition of an `if` that has no init-statement and declares nothing in its condition, of a conditional expression or of a `while`; under `a` it has a value; evaluating it has no side effect; and the part not taken holds no label that can be reached from outside it (a named label, or a `case` of an enclosing `switch`). So the part not taken is never evaluated | a `replace` of the statement or conditional expression whose code carries the part taken by one `copy` (of the branch, or of its statements); when no part is taken, `remove` of the statement or its replacement by a null statement |
+| `because_constant(e, a)` | under `a`, `e` has a value and evaluating it has no side effect | `replace(e, literal(v))` |
+
+1. In every shape the claim justifies the **dropped extents** and
+   nothing else: whatever the edit writes round the copy (a cast) is
+   new code and is listed as such (§9.2). `false && f()` is not a
+   `decided` claim: the whole expression is `because_constant`, and
+   `f()` does not count as a side effect because it is not evaluated.
+   Making a justification has no effect and no check but handle
+   kinds. Attaching it does: the verb checks that the edit has one of
+   the claim's shapes (`invalid_argument`: a transform bug), and runs
+   the host's fold; if the fold does not give the claimed value, or
+   the side-effect check fails, the verb throws `refused` with
+   `unproven`.
+2. The claim travels with the edit to the plan: (kind, the node's
+   place, the assumptions as (site place, value) pairs). **The trusted
+   base derives the rest from the pre-image tree**: which operator,
+   whether it is built-in, the neutral value, which branch, what
+   becomes unevaluated (§9.3). It takes none of that from the host.
+3. An edit with no `.because` that drops code is still made. Its drop
+   is listed in the verdict as unjustified (§9.3 rule 5), which is the
+   right outcome for "delete this logging statement".
+4. `fold::simplify` (§10.2) is thirty lines over these. Form 3 of 07
+   ("the initialiser is `true` under the flag's assumption, whatever
+   its shape"; "`fast_ && n_ > 0` becomes `n_ > 0`") is
+   `constant_value_of(init, a)` and a `because_neutral` per dropped
+   read.
+
+**Why primitive:** it is the effect channel to the trusted base. The
+alternative, a protocol read off the query history, made the proof
+depend on what else the transform happened to ask.
 
 ### 7.4 `access_of`
 
@@ -830,28 +1319,31 @@ nodes, which the written tree does not have (§3.1 rule 1).
 
 | Query | Status | What it rests on |
 |---|---|---|
-| Statement tree: syntax, parts, children | **kept at the pin** | the statement nodes and their child links; the host builds the parent map in one walk (Kiln has none) |
+| Statement tree: syntax, parts, children | **kept at the pin** | the statement nodes and their child links. The parent map is the host's: Kiln's `spec/ast.md` promises a `ParentMap` and the crate has none, so the host builds it in one walk (reported to Kiln as a spec defect, not a request) |
 | Statement extents | **request KR10**; interim at the pin | a statement has a start location only. Interim: the extent from the first and last expanded tokens of its children plus the `;` that follows, exact or null. KR10 makes it exact for all |
-| `else`, `(`, `)` of statements | not needed: the verbs take nodes, not keywords | |
-| Expression tree and extents | **kept at the pin** | the written extents of Kiln's `spec/ast.md` §21 (KE1), exact or none |
+| `else`, `=` of optional parts | **kept at the pin** | found from neighbouring tokens (§4.5 rule 7) |
+| Expression tree and extents | **kept at the pin** | the written extents of Kiln's `spec/ast.md` §21 (KE1) are recorded for every expression (not opt-in), exact or none, and `ParenExpr` is kept as a node, so `parenthesized` is real |
 | Declarations, declarators, enumerators, parameters, init-captures | **kept at the pin** | declaration extents (§19 there) |
-| Clauses: mem-initialisers, base-specifiers, template arguments, simple captures; the `:` introducers | **request KR11**; interim for mem-initialisers | the nodes exist (a constructor's initialisers with a written index and a location); their ranges do not. Interim: a mem-initialiser's extent from its target's name token to its initialiser's last token, exact or null |
+| Clauses: mem-initialisers, base-specifiers, template arguments, simple captures, attributes; the `:` introducers | **request KR11**; interim for mem-initialisers | the nodes exist (a constructor's initialisers with a written index and a location); their ranges do not. Interim: a mem-initialiser's extent from its target's name token to the **closing bracket that matches the bracket after the name**, found by a balanced scan of the expanded tokens, exact or null (revision 1 stopped at the initialiser's last token, before the `)`) |
+| Written types: specifiers, type-ids, abstract declarators | **request KR13**; interim for named type specifiers | a named type's reference row gives its name and template-argument extent. Nothing gives `const`, `*`, `&`, `decltype(…)`, a trailing return type |
 | Constructions | **kept at the pin** | the four construction nodes, a variable's initialiser and its style, a constructor's initialisers |
-| `how_found`, ADL sets, using-directive provenance | **kept at the pin** | the written-reference table (§18 there), all stages landed |
+| `how_found`, ADL sets, using-directive provenance, for written names | **kept at the pin** | the written-reference table (§18 there), all stages landed |
+| The same for operators and implicit lookups | **request KR12**; interim from the tree | no table row exists for `a + b`, range-`for`'s `begin`/`end`, structured bindings' `get`. Interim: R6b's sufficient condition, from the resolved callee and the argument types |
+| `callee_of` an operator expression; `is_operator` | **kept at the pin** | the resolved function of an overloaded operator node |
 | `type_entity_of`, `variables_of`, `template_of`, `is_constructor`, `is_data_member` | **kept at the pin** | the type and declaration tables |
-| `constant_value_of(e)` | **kept at the pin**, with **request KS5** | `eval_const` is public and needs the semantic state that built the unit. KS5 asks for the contract that the state may be retained and queried after the unit is finished |
-| `constant_value_of(e, a)` | **request KS6**; interim at the pin | no override hook exists. Interim, in the host: a structural fold over `!`, `&&`, `\|\|`, `?:`, `==`, `!=`, parentheses and conversions to `bool`, with assumed nodes as leaves and `try_fold` on subtrees that hold no assumed node; null beyond that. It is exact where it answers. KS6 gives the general fold |
-| `may_have_side_effects` | **request KS8**; interim at the pin | Kiln's check is crate-private. Interim, in the host: syntactic and conservative (any call that is not of a `constexpr` function with a visible body, any assignment, increment, `new`, `delete`, `throw`, volatile read: true) |
+| `constant_value_of(e)` | **kept at the pin**, with **request KS5** | `eval_const` is public and needs the semantic state that built the unit. KS5 asks for retention after the unit is finished, for evaluation that is not manifestly constant-evaluated, and for the overlay of rule 7 |
+| `constant_value_of(e, a)` | **request KS6**; interim at the pin | no override hook exists. Interim, in the host: a structural fold over `!`, built-in `&&`, `\|\|`, `?:`, `==`, `!=`, parentheses and conversions to `bool`, with assumed nodes as leaves and the plain fold on subtrees that hold no assumed node; null beyond that. It is exact where it answers. KS6 gives the general fold |
+| `may_have_side_effects` | **host, at the pin**; **request KS8** to say less often `true` | a walk of Kiln's full tree by rule 4. The implicit nodes it needs (conversions, temporaries, their destructors) are in the tree at the pin |
 | `access_of` | **kept at the pin** | the implicit-cast chain above the node, the parent map, lambda capture records |
 | Destructor triviality (H2) | **kept at the pin**, to confirm in package E3 | class data |
-| The expanded tokens of a range (H1) | **kept at the pin** | the token stream and expansion records already used by version 0's ranges |
-| Parsing a fragment in isolation | **kept at the pin** | parser entry points over a preprocessor; virtual files in the source manager |
-| The specialisations of a template in the transform unit | **to check**; else **request KS7** | §5.4 |
-| Lookup at a point; written types as nodes | **not at the pin, not requested for version 1** | §17 |
+| The expanded tokens of a range (H1, §6.4) | **kept at the pin** | the token stream and expansion records already used by version 0's ranges |
+| Parsing a fragment as a translation unit | **kept at the pin** | the public `Parser` over a preprocessor; virtual files in the source manager |
+| The specialisations of a template in the transform unit | **kept at the pin** | `TemplateTables::specs_of`; KS7 withdrawn |
+| Lookup at a point | **not at the pin, not requested for version 1** | §17 |
 
-Nothing in this table is "not possible". Two things are possible only
-conservatively until a request lands (the general fold, side effects),
-and the interim answers are sound by being null or `true`.
+Nothing in this table is "not possible". Where a request has not
+landed the interim is either null, `true`, or a refusal: less capable
+and never unsound (the coordinator's ruling on Q11).
 
 ## 8. Facts, guards and groups across translation units
 
@@ -873,11 +1365,16 @@ consteval void contribute(fact_key<sum>, long long, info at);
 consteval void contribute(fact_key<key_set>, info entity);
 ```
 
-1. A fact is declared as a `constexpr` object: a name and a fold. The
-   name is its identity across translation units and across transforms
-   of one run; a library prefixes its own (`slip.refactor.…`). Two
-   declarations of one name with different folds fail the run when it
-   is planned.
+1. A fact is declared as a `constexpr` object: a name and a fold. Its
+   identity is **(the transform, the name)**: the same fact in every
+   translation unit that transform is evaluated on, and a different
+   fact from another transform's of the same name. Two transforms of
+   one run that include one library header each get their own copy of
+   its facts, which is right: each runs the library's code for itself
+   (review 1: a run-wide name let one transform's `blocked` block
+   another's). Sharing a fact between transforms on purpose is not in
+   version 1 (§17). Two declarations of one name with different folds
+   in one transform fail the run when it is planned.
 2. A key is (fact, entity key) or (fact, the run). The entity key is
    the one the trusted base uses (`spec/api.md` §2.2): the same in
    every unit that sees the entity. That is the join.
@@ -905,11 +1402,22 @@ consteval guard always();  consteval guard never();
 consteval guard holds(fact_key<all_of>);   consteval guard holds(fact_key<any_of>);
 template <class F> consteval guard contributed(fact_key<F>);
 consteval guard examined_everywhere();
+consteval guard examined(info entity);
 ```
 
 1. A guard is an opaque value. A transform builds it and cannot test
    it: there is no conversion to `bool`. In the host it is a node of a
-   hash-consed DAG; equal guards are one node.
+   hash-consed DAG in **canonical form**: constants folded; `!!g` is
+   `g`; `&&` and `||` flattened to n-ary nodes whose operands are
+   sorted by a key that depends only on content (atoms by (kind, fact
+   identity, entity key), compound nodes by their operands' keys) and
+   deduplicated. Negation is not pushed inward and nothing is
+   distributed (no normal form that can grow). So `a && b` and
+   `b && a` built in two observers are one guard and their claims
+   collapse; guards that are equal as functions but built differently
+   (`a && (b || c)` against `(a && b) || (a && c)`) are different
+   nodes, which costs a missed collapse of two *equal* edits under two
+   guards and gives the OR of §8.4, the same result.
 2. **`holds(k)` is true exactly when `k` has at least one contribution
    and its fold is true.** For `any_of` that is the fold. For `all_of`
    it is the rule 07 §4 asked for: `all_of` over nothing is *not* true.
@@ -919,12 +1427,19 @@ consteval guard examined_everywhere();
    means "contributed, and false" writes `contributed(k) && !holds(k)`.
    Both are needed: "nobody objected" (`!holds(blocked[m])`) wants the
    first reading and is the common one.
-4. **`examined_everywhere()`** is true when every observer of the plan
-   ran the transform to its end. An observer that failed to parse, hit
-   a budget or threw is a unit that may hold a use nobody saw (07
-   §2.2); a guard that says "nobody objected" is only as good as this
-   atom, so a closed-world edit conjoins it. It is a host atom because
-   only the driver knows the plan.
+4. **`examined(e)`** is true when every observer **that includes a
+   file declaring `e`** ran the transform to its end. An observer that
+   failed to parse, hit a budget or threw is a unit that may hold a use
+   nobody saw (07 §2.2); a guard that says "nobody objected" is only as
+   good as this atom, so a closed-world edit conjoins it. The scope is
+   what makes it usable: revision 1 had only `examined_everywhere()`,
+   and one unit that fails to parse anywhere in LLVM would have
+   disabled every closed-world edit of the run. The include record is
+   the plan's; an observer that failed before its includes are known
+   counts as including everything. An entity with no declaration in a
+   file (a prospective one, a built-in) gives `examined_everywhere()`,
+   which stays for transforms that mean it. Both are host atoms
+   because only the driver knows the plan.
 
 ### 8.3 Guard-valued contributions: a fixed point with one parse
 
@@ -963,7 +1478,10 @@ evaluator, single-threaded, over every key of the run).
 Every verb takes `.when`. Reduce, after the facts are solved:
 
 1. evaluates each claim's guard; a claim whose guard is false **was
-   never made**. It is not a `keep`, not a refusal, not a finding;
+   never made**. It is not a `keep`, not a refusal, not a finding.
+   The same holds for a stance (`keep`, `refuse`), a declared change
+   and a justification's assumptions: under a false guard none
+   exists;
 2. resolves each spelled decision list (§6.2) to one text;
 3. then does what `spec/edits.md` §5 says, unchanged: collapse by
    site, stances, groups, list lowering (§4.5), overlap, carried edits.
@@ -978,7 +1496,15 @@ the edit, as today. Nothing here adds an order.
 **When the guards differ.** Observer A claims edit `E` at a site under
 `g1`, observer B the same edit under `g2`. The claim is made if
 `g1 || g2`: B's false guard is B not claiming, and in version 0 an
-observer that does not claim a site does not vote. This is D11.
+observer that does not claim a site does not vote. This is D11,
+confirmed by the coordinator (Q7) with three conditions, all met
+here: **a false guard leaves no stance** (rule 1: B's false guard is
+not a `keep`, and B cannot be read as objecting); **stances can be
+guarded** (an observer that does object says
+`keep(n, why, {.when = !g2})` or contributes to a fact); and
+**verification is never weakened by it**: B verifies the post-image
+it sees whatever its guard said, so an edit that A's guard let
+through and that breaks B's view is a finding in B.
 **A transform that needs "only if every observer agrees" must say it
 with a fact**, as §10.2 does: `contribute(blocked[m], true)` from the
 observer that objects, `!holds(blocked[m])` in everyone's guard. The
@@ -1011,17 +1537,23 @@ guard on each, or once with `require`.
 ```cpp
 consteval void reduce();            // optional entry point, global namespace; once per round, after the fold
 // in reduce():
-template <class F> consteval std::vector<entity_key> keys_of(const fact<F>&);
 consteval bool folded(fact_key<all_of>);   consteval bool folded(fact_key<any_of>);
-consteval long long folded(fact_key<sum>); consteval std::vector<entity_key> folded(fact_key<key_set>);
+consteval long long folded(fact_key<sum>); consteval std::size_t folded_size(fact_key<key_set>);
 // in transform() and reduce():
 consteval unsigned round();                               // 0, 1, …
 consteval void request_round(std::string_view why);
 // in transform(), round 1 and later:
-template <class F> consteval std::vector<entity_key> prior_keys(const fact<F>&);
 consteval bool prior(fact_key<all_of>);  consteval bool prior(fact_key<any_of>);
-consteval info find(entity_key);                          // this unit's entity for a key, or null
+consteval std::vector<info> prior(fact_key<key_set>);     // the members of the set that this unit sees
 ```
+
+`prior(key_set)` answers with **this unit's entities**, not with keys:
+the host intersects the folded set with the unit's key index (a hash
+probe per member that the shard's bloom filter of keys lets through),
+so a set of a hundred thousand candidates costs a unit only for the
+few it declares. Revision 1 returned every key to every unit and had
+the transform call `find` on each: `O(candidates × units)` evaluator
+steps. `prior_keys`, `find` and `keys_of` are gone.
 
 The three ways for a decision to cross units, cheapest first, and when
 each is warranted:
@@ -1051,23 +1583,26 @@ Rules of rounds:
    `request_round`. A run has a limit (`--max-rounds`, default 3);
    reaching it with a request pending fails the run with
    `not-converged`, and nothing is applied.
-4. `prior` and `prior_keys` are host calls, so they are in the
-   evaluation's trace: a memoised evaluation (§13.3) is reused in round
-   `n` only if the prior facts it read are unchanged.
+4. `prior` is a host call, so it is in the evaluation's trace: a
+   memoised evaluation (§13.3) is reused in round `n` only if the
+   prior answers it got are unchanged.
 5. **Determinism.** Each round is a pure function of (sources,
    transform, options, the folded facts of the round before). The fold
    is order-independent. So the whole run is, for any number of
    workers and any shard layout.
-6. In round 0, `prior_keys` is empty and `prior` is false.
+6. In round 0, `prior` is false, or empty.
 
-Form 3 of 07 is the case for a round, and §10.2 uses one: a
-translation unit that only *reads* `fast_` cannot know that some
-constructor elsewhere makes it a copy of the flag, and guarding an
-edit at every read of every `bool` member of the codebase is not an
-answer. Its `reduce` requests the round only if round 0 found a
-candidate, so a run with no form 3 costs one map.
+Form 3 of 07 is the case for a round, and §10.2 uses one, in the
+shape review 1 (B3) requires: **round 0 collects candidates** (members
+that some constructor initialises from the flag) in a `key_set`;
+**round 1 has every unit that sees a candidate's class contribute**,
+for each constructor it defines, what that constructor does to the
+member, and write its edits as two guarded alternatives (the member is
+always true; always false) so that no third round is needed. Its
+`reduce` requests the round only if round 0 found a candidate, so a
+run with no form 3 costs one map.
 
-### 8.7 Declared changes carry guards
+### 8.7 Declared changes carry guards; prospective entities
 
 ```cpp
 struct declare_options { guard when = {}; };    // extensible
@@ -1075,176 +1610,353 @@ consteval void expect_changed(info node, std::string_view why, declare_options);
 consteval void expect_removed(info entity, std::string_view why, declare_options = {});
 consteval void expect_created(info prospective_entity, std::string_view why, declare_options = {});
 consteval void expect_layout_changed(info class_entity, std::string_view why, declare_options = {});
-consteval void expect_assumed(assumptions, std::string_view why);
+consteval void expect_assumed(assumptions roots, std::string_view why, declare_options = {});     // §9.3
+consteval void expect_constant(info variable, value, std::string_view why, declare_options = {}); // §9.3
 consteval info prospective(info scope, std::string_view identifier);
+consteval code declare(info prospective_entity);
 ```
 
 A declaration under a false guard was not made, as an edit. So "the
 member is removed" is declared by every observer under the guard of the
 removal, and exists exactly when the removal does. `expect_changed`
 accepts any node in version 1 (version 0: a reference or an
-expression). `prospective(scope, id)` is a handle for an entity the run
-will create: it can be spelled, and `expect_created` declares it; the
-spelled obligation then checks that the name denotes the entity
-declared at the created place. §9 says what each declaration lets the
-verifier accept.
+expression), and it is the **only** way to waive an obligation: it is
+a structured entry of `Declared` naming the node, shown in the
+report. An edit's `note` is text for a person and waives nothing
+(review 1, MF6: revision 1 let a note excuse a type change).
+
+**A prospective entity** is one the run creates. `prospective(scope,
+id)` gives its handle, the same in every observer and every edit that
+asks with the same scope and identifier:
+
+| `scope` is | The entity is | Its key |
+|---|---|---|
+| a namespace or class entity | a member the run will declare | the scope's key and the identifier, as the trusted base keys a declared entity |
+| a statement that introduces a scope (a compound, a function body, a `for`, an `if` or `switch` with an init-statement) | a local of that scope | the place of the scope and the identifier; local to the unit |
+
+1. `declare(e)` is its declaring name, for a `name` hole. One edit, in
+   one place per observer view, must land it (two different landings
+   are `divergent`; none, with a `spell(e)` applied, is a finding of
+   reduce: "spelled and never declared").
+2. `spell(e)` is a use. Edits that spell `e` and the edit that
+   declares it are tied: if the declaring claim is rejected or its
+   guard is false, every claim that spells `e` is dropped with it, as
+   one group. That is what lets a *second* edit name what a first one
+   made (review 1's hoisting case), and lets a transform make the
+   helper in one unit and call it from forty (§11.1).
+3. `expect_created(e, why)` declares it to the verifier:
+   `Declared.created` has the key, and the entity found at the landing
+   in the post-image must be the only new entity of that key. The
+   spelled obligation at each use is version 0's, against that entity.
+4. For a local, H1 (§4.4) is checked at the landing of `declare(e)`,
+   and the alignment of §9.2 proves that no other name in the function
+   changed its meaning.
 
 ## 9. Verification of transforms that change behaviour
 
 This section proposes changes to `spec/verify.md`. It does not make
 them. Every package that implements one is marked **trusted base** in
-§16.
+§16. It was rewritten after review 1, whose three blockers were all
+here: each ended in a wrong verdict.
 
 ### 9.1 The decision
 
-07 §5 offered two answers. **Both, staged, and the second in a
-different form than 07 sketched.**
+07 §5 offered two answers. **Both, staged.**
 
-- **Stage 1: declared changes with a shape.** A structural edit
-  declares its own site changed, and the *shape* of the change is the
-  edit itself: this was copied there, that was dropped, this literal
-  and this fragment are new. The trusted base checks what can be
-  checked without trusting the transform: **what was copied means what
-  it meant.** What was dropped, and why, is listed for review.
-- **Stage 2: justified drops.** Each drop carries the transform's
-  claim: "this condition is `true` under these assumptions and
-  evaluating it does nothing". The trusted base re-evaluates the claim
-  itself, with Kiln's evaluator, on the pre-image. The run's
-  assumptions are declared once (`expect_assumed`) and are the one
-  thing a person reviews.
+- **Stage 1: an exemption is an edit site, and only that.** A
+  structural edit makes a *hole* where it landed. Everything that is
+  not in a hole is compared, node for node, with the pre-image, and
+  must be equal. Inside a hole, what was copied must mean what it
+  meant, and what was dropped or newly written is listed for review.
+  No edit ever exempts an entity as a whole. (Version 0's
+  `expect_changed(entity)` still does what `spec/verify.md` §2.2 says:
+  it is a person-visible declaration, not something an edit implies.)
+- **Stage 2: justified drops.** A drop carries a typed claim
+  (§7.3). The trusted base derives the claim again from the pre-image
+  with its own evaluator and its own side-effect check. Claims rest on
+  assumptions of two kinds, kept apart: **root** assumptions (the
+  flag is on), declared once and reviewed by a person; and **derived**
+  ones (every read of `fast_` is `true`), which the trusted base
+  proves or lists as unproved. A derived assumption never passes as a
+  reviewed one.
+- **`requalify`, `spell` and `identifier` edits get no hole.** The
+  entities that hold them must be digest-equal under the declared
+  rules, as in version 0.
 - **Rejected: normalising the pre-image and requiring equality.** The
   verifier would have to reproduce the transform's choices: unwrap or
   keep the braces, drop `true &&` or not, remove an empty `if` or leave
   `;`. Either the normaliser is told the choices (then it checks the
   shape, which is stage 1) or it has a canonical form that both sides
-  are reduced to (then "equal" means equal modulo blocks and
-  lifetimes, which is a weaker and far more intricate claim than the
-  digests make today). Stage 2 gets the same strength, "the program is
-  the one you get by assuming the flag is on", from a per-drop check
-  that is small enough to be trusted.
+  are reduced to (a far more intricate claim than the digests make
+  today). Stage 2 gets the same strength from a per-drop check that is
+  small enough to be trusted.
 
-### 9.2 Stage 1: carried code
+### 9.2 Stage 1: sites, holes and the alignment
 
-Today `changed f` lets the verifier accept any difference in `f`
-(`spec/verify.md` §2.2). Proposed instead for sites edited by the
-verbs of §4:
+Revision 1 exempted "the smallest enclosing entity" of each edit and
+then checked only the copied pieces. Review 1 (B1): an edit in one
+statement of a function exempted the whole function, so an unrelated
+call three lines away could change its overload and still verify. The
+exemption is now exactly the bytes the edit owns.
 
-1. **The edit set is the declaration.** For each accepted edit made by
-   a verb on a node, the trusted base derives, from the edit set and
-   not from the transform, an exemption for the smallest enclosing
-   entity, of kind *shaped*. No `expect_changed` is written for it;
-   the edit's `note` is the reason shown.
-2. **Carried-code obligation.** For every `copy` piece of an accepted
-   edit, in every observer that sees both ends: the node at the landing
-   extent in the post-image has the same **node digest** as the node at
-   the source extent in the pre-image, the same type and the same value
-   category. The node digest is the trusted base's digest of a subtree:
-   its shape, and for each name in it the key of what it denotes. A
-   local declared outside the subtree is identified by the place of its
-   declaring name, mapped through the edit set. Edits *inside* the
-   copied node (carried edits) are accounted for by their own
-   obligations: the comparison skips their extents on both sides.
-3. **Replacement obligation.** When an expression node is replaced, the
-   node at the landing has the type and value category of the node
-   replaced, unless the edit's note declares otherwise. This is what
-   makes `fast_ && n` to `n` with an `int n` a finding and not a silent
-   change of type (and why `fold.h` writes the cast).
-4. **Literal obligation.** A `literal(v)` piece lands as a constant of
-   that value and type.
-5. **Spelled obligation**: version 0's, unchanged; it also covers every
-   variant reduce chose (§6.2).
-6. **What is not covered is listed**: per shaped exemption, the report
-   has the dropped extents (pre-image bytes that no copy carries) and
-   the new code that is not a copy, a spelling or a literal (fragment
-   text). That list is the review.
-7. **The verdict.** A unit whose only differences are inside shaped
-   exemptions whose obligations all hold is **`verified-as-declared`**,
-   a verdict distinct from `verified`. A run is never reported as
-   plain `verified` when it dropped code. Everything outside the
-   exemptions is compared as today.
+1. **A site.** Each accepted edit made by `replace`, `remove`,
+   `insert`, `reorder` or `reopen` on a node is a site. Its pre-image
+   side is the node replaced or removed, or the gap between two
+   siblings for an insertion; a reorder's is the list. Its post-image
+   side is what landed, found through the edit set's offset map (the
+   trusted base's own, from the plan's byte edits; `spec/verify.md`
+   has it today for spelled pieces). Neighbouring sites in one list
+   merge into one. An edit that is only a `spell` or `identifier`
+   piece replacing a name, and every edit of `requalify`, is **not a
+   site**. A `reopen` is a site in a namespace's member list, which is
+   in no entity's digest: it is proved by its members' keys (§10.1).
+2. **The holed digest.** The trusted base's entity digest is a hash
+   over a tree. The *holed* digest of an entity is the same hash with
+   each site replaced by a **hole**: a fixed marker, and, for an
+   expression place, the type and value category of the expression
+   standing there (the one replaced, before; the one landed, after). A hole
+   in a list hashes the same whether it stands for no element or for
+   many. Everything else is hashed as always: every node outside the
+   holes with its shallow properties (its kind, the callee an
+   expression resolved to, its implicit conversions, a declaration's
+   type), every name with the key of what it denotes, and the nodes
+   that *contain* holes with their own shallow properties.
+3. **The alignment obligation.** For every entity that holds a site,
+   in every observer: `holed(pre-image entity) == holed(post-image
+   entity)`. For every other entity, the full digests are equal as
+   today. So every pre-image node outside the edit sites lines up with
+   a post-image node of equal digest, which is the ruling on B1. What
+   that catches: an `f(x)` outside the hole that now calls another
+   `f`; a call **containing** a hole whose callee changed because an
+   argument's type did (the callee is a shallow property of the call,
+   which is not in the hole); an implicit conversion that appeared at a
+   hole's edge (it is on the parent's side); a name after an unwrapped
+   declaration that now finds it.
+4. **Locals.** A local's key is the place of its declaring name. Both
+   sides use places mapped through the edit set (a declaration carried
+   by a copy maps from its source to its landing), so a reference
+   outside a hole to a declaration outside a hole compares equal
+   exactly when it is the same declaration.
+5. **Inside a hole**, each piece of the landed code has its own
+   obligation:
 
-Pre-image node digests are computed in map, by the trusted base's
-digest code, for the extents the shard's edits copy. An observer that
-lacks one re-parses its pre-image in verify.
+   | Piece | Obligation |
+   |---|---|
+   | a `copy` | **carried code**: the node at the landing has the node digest of the node at the source, the same type and value category. Sites inside the copy are holes on both sides (carried edits) |
+   | a `literal(v)` | a constant of that value and type |
+   | a `spell`, `declare` | version 0's spelled obligation, for the variant reduce chose (§6.2); for `declare`, that the entity declared is the created one (§8.7) |
+   | a fragment | **shape**: the destination's parse of the fragment's extent has the root syntax and, for each hole, the syntax, part and chain recorded at load (§5.4). Its text is listed as new code |
+   | the hole itself, in an expression place | the landed expression has the hole's type and value category, unless a structured `expect_changed(node)` entry of `Declared` names the replaced node. An edit's note waives nothing |
+   | a wrap | the wrapped node is a copy: carried code. A wrap never coexists with another replacement of the same node (§4.7) |
+6. **Scope changes are checked again or listed** (review 1, MF7). A
+   copy whose source was in a nested scope and whose landing is in an
+   enclosing one, and which holds a declaration, changed that
+   declaration's lifetime and visibility. The trusted base runs its
+   own H2 and H3 (§4.4) from the pre-image tree: destructors of what
+   was declared, labels and `switch` bodies at the landing. If they
+   pass, nothing is listed. If the trusted base cannot decide (a
+   dependent type), the site is listed as "scope change". H1 needs no
+   second check: it is implied by rule 3.
+7. **What is not proved is listed.** Per site: the *dropped extents*
+   (pre-image bytes in the site that no copy carries) and the *new
+   code* (fragment text, and `raw` pieces). The list is the review, and
+   stage 2 shortens it.
+8. **The verdict.** A unit with no site whose digests are equal is
+   `verified`. A unit whose sites all pass rules 3 to 6 is
+   **`verified-as-declared`**, with its list. A run is never reported
+   as plain `verified` when it dropped or wrote code.
 
-Why this is sound without trusting the transform: an attacker's or a
-buggy transform's worst case under stage 1 is a drop that should not
-have been one, and every drop is listed with its bytes. It cannot make
-a kept statement mean something else: that is an obligation failure in
-some observer.
+Together, rules 3 and 5 are the ruling on B1 in full: a pre-image
+node is either outside every site (aligned, equal digest), or inside
+a site and carried by a copy (equal node digest at its landing), or
+in a dropped extent (listed, or justified by stage 2). There is no
+fourth case.
 
-### 9.3 Stage 2: justified drops
+**What the trusted base must newly compute, and what it costs.** One
+thing: the holed digest, on both images. Post-image: verify parses it
+already; the holes are found from the plan, and the hash is one more
+pass over the entities that hold a site. Pre-image: verify does not
+parse it. So map stores, by the trusted base's digest code, a
+**spine** for each entity in which the shard made a structural claim
+(guarded ones included, since reduce decides later): along the path
+from the entity's root to each claim site, the shallow digest of each
+node on the path and the full subtree digest of each sibling off it.
+From a spine the holed digest for *any subset* of the claimed sites is
+computed without the tree. Size: `O(sites × depth × fan-out)` digests,
+a few hundred bytes per site (§13). An observer that sees an entity
+edited by a claim it did not make itself (a configuration that parsed
+the header differently) has no spine for it: it re-parses its
+pre-image in verify, for that unit only, and a unit whose pre-image
+cannot be re-parsed is reported `unaligned`, which is not a pass.
+
+Why this is sound without trusting the transform: the worst a buggy
+or hostile transform can do under stage 1 is put the wrong thing
+*inside its own holes*, and every byte there is a checked copy, a
+checked name, a checked literal, or listed. It cannot change the
+meaning of anything outside them.
+
+### 9.3 Stage 2: typed claims, root and derived assumptions
 
 ```cpp
-expect_assumed(a, "the flag fast_path has shipped");
+expect_assumed(roots, "the flag fast_path has shipped", {.when = go});
+expect_constant(m, constant(true), "copied from the flag in every constructor", {.when = go});
+replace(e, copy(kept), {.when = go, .because = because_neutral(gone, a)});
 ```
 
-1. `expect_assumed(a, why)` adds the sites of `a` and their values to
-   the run's declared assumptions (a new list of `Declared`): place,
-   value, reason. They are shown first in the report. An assumed site
-   in a unit where the trusted base finds no expression of that type
-   at that place is a finding.
-2. A drop made under an assumption records its **fold claim** with the
-   edit: the dropped node's place, and either "its value is `v`" or
-   "it is unevaluated when the node at this place is `v`". `fold.h`
-   does not write claims: the host attaches them when a verb drops a
-   node for which the transform asked `constant_value_of(n, a)` in
-   this evaluation and got a value. (A transform that drops without
-   having asked gets a stage 1 drop.)
-3. The trusted base, per observer, re-evaluates each claim on the
-   pre-image with Kiln's evaluator and the declared assumptions, and
-   its own side-effect check. A claim that does not hold is a
-   finding. A drop whose claim holds is **justified** and leaves the
-   review list.
-4. A unit whose drops are all justified is `verified-under-assumption`
-   (naming the assumptions' reasons). Unjustified drops keep it at
-   `verified-as-declared`.
+1. **A claim is typed and small** (§7.3): `neutral`, `decided` or
+   `constant`, the place of one node, and the assumed sites with their
+   values. The trusted base, per observer, on the pre-image tree
+   (re-parsed for the units that hold a claim, or from what map stored
+   by the trusted base's code: package V2 decides, and both are sound):
 
-Stage 2 needs KS6 for the general case and can start on the interim
-fold (§7.5), which is the same code in the host and in the trusted
-base only by being a shared, separately reviewed crate.
+   | Claim | The trusted base checks, itself |
+   |---|---|
+   | `neutral(x)` | `x`'s parent is a **built-in** `&&` or `\|\|` (the node is the built-in operator, not a call of `operator&&`); `x` evaluates under the assumptions to that operator's neutral value; `x` has no side effect; the site replaces the parent and carries the other operand by a copy |
+   | `decided(c)` | `c` is where §7.3 allows; it evaluates to a boolean `v`; no side effect; the `if` has no init-statement and no declaration in its condition; the part not taken holds no label reachable from outside it; the site replaces the construct and carries the part taken by a copy (or removes it, or leaves a null statement, when there is none) |
+   | `constant(e)` | `e` evaluates to `v`; no side effect; the site replaces `e` by the literal of `v` |
+
+   A claim that holds makes the dropped extents it names **justified**:
+   they leave the list. A claim whose evaluation gives *another* value
+   is a finding. A claim the trusted base cannot evaluate is not
+   proved, and its drops stay listed.
+2. **Run-time semantics.** The trusted base evaluates as §7.2 rule 1
+   says: not manifestly constant-evaluated. It never folds
+   `std::is_constant_evaluated()` or `if consteval` to their
+   compile-time answer. A user's `operator&&` or `operator||` is never
+   neutral and never short-circuits: the table's first check fails.
+3. **Every assumed site must be accounted for.** An assumed site in a
+   claim is accepted only if it is (a) a **root**: a site of
+   `Declared.assumptions`, or (b) a **read of a proved constant**: an
+   expression that names a variable of `Declared.constants`, with the
+   listed value, classified as a read by the trusted base's own
+   classification. Any other assumed site is a finding ("undeclared
+   assumption"). An assumption is one expression site: the list never
+   says "every call of `isOn` in the unit".
+4. **Root assumptions** (`expect_assumed(roots, why, {.when})`) are
+   the reviewed input: place, value, reason, shown first in the
+   report, together with the calls inside each assumed node (which the
+   assumption makes unevaluated: §7.2 rule 5). A root at a place where
+   the trusted base finds no expression of that type is a finding.
+   Nothing else is checked about a root; that is what "assumed" means,
+   and it is why only a person's flag belongs here.
+5. **Derived assumptions** (`expect_constant(x, v, why, {.when})`):
+   "the variable `x` holds `v` wherever it is read". The trusted base
+   **proves** it across the run, from facts it gathers itself in every
+   observer, or marks it unproved:
+
+   - `x` is a non-static data member of a class that is not an
+     aggregate and not a union, not `mutable`, not `volatile`, not a
+     bit-field with fewer bits than `v` needs; or a variable with one
+     definition;
+   - every constructor of the class that is **declared** in any
+     observer is **defined** in some observer (or is defaulted or
+     implicit: a copy or move takes `x` from an object for which the
+     claim holds; a default constructor uses the default member
+     initialiser);
+   - every constructor definition, in every observer that has it,
+     either delegates, or initialises `x` (its mem-initialiser, or the
+     default member initialiser when it has none) by an expression
+     that evaluates to `v` under the **root** assumptions only;
+   - every reference to `x`, in every observer, is the target of a
+     mem-initialiser or a read (an lvalue-to-rvalue conversion directly
+     on it). A write, an address, a binding, a capture by reference, a
+     use the trusted base does not classify: unproved;
+   - every observer that includes a file declaring the class was
+     examined.
+
+   Proved: the constant is listed with the roots it rests on. Unproved:
+   it is listed as **unproved**, with the reason and the place, every
+   claim that rests on it is unjustified, and its drops stay in the
+   review list. The transform's own guard (§10.2 computes the same
+   conditions with facts) is what keeps the edit from being made when
+   they fail; the trusted base's proof is what keeps a transform that
+   computed them wrongly from getting a verdict it has not earned.
+6. **The two counterexamples of review 1**, as tests of the rule:
+   - `fast_ && other.isOn()`: the claim for dropping `other.isOn()`
+     would need that call as an assumed site. It is not a root (the
+     transform's `flag_test` gives it no guard: `other` is not a
+     switch object that names the flag) and not a read of a proved
+     constant. The transform does not assume it (§10.2); a transform
+     that did would get "undeclared assumption".
+   - `Engine(int) : fast_(false)` in another translation unit, while
+     `Engine() : fast_(flag.isOn())` is in this one: that unit's
+     constructor definition initialises `fast_` to `false`, so rule 5's
+     third condition fails for the value `true` (and, with two
+     constructors disagreeing, for `false` too). The constant is
+     unproved. In the transform, `always_true[fast_]` and
+     `always_false[fast_]` both get a false contribution, so neither
+     guard holds and no edit is made.
+7. **Macros.** A dropped extent that holds a macro invocation is never
+   justified: what was evaluated is the expansion, what is deleted is
+   the invocation, and another observer may expand it to something
+   else. It stays listed.
+8. **The verdict.** A unit all of whose drops are justified, with no
+   new code beyond literals, spellings and copies, is
+   **`verified-under-assumption`**, naming the roots' reasons and the
+   proved constants. Any unjustified drop, any fragment text, any
+   unproved constant keeps it at `verified-as-declared`. (`fold.h`'s
+   `static_cast<bool>(…)` is fragment text; a later rule may accept
+   named conversions. Not in version 1.)
+
+**Two evaluators, not one** (the coordinator's ruling on Q8). The
+host's fold and the trusted base's are separate implementations with
+no shared crate. The trusted base uses Kiln's evaluator with assumed
+nodes (KS6) when it lands, and before that its own checker for
+exactly the interim grammar of §7.5 (`!`, built-in `&&`, `||`, `?:`,
+`==`, `!=`, parentheses, conversions to `bool`, and Kiln's plain fold
+at the leaves). What it cannot evaluate is unproved, never assumed. A
+differential test runs both over every boolean expression of the
+corpus under random site assumptions and requires that they never
+give different values (one may be null where the other is not).
 
 ### 9.4 Removed entities and layout
 
 `expect_removed(e, why)` adds `e` to `Declared.removed` (the list
 exists, `spec/verify.md` §2). Proposed check: the entity is in no
-post-image unit; every pre-image reference to it lies inside a dropped
-extent or a shaped exemption; nothing else differs.
+post-image unit; **every pre-image reference to it lies inside a
+dropped extent**; nothing else differs. (Revision 1 added "or a shaped
+exemption"; there is none any more.)
 
 A removed data member changes the layout of its class, and every unit
 that depends on the layout has a different digest.
 
 ```cpp
-expect_layout_changed(parent_of(m), "flag member removed", {.when = go});
+expect_layout_changed(cls, "flag member removed", {.when = go});
 ```
 
-That is the one line. It adds the class to a new list
-`Declared.layout`. Proposed handling:
+One line **per class whose layout changes**: the class itself, and
+each class that contains it by value or derives from it, which the
+transform lists (`view::expect_layout_changed_through` walks
+`variables_of` and the derived classes it can see, in every unit, and
+equal declarations collapse). It adds the classes to a new list
+`Declared.layout`. Proposed handling (review 1, MF8):
 
-1. **Stage 1.** A unit whose differences are confined to digest fields
-   that depend on the layout of a listed class (its size, alignment,
-   member offsets, the same for classes that contain it or derive from
-   it, and constants computed from them) is put in that class's
-   **layout cone**. The report shows the cone as one block: the class,
-   the reason, the number of units and of entities, and the entities
-   outside the compilation database's own code that are in it (those
-   are the ones a person must think about: a dependency's template
-   instantiated over the class). It is one review, not one per unit.
-   The verdict is `verified-as-declared`.
-2. Whether a difference is "confined to layout" needs the digest to
-   keep layout-dependent fields apart from the rest. Proposed: a second
-   shape hash per unit that masks them (KQ1's field list says which
-   they are). Two units equal under the masked hash and different
-   under the full one differ by layout only.
-3. **What it does not prove**, stated in the report whenever the list
+1. **Only the listed classes' layout fields are masked**: the size,
+   the alignment and the member offsets of a class in
+   `Declared.layout`. The trusted base's digest keeps those in fields
+   of their own (KQ1's field list says which they are), and the masked
+   comparison leaves out exactly those fields of exactly those
+   classes.
+2. **Any other difference is a finding.** In particular a *constant
+   computed from* the layout (`sizeof(Engine)` folded into an array
+   bound, a `static_assert`, a template argument) is a different
+   constant in the post-image, it is not a layout field, and it is a
+   finding: revision 1 masked "constants computed from them", which
+   would have hidden any constant that happened to change. Until
+   values carry provenance (§17: "this constant is `sizeof(Engine)`"),
+   such a unit fails verification and a person decides, with
+   `expect_changed` on the expression if the change is intended.
+3. A class in the list whose layout did not change, or a class whose
+   layout changed and is not in the list, is a finding.
+4. The report shows the listed classes as one block: the reason, the
+   number of units and entities that differ only in masked fields, and
+   the entities outside the compilation database's own code among
+   them. The verdict is `verified-as-declared`.
+5. **What it does not prove**, stated in the report whenever the list
    is not empty: nothing that reads the object's bytes without naming
    the member is seen (`memcpy`, serialisation, `offsetof` written in
    a macro the run does not own, another binary's expectation). 07
-   §2.3's limit stands; the tool's part is to show the cone and say
-   this.
-4. **Later (§17):** layout values with provenance from Kiln ("this
-   constant is `sizeof(Engine)`"), so that the post-image's value can
-   be checked against the declared change instead of masked.
+   §2.3's limit stands.
 
 ### 9.5 What changes in `spec/verify.md`, in one list
 
@@ -1253,12 +1965,14 @@ For the coordinator; each is a package of §16.
 | Change | Section there |
 |---|---|
 | `Declared` gains guards' *results* only: reduce writes the declared changes whose guards held; the trusted base never evaluates a guard | §2 |
-| shaped exemptions derived from the edit set; `verified-as-declared` | §2.2, §3 |
-| node digests; carried-code, replacement and literal obligations | §10 (beside the spelled obligation) |
-| `Declared.assumptions`, fold claims, `verified-under-assumption` | new |
+| sites and holes derived from the edit set; the holed digest and the spine; `verified-as-declared`; `unaligned` | §2.2, §3 |
+| node digests; carried-code, literal, shape and hole-type obligations; the trusted base's own H2 and H3 | §10 (beside the spelled obligation) |
+| `Declared.assumptions` (roots), typed claims, the trusted base's checker, `verified-under-assumption` | new |
+| `Declared.constants` (derived) and its cross-observer proof | new |
 | `Declared.removed` checked as above; `Declared.created` for `prospective` entities | §2 |
-| `Declared.layout`, the masked hash, the cone report | new |
-| the namespace rule's `kept` entries may come from a transform (`expect_kept`), not only from `slip declare` | §2.1, §2.3 |
+| `Declared.layout`, masking of the listed classes' layout fields | new |
+| the namespace rule's `kept` entries may come from a transform (`expect_kept`), not only from `slip declare`; a namespace definition's name has no obligation of its own (§10.1) | §2.1, §2.3 |
+| only a structured entry waives an obligation; a note never does | §2.2 |
 
 ## 10. The reference transforms, in full
 
@@ -1270,9 +1984,9 @@ checked for syntax as said at the top. L2 headers are ordinary C++ over
 0. The strings that remain are not code: the names given to `lookup`
 (transform parameters, from `-D`), fact names, report messages, the
 new namespace's identifier (a parameter, through `identifier`), and
-four fragment texts, which hold keywords and punctuation only:
-`static_cast<bool>(${x})`, `;`, `namespace ${ns:namespace} {
-${member:declaration} }`, `using namespace ${ns:namespace};`.
+two fragment texts, which hold keywords and punctuation only:
+`static_cast<bool>(${x})` and `;`. The migration writes no fragment
+at all since `reopen` and `insert_using_directive` exist.
 
 ### 10.1 The namespace migration (01 §9.2)
 
@@ -1283,13 +1997,15 @@ ${member:declaration} }`, `using namespace ${ns:namespace};`.
 #pragma once
 #include <slip/meta.h>
 #include <algorithm>
+#include <utility>
 
 namespace slip::view {
 
 consteval bool is(info node, syntax s) { return node && syntax_of(node) == s; }
 consteval bool is_if(info node) { return is(node, syntax::if_statement); }
 consteval bool is_block(info node) { return is(node, syntax::compound); }
-consteval bool is_logical(info e, op o) { return is(e, syntax::binary) && operator_of(e) == o; }
+// The built-in operator only: `a && b` that calls a user's `operator&&` evaluates both operands.
+consteval bool is_logical(info e, op o) { return is(e, syntax::binary) && operator_of(e) == o && !callee_of(e); }
 
 // The outermost expression `e` is part of.
 consteval info full_expression_of(info e) {
@@ -1327,16 +2043,73 @@ consteval info object_of_call(info call) {
   return is(callee, syntax::member_access) ? child_of(callee, part::object) : info{};
 }
 
-// The mem-initialiser of constructor definition `ctor` for `member`, or null.
-consteval info member_initializer_for(info ctor, info member) {
-  for (info clause : children_of(ctor, part::member_initializers))
-    if (referent_of(child_of(clause, part::target)) == member) return clause;
-  return {};
-}
-
 consteval void sort_unique(std::vector<info> &v) {
   std::ranges::sort(v);
   v.erase(std::unique(v.begin(), v.end()), v.end());
+}
+
+consteval bool inside(info entity, info scope) {
+  for (info p = parent_of(entity); p; p = parent_of(p))
+    if (p == scope) return true;
+  return false;
+}
+
+// The constructors of a class as this unit sees them, read once per class.
+struct constructor_view {
+  info definition;
+  bool delegates = false;
+  std::vector<std::pair<info, info>> initialisers = {};   // (member, its written initialiser), sorted
+};
+struct class_view {
+  info cls;
+  std::vector<info> declared = {};                         // every constructor the class declares
+  std::vector<constructor_view> defined = {};              // those this unit has a definition of
+};
+
+consteval class_view constructors_of(info cls) {
+  class_view v{cls};
+  for (info c : members_of(cls)) {
+    if (!is_constructor(c)) continue;
+    v.declared.push_back(c);
+    for (info d : declarations_of(c)) {
+      if (!is_definition(d)) continue;
+      constructor_view k{d};
+      for (info clause : children_of(d, part::member_initializers)) {
+        info target = referent_of(child_of(clause, part::target));
+        if (target == cls) k.delegates = true;
+        k.initialisers.emplace_back(target, child_of(clause, part::initializer));
+      }
+      std::ranges::sort(k.initialisers);
+      v.defined.push_back(k);
+    }
+  }
+  return v;
+}
+
+// What `k` initialises `member` with: its mem-initialiser, else `otherwise`.
+consteval info initialiser_in(const constructor_view &k, info member, info otherwise) {
+  auto at = std::ranges::lower_bound(k.initialisers, member, {}, &std::pair<info, info>::first);
+  return at != k.initialisers.end() && at->first == member ? at->second : otherwise;
+}
+
+// The default member initialiser of a data member, or the initialiser of a variable; else null.
+consteval info written_initialiser_of(info variable) {
+  for (info d : declarations_of(variable))
+    if (info i = child_of(d, part::initializer)) return i;
+  return {};
+}
+
+// Declares the layout of `cls` changed, and of every class this unit sees holding one by value
+// or deriving from it. `seen` stops a second visit.
+consteval void expect_layout_changed_through(info cls, std::string_view why, guard when, std::vector<info> &seen) {
+  if (std::ranges::find(seen, cls) != seen.end()) return;
+  seen.push_back(cls);
+  expect_layout_changed(cls, why, {.when = when});
+  for (info v : variables_of(cls))
+    if (is_data_member(v)) expect_layout_changed_through(parent_of(v), why, when, seen);
+  for (info r : references_to(cls))
+    if (info base = parent_node_of(r); is(base, syntax::base_specifier))
+      expect_layout_changed_through(entity_of(parent_node_of(base)), why, when, seen);
 }
 
 }  // namespace slip::view
@@ -1354,31 +2127,37 @@ namespace slip::refactor {
 
 struct relocation { std::string_view from; std::string_view to; };
 
-// Some observer sees a declaration of the entity in a file the run may not edit.
-inline constexpr fact<any_of> declared_by_a_dependency{"slip.refactor.declared_by_a_dependency"};
+// Some observer sees the entity as a dependency's (`spec/verify.md` §2.1): a declaration in a
+// file the run may not edit, or a specialisation of a dependency's template.
+inline constexpr fact<any_of> is_a_dependencys{"declared_by_a_dependency"};
 
-// An entity stays where it is if a dependency declares it, or if it specialises a template that
-// stays: decided by the fold over every observer, never by one translation unit.
-consteval guard stays(info entity) {
-  guard g = holds(declared_by_a_dependency[entity]);
-  if (info primary = template_of(entity)) g = g || holds(declared_by_a_dependency[primary]);
-  return g;
+// An entity of the old root stays if a dependency declares it: a fold over every observer, never
+// one unit's judgement. An operator none of whose parameter types moves stays too: after the run
+// argument-dependent lookup would search only where its arguments' types are.
+consteval guard stays(info entity, info old_root) {
+  guard g = holds(is_a_dependencys[entity]);
+  if (!is_function(entity) || !is_operator(entity)) return g;
+  guard no_parameter_moves = always();
+  for (info p : parameters_of(entity))
+    if (info t = type_entity_of(p); t && view::inside(t, old_root))
+      no_parameter_moves = no_parameter_moves && holds(is_a_dependencys[t]);
+  return g || no_parameter_moves;
 }
 
-struct block_plan {
-  guard any_moves = never();
-  std::vector<info> members = {};   // the members of the block and of the blocks nested in it
-};
+// Every entity declared at namespace scope under `ns`, at any depth; the namespaces themselves
+// are scopes, not things that move.
+consteval void entities_under(info ns, std::vector<info> &out) {
+  for (info e : members_of(ns)) {
+    if (is_namespace(e)) entities_under(e, out);
+    else out.push_back(e);
+  }
+}
 
-// Walks one `namespace old { ... }` block, as written. Contributes what this unit knows of each
-// member and declares each one that stays.
-consteval void survey(info block, block_plan &plan) {
+// The members of one written block and of the blocks nested in it.
+consteval void members_under(info block, std::vector<info> &out) {
   for (info member : children_of(block, part::members)) {
-    if (view::is(member, syntax::namespace_definition)) { survey(member, plan); continue; }
-    info e = entity_of(member);
-    if (!e) continue;                 // a using-directive, a static_assert: nothing of its own
-    plan.any_moves = plan.any_moves || !stays(e);
-    plan.members.push_back(member);
+    if (view::is(member, syntax::namespace_definition)) members_under(member, out);
+    else if (entity_of(member)) out.push_back(member);   // not a directive, not a static_assert
   }
 }
 
@@ -1387,36 +2166,38 @@ consteval void relocate_namespace(relocation r) {
     if (!is_namespace(old_ns)) continue;
     info root = parent_of(old_ns);
     info new_ns = namespace_in(root, r.to);
-    guard complete = examined_everywhere();   // a unit that failed may hold a declaration nobody saw
+    guard complete = examined(old_ns);   // a unit that failed and can name `old` may hold what nobody saw
 
     // 1. The declared change: owned members of `old` are members of `new`. One line.
     expect_relocated(old_ns, root, r.to, {.when = complete});
 
-    // 2. What each unit knows that the others need: which members a dependency declares.
-    for (info e : members_of(old_ns)) {
-      contribute(declared_by_a_dependency[e], is_dependency(e));
-      expect_kept(e, "a dependency declares it", {.when = stays(e)});
+    // 2. What each unit knows that the others need, and what stays for it.
+    std::vector<info> entities;
+    entities_under(old_ns, entities);
+    for (info e : entities) {
+      contribute(is_a_dependencys[e], is_dependency(e));
+      expect_kept(e, "a dependency declares it, or it is an operator on types that stay",
+                  {.when = complete && stays(e, old_ns)});
     }
 
-    // 3. Each owned block. It is renamed if any member moves; a member that stays leaves it
-    //    for a block of the old name, put after it.
+    // 3. Each owned block. It is renamed if any member moves; a member that stays is then
+    //    declared where it was, in a block of the old name opened in place for it.
     for (info block : declarations_of(old_ns)) {
       if (!is_editable(name_range_of(block))) continue;
-      block_plan plan;
-      survey(block, plan);
-      guard renamed = plan.any_moves && complete;
+      std::vector<info> members;
+      members_under(block, members);
+      guard any_moves = never();
+      for (info member : members) any_moves = any_moves || !stays(entity_of(member), old_ns);
+      guard renamed = any_moves && complete;
       replace(name_range_of(block), identifier(r.to), {.note = "namespace relocated", .when = renamed});
-      for (info member : plan.members) {
+      for (info member : members) {
         info e = entity_of(member);
-        edit_options split{.atomic = group_of(e, "stays"), .when = renamed && stays(e)};
+        guard here = renamed && stays(e, old_ns);
         try {
-          remove(member, split);
-          insert(after(block),
-                 declaration<"namespace ${ns:namespace} { ${member:declaration} }">(spell(parent_of(e)), copy(member)),
-                 split);
+          reopen(member, spell(parent_of(e)), {.note = "stays in the old root", .when = here});
         } catch (const error &x) {
           if (x.code() != errc::refused) throw;
-          refuse(block, "a member that stays cannot be taken out: " + x.message());
+          refuse(member, "it stays and its block cannot be reopened for it: " + x.message(), {.when = here});
         }
       }
     }
@@ -1426,14 +2207,12 @@ consteval void relocate_namespace(relocation r) {
     requalify(references_into(old_ns), {.when = complete});
     requalify(references_within(old_ns), {.when = complete});
 
-    // 5. `using namespace old;` in owned code: both views are wanted after the run.
-    for (info use : references_to(old_ns)) {
-      info directive = parent_node_of(use);
-      if (!view::is(directive, syntax::using_directive)) continue;
-      if (!is_editable(extent_of(directive))) continue;
-      insert(after(directive), declaration<"using namespace ${ns:namespace};">(spell(new_ns)),
-             {.note = "the new root's view", .when = complete});
-    }
+    // 5. `using namespace old;` in owned code. The host adds the new root's directive beside it
+    //    only where that provably captures nothing; elsewhere step 4 has qualified the uses.
+    for (info use : references_to(old_ns))
+      if (info directive = parent_node_of(use); view::is(directive, syntax::using_directive))
+        if (is_editable(extent_of(directive)))
+          insert_using_directive(after(directive), new_ns, {.note = "the new root's view", .when = complete});
   }
 }
 
@@ -1459,29 +2238,58 @@ What the code relies on, and what it leaves to others:
 - **What moves is a fold, not a local judgement.** A unit that sees
   only `namespace legacy { class raw_stream; }` in an owned header
   cannot know that a dependency declares `raw_stream`. Some other unit
-  does and contributes; `stays(e)` is the guard; the split of the block
-  and the spelling of every use (§6.2) follow it. All observers of a
-  header write the same edits under the same guards, so they collapse.
-- **A specialisation of a dependency's template stays** in the old
-  namespace (`template_of`). The trusted base's rule must agree; today
-  it judges by where the declaration is. That is an open question
-  (§18).
+  does and contributes; `stays(e)` is the guard; the reopening of the
+  block and the spelling of every use (§6.2) follow it. All observers
+  of a header write the same edits under the same guards, so they
+  collapse.
+- **Nested namespaces** (review 1, MF5). `entities_under` contributes
+  for every entity at any depth, and `members_under` walks nested
+  blocks, so `legacy::detail::X` has its fact and its stance. A
+  namespace is a scope and never "stays": `legacy::detail` exists
+  after the run under both roots if some member stays and some moves.
+- **A specialisation of a dependency's template stays**, and the code
+  has no case for it: `is_dependency` is the trusted base's judgement
+  and already says so (§6.2, the answer to Q5).
+- **A member that stays is reopened in place** (`reopen`, §4.9). It
+  is not moved, so a member holding `#ifndef NDEBUG` is not refused,
+  the order of declarations is kept, and there is no second edit to be
+  atomic with. A member whose block cannot be reopened (its braces are
+  a macro's) gets a `refuse` **under the guard** `renamed && stays`:
+  if it turns out to move with everything else, there is no stance.
+- **The name of a namespace definition carries no obligation of its
+  own.** `replace(name_range_of(block), identifier(to))` is an
+  `identifier` edit: no site, no hole (§9.2). It is proved by its
+  members: each member's entity has, post-image, the key the declared
+  rules give it (`relocated`, or `kept`), which is version 0's digest
+  equality under the namespace rule. A block renamed wrongly makes its
+  members' keys wrong, in every observer.
+- **Operators.** `stays` keeps an owned operator whose operand types
+  all stay (§6.2). Uses of operators are checked by
+  `requalify(references_within(…))` through R6b and are kept or
+  refused, never edited.
+- **`using namespace legacy;`** gets the new root's directive beside
+  it only under the guard the host proves (§6.4); otherwise step 4's
+  spellings are already qualified. The old directive is left: when
+  nothing visible from a unit stays in `legacy`, that unit's
+  post-image does not parse, which verification reports per unit.
+  Removing it needs "does any header this file includes declare a
+  kept member", a fact keyed by file; it is a stated limit of this
+  library and the first thing M4's native path must also answer.
+- **The scope of "complete".** `examined(old_ns)`: every unit that
+  includes a file with a block of the old root. A unit elsewhere in
+  the database that fails to parse cannot name the namespace and does
+  not stop the migration.
 - **The rules of §6.2 do the per-reference work**; the library has no
   case analysis on `how_found`. 01 §9.2's `switch` is gone, with its
   `cat`.
 - **Not handled, and reported or found by verification, not papered
-  over:** an operator found by ADL across the split (R6: refused at the
-  site); a member that stays and whose move after the block breaks an
-  order dependence (the post-image does not parse: a finding);
-  namespace aliases of the old root (left; the alias still names
-  `legacy`, and uses through it are requalified by R3); a subject older
-  than C++17 when a nested member stays (the nested-namespace
-  definition does not parse there; the transform would write the
-  nested blocks one fragment per level).
-- **Against the native path.** `relocate_namespace` in Rust and this
-  transform must produce the same edit set on the M4 corpus; package
-  L2 makes that the test. Where they differ, one is wrong, and the
-  verifier says which.
+  over:** namespace aliases of the old root (left; R3 keeps uses
+  through one where the alias still names the path); a namespace
+  opened by a macro; everything in the table of §6.6.
+- **Against the native path.** The native `relocate_namespace` is M4's
+  product path (§6.1). This transform must produce the same edit set
+  on the M4 corpus; package L2 makes that the test. Where they differ,
+  one is wrong, and the verifier says which.
 
 ### 10.2 Remove a feature flag (07 §2), the three forms
 
@@ -1490,6 +2298,7 @@ What the code relies on, and what it leaves to others:
 ```cpp
 // <slip/fold.h> (L2): leave the residual of code under an assumption. Ordinary C++ over
 // <slip/meta.h>; it writes no code of its own but one cast and one null statement, both fragments.
+// Every edit that drops code says why (`because`): the trusted base checks the claim itself.
 #pragma once
 #include <slip/meta.h>
 #include <slip/view.h>
@@ -1510,6 +2319,11 @@ consteval void replace_by_branch(info s, info branch, const edit_options &o) {
   replace(s, copy(branch), o);
 }
 
+consteval edit_options with(edit_options o, justification why) {
+  o.because = why;
+  return o;
+}
+
 struct pass {
   const assumptions &a;
   const edit_options &o;
@@ -1524,16 +2338,17 @@ consteval bool is_neutral(info e, const assumptions &a, bool unit) {
 
 consteval bool walk(info e, pass &p);
 
-// `e` becomes its part `kept`; `gone` is evaluated no more.
-consteval bool keep_only(info e, info kept, info gone, pass &p) {
+// `e` becomes its part `kept`; `gone` is evaluated no more, for the reason `why`.
+consteval bool keep_only(info e, info kept, info gone, justification why, pass &p) {
   p.dropped.push_back(gone);
   if (!walk(kept, p)) return false;
   if (!p.emit) return true;
+  edit_options o = with(p.o, why);
   try {
-    replace(e, copy(kept), p.o);
-  } catch (const error &x) {       // `b && n` is a bool and `n` need not be
+    replace(e, copy(kept), o);
+  } catch (const error &x) {       // `b && n` is a bool prvalue and `n` need not be
     if (x.code() != errc::refused || x.why() != refusal::type) throw;
-    replace(e, expression<"static_cast<bool>(${x})">(copy(kept)), p.o);
+    replace(e, expression<"static_cast<bool>(${x})">(copy(kept)), o);
   }
   return true;
 }
@@ -1543,15 +2358,15 @@ consteval bool walk(info e, pass &p) {
   if (value v = constant_value_of(e, p.a)) {
     if (constant_value_of(e)) return true;                 // constant without the assumption: not ours
     if (may_have_side_effects(e, p.a)) return false;
-    if (p.emit) replace(e, literal(v), p.o);
+    if (p.emit) replace(e, literal(v), with(p.o, because_constant(e, p.a)));
     p.dropped.push_back(e);
     return true;
   }
   if (view::is_logical(e, op::logical_and) || view::is_logical(e, op::logical_or)) {
     bool unit = operator_of(e) == op::logical_and;         // the value that leaves the other operand
     info l = child_of(e, part::left), r = child_of(e, part::right);
-    if (is_neutral(l, p.a, unit)) return keep_only(e, r, l, p);
-    if (is_neutral(r, p.a, unit)) return keep_only(e, l, r, p);
+    if (is_neutral(l, p.a, unit)) return keep_only(e, r, l, because_neutral(l, p.a), p);
+    if (is_neutral(r, p.a, unit)) return keep_only(e, l, r, because_neutral(r, p.a), p);
   }
   if (view::is(e, syntax::conditional)) {
     info c = child_of(e, part::condition);
@@ -1560,7 +2375,7 @@ consteval bool walk(info e, pass &p) {
       p.dropped.push_back(c);
       bool on = as_boolean(v);
       return keep_only(e, child_of(e, on ? part::then_branch : part::else_branch),
-                       child_of(e, on ? part::else_branch : part::then_branch), p);
+                       child_of(e, on ? part::else_branch : part::then_branch), because_decided(c, p.a), p);
     }
   }
   bool ok = true;
@@ -1579,7 +2394,9 @@ consteval bool visit(info full, pass &p) {
       info gone = child_of(s, on ? part::else_branch : part::then_branch);
       if (gone) p.dropped.push_back(gone);
       p.dropped.push_back(full);
-      if (p.emit) replace_by_branch(s, child_of(s, on ? part::then_branch : part::else_branch), p.o);
+      if (p.emit)
+        replace_by_branch(s, child_of(s, on ? part::then_branch : part::else_branch),
+                          with(p.o, because_decided(full, p.a)));
       return true;
     }
   return walk(full, p);
@@ -1617,6 +2434,7 @@ The transform:
 // L3: remove a feature flag that has shipped (07 §2, the three forms).
 //   slip run --transform remove_flag.cpp -DSWITCH='"Switch"' -DTEST='"Switch::isOn"'
 //            -DFLAG='"fast_path"' -DVALUE=true
+#include <optional>
 #include <slip/fold.h>
 #include <slip/meta.h>
 #include <slip/view.h>
@@ -1628,13 +2446,23 @@ using namespace slip;
 
 namespace {
 
-constexpr fact<all_of> names_flag{"flag.names_flag"};      // every initialisation of the switch object names FLAG
-constexpr fact<any_of> blocked{"flag.blocked"};            // some use could not be handled
-constexpr fact<all_of> always_true{"flag.always_true"};    // every constructor gives the bool `true` under the assumption
-constexpr fact<all_of> always_false{"flag.always_false"};
+constexpr fact<all_of> names_flag{"names_flag"};      // every initialisation of the switch object names FLAG
+constexpr fact<any_of> blocked{"blocked"};            // some use could not be handled
+constexpr fact<key_set> copies{"copies"};             // bools some constructor initialises from a test of the flag
+constexpr fact<any_of> defined{"defined"};            // some unit has the constructor's definition
+constexpr fact<all_of> always_true{"always_true"};    // every constructor defined anywhere gives the bool `true`
+constexpr fact<all_of> always_false{"always_false"};
 constexpr std::string_view why = "the flag " FLAG " has shipped";
 
-// ---- the switch objects: forms 1 and 2 -----------------------------------------------------
+using cache = std::vector<view::class_view>;
+consteval const view::class_view &constructors(info cls, cache &c) {
+  for (const view::class_view &v : c)
+    if (v.cls == cls) return v;
+  c.push_back(view::constructors_of(cls));
+  return c.back();
+}
+
+// ---- which calls are tests of the flag: decided per call, never per unit ----------------------
 
 // `init` is the written initialiser of a switch object, or null.
 consteval bool names_the_flag(info init) {
@@ -1645,51 +2473,77 @@ consteval bool names_the_flag(info init) {
   return v && is_string(v) && as_string(v) == FLAG;
 }
 
+// If `call` is TEST on an object that can be the flag: what must hold elsewhere for it to be.
+consteval std::optional<guard> flag_test(info call, info is_on) {
+  if (!is_call(call) || callee_of(call) != is_on) return std::nullopt;
+  info object = view::object_of_call(call);
+  if (view::is(object, syntax::construction))
+    return names_the_flag(object) ? std::optional(always()) : std::nullopt;
+  if (!view::is(object, syntax::name)) return std::nullopt;
+  info x = referent_of(child_of(object, part::name));
+  return is_variable(x) && !is_parameter(x) ? std::optional(holds(names_flag[x])) : std::nullopt;
+}
+
+struct tests {
+  assumptions a;                 // each test of the flag inside one expression gives VALUE
+  guard needs = always();        // what must hold for all of them to be tests of FLAG
+  std::vector<info> sites = {};
+};
+
+// The tests of the flag inside the expression `e`, and nothing else in the unit.
+consteval tests flag_tests_in(info e, info is_on) {
+  tests t;
+  if (!e) return t;
+  for (info call : nodes_of(syntax::call, e))
+    if (auto need = flag_test(call, is_on)) {
+      t.a = assume(t.a, call, constant(VALUE));
+      t.needs = t.needs && *need;
+      t.sites.push_back(call);
+    }
+  return t;
+}
+
+// ---- the switch objects: forms 1 and 2 ---------------------------------------------------------
+
 // What this unit sees of how `x` is initialised. A unit that sees no initialisation says nothing.
-consteval void witness(info x) {
-  info written = {};
-  for (info d : declarations_of(x))
-    if (info i = child_of(d, part::initializer)) written = i;
+consteval void witness(info x, cache &c) {
+  info written = view::written_initialiser_of(x);
   if (!is_data_member(x)) {
     for (info d : declarations_of(x))
       if (is_definition(d)) contribute(names_flag[x], names_the_flag(written));
     return;
   }
-  for (info c : members_of(parent_of(x))) {
-    if (!is_constructor(c)) continue;
-    for (info d : declarations_of(c)) {
-      if (!is_definition(d)) continue;
-      info clause = view::member_initializer_for(d, x);
-      contribute(names_flag[x], names_the_flag(clause ? child_of(clause, part::initializer) : written));
-    }
-  }
+  for (const view::constructor_view &k : constructors(parent_of(x), c).defined)
+    if (!k.delegates) contribute(names_flag[x], names_the_flag(view::initialiser_in(k, x, written)));
 }
 
-// The member whose mem-initialiser `test` is part of, if it is one of `copies` (sorted); else null.
-consteval info copied_into(info test, const std::vector<info> &copies) {
+// The member whose initialiser `test` is part of, if it is one of `gone` (sorted); else null.
+consteval info copied_into(info test, const std::vector<info> &gone) {
   info clause = parent_node_of(view::full_expression_of(test));
   if (!view::is(clause, syntax::member_initializer)) return {};
   info m = referent_of(child_of(clause, part::target));
-  return std::ranges::binary_search(copies, m) ? m : info{};
+  return std::ranges::binary_search(gone, m) ? m : info{};
 }
 
-// `copies`: the bools form 3 removes in this round. A test inside the initialiser of one goes with
-// that initialiser, so it is not edited here, and `x` stays if the bool does.
-consteval void remove_switch_object(info x, info is_on, const std::vector<info> &copies) {
-  guard go = holds(names_flag[x]) && !holds(blocked[x]) && examined_everywhere();
+consteval guard copy_goes(info m, cache &c);
+
+// `gone`: the bools form 3 may remove in this round. A test inside the initialiser of one goes
+// with that initialiser, so it is not edited here, and `x` stays unless the bool goes.
+consteval void remove_switch_object(info x, info is_on, const std::vector<info> &gone, cache &c) {
+  guard go = holds(names_flag[x]) && !holds(blocked[x]) && examined(x);
   edit_options o{.atomic = group_of(x, "remove-flag"), .note = why, .when = go};
   assumptions a;
-  std::vector<info> tests, clauses;
+  std::vector<info> sites, clauses;
   bool ok = true;
   for (info r : references_to(x)) {
     info p = parent_node_of(r);
     if (info test = view::call_on(r, is_on)) {
-      if (info m = copied_into(test, copies)) {
-        contribute(blocked[x], holds(blocked[m]));
+      if (info m = copied_into(test, gone)) {
+        contribute(blocked[x], !copy_goes(m, c));
         continue;
       }
       a = assume(a, test, constant(VALUE));
-      tests.push_back(test);
+      sites.push_back(test);
     } else if (view::is(p, syntax::member_initializer) && part_of(r) == part::target) {
       clauses.push_back(p);
     } else {
@@ -1697,14 +2551,17 @@ consteval void remove_switch_object(info x, info is_on, const std::vector<info> 
       ok = false;
     }
   }
-  witness(x);
+  witness(x, c);
   try {
-    if (ok && fold::simplify(tests, a, o)) {
-      for (info c : clauses) remove(c, o);
+    if (ok && fold::simplify(sites, a, o)) {
+      for (info clause : clauses) remove(clause, o);     // a listed drop: the switch's construction
       for (info d : declarations_of(x)) remove(d, o);
       expect_removed(x, why, {.when = go});
-      if (is_data_member(x)) expect_layout_changed(parent_of(x), why, {.when = go});
-      expect_assumed(a, why);
+      expect_assumed(a, why, {.when = go});              // the root assumption, for a person to read
+      if (is_data_member(x)) {
+        std::vector<info> seen;
+        view::expect_layout_changed_through(parent_of(x), why, go, seen);
+      }
       return;
     }
   } catch (const error &e) {
@@ -1714,98 +2571,83 @@ consteval void remove_switch_object(info x, info is_on, const std::vector<info> 
   contribute(blocked[x], true);
 }
 
-// ---- the bools copied from the flag: form 3 --------------------------------------------------
+// ---- the bools copied from the flag: form 3 ------------------------------------------------------
 
-struct flag_tests {
-  assumptions a;                    // every test of the flag this unit sees gives VALUE
-  std::vector<info> tests = {};
-  std::vector<guard> needs = {};    // what must hold elsewhere for tests[i] to be a test of FLAG
-};
-
-consteval flag_tests tests_of_the_flag(info is_on) {
-  flag_tests t;
+// Round 0. A bool member is a candidate if a test of the flag is part of an initialiser of it.
+consteval void gather_copies(info is_on) {
   for (info call : calls_to(is_on)) {
-    info object = view::object_of_call(call);
-    guard need = never();
-    if (view::is(object, syntax::construction)) {
-      if (names_the_flag(object)) need = always();
-    } else if (view::is(object, syntax::name)) {
-      info x = referent_of(child_of(object, part::name));
-      if (is_variable(x) && !is_parameter(x)) need = holds(names_flag[x]);
-    }
-    t.a = assume(t.a, call, constant(VALUE));
-    t.tests.push_back(call);
-    t.needs.push_back(need);
+    if (!flag_test(call, is_on)) continue;
+    info full = view::full_expression_of(call);
+    info owner = parent_node_of(full);
+    info m = {};
+    if (view::is(owner, syntax::member_initializer)) m = referent_of(child_of(owner, part::target));
+    else if (view::is(owner, syntax::member_declaration) && part_of(full) == part::initializer) m = entity_of(owner);
+    if (m && is_data_member(m)) contribute(copies(), m);
   }
-  return t;
 }
 
-// Under what the initialiser `init` is the constant `want`.
-consteval guard gives(info init, bool want, const flag_tests &t) {
+// Under what the initialiser `init` is the constant `want`, whatever else is true.
+consteval guard gives(info init, bool want, info is_on, assumptions &roots) {
+  tests t = flag_tests_in(init, is_on);
   value v = init ? constant_value_of(init, t.a) : value{};
   if (!v || !is_boolean(v) || as_boolean(v) != want || may_have_side_effects(init, t.a)) return never();
-  guard g = always();
-  for (std::size_t i = 0; i < t.tests.size(); ++i)
-    if (view::within(t.tests[i], init)) g = g && t.needs[i];
-  return g;
+  for (info site : t.sites) roots = assume(roots, site, constant(VALUE));
+  return t.needs;
 }
 
-// Round 0. Every bool member a constructor of this unit initialises from the flag is a candidate.
-consteval void gather_copies(const flag_tests &t) {
-  std::vector<info> members;
-  for (info test : t.tests) {
-    info clause = parent_node_of(view::full_expression_of(test));
-    if (view::is(clause, syntax::member_initializer)) members.push_back(referent_of(child_of(clause, part::target)));
-  }
-  view::sort_unique(members);
-  for (info m : members) {
-    info written = {};
-    for (info d : declarations_of(m))
-      if (info i = child_of(d, part::initializer)) written = i;
-    for (info c : members_of(parent_of(m))) {
-      if (!is_constructor(c)) continue;
-      for (info d : declarations_of(c)) {
-        if (!is_definition(d)) continue;
-        info clause = view::member_initializer_for(d, m);
-        info init = clause ? child_of(clause, part::initializer) : written;
-        contribute(always_true[m], gives(init, true, t));
-        contribute(always_false[m], gives(init, false, t));
-      }
-    }
-  }
+// The condition, the same in every unit, under which the copy `m` is removed.
+consteval guard copy_goes(info m, cache &c) {
+  const view::class_view &cls = constructors(parent_of(m), c);
+  guard go = !holds(blocked[m]) && examined(m);
+  for (info k : cls.declared) go = go && holds(defined[k]);     // a constructor defined nowhere may do anything
+  return go && (holds(always_true[m]) || holds(always_false[m]));
 }
 
-// Round 1. `m` is `constant` after every constructor, in every unit that defines one.
-consteval void remove_constant_member(info m, bool constant_value, const flag_tests &t) {
-  guard go = !holds(blocked[m]) && examined_everywhere();
-  edit_options o{.atomic = group_of(m, "remove-flag"), .note = why, .when = go};
-  assumptions a = t.a;
+// Round 1, in every unit that sees the class: its constructors witness, its reads are rewritten.
+consteval void remove_copy(info m, info is_on, cache &c) {
+  const view::class_view &cls = constructors(parent_of(m), c);
+  info written = view::written_initialiser_of(m);
+  assumptions roots;
+  if (cls.declared.empty()) contribute(blocked[m], true);       // an aggregate: initialised by position
+  for (const view::constructor_view &k : cls.defined) {
+    contribute(defined[entity_of(k.definition)], true);
+    if (k.delegates) continue;                                   // the constructor it delegates to witnesses
+    info init = view::initialiser_in(k, m, written);
+    contribute(always_true[m], gives(init, true, is_on, roots));
+    contribute(always_false[m], gives(init, false, is_on, roots));
+  }
+
   std::vector<info> reads, clauses;
   bool ok = true;
   for (info r : references_to(m)) {
     info p = parent_node_of(r);
-    if (view::is(p, syntax::member_initializer) && part_of(r) == part::target) {
-      clauses.push_back(p);
-    } else if (is_expression(p) && access_of(p) == access::read) {
-      a = assume(a, p, constant(constant_value));
-      reads.push_back(p);
-    } else {
+    if (view::is(p, syntax::member_initializer) && part_of(r) == part::target) clauses.push_back(p);
+    else if (is_expression(p) && access_of(p) == access::read) reads.push_back(p);
+    else {
       report(r, severity::review, "written, or it escapes: the member stays");
       ok = false;
     }
   }
-  for (info c : clauses)             // the initialiser goes with the member: it must do nothing else
-    if (may_have_side_effects(child_of(c, part::initializer), t.a)) {
-      report(c, severity::review, "the initialiser may have a side effect");
-      ok = false;
-    }
+
+  guard goes = copy_goes(m, c);
+  group g = group_of(m, "remove-flag");
   try {
-    if (ok && fold::simplify(reads, a, o)) {
-      for (info c : clauses) remove(c, o);
+    // Two alternatives, one per value; at most one guard holds. Each read is assumed where it is.
+    for (bool value_is : {true, false}) {
+      guard go = goes && holds(value_is ? always_true[m] : always_false[m]);
+      assumptions a;
+      for (info read : reads) a = assume(a, read, constant(value_is));
+      if (!ok || !fold::simplify(reads, a, {.atomic = g, .note = why, .when = go})) ok = false;
+      expect_constant(m, constant(value_is), why, {.when = go});   // derived: the trusted base proves it
+    }
+    if (ok) {
+      edit_options o{.atomic = g, .note = why, .when = goes};
+      for (info clause : clauses) remove(clause, o);             // listed drops: the initialisers
       for (info d : declarations_of(m)) remove(d, o);
-      expect_removed(m, why, {.when = go});
-      expect_layout_changed(parent_of(m), why, {.when = go});
-      expect_assumed(a, why);
+      expect_removed(m, why, {.when = goes});
+      expect_assumed(roots, why, {.when = goes});                // the tests in the initialisers: roots
+      std::vector<info> seen;
+      view::expect_layout_changed_through(parent_of(m), why, goes, seen);
       return;
     }
   } catch (const error &e) {
@@ -1820,33 +2662,21 @@ consteval void remove_constant_member(info m, bool constant_value, const flag_te
 consteval void transform() {
   for (info is_on : lookup(TEST)) {
     if (!is_function(is_on)) continue;
-    flag_tests t = tests_of_the_flag(is_on);
-    if (round() == 0) gather_copies(t);
-
-    std::vector<info> now_true, now_false, copies;       // empty in round 0
-    for (entity_key k : prior_keys(always_true))
-      if (info m = find(k); m && prior(always_true[k])) now_true.push_back(m);
-    for (entity_key k : prior_keys(always_false))
-      if (info m = find(k); m && prior(always_false[k])) now_false.push_back(m);
-    copies.insert(copies.end(), now_true.begin(), now_true.end());
-    copies.insert(copies.end(), now_false.begin(), now_false.end());
-    view::sort_unique(copies);
+    cache c;
+    if (round() == 0) gather_copies(is_on);
+    std::vector<info> gone = prior(copies());            // empty in round 0
+    std::ranges::sort(gone);
 
     for (info cls : lookup(SWITCH))
       for (info x : variables_of(cls))
-        if (!is_parameter(x)) remove_switch_object(x, is_on, copies);
-    for (info m : now_true) remove_constant_member(m, true, t);
-    for (info m : now_false) remove_constant_member(m, false, t);
+        if (!is_parameter(x)) remove_switch_object(x, is_on, gone, c);
+    for (info m : gone) remove_copy(m, is_on, c);
   }
 }
 
-// Once per round, after the fold. A second round only if the first found a copied bool.
+// Once per round, after the fold. A second round only if the first found a candidate.
 consteval void reduce() {
-  if (round() != 0) return;
-  for (entity_key k : keys_of(always_true))
-    if (folded(always_true[k])) return request_round("a bool is a copy of the flag");
-  for (entity_key k : keys_of(always_false))
-    if (folded(always_false[k])) return request_round("a bool is a copy of the flag");
+  if (round() == 0 && folded_size(copies()) != 0) request_round("a bool is initialised from the flag");
 }
 ```
 
@@ -1855,11 +2685,13 @@ How it meets 07, form by form:
 - **Form 1.** `variables_of(Switch)` finds `fast_path`; `witness`
   contributes `true` (its initialiser names the flag); the one
   reference is a test; `simplify` finds the `if` decided, and
-  `replace_by_branch` replaces it by `copy(then, part::statements)`.
-  The hoisting checks pass (the `if` is the last statement of the
-  body, so `Renderer r(s)` keeps its lifetime; no name of the block
-  occurs outside it). The declaration is removed. The result is 07's
-  "after", byte for byte but for the block's indentation (§4.8).
+  `replace_by_branch` replaces it by `copy(then, part::statements)`
+  with `because_decided(condition, a)`. The landing checks pass (the
+  `if` is the last statement of the body, so `Renderer r(s)` keeps its
+  lifetime; no name of the block occurs outside it). The declaration
+  is removed. The result is 07's "after", byte for byte but for the
+  block's indentation (§4.8). The root assumption is the one call
+  `fast_path.isOn()`, declared under `go`.
 - **Form 2.** `resize.cpp` sees no constructor: it contributes nothing
   to `names_flag[fast_path_]` and writes its edit (the `if` is decided
   false and has no `else`: removed) under `go`. `widget.cpp`
@@ -1868,28 +2700,62 @@ How it meets 07, form by form:
   `widget.h` writes the same removal of the member. The group
   `group_of(fast_path_, "remove-flag")` is one group across the three
   shards. A third unit that takes `&w.fast_path_` contributes
-  `blocked`, and nothing of the group applies. A unit that fails to
-  parse makes `examined_everywhere()` false: the same.
-- **Form 3.** Round 0: `gather_copies` contributes, for `fast_`,
-  `always()` from the first constructor (the temporary names the
-  flag) and `holds(names_flag[g_fast_path])` from the second: whether
-  `fast_` is always true depends on whether every initialisation of
-  `g_fast_path` names the flag, which a third unit may know. Reduce
-  solves it (§8.3) and `reduce()` requests round 1. Round 1: every
-  unit that sees `Engine` finds `fast_` by `find`, assumes each read
-  `true`, and `simplify` leaves `stepFast()` and `n_ > 0`; a write or
-  an escape anywhere blocks. The test `g_fast_path.isOn()` inside the
-  initialiser that goes is not edited by the switch-object code, and
-  `g_fast_path` stays if `fast_` does:
-  `contribute(blocked[x], holds(blocked[m]))`.
+  `blocked`, and nothing of the group applies. A unit that includes
+  `widget.h` and fails to parse makes `examined(fast_path_)` false:
+  the same.
+- **The switch object's own construction is a listed drop, by
+  design.** `remove(clause)` and `remove(declaration)` of the switch
+  object carry no `.because`: `Switch`'s constructor is a call, the
+  transform cannot show it does nothing (it may register the flag),
+  and it does not pretend to. The verdict lists those drops for the
+  person who knows what the constructor does. (Review 1: revision 1
+  dropped them silently.)
+- **Form 3.** *Round 0*: `gather_copies` contributes `fast_` to
+  `copies()` because a test of the flag is part of one of its
+  initialisers; `reduce()` requests a round. *Round 1*, in **every**
+  unit that sees `Engine`: `remove_copy` contributes
+  `defined[k]` for each constructor it defines, and for each of those
+  what the constructor's initialiser of `fast_` gives:
+  `always_true[fast_]` under the guard that its tests are tests of the
+  flag (`gives`), and `always_false[fast_]` likewise. It then writes
+  **two alternatives**, one assuming each read `true` and one `false`,
+  each under `copy_goes && holds(always_…)`; at most one applies. Each
+  drop carries its claim; `expect_constant(fast_, v)` declares the
+  derived assumption for the trusted base to prove; the tests inside
+  the initialisers are declared as roots.
+
+**The two counterexamples of review 1 (B3), walked through.**
+
+1. `if (fast_ && other.isOn())`, `other` a `Switch` that is not the
+   flag. Revision 1 assumed *every* `isOn()` call in the unit when it
+   folded a read of `fast_`. Now the assumptions of an edit are
+   exactly its `reads` (sites of `fast_`): `other.isOn()` is not
+   assumed by anyone, so `fast_ && other.isOn()` becomes
+   `other.isOn()` (the read is neutral under `true`) and the call
+   stays. Where tests of the flag are assumed (`flag_tests_in`), each
+   call is tested by `flag_test`: a call on `other` qualifies only
+   under `holds(names_flag[other])`, a guard that is false unless
+   every initialisation of `other`, in every unit, names the flag.
+2. `Engine() : fast_(flag.isOn()) {}` here and
+   `Engine(int) : fast_(false) {}` in another unit. Revision 1 let the
+   unit that saw the first constructor decide. Now the other unit, in
+   round 1, contributes `gives(false-literal, true) = never()` to
+   `always_true[fast_]`, so `holds(always_true[fast_])` is false; and
+   this unit contributes `never()` to `always_false[fast_]`. Neither
+   alternative's guard holds: no edit. If the second constructor were
+   *declared* and defined in no unit of the database,
+   `holds(defined[k])` would be false: no edit. And if the transform
+   had this wrong, §9.3 rule 5 has the trusted base prove the same
+   thing from its own data before any drop counts as justified.
 
 Limits, stated: a bool initialised by a default member initialiser
-alone is not found as a candidate; a delegating constructor makes the
-member not a flag (it has no initialiser of its own: `false`); a
-public member is safe to remove only as far as the compilation
-database reaches (07 §2.3), which the layout cone (§9.4) shows and does
-not prove; a test that is the condition of a `while` is left as a
-literal, not unrolled.
+alone is found only if that initialiser tests the flag (it is then a
+candidate through the member's declaration); an aggregate is blocked
+(it can be initialised by position); a public member is safe to remove
+only as far as the compilation database reaches (07 §2.3), which the
+layout list (§9.4) shows and does not prove; a test that is the
+condition of a `while` is left as a literal, not unrolled; any call in
+a dropped operand blocks, pure or not, until KS8 (§7.2 rule 4).
 
 ### 10.3 Change a signature (07 §6): remove a parameter
 
@@ -1907,7 +2773,7 @@ constexpr fact<any_of> blocked{"signature.blocked"};
 consteval void transform() {
   for (info f : lookup(FUNCTION)) {
     if (!is_function(f) || parameters_of(f).size() <= INDEX) continue;
-    guard go = !holds(blocked[f]) && examined_everywhere();
+    guard go = !holds(blocked[f]) && examined(f);
     edit_options o{.atomic = group_of(f, "signature"), .note = "parameter removed", .when = go};
     bool ok = true;
     try {
@@ -1946,22 +2812,32 @@ consteval void transform() {
 ```
 
 It composes from the list verbs, the fact pattern and the side-effect
-query with nothing new. **What it still lacks**, each an exact gap:
+query with nothing new. `expect_changed(f, …)` is version 0's declaration that the function
+itself differs. The calls' argument lists are holes and the calls are
+not, so each caller's holed digest still has the call's callee in it:
+it must be the same function. Whether a `changed` entity keeps its
+key in its users' digests when its *type* changes is for package D1b
+to settle with `spec/verify.md` §2.2 (the proposal: users compare by
+the entity's pre-image key, so the callers pass and the function is
+the one declared difference). An argument with any call in
+it blocks (§7.2 rule 4). **What it still lacks**, each an exact gap:
 
 | Gap | Why | Where it goes |
 |---|---|---|
 | the virtual family: an override must change with what it overrides, across units | no query gives the functions a function overrides. With `overrides_of(f)` the join is the pattern above with `group_of(root_of_family)` | package Q5 (`overrides_of`, kept at the pin to confirm) |
-| pointer-to-function and `std::function` uses | the function is named without being called; the transform reports and blocks. Rewriting the *type* at the use needs written types as nodes | §17 |
+| pointer-to-function and `std::function` uses | the function is named without being called; the transform reports and blocks. The *type* at the use is now a node (§3.4), so a transform can rewrite `void (*)(int, int)`; deciding which pointer types flow to the function is a dataflow question | L3, with KR13 |
 | a forwarding template (`std::forward<Args>(args)...` into the function) | the call is dependent in the pattern; the transform sees instantiations' callees but the argument is a pack expansion, one written node for many arguments | refused at the site today (`category`); a design question for packs, §17 |
-| a macro that forwards arguments | tier 2 | package M1, then it works where the macro's body holds the call whole |
+| a macro that forwards arguments | tier 2 | refused in version 1 (§4.6); §17 |
 | adding a parameter with a default *value computed per call site* | composes: `insert(back_of(call, part::arguments), expression<…>)` | nothing |
 | reordering | composes: `reorder(d, part::parameters, order)` and the same on each call, with the side-effect check when arguments are evaluated in a different order | nothing |
 
 ## 11. Generality: transforms nobody asked for
 
-Five transforms unlike 07's and unlike each other. Each is a sketch at
-L3 that was checked for syntax like §10; each says what it composes
-from, or the gap.
+Seven transforms unlike 07's and unlike each other: five from
+revision 1, and the two with which review 1 broke it (§11.6, §11.7),
+whose needs are now in the core by the coordinator's ruling. Each is a
+sketch at L3 that was checked for syntax like §10; each says what it
+composes from, or the gap.
 
 ### 11.1 A statement pattern becomes a call to a helper generated once
 
@@ -2002,8 +2878,9 @@ consteval void transform() {
 
 **Composes from:** the tree (the next statement is the next element of
 `children_of(…, part::statements)`), fragments, `prospective` (the
-helper is spelled before it exists, and the spelled obligation checks
-each use against the created declaration), a whole-run fact, and the
+helper is spelled before it exists, every use is tied to the edit that
+declares it, §8.7, and the spelled obligation checks each use against
+the created declaration), a whole-run fact, and the
 rule that equal claims from many observers are one (every observer
 "creates" the same file; one file is created). **The gap:**
 `create_file` and `require_include` are reserved by version 0 and not
@@ -2017,23 +2894,32 @@ A closed hierarchy `Shape { Circle, Square }` with `virtual double
 area()` becomes `using Shape = std::variant<Circle, Square>` and
 `std::visit`.
 
-**What composes:** the closed world: each unit contributes
-`contribute(derived[base], cls)` (a `key_set` fact) for every
-base-specifier clause it sees, found by `references_to(base)` whose
-parent is a `base_specifier`; a round gives every unit the full set;
-`examined_everywhere()` guards it. Each call `p->area()` is
-`replace(call, expression<"${visit}(${f}, ${object})">(…))`, a wrap of
-the object. Removing `virtual`, the base clause and the base class are
-list removals and `expect_removed`.
+**Re-tested after this revision.** Revision 1 said "not expressible"
+and named two missing pieces. Both are now core. Piece by piece:
 
-**The exact gaps:** (1) the declarations `Shape *p`, `unique_ptr<Shape>`
-must change type, and a type as written is not a node in version 1
-(§17: written types); (2) the alias needs a template-id built from a
-list of spelled types: a `type` fragment with a template-name hole and
-an `arguments` hole of types, which §5.2 does not have (§17); (3) the
-visitor is a lambda per call or an overload set generated once: the
-second is 11.1's pattern. So: **not expressible in version 1**, and
-the two missing pieces are named.
+| Step | Written as | Status |
+|---|---|---|
+| the closed world: which classes derive from `Shape`, in any unit | `contribute(derived[shape], cls)` (a `key_set`) for each `base_specifier` whose `name` refers to `Shape`; a round; `prior(derived[shape])`; `examined(shape)` | composes |
+| the alias `using Shape = std::variant<Circle, Square>;` | `declaration<"using ${s:name} = ${alts};">(declare(new_shape), type<"${v:template}<${a:template_arguments}>">(spell(variant), spelled))` | composes (template-id fragments, §5.2 rule 8) |
+| `Shape *p` becomes `Shape p`; `const Shape &` stays | `replace(pointer, copy(child_of(pointer, part::inner)))` on the `pointer_declarator` whose declaration's `type` names `Shape` | composes (§3.4), on KR13 for anything but a simple declarator |
+| `std::unique_ptr<Shape>` becomes `Shape` | `replace(type_node, copy(argument))` where the type specifier's `template_arguments` has the one element | composes, on KR13 |
+| remove `: public Shape`, `virtual`, `override` | list removals on `bases` and `specifiers` | composes |
+| `p->area()` becomes `std::visit(‹visitor›, p)` | a wrap of the object: `expression<"${visit}(${f}, ${o})">(spell(visit), visitor, copy(object))` | composes |
+| the visitor `[](auto &s) { return s.area(); }` | a fragment whose body calls a member **of a dependent object** | **does not**: `area` after `s.` must be a `member` hole, a `member` hole is filled by `spell` of *one* member, and here it must name `Circle::area` or `Square::area` by instantiation. That is a name looked up at the destination, which D5 forbids on purpose |
+| the proof | `Shape` changes kind (a class becomes an alias); every use changes meaning | `expect_removed(old Shape)`, `expect_created(new_shape)`, `expect_changed` on each rewritten declaration: verification **bounds** the change (nothing outside the declared sites moved) and proves none of it right |
+
+**So: the edits are expressible but for one piece, the visitor's
+dependent member call.** What remains, exactly: a hole kind
+`dependent_name` (an identifier the fragment declares to be looked up
+at instantiation, with the obligation that at the destination it is a
+dependent name and resolves in every instantiation to a member of the
+closed set), §17. Until then the visitor is written without a
+dependent name, as an overload set generated once by 11.1's pattern
+(`double area_of(const Circle &c) { return ${area_c}(…); }` per
+alternative, each with a real `spell`), which composes today and is
+what a careful author would want reviewed anyway. And the proof is
+the honest limit of this API for any transform that changes what an
+entity *is*: version 1 can confine it, not verify it.
 
 ### 11.3 `noexcept` propagated inward to a fixed point
 
@@ -2059,14 +2945,14 @@ consteval void transform() {
       contribute(may[f], g);                     // true for me if true for everything I call
     }
     if (!is_editable(extent_of(d))) continue;
-    guard go = holds(may[f]) && examined_everywhere();
+    guard go = holds(may[f]) && examined(f);
     insert(back_of(d, part::qualifiers), specifier<"noexcept">(), {.atomic = group_of(f, "noexcept"), .when = go});
     expect_changed(d, "noexcept: nothing it calls can throw", {.when = go});
   }
 }
 ```
 
-**Composes from:** `nodes_of`, guard-valued contributions (§8.3: the
+**Composes from:** `nodes_of`, `examined(f)`, guard-valued contributions (§8.3: the
 greatest fixed point of an `all_of` system is exactly "may, unless
 something on the way cannot"), a named group per function so every
 declaration changes or none. One map, no round. **The gaps:**
@@ -2170,24 +3056,137 @@ consteval void transform() {
 **Composes from** `nodes_of`, the tree, the verbs and their refusals.
 The engine is a dozen lines of L3; a rule is a struct. The second rule
 is the reverse of 07's unwrap (an `else` block's statements land after
-the `if`) and gets the same hoisting checks without asking: they
-belong to the landing (§4.4). `remove(other)` of an `else` branch
-removes the optional part with its keyword (§4.5).
+the `if`) and gets the same landing checks without asking (§4.4).
+`remove(other)` of an `else` branch removes the optional part with its
+keyword (§4.5 rule 7).
 
-### 11.6 What the five say
+### 11.6 Infer `[[nodiscard]]` (review 1's first counterexample)
+
+A function gets `[[nodiscard]]` when no call anywhere discards its
+result and it is never named without being called.
+
+```cpp
+#include <slip/meta.h>
+#include <slip/view.h>
+using namespace slip;
+constexpr fact<any_of> ignored{"ignored"};       // some call's result is discarded, or the function escapes
+
+consteval void transform() {
+  for (info d : nodes_of(syntax::function_declaration)) {
+    info f = entity_of(d);
+    for (info r : references_to(f)) {
+      info call = parent_node_of(parent_node_of(r));
+      bool used = is_call(call) && callee_reference_of(call) == r && access_of(call) != access::discarded;
+      if (!used) contribute(ignored[f], true);
+    }
+    if (!is_editable(extent_of(d))) continue;
+    bool has = false;
+    for (info a : children_of(d, part::attributes)) has |= identifier_of(a) == "nodiscard";
+    if (has) continue;
+    guard go = !holds(ignored[f]) && examined(f);
+    insert(back_of(d, part::attributes), attribute<"nodiscard">(), {.atomic = group_of(f, "nodiscard"), .when = go});
+    expect_changed(d, "nodiscard: no caller ignores the result", {.when = go});
+  }
+}
+```
+
+**Composes from** what review 1 found missing: `part::attributes` on a
+declaration, an `attribute<>` fragment, and the list lowering that
+knows `[[ ]]` (an existing specifier gains `, nodiscard`; a
+declaration with none gets `[[nodiscard]]` before its first
+specifier). `access::discarded` is the query; the closed world is a
+fact and `examined(f)`. **The gaps:** a call through a pointer or in a
+template pattern is not a reference to `f` with a call parent, so the
+sketch treats any such use as "ignored" (sound: it adds less). Adding
+the attribute changes no name's meaning, so the alignment passes and
+proves nothing about the inference: `expect_changed` again bounds and
+does not prove.
+
+### 11.7 Hoist a loop bound (review 1's second counterexample)
+
+`for (T i = 0; i < v.size(); ++i)` becomes
+`for (T i = 0, e = v.size(); i < e; ++i)`.
+
+```cpp
+#include <slip/meta.h>
+#include <slip/view.h>
+using namespace slip;
+
+// `for (T i = 0; i < v.size(); ++i)` becomes `for (T i = 0, e = v.size(); i < e; ++i)`
+// where the loop never writes `v` and never lets it escape.
+consteval void transform() {
+  for (info loop : nodes_of(syntax::for_statement)) {
+    info test = child_of(loop, part::condition), init = child_of(loop, part::init);
+    if (!view::is(test, syntax::binary) || !view::is(init, syntax::declaration_statement)) continue;
+    info bound = child_of(test, part::right);
+    info object = view::object_of_call(bound);
+    if (!is_call(bound) || !view::is(object, syntax::name) || !arguments_as_written(bound).empty()) continue;
+    info v = referent_of(child_of(object, part::name));
+
+    bool stable = true;
+    for (info r : references_within(loop)) {
+      if (referent_of(r) != v) continue;
+      access how = access_of(parent_node_of(r));
+      stable &= how == access::read || (how == access::object_of_call && view::call_on(r, callee_of(bound)));
+    }
+    if (!stable) continue;
+
+    try {
+      info e = prospective(loop, "e");                 // a new local of the loop's own scope
+      group g = new_group();
+      insert(back_of(child_of(init, part::operand), part::declarators),
+             declarator<"${e:name} = ${bound}">(declare(e), copy(bound)), {.atomic = g});
+      replace(bound, spell(e), {.atomic = g, .note = "the bound is read once"});
+      expect_created(e, "the hoisted bound");
+    } catch (const error &x) {
+      if (x.code() != errc::refused) throw;
+      report(loop, severity::note, "not hoisted: " + x.message());
+    }
+  }
+}
+```
+
+**Composes from** the three things review 1 found missing: a **new
+local entity** (`prospective(loop, "e")`), declared by one edit
+(`declare(e)` in a `declarator<>` fragment appended to the
+init-statement's `declarators`) and **named from a second edit**
+(`replace(bound, spell(e))`); the two are tied (§8.7 rule 2), and H1
+refuses if `e` occurs anywhere in the loop. Verification: the two
+edits are two sites; everything else in the function is aligned, so a
+use of some outer `e` in the body would be a finding even if H1 had
+missed it; the new declarator's initialiser is a carried copy of the
+bound; `spell(e)` has its obligation against the created entity; the
+hole at the bound has the bound's type, so the declarator's type (`T`,
+the loop variable's) converting `v.size()` is a **finding** when
+`T` is not the bound's type. That is right: the sketch as written is
+only correct for matching types, and a careful version declares the
+bound on its own line with `auto`, which is `insert(before(loop),
+declaration<"auto ${e:name} = ${b};">(…))` and a `prospective` of the
+enclosing sequence. **The gap:** "the loop never changes `v.size()`"
+is the transform's claim (`access_of` over the references in the
+loop, one step: a call that takes `v` by reference blocks). It is not
+proved; the drop is the repeated evaluation, listed.
+
+### 11.8 What the seven say
 
 | Transform | Verdict | Missing |
 |---|---|---|
 | 11.1 pattern to shared helper | composes | files and includes (G1) |
-| 11.2 virtual to variant | **does not** | written types; template-id fragments (§17) |
-| 11.3 `noexcept` fixed point | composes, unsound until | callees as resolved, function properties (Q5); specifier lists (E7) |
+| 11.2 virtual to variant | composes but for the visitor's dependent call; the proof only bounds | a `dependent_name` hole (§17); KR13 for general written types |
+| 11.3 `noexcept` fixed point | composes, unsound until | callees as resolved, function properties (Q5) |
 | 11.4 table-driven | composes | nothing |
 | 11.5 lint and fix | composes | nothing |
+| 11.6 `[[nodiscard]]` | composes | nothing; KR11 for attribute extents |
+| 11.7 hoist a bound | composes | nothing in the API; the loop-invariance claim is the transform's |
 
-Nothing needed a primitive named after the transform. The two real
-holes are **types as written** and **what the compiler does that
-nobody wrote** (implicit calls). Both are queries, not edit verbs:
-the verb set held.
+Nothing needed a primitive named after the transform, and review 1's
+two transforms needed **four additions to the core, all nouns**: a
+local as a prospective entity, declarators, attributes, written types.
+The verb set held; the node set did not, and §3.4 is the correction.
+The pattern to expect for the next unimagined transform is the same:
+a part of the written program that is not yet a node. The remedy is
+additive each time (a `syntax`, a `part`, a hole kind) and §12 says
+who can add it.
 
 ## 12. The extension path
 
@@ -2198,11 +3197,12 @@ the verb set held.
 - an algorithm over the tree: `fold.h`'s `simplify` is one; a pattern
   matcher with captures is another (a `consteval` function returning a
   struct of `info`);
-- a new composite edit: any combination of the five verbs under one
+- a new composite edit: any combination of the verbs under one
   group, with its own fallbacks on `refused`;
 - a cross-unit protocol: facts, guard-valued contributions, named
   groups, a round;
-- new code of any shape the four fragment kinds parse;
+- new code of any shape the seven fragment kinds parse;
+- a new entity of the subject and every use of it (`prospective`);
 - a policy the host refused to choose: which simplifications, which
   qualification style where the rules allow two, what to do on a
   refusal.
@@ -2216,7 +3216,8 @@ tree does not expose (a new query); a new `syntax`, `part`, `access`
 or `refusal` value (the enumerations are open: adding one breaks no
 conforming transform); a check that must not be skippable; a new fold;
 a new category or hole kind; anything the trusted base must know (a
-new declared change).
+new declared change, a new kind of justification); a new **node
+sort**, which is what §11.8 predicts will be asked for most.
 
 **The escape hatch's backlog.** `text`, `cat` and `copy(range)` are
 counted (§5.1). The loop is:
@@ -2258,16 +3259,22 @@ transform touches**.
 | `how_found`, `is_dependency`, `type_entity_of`, `template_of` | O(1) | |
 | `constant_value_of(e)` | the evaluator's cost on `e` | memoised per node |
 | `constant_value_of(e, a)` | O(size of `e`) plus the evaluator on assumption-free subtrees | memoised per (node, assumptions); `assumptions` is hash-consed, so `fold.h`'s top-down walk is linear in the expression, not quadratic |
-| `may_have_side_effects` | O(size of `e`) | memoised as above |
+| `may_have_side_effects` | O(size of Kiln's full subtree of `e`) | memoised as above |
+| the snapshot of §7.2 rule 7 | O(1) per run with KS5's overlay; a copy of the touched tables without it | taken lazily, on the first query that could instantiate |
 | `access_of` | O(1) | |
 | `replace`, `remove`, `insert` on a node | O(1) plus the checks | the directive and separator checks are O(tokens of the element's separators) |
-| hoisting checks | O(tokens of `S`) per landing | an index of identifier tokens per compound, built on the first landing in it: a compound with many unwraps is scanned once |
+| landing checks | O(tokens of `S`) per landing | an index of identifier tokens per compound, built on the first landing in it: a compound with many unwraps is scanned once |
+| a list's view (§4.5) | O(elements), once per (observer, list) with a claim | a statement sequence's view is two neighbours |
+| `reopen` | O(1) plus the view of the block's members | |
+| `insert_using_directive` | O(identifier tokens after the position in its scope), once per (observer, position) | a sorted set of atoms; the same set serves every directive at the position |
+| `because_*`, attached to an edit | the host's fold and side-effect walk, both memoised | no extra evaluation when `fold.h` has just asked the same questions |
 | `reorder` | O(k) for a list of `k` | |
 | `spell` at a place | O(depth of the qualifier) per valuation, at most four | |
 | `requalify(span)` | **one host call**, O(k × depth) for `k` references | the loop it replaces is `2k` to `4k` host calls: at 300 000 references and a microsecond per call that is a second per unit per pass, which is the whole budget of a unit |
 | `contribute`, `holds`, guard operators | O(1) amortised | guards and keys are hash-consed |
 | a fragment | O(text) once per distinct text (the parse at load), then O(holes) per use | |
 | node digests for copies | O(size of the copied subtree), memoised bottom-up | nested copies share work: digesting a function after digesting its blocks costs the function's own nodes |
+| **the spine** of §9.2, per entity with a structural claim | O(sites × depth × fan-out) digests stored; computing them is one bottom-up digest of the entity, O(its nodes), shared with the node digests above | typical: depth 10, fan-out 4, 32-byte digests: about 1.3 kB per site before sharing; paths in one entity share their upper part. A flag removal with 10 000 sites stores about 10 MB across all shards. `requalify`, `spell` and `identifier` edits store **none** (no hole), so the migration's 10⁷ references add nothing here |
 
 **Never quadratic**, each with the structure that prevents it:
 
@@ -2280,8 +3287,13 @@ transform touches**.
   transform does this per reference;
 - guards: a conjunction built in a loop is one n-ary node, not a chain
   re-hashed at each step;
-- the decision lists of `requalify`: at most four entries per
-  reference; R5's "declared there" set is a hash lookup;
+- the decision lists of `requalify`: a bounded number of entries per
+  reference (four, times two where R5 or a directive's guard
+  applies); R5's destination set is a hash lookup;
+- the alignment: the holed digest is one pass over an edited entity,
+  not one per site; a function with a hundred sites is hashed once;
+- `prior(key_set)`: a probe per member that the unit's key filter
+  lets through, not a scan of the set per unit;
 - carried-code obligations: one per copy piece per observer; node
   digests are memoised, so a copy inside a copy is not re-digested.
 
@@ -2294,10 +3306,23 @@ transform touches**.
 | evaluate guards | one evaluation per distinct guard node (memoised over the DAG) |
 | resolve decision lists | O(1) per spelled piece |
 | list lowering | O(m log m) per list with a claim |
-| the `reduce` entry | one evaluation; `keys_of` is O(keys), and a transform that walks every key in the evaluator pays for it |
+| list views | compared per list with claims from more than one observer: O(elements) |
+| directive claims (§6.4) | per position: the union of the observers' identifier sets against the destination set, O(identifiers) |
+| the `reduce` entry | one evaluation; it reads folded values and sizes, never a key list |
 | a round | one more map over every observer, less what memoisation saves |
+| **the derived-assumption round** (form 3) | exactly one extra map, and only when round 0 found a candidate. In round 1 a unit does work only for candidates whose class it sees (`prior(copies())`); a unit that sees none re-runs the transform's round-0 part from its memo. So the cost is one more parse-free evaluation per unit when traces are kept (M5), one more parse when they are not |
 
-### 13.3 Memoisation across observers (KS1, KS2, M5)
+### 13.3 Verify, added by §9
+
+| Step | Cost |
+|---|---|
+| holed digest, post-image | one pass over each entity with a site, in each observer |
+| holed digest, pre-image | from the spine: O(sites × depth) hashes; a re-parse of the pre-image only for an observer with no spine for an edited entity |
+| typed claims | one evaluation of the trusted base's checker per claim per observer; needs the pre-image tree of the units that hold claims (re-parse, or stored by the trusted base's code in map: V2 decides) |
+| derived constants | per constant: a streamed fold over the observers' records of constructors and references of one class. The records are gathered only for classes named in `Declared.constants`, so verify needs **one more pass over the pre-image of the units that see those classes**. For a flag removal that is the same set of units round 1 worked on |
+| layout | the masked comparison is the existing digest comparison with fields left out: no extra pass |
+
+### 13.4 Memoisation across observers (KS1, KS2, M5)
 
 Version 0's rule stands: an evaluation is a pure function of the
 transform, its options and the answers the host gave, so a trace of
@@ -2343,7 +3368,9 @@ declaration and memoised at that grain) need KS2 to grow, and are §17.
    present: `__slip_lib_meta_tree`, `_clauses`, `_constructions`,
    `_values`, `_assumptions`, `_access`, `_fragments`, `_node_edits`,
    `_list_edits`, `_stances`, `_requalify`, `_facts`, `_guards`,
-   `_named_groups`, `_rounds`, `_declared_shapes`, `_layout`. A
+   `_named_groups`, `_rounds`, `_declared_shapes`, `_layout`,
+   `_written_types`, `_attributes`, `_prospective`, `_reopen`,
+   `_using_directive`, `_justifications`. A
    transform states its needs with `#if` and `#error`, as today.
 3. **What changes for an existing version 0 transform: nothing it can
    observe, with three things to know.**
@@ -2352,23 +3379,30 @@ declaration and memoised at that grain) need KS2 to grow, and are §17.
    |---|---|
    | `calls_to(constructor)` returns constructions | `spec/api.md` §6.7 rule 2 says coverage grows; announced by `__slip_lib_meta_constructions` |
    | `spell` under a declared relocation gives a decision list | a version 0 transform cannot declare a relocation; without one, `spell` is unchanged |
-   | reduce accepts a wrap with one replacement (§4.7) | it accepts more; nothing accepted before is rejected |
+   | `keep` and `refuse` exist as functions; `error::why()` | additive |
    | names reserved by `spec/api.md` §14 become functions | they were reserved for this |
 
    A version 0 transform that defined its own `slip::remove` was
    already ill-formed. One that defines `::reduce` gets
-   `entry-reserved` today and an entry point after package F4: the
+   `entry-reserved` today and an entry point after package F5: the
    only silent-looking change, and it is from an error to a meaning.
 4. **Newly reserved**: `contains`, `callees_of`, `overrides_of`,
-   `residual_of`, `min_of`, `max_of`, `tokens_of`, `types_of`.
+   `residual_of`, `min_of`, `max_of`, `tokens_of`, `types_of`,
+   `dependent_name`, `macro`, `because_pure`, `prior_keys`, `find`,
+   `keys_of` (the last three were in revision 1 and are withdrawn).
 5. **Provisional** (`spec/api.md` §8.4), each with its reason:
 
    | Names | Why |
    |---|---|
-   | `expression<>`, `statement<>`, `declaration<>`, `type<>`, the hole syntax | may gain a token-sequence literal spelling (KS4) |
+   | the seven fragment templates, the hole syntax and hole kinds | may gain a token-sequence literal spelling (KS4) |
+   | `justification`, `because_neutral`, `because_decided`, `because_constant` | the claim kinds are the trusted base's to grow |
+   | `expect_constant` | the one derived assumption version 1 can prove; others will want other shapes |
+   | `reopen`, `insert_using_directive` | new verbs with reduce-time meaning; M4 is their first real use |
+   | the written-type syntaxes and parts | their coverage depends on KR13 |
    | `access` and its values | use will show which distinctions matter; it is open either way |
    | `assumptions`, `assume`, `expect_assumed` | stage 2 of §9 may want the assumption named differently |
-   | `reduce` entry, `round`, `request_round`, `prior`, `prior_keys`, `find`, `keys_of`, `folded` | the least exercised part; §8.6 is a first shape |
+   | `reduce` entry, `round`, `request_round`, `prior`, `folded`, `folded_size` | the least exercised part; §8.6 is a first shape |
+   | `examined`, `examined_everywhere` | the scope rule rests on the plan's include record |
    | guard-valued `contribute` | powerful and new; its error cases need use |
    | `expect_layout_changed` | §9.4's policy is a proposal to the trusted base |
    | `requalify(span)` and every bulk form | the element-wise meaning is stable; the bulk signature may change with spans of other things |
@@ -2387,28 +3421,40 @@ For the coordinator to send; in the form of [05](05-kiln-interface.md)
 §3. The Kiln agent cannot read Slip's repository, so each is written to
 stand alone. "Today" is Kiln at `040bc36bf`. Nothing in version 1
 *waits* for a request: each has an interim at the pin (§7.5) that is
-exact or silent. The requests remove the silences.
+exact, silent or a refusal, never unsound. The requests remove the
+silences and the refusals.
 
 | Id | Request | Today | Size |
 |---|---|---|---|
-| KR10 | **Statement extents.** For every statement node, the token range it occupies as written: first token to last token, the terminating `;` included where the grammar has one; for `if`, the location of `else`; for a compound, both braces (exists). Under the same contract as the expression extents of `spec/ast.md` §21: exact or none, never approximate; a statement produced by a macro expansion reports expanded-token positions that Slip maps as it does for expressions. An opt-in side table like §21's, so a normal compile pays nothing. | A statement has `loc` (its keyword or first token) and child links. A compound has its braces. No end, no `;`, no `else`. | M |
-| KR11 | **Clause extents.** Token ranges, under the same contract, for: each mem-initialiser (target name to closing bracket) and the `:` that introduces the list; each base-specifier (with `virtual`, access and attributes) and the `:` of the base clause; each written template argument of a template-id, with the `<` and `>`; each lambda capture including simple captures and the capture-default; each `catch` handler. The separators need no table: Slip finds the comma between two element extents. | Mem-initialisers have a target, a written index and one location. Init-captures have declaration extents; simple captures do not. Base-specifiers and template arguments have no ranges. | M |
-| KS5 | **Evaluating a subject expression after the unit is finished: the contract.** A documented, supported way to call the constant evaluator (`eval_const` or its successor) on an expression node of a finished unit, any number of times, from the thread that owns the unit: what state must be retained, that evaluation does not change the AST or the tables Slip has read (no new instantiations visible in the written-reference table, or a statement of which appear), and that a failed evaluation leaves the state usable. With the result as a value Slip can read: boolean, integer with its type, string, and an opaque comparable token for the rest. | `Sema::eval_const`, `try_fold`, `fold_rvalue` are public and need a live `Sema`. Nothing says what a caller may rely on after the unit is done, or whether evaluation instantiates. | S (mostly specification), M if evaluation must be made non-mutating |
-| KS6 | **Evaluation with overrides.** The same entry, given a map from expression nodes to constant values: when the evaluator reaches a mapped node it yields the value and does not evaluate the node. Needed for "what is this expression if these calls return `true`". Sub-expressions that the overrides make unevaluated (the right operand of `true \|\| f()`) must not be evaluated, as in ordinary evaluation. A node mapped to a value of the wrong type is an error of the call. | No hook. Slip's interim folds `!`, `&&`, `\|\|`, `?:`, `==`, `!=` structurally and calls `try_fold` on override-free subtrees. | M |
-| KS7 | **Enumerating a template's specialisations in a finished unit**, with their template arguments as constant values (for a class-type argument, its member values). Slip uses it on the *transform's* unit to find every code fragment (a string as a template argument) and parse it before any subject is read. If the AST already lists them, a pointer to where is the whole answer. | Unknown to Slip; to be checked first. | S |
-| KS8 | **A public side-effect query.** `has_side_effects(expression)` as a public, specified function: false only when evaluating the expression can write no object, call no function whose body is not visible and effect-free, throw nothing and read no volatile. With KS6's overrides as an optional argument (a mapped node has no effect and is not looked into). Slip's use is "may this operand be deleted", so the specification must say that `true` is always a permitted answer and `false` is a promise. | `has_side_effects` exists and is `pub(crate)`; its contract is the evaluator's internal need, not this one. | S to expose, M if the contract differs |
+| KS5 | **Evaluating a subject expression after the unit is finished: the contract. Send first.** A documented, supported way to call the constant evaluator on an expression node of a finished unit, any number of times, from the thread that owns the unit. Four things: (1) what state must be retained; (2) **evaluation that is not manifestly constant-evaluated**: a mode in which `std::is_constant_evaluated()` is `false` and `if consteval` takes its `else`, because Slip asks "what value does this have at run time", and the mode of a nested `constexpr` variable's initialiser stays its own; (3) **isolation**: evaluation can instantiate templates and define implicit members, and Slip must be able to keep those out of every table it lists (entities, written references, specialisation lists) so that a query's answer never depends on which evaluations ran before it. Either evaluation does not add to those tables, or Kiln states which tables can grow and offers a mark-and-truncate or an overlay; (4) a failed evaluation leaves the state usable. Results as values Slip can read: boolean, integer with its type, string, and an opaque comparable token for the rest. | `Sema::eval_const`, `try_fold`, `fold_rvalue` are public and need a live `Sema`. Nothing says what a caller may rely on after the unit is done; evaluation can instantiate, and what it instantiates becomes visible. | S for the contract and the mode; M for isolation |
+| KS6 | **Evaluation with overrides, with run-time semantics.** The same entry, given a map from expression nodes to constant values: when the evaluator reaches a mapped node it yields the value and does not evaluate the node or anything under it. Required semantics, each of which Slip's trusted base depends on: (a) the non-manifestly-constant mode of KS5: `is_constant_evaluated()` and `if consteval` are **never** folded to their compile-time answer; (b) short-circuit only for the **built-in** `&&`, `\|\|` and `?:`: an overloaded `operator&&` or `operator\|\|` is a call, both operands are evaluated, and Slip must be able to tell which it was from the node; (c) the entry reports, with the value, **which sub-expressions were not evaluated** (or offers a query for one), so that "this operand is never evaluated when that one is `false`" is the evaluator's statement and not Slip's inference; (d) a node mapped to a value of the wrong type is an error of the call; (e) no effect on any table, as KS5. | No hook. Slip's interim folds `!`, built-in `&&`, `\|\|`, `?:`, `==`, `!=` structurally and calls the plain fold on override-free subtrees. | M |
+| KR10 | **Statement extents.** For every statement node, the token range it occupies as written: first token to last token, the terminating `;` included where the grammar has one; for a compound, both braces (exists). Under the same contract as the expression extents of `spec/ast.md` §21: exact or none, never approximate; a statement produced by a macro expansion reports expanded-token positions that Slip maps as it does for expressions. | A statement has `loc` (its keyword or first token) and child links. A compound has its braces. No end, no `;`. | M |
+| KR11 | **Clause extents.** Token ranges, under the same contract, for: each mem-initialiser (target name to closing bracket) and the `:` that introduces the list; each base-specifier (with `virtual`, access and attributes) and the `:` of the base clause; each written template argument of a template-id, with the `<` and `>`; each lambda capture including simple captures and the capture-default; each `catch` handler; **each attribute, each attribute-specifier's `[[` and `]]`, and which declaration or statement it appertains to**. The separators need no table: Slip finds the comma between two element extents. | Mem-initialisers have a target, a written index and one location. Init-captures have declaration extents; simple captures do not. Base-specifiers, template arguments and attributes have no ranges. | M |
+| KR12 | **Lookup records for operators and implicit lookups.** A row in the written-reference table (or a sibling table with the same fields: how found, the scope or using-directive it was found through, the ADL associated set of §18.7) for every name the *compiler* looked up on the program's behalf with no written name: an overloaded operator in an expression (`a + b`, `a << b`, `a == b`, `a[b]`, `a()`, `a->`), including rewritten comparison candidates and the reversed form; `begin` and `end` of a range-based `for` (member or ADL, and which); `get` and `tuple_size`/`tuple_element` of a structured binding; a literal operator; `operator co_await`; `operator new`/`delete` selected for a `new`-expression. Keyed by the expression or statement node, since there is no name token. Slip's need: after a namespace is renamed, decide whether the same function is still found, by the same rule it applies to written unqualified names. | The resolved callee of an operator node is recorded; how it was found, and the associated set, are not. Range-`for` and structured bindings record their resolved functions only. | M |
+| KR13 | **Locations of types as written.** For every type written in a declaration, a cast, a `new`, `sizeof`, an alias, a template argument and a trailing return type: the token range of the type-specifier (with its cv-qualifiers), and for each declarator operator (pointer, reference, pointer-to-member, array with its bound, function with its parameter list, cv-qualifiers and ref-qualifier) its own range and its nesting, so that a tool can address "the `*` of `Shape *p`" and "the argument of `unique_ptr<Shape>`". `decltype(…)` and `auto` are specifiers with ranges. Same contract: exact or none. This is the type-location layer other front ends have; Slip needs the ranges and the nesting, not a second type representation. | A named type has a written-reference row (its name and template-argument list). Declarators have a declaration extent and a name location. Nothing else of a written type has a location. | L |
+| KS8 | **A public side-effect query**, to answer `true` less often. `has_side_effects(expression)` as a public, specified function: false only when evaluating the expression can write no object, call no function whose body is not visible and proven effect-free, throw nothing and read no volatile; with KS6's overrides as an optional argument (a mapped node has no effect and is not looked into). `true` is always a permitted answer and `false` is a promise. Slip ships its own conservative walk (every call is an effect) and does not wait for this. | `has_side_effects` exists and is `pub(crate)`; its contract is the evaluator's internal need, not this one. | S to expose, M if the contract differs |
 
-Order of need: KR10 and KR11 (every list edit and every statement
-edit is exact-or-refused without them, and the interim derivation
-refuses more than it should); KS5 (a contract, cheap, and everything
-in §7 leans on it); KS6 and KS8 (form 3 beyond boolean shapes; stage 2
-of §9); KS7.
+Order of need: **KS5** (a contract; V1 is cut only after it is sent,
+and the snapshot rule of §7.2 rule 7 is what Slip does until it is
+answered); KR10 and KR11 (every list and statement edit is
+exact-or-refused without them, and the interim derivation refuses
+more than it should); KR12 (the migration's operator refusals); KS6
+(form 3 beyond boolean shapes; the trusted base's evaluator); KR13
+(written types beyond named specifiers); KS8.
+
+Withdrawn: **KS7** (listing a template's specialisations): review 1
+found `TemplateTables::specs_of` at the pin, and class-type template
+arguments work there.
+
+One defect to report with the batch, not a request: Kiln's
+`spec/ast.md` promises a `ParentMap` that the crate does not have.
+Slip builds its own and needs nothing; the specification should say
+what is true.
 
 Not requested for version 1, listed so the Kiln agent can plan (§17):
-written types as nodes (type locations); lookup at a point; evaluation
-entries with arguments; layout values with provenance in the digest
-fields.
-
+lookup at a point; evaluation entries with arguments; layout values
+with provenance in the digest fields; the preprocessing record as
+nodes.
 ## 16. The package plan
 
 For the coordinator to cut WP files from. Conventions:
@@ -2430,8 +3476,12 @@ For the coordinator to cut WP files from. Conventions:
   found and returns, instead of working round it.
 - **Cost** is a guide for the reviewer, against the harness counters
   on the M4 corpus's largest unit unless said otherwise.
-- **TB** marks the trusted base (digest, verify, `Declared`): extra
-  review, and the full gate with the verification suite.
+- **TB** marks the trusted base (digest, verify, `Declared`, and code
+  the trusted base calls or must agree with): extra review, and the
+  full gate with the verification suite.
+- **Cut now** marks a package the coordinator can cut as soon as this
+  revision is accepted: it needs nothing unmerged and nothing in it is
+  still open in this document.
 - Common STOP for every package: a check cannot be made exact (then
   it must refuse, and the refusal is the deliverable); a Kiln defect
   (report it, do not work round it); any need to change a payload that
@@ -2442,26 +3492,43 @@ the measure of the packages so far.
 
 ### 16.1 The order
 
-Six seats. A package starts when what it needs has merged.
+Six seats. A package starts when what it needs has merged. 45
+packages (revision 1: 33). R1, E2 and D1 are split in three as review
+1 asked, and D4 in two; six are new for what this revision added (T4,
+V4, C4, C5, E8, R2); M1 has left the plan.
 
 | Wave | Packages |
 |---|---|
-| 1 | T1, V1, F1, F4, C2, E5 |
-| 2 | T2, T3, Q1, V3, C1, F2 |
-| 3 | E1, V2, C3, F3, F5, Q5 |
-| 4 | E2, E4, R1, D1 (TB), G1, M1 |
-| 5 | E3, E7, D2 (TB), D4 (TB), L2, E6 |
-| 6 | D3 (TB), L1, P1 |
+| 1 | **T1, F1** (cut now), **C2** (cut now: §5.2 rules 4 and 5 settle MF9), **E5** (cut now, in the form below), **V1** (cut when KS5 has been sent; §7.2 rule 7 is the snapshot rule), **D1a** (TB; cut now) |
+| 2 | T2, T3, Q1 (TB), V3, C1, F2 |
+| 3 | T4, V2, C3, F3, F4, E1 |
+| 4 | E2a, F5, Q5, R1a (TB), V4, C5 |
+| 5 | E2b, E2c, R1b, D1b (TB), E4, E8 |
+| 6 | E3, R1c, R2, C4, D1c (TB), E7 |
+| 7 | D2 (TB), D4a (TB), L2, G1, E6, P1 |
+| 8 | D3 (TB), D4b (TB), L1 |
+
+Changes of order from revision 1, each from review 1: **F4 moves to
+wave 3** (it needs F2: `require(group, guard)`); **V1 waits for KS5 to
+be sent**; **E5 is cut with `stance_options` in its signature and the
+default guard only** (a guard that is not the default is `unsupported`
+until F2 lands, which then implements it: so a guarded stance is never
+silently unguarded); **M1 is out of the waves** (the coordinator's
+ruling on Q10: research after M4, §17).
 
 The acceptance test of this design is L1 and L2 passing with a
-`raw-code` count of zero. The M4 milestone needs waves 1 to 4 and L2,
-less G1, M1 and E4. The Kiln requests can land at any time: each has a
-package that swaps the interim for it (noted where).
+`raw-code` count of zero. **The M4 milestone needs** T1, T2, T3, Q1,
+C1, C2, C3, F1, F2, E1, E2a, R1a, R1b, R1c, R2, E8 and L2: no `D`
+package, because a migration makes no hole (§6.1: `requalify`, `spell`
+and `identifier` edits have full digest equality, and `reopen` writes
+braces that are in no entity's digest; its members are proved by their
+keys). The Kiln requests can land at any time: each has a package
+that swaps the interim for it (noted where).
 
 ### 16.2 The packages
 
 **T1. The written tree: parent map, `syntax`, `part`, expressions and
-declarations** (M; needs nothing)
+declarations** (M; needs nothing; **cut now**)
 - Does: §3.1 for expressions, declarations and references;
   `syntax_of`, `operator_of`, `parent_node_of`, `part_of`, `child_of`,
   `children_of`, `nodes_of`, `enclosing_declaration_of`, `operator<=>`
@@ -2470,7 +3537,9 @@ declarations** (M; needs nothing)
 - Tests: `tree-identity` (rule 3 over every node of a unit),
   `tree-expression-parts`, `tree-declaration-parts`,
   `tree-reference-leaf`, `tree-implicit-absent`, `tree-template-pattern`,
-  `tree-macro-null-extent`, `tree-nodes-of`, `tree-errors`.
+  `tree-macro-null-extent`, `tree-nodes-of`, `tree-errors`,
+  `tree-operator-callee` (a user's `operator&&` has a callee, the
+  built-in has none), `tree-parenthesized-is-a-node`.
 - Mutations: a child reported under two parts; an implicit cast
   reported as a node; `nodes_of` in walk order instead of source
   order; `part_of` of a call's object reported as `operand`.
@@ -2495,29 +3564,36 @@ declarations** (M; needs nothing)
 - Cost: no per-statement allocation beyond the map entry.
 
 **T3. Clauses as nodes** (S; needs T1; swaps to KR11)
-- Does: the clause sort; mem-initialisers (interim extents),
-  base-specifiers, captures and template arguments as nodes with null
-  extents until KR11, init-captures with extents.
+- Does: the clause sort; mem-initialisers (interim extents: to the
+  matching closing bracket, §7.5), base-specifiers, captures, template
+  arguments and attributes as nodes with null extents until KR11,
+  init-captures with extents.
 - Tests: `clause-member-initializer`, `clause-target-reference`,
   `clause-base`, `clause-capture`, `clause-template-argument`,
-  `clause-null-extent-is-not-editable`.
+  `clause-null-extent-is-not-editable`,
+  `clause-member-initializer-extent-closing-bracket`,
+  `clause-member-initializer-braced-nested`.
 - Mutations: a mem-initialiser's extent taken from the constructor's
   declaration order instead of the written order; a delegating
-  constructor's clause reported with a member target.
+  constructor's clause reported with a member target; the extent
+  stopping at the initialiser's last token, before `)`.
 - STOP: none beyond the common ones.
 - Cost: negligible.
 
-**Q1. Constructions as calls; entity queries** (M; needs T1)
+**Q1. Constructions as calls; entity queries** (M; **TB** for
+`is_dependency`, which is the trusted base's function; needs T1)
 - Does: §3.2 and §3.3: `calls_to` over constructions, `is_class`,
   `is_constructor`, `is_data_member`, `members_of`, `template_of`,
   `type_entity_of`, `variables_of`, `references_into`,
-  `references_within`, `how_found`, `is_dependency`.
+  `references_within`, `how_found`, `is_dependency`, `is_operator`.
 - Tests: `construction-variable`, `construction-member-initializer`,
   `construction-temporary-and-cast`, `construction-new`,
   `construction-braced`, `construction-not-aggregate`,
   `calls-to-grows-feature-macro`, `variables-of-equals-filter`,
   `references-into-equals-filter`, `references-within-equals-filter`,
-  `how-found-each`, `is-dependency-matches-verify`.
+  `how-found-each`, `is-dependency-matches-verify`,
+  `is-dependency-specialisation-of-dependency-template`,
+  `is-dependency-one-units-view`.
 - Mutations: an aggregate initialisation reported as a construction;
   `variables_of` missing a reference-typed variable; `is_dependency`
   judged by spelling location where verify judges by expansion.
@@ -2526,33 +3602,49 @@ declarations** (M; needs nothing)
 - Cost: each index one pass over the reference table, built on first
   use; `how_found` O(1).
 
-**V1. Values and `constant_value_of`** (M; needs nothing; KS5 states
-the contract)
-- Does: §7.1 and §7.2 rule 1; the subject's semantic state retained
-  for evaluation.
+**V1. Values and `constant_value_of`** (M; needs nothing; **cut when
+KS5 has been sent**)
+- Does: §7.1 and §7.2 rules 1 and 7: run-time semantics; the subject's
+  semantic state retained for evaluation; the snapshot, so that no
+  query's answer depends on what was evaluated before it.
 - Tests: `value-bool-int-string`, `value-enum`, `value-not-constant`,
   `value-wide-integer`, `value-equality`, `value-of-template-dependent`,
-  `value-memoised` (a counter), `value-errors`.
+  `value-memoised` (a counter), `value-errors`,
+  `value-is-constant-evaluated-is-false`, `value-if-consteval-takes-else`,
+  `value-constexpr-variable-initialiser-own-mode`,
+  `value-query-order-independent` (every listing query, before and
+  after a fold that instantiates a template: equal).
 - Mutations: a non-constant reported as zero; an unsigned value read
-  as signed; a string value that stops at an embedded NUL.
-- STOP: evaluation changes what a later query answers (an
-  instantiation appears in the reference table): stop, this is KS5's
-  question.
+  as signed; a string value that stops at an embedded NUL;
+  `is_constant_evaluated()` folded to `true`; an instantiation made by
+  a fold appearing in `references_to`.
+- STOP: the snapshot cannot be kept exact at the pin for some table
+  (name the table; that is KS5's third point, and the package returns
+  rather than ship an order-dependent query).
 - Cost: retained state must not raise the peak resident size of a
   subject unit by more than a few percent (counter in the harness);
   if it does, stop and report the number.
 
-**V2. Assumptions, the fold under them, side effects (interim)** (M;
-needs V1, T1; swaps to KS6 and KS8)
-- Does: §7.2 rules 2 to 5 with the interim fold and the interim
-  side-effect check, as one crate that D4 will also use.
+**V2. Assumptions, the fold under them, side effects** (M; needs V1,
+T1; swaps the fold to KS6; **TB review** of the side-effect rule,
+which D4a implements a second time)
+- Does: §7.2 rules 2 to 6 with the interim fold and the side-effect
+  walk of rule 4 over Kiln's full tree. The host's implementation
+  only: the trusted base has its own (D4a), and no crate is shared.
 - Tests: `assume-site`, `assume-fold-logical`, `assume-fold-conditional`,
   `assume-fold-comparison`, `assume-beyond-interim-is-null`,
   `assume-type-mismatch`, `side-effects-call`, `side-effects-assumed-node`,
-  `side-effects-unevaluated-operand`, `side-effects-conservative`.
+  `side-effects-unevaluated-operand`, `side-effects-conservative`,
+  `side-effects-constexpr-call-is-an-effect`,
+  `side-effects-implicit-conversion-function`,
+  `side-effects-temporary-destructor`, `side-effects-overloaded-operator`,
+  `assume-user-defined-logical-and-not-short-circuit`,
+  `assume-absorbs-subtree`.
 - Mutations: the right of `false && x` treated as evaluated; an
   assumed call still counted as a side effect; an arithmetic fold the
-  interim does not prove returning a value.
+  interim does not prove returning a value; a `constexpr` callee
+  treated as effect-free; the walk made over written nodes only; a
+  user's `operator&&` folded as the built-in.
 - STOP: a shape where the interim would have to guess.
 - Cost: linear in the expression; memoised per (node, assumptions).
 
@@ -2581,106 +3673,160 @@ needs T1, V1)
 - STOP: none beyond the common ones.
 - Cost: one byte per piece.
 
-**C2. Fragments: the header's compile-time checks** (S; needs nothing)
-- Does: `fixed_text`, the four templates, the `consteval` lexer of
-  §5.4's first row, as header code with tests that are *expected
-  compile errors* of the transform.
+**C2. Fragments: the header's compile-time checks** (S; needs nothing;
+**cut now**)
+- Does: `fixed_text`, the seven templates, the `consteval` lexer of
+  §5.2 rule 4's table, as header code with tests that are *expected
+  compile errors* of the transform. It is the conservative checker;
+  C3 is the authority.
 - Tests: `fragment-compile-hole-count`, `fragment-compile-unbalanced`,
   `fragment-compile-free-identifier`, `fragment-compile-bad-kind`,
-  `fragment-compile-list-fill`, `fragment-compile-ok`.
+  `fragment-compile-list-fill`, `fragment-compile-ok`,
+  `fragment-compile-attribute-name-ok`, `fragment-compile-contextual-keyword-ok`,
+  `fragment-compile-udl-suffix-rejected`, `fragment-compile-member-after-dot-rejected`,
+  `fragment-compile-designator-rejected`, `fragment-compile-destructor-hole`.
 - Mutations: a keyword list missing a C++26 keyword (a free
   identifier slips through as a keyword, or the reverse); a string
-  literal's contents lexed as identifiers.
+  literal's contents lexed as identifiers; an identifier after `.`
+  accepted; `1_km` accepted.
 - STOP: Kiln cannot evaluate the lexer at compile time within the
   transform budgets (report the fragment and the step count).
 - Cost: compile-time steps linear in the text.
 
-**C3. Fragments: the host** (M; needs C1, C2; KS7 if the pin lacks it)
-- Does: the pattern parse at load, fills and their category checks,
-  hole precedence, parentheses.
+**C3. Fragments: the host** (M; needs C1, C2)
+- Does: the pattern parse at load in the hosts of §5.4 for
+  `expression`, `statement`, `declaration` and `type` with the hole
+  kinds of revision 1; the "looked up no name" test; the recorded
+  shape; fills and their category checks; hole precedence with
+  associativity and the template `>` rule; parentheses.
 - Tests: `fragment-expression`, `fragment-statement`,
   `fragment-declaration`, `fragment-type`, `fragment-fill-category`,
   `fragment-repeated-hole`, `fragment-name-hole-declares`,
   `fragment-load-grammar-error`, `fragment-in-template-late-error`,
   `fragment-parentheses-needed`, `fragment-parentheses-not-added`,
-  `fragment-raw-fill-counted`.
+  `fragment-parentheses-same-precedence-right-operand`,
+  `fragment-parentheses-greater-in-template-argument`,
+  `fragment-raw-fill-counted`, `fragment-load-name-looked-up-rejected`,
+  `fragment-load-macro-name-rejected`, `fragment-namespace-scope-host`,
+  `fragment-member-host`, `fragment-shape-recorded`.
 - Mutations: parentheses added round a primary expression; a
   grammar error reported at the first use instead of at load; a
-  `spell` fill accepted in a `name` hole.
-- STOP: the specialisations cannot be listed at the pin (send KS7;
-  ship parse-at-first-use, which is the documented fallback).
+  `spell` fill accepted in a `name` hole; `a - (b - c)` printed
+  without its parentheses; a fragment accepted although its parse
+  looked a name up.
+- STOP: a fragment kind none of the hosts can parse without a
+  crate-private parser entry (name it; the request to Kiln is then a
+  public entry, and the kind stays unsupported until it lands).
 - Cost: one parse per distinct text per job.
 
 **E1. `replace` on a node; `refused`** (M; needs T1, C1)
 - Does: §4.2, §4.3: the error model, the tier and directive checks,
   category, type, precedence; lowering to version 0's `replace`.
-- Tests: `replace-node-expression`, `replace-node-statement`,
+- Also: the token-merge rule at apply (§4.3).
+- Tests: `apply-no-merge-ampersand`, `apply-no-merge-minus`,
+  `apply-no-merge-identifier`, `apply-no-merge-greater`,
+  `replace-node-value-category`,
+  `replace-node-expression`, `replace-node-statement`,
   `replace-node-tier1`, `replace-node-macro-body-refused`,
   `replace-node-crossing-refused`, `replace-node-directive-refused`,
   `replace-node-not-owned-refused`, `replace-node-category`,
   `replace-node-type`, `replace-node-parentheses`,
   `refused-has-no-effect`, `refused-caught-continues`.
 - Mutations: a refused verb leaving an edit behind; the type check
-  comparing before the lvalue-to-rvalue conversion; a directive inside
-  a *copied* node treated as inside deleted bytes.
+  comparing before the lvalue-to-rvalue conversion; an lvalue replaced
+  by a prvalue of its type accepted; a directive inside a *copied*
+  node treated as inside deleted bytes; `&` and `&c` written adjacent.
 - STOP: a case where the type of a copy at its landing cannot be
   known in map.
 - Cost: O(1) plus tokens of the node's boundary.
 
-**E2. Lists: `remove`, `insert`, `reorder`, lowered in reduce** (L;
-needs E1, T2, T3, F2)
-- Does: §4.5 whole: list claims in the shard (its own section), the
-  lowering, positions, optional parts.
-- Tests: `list-remove-first-middle-last` for each of the eleven list
-  kinds (one directory per kind), `list-remove-all-introducer`,
+**E2a. Lists: views, claims, `remove`, the lowering** (L; needs E1,
+T2, T3, F2)
+- Does: §4.5 to rule 2, rules 6 and 8, §4.5.1: list claims and views
+  in the shard (their own section), the comparison of views
+  (`list_differs`), the lowering of removals.
+- Tests: `list-remove-first-middle-last` for each list kind (one
+  directory per kind), `list-remove-all-introducer`,
   `list-remove-two-neighbours-two-observers`,
   `list-remove-under-two-guards`, `list-remove-statement-lines`,
   `list-remove-comment-policy`, `list-remove-sole-body-refused`,
-  `list-remove-declarator`, `list-insert-front-back-empty`,
-  `list-reorder`, `list-reorder-and-remove`,
-  `list-reorder-divergent`, `list-separator-from-macro-refused`,
-  `list-directive-refused`, `list-optional-else`,
-  `list-carried-edit-in-moved-element`; pipeline:
-  `tests/transform/lists/shared-header-forty-observers`.
+  `list-remove-declarator`, `list-separator-from-macro-refused`,
+  `list-directive-refused`, `list-view-differs-two-configurations`,
+  `list-view-equal-no-directive`, `list-observer-without-claim-no-vote`;
+  pipeline: `tests/transform/lists/shared-header-forty-observers`,
+  `…/argument-under-ifdef`.
 - Mutations: a trailing comma left when the last element goes; the
   `:` kept when every mem-initialiser goes; two removals in one list
-  lowered to overlapping edits; a permutation applied before a
-  removal's indices are fixed.
+  lowered to overlapping edits; two different views lowered by the
+  first one's separators.
 - STOP: a list kind whose separators cannot be located exactly at the
   pin (it stays refused until KR11; say which).
 - Cost: lowering O(m log m) per touched list; reduce's memory per
   list, not per run. Test with a 10 000-element enumerator list.
 
-**E3. Statements landing in a sequence: the hoisting checks** (M;
-needs E2)
-- Does: §4.4.
+**E2b. Lists: `insert`, positions, `reorder`** (M; needs E2a)
+- Does: §4.5 rules 3 to 5.
+- Tests: `list-insert-front-back-empty`, `list-insert-order-two-transforms`,
+  `list-insert-order-one-evaluation`, `list-insert-same-key-different-content-divergent`,
+  `list-insert-equal-collapses`, `list-reorder`, `list-reorder-and-remove`,
+  `list-reorder-divergent`, `list-carried-edit-in-moved-element`.
+- Mutations: inserts at one position in arrival order; a permutation
+  applied before a removal's indices are fixed.
+- STOP: none beyond the common ones.
+
+**E2c. Lists: optional parts, packs, variadics, template parameters**
+(S; needs E2a)
+- Does: §4.5 rule 7 and §4.5.2.
+- Tests: `list-optional-else`, `list-optional-else-token-found`,
+  `list-optional-initializer`, `list-optional-default-argument`,
+  `list-pack-is-one-element`, `list-variadic-tail-kept`,
+  `list-variadic-tail-last-parameter-removed`,
+  `list-template-parameters-not-emptied`, `list-template-arguments-emptied`,
+  `list-trailing-comma-kept`.
+- Mutations: `template <>` produced; the `, ...` removed with the
+  last named parameter; `else` taken from a recorded location that is
+  the `if`'s.
+- STOP: an introducer that is not the token expected (it must be
+  `rebuilt`; list the shapes).
+
+**E3. Declarations landing in a scope: the landing checks** (M;
+needs E2b, C3)
+- Does: §4.4, for copies, `declare` fills and `identifier` fills, in
+  sequences, classes and namespaces.
 - Tests: `hoist-ok-last-statement`, `hoist-shadowing-later-use`,
   `hoist-shadowing-parameter`, `hoist-shadowing-macro-token`,
   `hoist-shadowing-dependent-name`, `hoist-lifetime-destructor`,
   `hoist-lifetime-extended-temporary`, `hoist-lifetime-trivial-ok`,
   `hoist-jump-switch`, `hoist-jump-label`, `hoist-using-directive`,
-  `hoist-on-insert`, `hoist-in-fragment`, `hoist-single-statement-place`.
+  `hoist-on-insert`, `hoist-in-fragment`, `hoist-single-statement-place`,
+  `landing-new-local-name-occurs-refused`, `landing-new-member-declared-refused`,
+  `landing-directive-fragment-refused`.
 - Mutations: H1 looking only *after* the block; H2 ignoring a
   reference bound to a temporary; the checks run for `replace` and
-  not for `insert`.
+  not for `insert`; a `name` fill not counted in `N`.
 - STOP: destructor triviality is not available for some type at the
   pin (refuse there and report the type).
 - Cost: one token index per compound, on first landing.
 
 **E4. Wrap** (S; needs E1)
-- Tests: `wrap-alone`, `wrap-with-inner-edit`, `wrap-with-replacement`,
-  `wrap-with-copy-elsewhere`, `wrap-two-divergent`,
-  `wrap-two-copies-is-not-a-wrap`.
+- Tests: `wrap-alone`, `wrap-with-inner-edit`,
+  `wrap-with-replacement-divergent`, `wrap-with-copy-elsewhere`,
+  `wrap-two-divergent`, `wrap-two-copies-is-not-a-wrap`.
 - Mutations: the wrap carried along with a copy of the node; two
-  wraps applied in arrival order.
-- STOP: this changes `spec/edits.md` §5: an accepted set that version
-  0 rejected. If any existing rejection test must change other than
-  the one for rule 3a, stop.
+  wraps applied in arrival order; a wrap composed with a replacement
+  of the same node.
+- STOP: any existing rejection test of `spec/edits.md` §5 must
+  change: stop (after review 1 a wrap accepts nothing version 0
+  rejected except a wrap beside a copy of the node elsewhere).
 - Cost: none.
 
-**E5. Stances: `keep` and `refuse`** (S; needs nothing)
+**E5. Stances: `keep` and `refuse`** (S; needs nothing; **cut now**)
+- Does: the two verbs with `stance_options` in their signatures. Only
+  the default guard is accepted: any other throws `unsupported` until
+  F2, which implements guarded stances and removes the throw.
 - Tests: `stance-keep-objects`, `stance-keep-and-same-edit`,
-  `stance-refuse-is-a-finding`, `stance-refuse-fails-group`.
+  `stance-refuse-is-a-finding`, `stance-refuse-fails-group`,
+  `stance-guard-unsupported-before-guards`.
 - Mutations: `keep` from one observer overridden by a `replace` from
   another; `refuse` reported and the group applied anyway.
 - STOP: `spec/edits.md`'s stances mean something the two verbs cannot
@@ -2695,41 +3841,56 @@ needs E2)
 - STOP: any case where the shift could change a token.
 - Cost: linear in the moved bytes.
 
-**E7. Specifier and qualifier lists; `specifier` fragments** (S;
-needs E2, C3)
+**E7. Specifier, qualifier, attribute and declarator lists** (M;
+needs E2b, C5, T4; attribute extents swap to KR11)
+- Does: the four lists as editable lists with the lowering of §4.5
+  (the `[[ ]]` introducer, where a first attribute goes).
 - Tests: `specifier-insert-noexcept`, `specifier-remove-virtual`,
   `specifier-insert-override-order`, `qualifier-insert-const`,
-  `specifier-from-macro-refused`.
-- Mutations: `noexcept` put after a trailing return type.
+  `specifier-from-macro-refused`, `attribute-insert-first`,
+  `attribute-insert-joins-existing`, `attribute-remove-last-removes-brackets`,
+  `declarator-insert-second`, `declarator-remove-last-removes-declaration`;
+  pipeline: `tests/transform/generality/nodiscard`, `…/hoist-bound`.
+- Mutations: `noexcept` put after a trailing return type; a second
+  `[[ ]]` written where one exists; an attribute placed after the
+  declarator.
 - STOP: the declarator's parts are not locatable at the pin.
 
 **F1. Facts: declaration, boolean and set contributions, the fold**
-(M; needs nothing)
+(M; needs nothing; **cut now**)
 - Does: §8.1 less guard-valued contributions and `sum`; a facts
   section in the shard; the streaming fold in reduce.
 - Tests: `fact-all-of`, `fact-any-of`, `fact-key-set`,
   `fact-keyed-by-entity-across-units`, `fact-whole-run`,
   `fact-same-name-different-fold`, `fact-duplicate-contributions`,
+  `fact-same-name-two-transforms-are-two-facts`,
   `fact-order-independent` (two shard orders, equal output).
 - Mutations: a fold that counts a header's contribution once per
   includer where it matters (`key_set` size); the fact's name not in
-  the key.
+  the key; the transform not in the key.
 - STOP: none beyond the common ones.
 - Cost: streaming; memory bounded by one key.
 
 **F2. Guards** (M; needs F1)
-- Does: §8.2, §8.4, §8.7's options: `guard`, `holds`, `contributed`,
-  `examined_everywhere`, `.when` on edits and declarations, the OR
-  rule.
+- Does: §8.2, §8.4, §8.7's options: `guard` in canonical form,
+  `holds`, `contributed`, `examined`, `examined_everywhere`, `.when`
+  on edits, **stances** and declarations, the OR rule with its three
+  conditions.
 - Tests: `guard-holds-needs-contribution`, `guard-not-holds-empty`,
   `guard-contributed`, `guard-false-is-absent`,
   `guard-same-edit-same-guard-collapses`, `guard-same-edit-or`,
   `guard-different-edits-divergent`, `guard-examined-everywhere-failed-unit`,
-  `guard-on-declaration`, `guard-is-opaque` (a compile error);
+  `guard-on-declaration`, `guard-is-opaque` (a compile error),
+  `guard-canonical-commuted-collapses`, `guard-canonical-nested-flattened`,
+  `guard-examined-scoped-to-includers`, `guard-examined-unknown-includes`,
+  `guard-false-leaves-no-stance`, `guard-on-keep`, `guard-on-refuse`,
+  `guard-or-other-observer-still-verifies`;
   pipeline: `tests/transform/guards/member-across-units`.
 - Mutations: `all_of` over nothing true; a false-guarded edit
   recorded as a `keep`; a failed observer not making
-  `examined_everywhere` false.
+  `examined_everywhere` false; `a && b` and `b && a` as two guards; a
+  failed unit that does not include the entity's file making
+  `examined(e)` false; a `refuse` under a false guard reported.
 - STOP: none beyond the common ones.
 - Cost: one evaluation per distinct guard.
 
@@ -2745,7 +3906,7 @@ needs E2, C3)
   contributions (report the shape; do not spill silently).
 - Cost: linear; peak memory counted and budgeted.
 
-**F4. Named groups** (M; needs nothing)
+**F4. Named groups** (M; needs F2)
 - Does: §8.5; a named-groups section; union across shards.
 - Tests: `group-of-across-units`, `group-of-tag`,
   `group-of-fails-whole`, `group-require`,
@@ -2759,7 +3920,8 @@ needs E2, C3)
 - Does: §8.6.
 - Tests: `round-zero-prior-empty`, `round-request-from-map`,
   `round-request-from-reduce`, `round-only-last-effects`,
-  `round-limit-not-converged`, `round-prior-keys-find`,
+  `round-limit-not-converged`, `round-prior-key-set-this-units-entities`,
+  `round-prior-key-set-large` (10⁵ members, a unit that sees three),
   `reduce-entry-reads-folded`, `reduce-entry-no-edits`,
   `round-deterministic-two-schedules`.
 - Mutations: edits of round 0 surviving into the result; `prior`
@@ -2768,7 +3930,8 @@ needs E2, C3)
 - STOP: an entry named `reduce` conflicts with anything version 0's
   suite relies on beyond `entry-reserved`.
 - Cost: a round is one map; the harness reports rounds and their
-  wall time separately.
+  wall time separately; `prior(key_set)` is a probe per member the
+  unit's key filter passes, never a scan per unit.
 
 **Q5. Function properties, overrides, callees as resolved** (M;
 needs T1)
@@ -2781,84 +3944,219 @@ needs T1)
 - STOP: implicit calls are not all recorded at the pin (list which;
   a request to Kiln is then drafted by the coordinator).
 
-**R1. Spelling under relocation; `requalify`** (L; needs F2, Q1, E1;
-touches what feeds `Declared`: **TB review** of that part)
-- Does: §6 whole: `expect_relocated`, `expect_kept`, `namespace_in`,
-  decision lists in the shard and their resolution, R1 to R9, the
-  destination-names record, the bulk form.
-- Tests: `requalify-r2-kept-no-edit`, `requalify-r3-qualifier-mapped`,
-  `requalify-r3-leading-colons`, `requalify-r4-target-stays`,
-  `requalify-r4-context-stays`, `requalify-r5-destination-declares`,
-  `requalify-r5-declared-in-other-observer`, `requalify-r6-adl-together`,
-  `requalify-r6-adl-split-function`, `requalify-r6-adl-split-operator-refused`,
-  `requalify-r7-member`, `requalify-r8-tier1`, `requalify-r8-body-refused`,
-  `requalify-r9-dependent-refused`, `requalify-dependency-file-skipped`,
-  `requalify-bulk-equals-loop`, `requalify-guarded-variants`,
-  `namespace-in-not-declared-here`; pipeline:
-  `tests/transform/relocate/two-view`, `…/dependency-keeps-old-root`,
-  `…/new-root-already-used`, each ending in `slip verify`.
-- Mutations: R5 consulting this unit only; a variant chosen in map;
-  a leading `::` added; an ADL call left unqualified when its
-  associated namespace stays; a reference in a dependency file edited.
-- STOP: any case where a rule would have to guess what lookup does
-  (qualify or refuse instead, and list it); any disagreement between
-  `expect_relocated` and the namespace rule of `spec/verify.md` §2.1.
-- Cost: one host call for the bulk form; under a second per unit for
-  300 000 references (counter `requalify-ns`); the destination-names
-  record under 1 MB per shard.
+**R1a. Declared relocations and decision lists** (M; **TB** review of
+what feeds `Declared`; needs F2, Q1, E1)
+- Does: §6.1, §6.2 to the rules: `expect_relocated`, `expect_kept`,
+  `namespace_in`, post-image names, decision lists in the shard (a
+  section) and their resolution in reduce; the no-hole rule for
+  `spell` and `identifier` edits.
+- Tests: `relocated-declared`, `kept-under-guard`,
+  `namespace-in-not-declared-here`, `decision-list-resolved-in-reduce`,
+  `decision-list-four-variants`, `spell-edit-is-not-a-site`,
+  `kept-collides-with-relocated-name-finding`.
+- Mutations: a variant chosen in map; a `kept` entry written although
+  its guard was false.
+- STOP: any disagreement between `expect_relocated` and the namespace
+  rule of `spec/verify.md` §2.1; owned code already in the destination
+  (WP-144's subject): the open item of §6.2, return what was found.
 
-**D1. Carried code** (L; **TB**; needs E1, C1)
-- Does: §9.2: node digests, shaped exemptions derived from the edit
-  set, the carried-code, replacement and literal obligations,
-  `verified-as-declared`, the dropped-and-new list in the report.
+**R1b. The rules for written names** (L; needs R1a)
+- Does: R1 to R5 and R7 to R9; the destination set (inline
+  namespaces, directives, every observer).
+- Tests: `requalify-r2-kept-no-edit`, `requalify-r2-through-directive-target-stays`,
+  `requalify-r2-through-directive-target-moves`, `requalify-r3-qualifier-mapped`,
+  `requalify-r3-leading-colons`, `requalify-r3-split-namespace`,
+  `requalify-r3-alias-kept`, `requalify-r3-alias-replaced`,
+  `requalify-r4-target-stays`, `requalify-r4-context-stays`,
+  `requalify-r5-destination-declares`, `requalify-r5-declared-in-other-observer`,
+  `requalify-r5-inline-namespace`, `requalify-r5-directive-in-destination`,
+  `requalify-r7-member`, `requalify-r8-tier1`, `requalify-r8-body-refused`,
+  `requalify-r9-dependent-refused`, `requalify-dependency-file-skipped`;
+  pipeline: `tests/transform/relocate/two-view`, `…/dependency-keeps-old-root`,
+  `…/new-root-already-used`, each ending in `slip verify` with every
+  entity digest-equal.
+- Mutations: R5 consulting this unit only; R5 ignoring an inline
+  namespace of the destination; a leading `::` added; a reference in
+  a dependency file edited; a name found through a directive kept
+  when its target moved.
+- STOP: any case where a rule would have to guess what lookup does
+  (qualify or refuse instead, and list it).
+- Cost: the destination-names record under 1 MB per shard.
+
+**R1c. ADL, operators, the bulk form** (M; needs R1b; R6b swaps to
+KR12)
+- Does: R6a, R6b's interim, `requalify(span)` as one host call with
+  its `refuse` stances and reports.
+- Tests: `requalify-r6-adl-together`, `requalify-r6-adl-split-function`,
+  `requalify-r6b-operator-together-kept`, `requalify-r6b-operator-split-refused`,
+  `requalify-r6b-member-operator-kept`, `requalify-r6b-range-for-begin-end`,
+  `requalify-r6b-structured-binding-get`, `requalify-r6b-rewritten-comparison`,
+  `requalify-bulk-equals-loop`, `requalify-guarded-variants`,
+  `requalify-bulk-refuse-stance-guarded`.
+- Mutations: an ADL call left unqualified when its associated
+  namespace stays; an operator use not examined because it has no
+  reference row; a range-`for` whose `begin` is found by ADL across
+  the split kept.
+- STOP: an implicit lookup the tree does not show at the pin (list
+  it for KR12; it must be refused by construct, not skipped).
+- Cost: one host call for the bulk form; under a second per unit for
+  300 000 references (counter `requalify-ns`).
+
+**R2. `insert_using_directive`** (M; needs R1b)
+- Does: §6.4: the directive claim, the identifier set per position,
+  the reduce-time proof, the guard atom in decision lists.
+- Tests: `directive-proved-inserted`, `directive-captures-not-inserted`,
+  `directive-captures-in-other-observer`, `directive-false-uses-qualified`,
+  `directive-true-uses-kept`, `directive-inline-namespace-of-nominated`,
+  `directive-dependent-name-counts`, `directive-fragment-refused`.
+- Mutations: the proof made from this observer's tokens only; a
+  directive inserted with its guard false; uses left unqualified
+  under a false guard.
+- STOP: the proof would need lookup (it must stay a token test, or
+  the guard is false).
+- Cost: one identifier set per (observer, position).
+
+**E8. `reopen`** (M; needs E2a, R1a)
+- Does: §4.9.
+- Tests: `reopen-middle`, `reopen-first-no-empty-block`,
+  `reopen-last-no-empty-block`, `reopen-neighbours-one-run`,
+  `reopen-nested-chain`, `reopen-with-rename-composed`,
+  `reopen-member-holding-directive-ok`, `reopen-run-stops-at-directive`,
+  `reopen-braces-from-macro-refused`, `reopen-inline-namespace-repeated`,
+  `reopen-under-false-guard-absent`, `reopen-order-preserved`.
+- Mutations: the member's bytes moved; an empty `namespace acme { }`
+  left at the start; a run spanning an `#else`; the reopened block
+  given the pre-rename name.
+- STOP: a shape where the braces written depend on a configuration
+  (it must be refused).
+
+**D1a. Node digests and the spine** (M; **TB**; needs nothing;
+**cut now**)
+- Does: the trusted base's digest of a subtree at a place; the holed
+  digest given a set of places; the spine (§9.2) as a function from an
+  entity and a set of places to the stored form, and the holed digest
+  recomputed from a spine for any subset. No shard section yet.
+- Tests (verification suite): `node-digest-shape-and-names`,
+  `node-digest-local-by-place`, `holed-digest-hole-count-irrelevant`,
+  `holed-digest-container-shallow-kept`, `holed-digest-expression-hole-type`,
+  `spine-subset-equals-direct` (property test over random site
+  subsets), `spine-size-bound`.
+- Mutations: a container's callee left out of its shallow digest; a
+  hole hashing its content's size; the spine's digest for a subset
+  differing from the direct one.
+- STOP: any field of the existing entity digest that cannot be
+  attributed to one node (then the holed digest is not defined for
+  it; return the field).
+- Cost: one bottom-up pass per entity; spine size as §13.1.
+
+**D1b. Sites, the alignment, the verdict** (L; **TB**; needs D1a, E1)
+- Does: §9.2 rules 1 to 4 and 8: sites from the edit set through the
+  offset map, the spine in the shard for claims (a section), the
+  alignment obligation in verify, `verified-as-declared`, `unaligned`.
+- Tests (verification suite): `alignment-unrelated-call-changes-fails`
+  (review 1's case: an edit in one statement, another statement's
+  overload changes), `alignment-container-callee-changes-fails`,
+  `alignment-implicit-conversion-at-edge-fails`,
+  `alignment-name-after-unwrap-rebinds-fails`, `alignment-ok`,
+  `alignment-requalify-has-no-hole`, `alignment-identifier-edit-has-no-hole`,
+  `alignment-observer-without-spine-reparses`, `alignment-unaligned-is-not-a-pass`,
+  `verdict-as-declared-not-verified`, `outside-sites-still-compared`.
+- Mutations: the whole entity exempted; a `requalify` edit given a
+  hole; the obligation checked in one observer only; the verdict
+  reported as `verified`.
+- STOP: any way for a transform's own output to decide what the
+  verifier accepts beyond the edit set; any need to weaken an existing
+  finding; how a `changed` entity whose type changed appears in its
+  users' digests (§10.3) is not settled by `spec/verify.md` §2.2:
+  return the question.
+- Cost: verify's time on an unedited unit unchanged (counter).
+
+**D1c. Obligations inside a hole** (L; **TB**; needs D1b, C3)
+- Does: §9.2 rules 5 to 7: carried code, literal, shape, hole type,
+  the structured waiver only, the trusted base's own H2 and H3, the
+  dropped-and-new list in the report.
 - Tests (verification suite): `carried-copy-same`,
   `carried-copy-name-rebinds-fails`, `carried-copy-local-outside`,
   `carried-copy-type-changes-fails`, `carried-with-inner-edit`,
-  `replacement-type-changes-fails`, `literal-wrong-value-fails`,
-  `shaped-exemption-smallest-entity`, `dropped-code-listed`,
-  `verdict-as-declared-not-verified`, `outside-exemption-still-compared`.
-- Mutations: the obligation checked in one observer only; a name
-  inside a carried node compared by spelling; a dropped extent
-  missing from the report; the verdict reported as `verified`.
-- STOP: any way for a transform's own output to decide what the
-  verifier accepts beyond the edit set; any need to weaken an existing
-  finding.
-- Cost: digests memoised; verify's time on an unedited unit unchanged
-  (counter).
+  `hole-type-changes-fails`, `hole-type-waived-by-expect-changed`,
+  `hole-type-note-does-not-waive`, `literal-wrong-value-fails`,
+  `shape-destination-parses-differently-fails`,
+  `scope-change-destructor-listed`, `scope-change-trivial-not-listed`,
+  `dropped-code-listed`, `new-code-listed`.
+- Mutations: a name inside a carried node compared by spelling; a
+  dropped extent missing from the report; a note accepted as a
+  waiver; the shape taken from the pattern parse without looking at
+  the destination.
+- STOP: as D1b.
 
-**D2. Removed and created entities** (M; **TB**; needs D1, F2)
-- Does: §9.4's first paragraph; `expect_removed`, `prospective`,
-  `expect_created`; reduce writes only declarations whose guards held.
+**D2. Removed and created entities** (M; **TB**; needs D1c, F2, E2a,
+C4)
+- Does: §9.4's first paragraph; `expect_removed`, `expect_created`
+  and `Declared.created`; reduce writes only declarations whose guards
+  held.
 - Tests: `removed-entity-gone`, `removed-entity-still-referenced-fails`,
+  `removed-reference-outside-dropped-extent-fails`,
   `removed-under-false-guard-not-declared`, `created-entity-spelled`,
-  `created-not-created-fails`.
-- Mutations: a removed entity's surviving reference accepted.
+  `created-not-created-fails`, `created-two-of-one-key-fails`.
+- Mutations: a removed entity's surviving reference accepted; a
+  reference to it accepted because its entity "had an exemption".
 - STOP: as D1.
 
 **D3. Layout** (M; **TB**; needs D2)
 - Does: §9.4: `expect_layout_changed`, `Declared.layout`, the masked
-  hash, the cone report.
-- Tests: `layout-cone-one-block`, `layout-and-other-difference-fails`,
-  `layout-containing-class`, `layout-not-declared-fails`,
+  comparison of the listed classes' layout fields, the report block.
+- Tests: `layout-listed-class-masked`, `layout-and-other-difference-fails`,
+  `layout-containing-class-must-be-listed`, `layout-not-declared-fails`,
+  `layout-listed-but-unchanged-fails`, `layout-sizeof-constant-is-a-finding`,
   `layout-report-states-limit`.
-- Mutations: a non-layout difference hidden in the cone.
-- STOP: KQ1's field list does not separate layout-dependent fields
+- Mutations: a constant computed from the layout masked; a class
+  that merely contains a listed class masked without being listed.
+- STOP: KQ1's field list does not separate a class's layout fields
   (then this needs Kiln; stop).
 
-**D4. Declared assumptions and justified drops** (L; **TB**; needs
-D1, V2; general with KS6)
-- Does: §9.3.
-- Tests: `assumed-site-listed`, `assumed-site-absent-fails`,
-  `drop-justified`, `drop-claim-false-fails`,
-  `drop-side-effect-fails`, `drop-without-claim-stays-declared`,
-  `verdict-under-assumption`.
-- Mutations: the claim taken from the transform's result instead of
-  re-evaluated; a side effect in a dropped operand accepted.
-- STOP: the fold crate of V2 cannot be reviewed as trusted code as it
-  is (then the trusted base gets its own, and the two are compared by
-  test).
+**D4a. Typed claims, root assumptions, the trusted base's checker**
+(L; **TB**; needs D1c, V4; the evaluator swaps to KS6)
+- Does: §9.3 rules 1 to 4, 7 and 8: claims in the plan,
+  `Declared.assumptions`, the trusted base's **own** fold and
+  side-effect check (no crate shared with the host),
+  `verified-under-assumption`, the differential test against V2.
+- Tests (verification suite): `root-site-listed`, `root-site-absent-fails`,
+  `root-lists-calls-inside`, `claim-neutral-holds`, `claim-neutral-user-operator-fails`,
+  `claim-decided-holds`, `claim-decided-init-statement-not-justified`,
+  `claim-decided-label-in-untaken-branch-not-justified`,
+  `claim-constant-holds`, `claim-other-value-is-a-finding`,
+  `claim-is-constant-evaluated-not-folded` (review 1's B2 case),
+  `claim-if-consteval-not-folded`, `claim-side-effect-not-justified`,
+  `claim-undeclared-assumption-fails`, `claim-drop-holds-macro-not-justified`,
+  `drop-without-claim-stays-listed`, `verdict-under-assumption`;
+  `tests/verify/fold-differential` on the corpus.
+- Mutations: the claim's operator kind taken from the plan instead of
+  the tree; a claim evaluated as a manifestly constant expression; a
+  side effect in a dropped operand accepted; an assumed site that is
+  no root accepted.
+- STOP: the two evaluators differ on a corpus expression and it is
+  not a defect of one of them (then the semantics of §7.2 rule 1 are
+  not what Kiln does; return it).
 
-**G1. Files and includes** (M; needs C3, F2)
+**D4b. Derived assumptions** (L; **TB**; needs D4a, Q1)
+- Does: §9.3 rules 5 and 6: `expect_constant`, `Declared.constants`,
+  the per-observer records and their fold, proved or unproved.
+- Tests (verification suite): `constant-proved`,
+  `constant-other-unit-constructor-disagrees-unproved` (review 1's B3
+  case), `constant-constructor-defined-nowhere-unproved`,
+  `constant-written-unproved`, `constant-address-taken-unproved`,
+  `constant-aggregate-unproved`, `constant-default-member-initialiser`,
+  `constant-delegating-constructor`, `constant-unexamined-unit-unproved`,
+  `constant-unproved-drops-stay-listed`, `constant-read-is-not-a-root`
+  (review 1's `fast_ && other.isOn()`).
+- Mutations: the proof made from the observers that hold a claim
+  only; an unproved constant's reads accepted as reviewed
+  assumptions; a constructor in a unit with no edit not consulted.
+- STOP: a class whose constructors cannot be enumerated across
+  observers by key (templates of constructors: list the shapes; they
+  are unproved, not guessed).
+
+**G1. Files and includes** (M; needs C4, F2)
 - Does: `create_file`, `require_include`; equal creations collapse.
 - Tests: `create-file-once-from-many`, `create-file-divergent`,
   `create-file-guarded`, `include-added-once`, `include-already-there`,
@@ -2866,45 +4164,97 @@ D1, V2; general with KS6)
 - STOP: the include's place needs a policy the operator has not
   given (ask).
 
-**M1. Tier 2: edits at the macro's definition** (L; needs E1;
-research, may end in "not yet")
-- Does: §4.6's staged row.
-- Tests: `body-edit-all-expansions-agree`, `body-edit-one-disagrees-refused`,
-  `body-edit-parameter-use-whole`, `body-edit-hash-operand-refused`,
-  `body-edit-expansion-in-unowned-view-refused`.
-- Mutations: an expansion in another observer not counted as a voter.
-- STOP: any expansion whose agreement cannot be decided exactly.
+**T4. Written types, declarators, attributes as nodes** (M; needs T1,
+T3; swaps to KR13 and KR11)
+- Does: §3.4: the `is_written_type` sort, the seven syntaxes, parts
+  `type`, `inner`, `return_type`, `declarators`, `attributes`. At the
+  pin: declarator chains for simple declarators, named type
+  specifiers with their template arguments; null extents elsewhere.
+- Tests: `type-specifier-named`, `type-specifier-template-arguments`,
+  `declarator-chain-pointer-reference`, `declarator-name-leaf`,
+  `declarator-array-function`, `type-id-in-template-argument`,
+  `type-non-contiguous-is-two-nodes`, `attribute-list-of-declaration`,
+  `written-type-null-extent-is-not-editable`.
+- Mutations: `int (*f)(int)` reported with one contiguous type
+  extent; a declarator's `inner` skipping a level.
+- STOP: a written type the pin gives no location for and that looks
+  common (list for KR13; it is null, not approximated).
+
+**V4. Justifications** (S; needs V2, E1)
+- Does: §7.3: `justification`, `because_neutral`, `because_decided`,
+  `because_constant`, `edit_options::because`, the shape check, the
+  host's own proof, the claim in the edit set (a section).
+- Tests: `because-neutral-ok`, `because-neutral-wrong-shape`,
+  `because-neutral-user-operator-unproven`, `because-decided-ok`,
+  `because-decided-init-statement-unproven`, `because-decided-label-unproven`,
+  `because-constant-ok`, `because-fold-disagrees-unproven`,
+  `because-under-false-guard-absent`, `drop-without-because-is-made`.
+- Mutations: the claim attached without running the fold; a
+  `decided` claim accepted on an `if` with an init-statement.
+
+**C4. Prospective entities: `prospective`, `declare`, the tie** (M;
+needs C5, F4, E2b)
+- Does: §8.7's second half: namespace, class and local prospective
+  entities; `declare` fills; uses tied to the declaring edit; "spelled
+  and never declared".
+- Tests: `prospective-member-spelled-across-units`,
+  `prospective-local-declared-and-spelled`, `prospective-two-landings-divergent`,
+  `prospective-spelled-never-declared`, `prospective-declaring-edit-rejected-drops-uses`,
+  `prospective-guard-false-drops-uses`.
+- Mutations: a use applied when its declaration was rejected; two
+  observers' locals of one name given one key.
+
+**C5. Fragment kinds and hole kinds added by revision 2** (M; needs
+C3, T4)
+- Does: `declarator<>`, `attribute<>`, `specifier<>`; the hole kinds
+  `member`, `template`, `template_arguments`, `~${t:type}`; their
+  hosts and shapes.
+- Tests: `fragment-declarator`, `fragment-attribute`, `fragment-specifier`,
+  `fragment-member-hole`, `fragment-member-hole-designator`,
+  `fragment-template-id`, `fragment-template-id-empty-arguments`,
+  `fragment-destructor-name`, `fragment-member-hole-wrong-member-fails-at-verify`.
+- Mutations: a `member` hole filled by `identifier`; a template-id
+  whose arguments are joined without separators.
 
 **L1. `<slip/view.h>`, `<slip/fold.h>` and the flag removal, end to
-end** (M; needs E3, V2, V3, F3, F4, F5, D2; D3 and D4 for the full
-verdicts)
+end** (M; needs Q1, C3, E3, V4, V3, F3, F4, F5, D2; D3, D4a and D4b
+for the full verdicts)
 - Does: the headers of §10 as shipped L2; `remove_flag.cpp` as an
   example; the three forms as pipeline cases with `slip verify`.
 - Tests: `tests/transform/flag/form1-static`, `…/form2-member-three-units`,
   `…/form2-blocked-by-escape`, `…/form2-failed-unit`,
   `…/form3-two-rounds`, `…/form3-written-blocks`,
   `…/form3-switch-object-stays-with-bool`, `…/unwrap-shadowing-keeps-braces`,
-  `…/side-effect-refused`; `raw-zero-in-examples` covers the files.
+  `…/side-effect-refused`, `…/form3-other-switch-call-stays` (B3,
+  first case), `…/form3-other-unit-constructor-false` (B3, second
+  case), `…/form3-constructor-defined-nowhere`,
+  `…/switch-construction-listed`, `…/is-constant-evaluated-kept` (B2);
+  `raw-zero-in-examples` covers the files.
 - Mutations (of the L2 code, by the mutation harness): `simplify`
   emitting before the check pass completes; the dropped-region test
   removed (must give `buried`); `blocked` not contributed on refusal.
 - STOP: any site where the example needs `text` or `cat`: that is a
   finding against this design; return it.
 
-**L2. `<slip/refactor.h>`: `relocate_namespace` in L2** (M; needs R1,
-E2, C3)
+**L2. `<slip/refactor.h>`: `relocate_namespace` in L2** (M; needs
+R1c, R2, E8, Q1, F2)
 - Does: §10.1 as shipped L2.
 - Tests: `tests/transform/relocate/l2-equals-native` on the M4
   fixture and, in the corpus run, on the M4 subset of LLVM (equal edit
   sets, equal verdicts); `…/forward-declaration-stays`,
-  `…/specialisation-of-dependency-template`, `…/using-directive`.
+  `…/specialisation-of-dependency-template`, `…/using-directive-proved`,
+  `…/using-directive-captures-qualified`, `…/nested-namespace-member-stays`,
+  `…/member-with-ifndef-ndebug-stays`, `…/owned-operator-on-dependency-types-stays`,
+  `…/operator-across-split-refused`, `…/refuse-only-where-it-stays`;
+  and the refusal counts per cause of §6.6 reported on the corpus.
 - STOP: a difference from the native path that is not a defect of
   one of them (then the two specify different things; return it).
 - Cost: map time per unit within twice the native path's.
 
-**P1. Scale** (M; needs R1, E2, F3)
+**P1. Scale** (M; needs R1c, E2a, F3, D1b)
 - Does: counters and budgets for the tree, the bulk forms, reduce's
-  solver and the list lowering in the harness's performance track;
+  solver, the list lowering and the spine (bytes per site, verify's
+  added time) in the harness's performance track;
   the two-schedules determinism test on the corpus.
 - STOP: any quadratic found: it is a defect of the package that owns
   it.
@@ -2912,62 +4262,183 @@ E2, C3)
 ## 17. Beyond version 1
 
 Named gaps, so that nobody finds them by surprise. None is needed by
-§10.
+§10. Revision 1 listed written types and template-id fragments here;
+both are now in the core (§3.4, §5.2).
 
 | Gap | Shown by | Needs |
 |---|---|---|
-| **Types as written**: a type in a declaration as a node, with parts (pointee, template arguments, cv); `type_of` | 11.2; 10.3's function pointers; "`T *` to a smart pointer" of 07 §6 | Kiln: type locations for all written types (a request of KR3's size) |
-| Template-id fragments: a template-name hole, an `arguments` hole of types | 11.2 | a hole kind; the pattern parse |
-| Pack expansions as lists of one written element | 10.3 | a design: what `remove` of "the third argument" means for a pack |
-| Lookup at a point ("what would this name find here") | R4 and R5 qualify more than needed | Kiln |
+| A `dependent_name` hole: an identifier a fragment declares to be looked up at instantiation | 11.2's visitor | an obligation for "resolves, in every instantiation, into this closed set"; WP-154's rule for dependent names |
+| A `macro` hole: a macro of the subject invoked in new code, spelled through the preprocessing record | §5.2 rule 4 | the invocation's expansion at the destination as an obligation |
+| **Tier 2: edits at a macro's definition**, every expansion a voter (revision 1's package M1) | §4.6; 10.3's forwarding macros; the largest refusal cause of §6.6 | research, after M4 (the coordinator's ruling on Q10) |
+| Proving a callee effect-free, so that a dropped operand may hold a call (`because_pure`) | §7.2 rule 4; 10.2's limits | KS8, and the trusted base's own version of it |
+| Pack expansions as lists of their expanded elements | 10.3 | a design: what `remove` of "the third argument" means inside a pack |
+| Lookup at a point ("what would this name find here") | R4, R5 and §6.4 qualify more than needed | Kiln |
+| Removing a `using namespace old;` that nothing needs any more | §6.4 rule 5, §10.1 | a fact keyed by file: "some header this file includes declares a kept member" |
+| Sharing a fact between two transforms of one run | §8.1 rule 1 | an explicit export, so that it is never by accident of a name |
 | Entries with arguments; evaluation per declaration, memoised | §13.3 | KS2 to grow |
-| Layout values with provenance | §9.4 rule 4 | Kiln's digest fields |
+| Layout values with provenance, so a changed `sizeof` constant can be accepted instead of being a finding | §9.4 rule 2 | Kiln's digest fields |
+| Derived assumptions other than "this variable is this constant" (a function always returns `v`; a parameter is always passed `v`) | form 3's cousins | a proof rule each, in the trusted base |
+| Accepting named conversions (`static_cast<bool>`) as justified new code | §9.3 rule 8 | a rule in the trusted base |
 | User-defined folds; `min`, `max` | none yet | reduce-side evaluation |
-| A fresh-name generator with a hygiene guarantee | 11.1 if the helper's name could clash | a rule for uniqueness across units |
-| Comments and blank lines as addressable trivia | list rule 5 is a fixed policy | a model of trivia |
+| A fresh-name generator with a hygiene guarantee | 11.1 and 11.7 if the chosen name clashes: today H1 refuses | a rule for uniqueness across units |
+| Comments and blank lines as addressable trivia | list rule 6 is a fixed policy | a model of trivia |
 | Directive-level edits other than includes (`#if` blocks, macro definitions) | [04](04-macros-and-configurations.md)'s research tracks | the preprocessing record as nodes |
-| Guards over build configurations | [04](04-macros-and-configurations.md) | multiple configurations (M5) |
+| Guards over build configurations; a list seen differently by two configurations edited per configuration | [04](04-macros-and-configurations.md); `list_differs` | multiple configurations (M5) |
 | Tier 3 (pasted, stringised) | §4.6 | research |
 
 ## 18. Open questions
 
-For the operator:
+For the operator. The four of revision 1 stand; review 1 changed how
+three of them read.
 
-1. **The verdicts.** §9 never reports a run that dropped code as
-   `verified`: it is `verified-as-declared` (stage 1) or
-   `verified-under-assumption` (stage 2), with the drops or the
-   assumptions listed. Is that the statement wanted for a
-   behaviour-changing transform?
-2. **Layout.** Is one reviewed block per class (§9.4), with the limit
-   stated in the report, acceptable for the first releases, with
-   provenance later?
-3. **A round is a second parse of everything** (§8.6). Form 3 needs
-   one. On the motivating codebase that doubles map for such a
-   transform. Acceptable, given that it is requested only when round 0
-   finds a candidate?
-4. **An operator found by ADL across the split is refused at the
-   site** (R6) and not rewritten. The alternatives: write
+1. **The verdicts.** §9 never reports a run that dropped or wrote code
+   as `verified`. It is `verified-as-declared`: everything outside the
+   edit sites is proved equal, node for node, and what the sites
+   dropped or wrote is listed. Or `verified-under-assumption`: every
+   drop was re-derived by the trusted base from the reviewed root
+   assumptions and from derived constants it proved itself. An
+   unproved derived assumption is shown as unproved and never counts
+   as reviewed. Is that the statement wanted for a behaviour-changing
+   transform? (The namespace migration is not one: it has no site and
+   is plain `verified` or it fails.)
+2. **Layout.** After review 1 the tool masks only the size, alignment
+   and offsets of the classes the transform lists; a constant that
+   changed *because of* the layout (`sizeof(Engine)` in an array
+   bound) is a finding that a person must accept with an explicit
+   declaration, until values carry provenance. That is stricter than
+   revision 1's one reviewed block and will produce findings on real
+   code. Is strict-first the right default?
+3. **A round is a second evaluation of everything** (§8.6). Form 3
+   needs exactly one, requested only when round 0 finds a candidate;
+   and its proof needs the trusted base to look once more at the units
+   that see the candidate's class. Acceptable?
+4. **Operators across the split.** An operator or an implicit lookup
+   (`begin`/`end`, `get`) that would stop being found is **refused at
+   the site**, never rewritten, and an owned operator whose operand
+   types all stay is kept in the old root by the library. The
+   alternatives for what is still refused: write
    `ns::operator+(a, b)`, or add a using-declaration to the moved
-   namespace. Which, if any, should the library offer?
+   namespace (which §6.4's proof could cover). Which, if any, should
+   the library offer?
 
-For the coordinator:
+Resolved by the coordinator in review 1, recorded so the answers are
+in one place: (5) a specialisation of a dependency's template in owned
+code is the dependency's entity and stays (§6.2); owned code already
+in the destination is the one open item, with WP-144. (6) The native
+path is M4's product; L2 is its equality test. (7) The OR rule holds,
+with three conditions (§8.4). (8) Two fold implementations and a
+differential test (§9.3). (9) `inline namespace v0` stays. (10) M1 is
+research after M4. (11) An interim is acceptable only where it is
+sound (§7.5).
 
-5. **A specialisation of a dependency's template declared in owned
-   code** (`template <> struct DenseMapInfo<Mine>` inside the old
-   root). §10.1 keeps it in the old namespace. What do the namespace
-   rule and WP-143/WP-144 say today, and must `expect_kept` cover it?
-6. **Which path is M4's product**: the native `relocate_namespace`,
-   with L2 as its equality test (this document's assumption), or L2
-   itself once R1 lands?
-7. **D11, the OR rule** for one edit under different guards from
-   different observers: confirm against `spec/edits.md` §5's reading
-   of an observer that does not claim.
-8. **One fold crate in the host and in the trusted base** (V2, D4), or
-   two compared by test?
-9. **`inline namespace v0` stays** (§14 rule 1) although the brief
-   speaks of version 1: confirm.
-10. **M1** (edits at a macro's definition) is in the plan as research
-    in wave 4. Keep it there, or after M4?
-11. The interim fold and side-effect check ship before KS6 and KS8.
-    They answer less, never wrongly. Confirm that "less" is acceptable
-    for the first flag-removal runs.
+New, for the coordinator:
+
+12. **The pre-image in verify.** The alignment needs spines from map
+    (stored by the trusted base's code) and, for typed claims and
+    derived constants, the pre-image tree of some units. Re-parse in
+    verify, or store more in map? V2 of the trusted base (package
+    D4a) is where it is decided; the document's cost table assumes
+    re-parse for claims and storage for spines.
+13. **`examined(e)` rests on the plan's include record.** Where does
+    the plan get the includes of a unit that failed before
+    preprocessing finished: a previous run's record, a dependency
+    file, or "includes everything"? The design says the last; a
+    better source makes closed-world edits survive more failures.
+
+## 19. Designer's notes on review 1
+
+Every blocker, must-fix and should-fix was accepted and is in the
+text. Where each went:
+
+| Finding | Where it is now |
+|---|---|
+| B1 whole-entity exemption | §9.2: sites, holes, the holed digest, the spine; §6.1: no hole for `requalify`, `spell`, `identifier`; §9.4: "or a shaped exemption" dropped |
+| B2 fold with compile-time semantics; user-defined `&&` | §7.2 rule 1, §7.3, §9.3 rules 1 and 2; KS6 (a) to (c); `callee_of` on operators (§3.1) |
+| B3 derived assumptions passing as reviewed; per-unit assumption | §9.3 rules 3 to 6; `expect_constant`; §8.6 and §10.2 (form 3 rewritten, both counterexamples) |
+| MF1 side effects | §7.2 rule 4 |
+| MF2 operators and implicit lookups | R6b, KR12, `stays` for operators |
+| MF3 R5 and directives | R2(a), R5, §6.4 |
+| MF4 list views | §4.5, §4.5.2 |
+| MF5 `relocate_namespace` | §4.9 (`reopen`), §10.1, §6.6 |
+| MF6 free-text waiver | §8.7, §9.2 rule 5 |
+| MF7 unwrap lifetime | §9.2 rule 6 |
+| MF8 layout masking | §9.4 |
+| MF9 fragment lexical rule and parse | §5.2 rules 4, 5 and 8, §5.4 |
+| MF10 package plan | §16 |
+| MF11 evaluation order | §7.2 rule 7, KS5 |
+| generality | §3.4, §5.2, §8.7, §11.2, §11.6, §11.7 |
+| explicit fold effect | §7.3 |
+| should-fixes | stance options §4.1; value category §4.3; precedence and token merging §4.3; mem-initialiser interim §7.5; `else` §4.5 rule 7; guard canonical form §8.2; `examined` §8.2; `prior` §8.6; memoised fold §7.2; macro in a drop §9.3 rule 7; fact scope §8.1; wrap §4.7; R3 §6.2; clause copies §5.1; switch construction §10.2 |
+
+Notes where I would have chosen differently, or where the ruling has
+a consequence the coordinator should see. In each the ruling is what
+the text says.
+
+1. **MF10, "L2 lacks F4".** True of revision 1, whose library tied a
+   removal and an insertion in a group. With `reopen` the library uses
+   no group, so L2 no longer needs F4 and the plan does not list it.
+   If the coordinator wants it listed anyway nothing breaks; it would
+   delay L2 by nothing, since F4 is in wave 3.
+2. **MF10, "mark the shared V2 as trusted base".** Q8's answer (two
+   implementations, no shared crate) removes the sharing. V2 is now
+   the host's fold only and is marked for trusted-base *review* of its
+   side-effect rule, because D4a implements the same rule a second
+   time and the differential test compares them; the trusted code
+   itself is in D4a. I think that is the stronger arrangement and it
+   is what the ruling on Q8 implies, but it is not literally "V2 is
+   trusted base".
+3. **MF8 is stricter than I would have proposed**, and I kept it. A
+   removed member in a class whose `sizeof` reaches any constant
+   (very common: containers, `static_assert`s, arrays) now fails
+   verification until a person declares each. The alternative I would
+   put forward for a later revision, not this one: the trusted base
+   recomputes each differing constant from the post-image and accepts
+   it when its *expression* is unchanged and only layout inputs of
+   listed classes differ, which needs the evaluator to report which
+   layout queries a constant read (a small Kiln request), not full
+   provenance. It is operator question 2.
+4. **B2, "a decided condition choosing branch b".** I added two
+   conditions the ruling did not name, because without them the claim
+   is false: the `if` has no init-statement or declared condition (it
+   would be dropped with no claim covering it), and the part not taken
+   holds no label reachable from outside (`goto` into it, a `case` of
+   an enclosing `switch`). And I left `for` and `do` out of the
+   construct list: a decided `for` still runs its init-statement, and
+   replacing a `do … while (false)` by its body changes what `break`
+   and `continue` mean.
+5. **MF4, an observer that makes no claim on a list has no vote.** The
+   ruling says different preprocessing gives `list_differs`; that is
+   implemented among observers that *claim*. An observer that sees the
+   list differently and claims nothing cannot refuse, by the rule that
+   is everywhere else (D11). Its protection is its own verification,
+   which fails if the edit breaks its view. The alternative, every
+   observer of a file reporting a view of every list in it, costs a
+   view per list per observer for the whole corpus; I think verify is
+   the right backstop, and say so here because it is a narrower
+   reading than the ruling's words allow.
+6. **MF3, the directive.** The proof is a token test (no identifier
+   after the position is in the nominated namespace's destination set,
+   unless it is a reference whose target is going there). It refuses
+   to insert far more often than a lookup-based proof would: any file
+   that uses a common identifier which the new root also declares
+   gets qualification instead. That is the price of the ruling's "if
+   it cannot be proved, do not insert", and I think it is right; the
+   measured rate on LLVM is what would justify asking Kiln for lookup
+   at a point.
+7. **The verdict for flag removals will usually be
+   `verified-as-declared`, not `verified-under-assumption`**: the
+   switch object's construction is an unjustified drop by design
+   (review 1's own finding), and `static_cast<bool>` is fragment text.
+   That is the honest outcome under these rules. If the operator
+   expects the stronger verdict for the common case, the two
+   extensions that give it are in §17 (`because_pure`, named
+   conversions).
+8. **KS7 unnecessary, extents not opt-in, `ParenExpr` kept, `ParentMap`
+   missing**: the reviewer was right on all four and the text is
+   corrected (§5.4, §7.5, §15). I had written the opposite of the
+   second from an old reading of Kiln's specification; the tree
+   package's tests now include `tree-parenthesized-is-a-node`.
+9. **Not checked by me**: `spec/landed/digest/WP-144.md` does not
+   exist; WP-144 is `todo` under `docs/wp/`. §6.2 states what
+   `spec/verify.md` §2.1 and `spec/digest.md` §3.4 settle and marks
+   the rest open.
