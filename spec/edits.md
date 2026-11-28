@@ -2569,15 +2569,18 @@ This is where rename guesses, and where it leans on verification most:
 expression the front end does not keep (a default template argument, an
 alias template's pattern, a constraint's satisfaction, a signature
 substituted during deduction) is seen by the digest by its outcome: the
-argument's value or type, the alias's type, the candidate chosen; never
-by what its names bound. A dependent name there whose binding moves is
-not seen by verification when the outcome is the same. For a name the
-rename leaves `unresolved` (a default template argument has no row in
-the front end's table at the pin), the name is residue `dependent`
-(§8.4), so a run that leaves it is `verified_with_residue` and the
-report names the token: the digest's verdict alone would be `verified`.
-This is a limit of the digest, wider than the rename; what was tried is
-in `spec/landed/edits/WP-139.md` ("Findings", "For Kiln").
+argument's value or type, the alias's type, the candidate chosen; and,
+since WP-156 fix round 4, by what its names bound where the front end
+records a specialisation's own row for the name (Kiln §18.9; a site-9
+entry, `spec/digest.md` §2.4). A dependent name there with no such row
+whose binding moves is not seen by verification when the outcome is the
+same. For a name the rename leaves `unresolved` (a default template
+argument has no row in the rename's table at the pin), the name is
+residue `dependent` (§8.4), and the report names the token; where its
+specialisation's row moves, the digest's verdict is a difference
+(`wp139_no_row_with_a_fallback_is_residue`), and where it has none, it
+would be `verified` and the run is `verified_with_residue`. What was
+tried is in `spec/landed/edits/WP-139.md` ("Findings", "For Kiln").
 
 ### 9.5 Refusals
 

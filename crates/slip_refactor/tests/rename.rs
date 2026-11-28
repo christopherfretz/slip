@@ -2676,14 +2676,14 @@ fn wp139_no_row_fails_verification_loudly() {
 /// above), where the old name has a fallback. With `n::S<int>` (whose base `Base` declares a static `s`),
 /// renaming `n::S::s` leaves `T::s` in the default template argument
 /// `unresolved` (no evidence: the right claim), and in the post-image it
-/// binds `Base::s`. This helper runs the rename and the digest only: the
-/// digest's verdict is `verified`, because the digest sees a default
-/// template argument by its outcome (the value), not by what its names
-/// bound (§9.4, "What the digest sees of a substitution"). The run's
-/// result is `verified_with_residue`: the token is covered by an
-/// `unresolved` range, residue `dependent` (§8.4), and the report names
-/// it. The command-level test is a later package's (the commands are
-/// WP-076's).
+/// binds `Base::s`. This helper runs the rename and the digest only. The
+/// token is covered by an `unresolved` range, residue `dependent` (§8.4).
+/// Since WP-156 fix round 4 the digest also sees what the name bound:
+/// the specialisation's own row (Kiln §18.9) is a site-9 entry of
+/// `call<n::S<int>, 4>`'s definition's operand unit, so the moved binding
+/// is a difference and the run is not verified (§9.4, "What the digest
+/// sees of a substitution"; it was `verified` before). The command-level
+/// test is a later package's (the commands are WP-076's).
 #[test]
 fn wp139_no_row_with_a_fallback_is_residue() {
     let text = format!(
@@ -2692,7 +2692,12 @@ fn wp139_no_row_with_a_fallback_is_residue() {
     let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
     let r =
         end_to_end("wp139-no-row-fallback", &files, &["main.cpp"], &["n", "S", "s"], "h", &right);
-    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    assert!(r.refusals.is_empty(), "{r:?}");
+    assert_eq!(
+        r.differences,
+        ["main.cpp: changed call<n::S<int>, 4>()::<definition>::<operands>"],
+        "{r:?}"
+    );
     assert_eq!(r.unresolved, 1, "{r:?}");
 }
 
