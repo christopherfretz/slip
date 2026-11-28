@@ -1,0 +1,4 @@
+added S
+added S::f(type-parameter-0-0...)
+removed S
+removed S::f(type-parameter-0-0)

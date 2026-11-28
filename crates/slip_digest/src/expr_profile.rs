@@ -804,7 +804,10 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             let t = x.unresolved_construct_type(e);
             tag(s, k);
             s.bool(aux & 1 != 0);
-            w.write_type(s, t);
+            // `ctad` immediately below writes the template name of a
+            // dependent CTAD placeholder (matching Kiln's `canonical(t)`
+            // + `ctad_word(t)`), so pass canonical `t` here.
+            w.write_type(s, w.ast.types.canonical(t));
             ctad(w, s, t);
             push_list_raw(w, n.a(), stack);
         }

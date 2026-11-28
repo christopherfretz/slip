@@ -1,0 +1,4 @@
+added S
+added template <class...> void S::f(template-parameter-0-0<type-parameter-1-0>...)
+removed S
+removed template <class...> void S::f(template-parameter-0-0<type-parameter-1-0>...)

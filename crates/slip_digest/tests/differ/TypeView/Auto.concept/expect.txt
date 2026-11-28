@@ -1,0 +1,2 @@
+added template <class> C2 auto f(type-parameter-0-0)
+removed template <class> C1 auto f(type-parameter-0-0)

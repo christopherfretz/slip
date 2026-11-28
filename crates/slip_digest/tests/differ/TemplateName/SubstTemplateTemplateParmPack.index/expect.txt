@@ -1,0 +1,2 @@
+changed template <template <class> class..., template <class> class...> void f(void (*)(template-parameter-0-0<int>...), void (*)(template-parameter-0-1<int>...))
+changed f<A, K, A, K>(void (*)(A<int>, K<int>), void (*)(A<int>, K<int>))
