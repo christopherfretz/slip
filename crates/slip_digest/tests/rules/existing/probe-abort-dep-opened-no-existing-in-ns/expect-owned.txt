@@ -1,0 +1,11 @@
+# All files owned: `acme` has `owned = true`, `stays = false`, `holds[0] = false`,
+# so `acme`'s classification depends on `f`'s aborted probe and propagates to its members.
+removed acme
+removed acme::Dep
+removed u(acme::Dep *)
+indeterminate acme
+indeterminate acme::Dep
+indeterminate acme::g()
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate u(acme::Dep *)

@@ -407,6 +407,7 @@ mod tests {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            existing_use: None,
         }
         .to_bytes()
     }

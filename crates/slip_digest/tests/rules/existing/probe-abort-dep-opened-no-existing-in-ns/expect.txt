@@ -1,0 +1,4 @@
+# `dep.h` opens `acme` (`owned = false`, `holds[0] = true`) and `g` sets `clean_holds_mapped = true`,
+# so `acme`'s classification does not depend on `f`'s aborted probe even without an existing member in `acme`.
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
