@@ -368,11 +368,22 @@ fn s8_5_cause_word() {
 /// `Unaccounted(` in `src/` (the texts written in place; the others come
 /// from the tables, which the pair tests reach).
 fn literal_texts() -> Vec<String> {
+    fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> =
+            std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                collect_rs(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
     let mut out = Vec::new();
     let src = common::manifest().join("src");
-    let mut files: Vec<PathBuf> =
-        std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
-    files.sort();
+    let mut files = Vec::new();
+    collect_rs(&src, &mut files);
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         for open in ["Unsupported(\"", "Unaccounted(\""] {
