@@ -1643,10 +1643,16 @@ reads its shard of phase `verify` and this round, decodes it, and takes
 it as this run's only if its content id is the `shard` of the observer's
 last `Job` entry in the run record the pool returned
 (`spec/verify.md` §7). For an observer whose verify shard is `diagnosed`
-or `rejected` it reads the map shard for its status. Each goes to
-`slip_verify::run::Report::add`. Standard output and standard error are
-those of `spec/verify.md` §7.1; `wall` and `peak_rss` are computed as for
-`parse`.
+or `rejected` it reads the map shard for its status. When the run has
+rules, the command also runs the bounded-memory cross-observer ownership
+fold (`spec/verify.md` §9.6) over the `ok` verify shards of this run
+(reading each distinct `OwnershipList` blob from `blobs/` once, failing
+closed on any missing, hash-mismatched, or invalid blob, partitioning
+entries under `<store>/tmp/`, and attaching the fold result to the
+report). Each observer goes to `slip_verify::run::Report::add_at` (or
+`add_failed_at` when an ownership list blob fails to load). Standard
+output and standard error are those of `spec/verify.md` §7.1 (with §9.4,
+§9.6 and §10.5); `wall` and `peak_rss` are computed as for `parse`.
 
 Exit status: 0 for a verified run, 1 for one not verified, 4 for an
 incomplete one (§8.5). A run over an empty selection is incomplete.
@@ -1818,10 +1824,13 @@ nothing and starts no worker.
 Takes an edit set of a round, builds the overlay (`spec/edits.md` §7.1),
 runs the verify phase of that round with jobs whose `post` names the
 round itself as `pre`, the edit set's declared changes and the overlay
-(§5.2), scans for residue and publishes the result (`spec/edits.md` §8,
-§10.2). Its verify phase is `verify`'s (§8.7) in everything but where
-the image and the pre shards come from, and its report is
-`spec/verify.md` §7.1 with the additions of §9 and §10 there.
+(§5.2), folds rule agreement, spellings, and cross-observer ownership
+(`spec/verify.md` §9, §9.6, §10), scans for residue and publishes the
+result (`spec/edits.md` §8, §10.2). Its verify phase is `verify`'s (§8.7)
+in everything but where the image and the pre shards come from, and its
+report is `spec/verify.md` §7.1 with the additions of §9, §9.6 and §10
+there; any ownership conflict or unkeyable entry makes the run
+`not_verified`, so `slip apply --write` (§8.14) refuses it.
 
 ### 8.14 `apply`
 

@@ -40,11 +40,13 @@ expect.txt      what each tree must give
   renames nothing that `dep/` declares.
 - Sources are self-contained: no system header. A row that needs a library
   facility declares the few lines of it that it uses.
-- Every tree is one observer: the command `clang++ -std=c++20 -I. -Idep
-  -c main.cpp` with the tree as its directory (`std: c++17` in
-  `expect.txt`, or another, changes the standard). All paths are
-  relative, so a subject and its trees are parsed with one command up to
-  the directory.
+- Every tree is one observer by default: the command `clang++ -std=c++20
+  -I. -Idep -c main.cpp` with the tree as its directory (`std: c++17` in
+  `expect.txt`, or another, changes the standard). A row that tests a
+  multi-observer hazard lists its translation units with `observers: u0.cpp
+  u1.cpp` in `expect.txt` (in plan order), one compilation database entry
+  per listed file. All paths are relative, so a subject and its trees are
+  parsed with one command up to the directory.
 - `declared.txt` is the text of `verify.md` §2.3 (`declared-<k>.txt`
   for the trees numbered `<k>` when the row has that file: a second
   shape that needs other rules, as one rule per moved entity in place
@@ -56,20 +58,27 @@ expect.txt      what each tree must give
   for that tree and the runner says so: a wrong edit may well lack what
   the correct one creates, and a missing rule or exemption can only add
   findings.
-- `expect.txt` has one line per tree, and optional lines `std:` and
-  `xfail`; a line that is empty or starts with `#` is ignored:
+- `expect.txt` has one line per tree, and optional lines `std:`,
+  `observers:`, and `xfail`; a line that is empty or starts with `#` is
+  ignored:
 
   ```
   std: c++17
+  observers: u0.cpp u1.cpp
   good:  verified
   bad:   not_parsed
   bad-2: mismatch changed app::caller() @ main.cpp:12
   bad-3: mismatch
+  bad-4: ownership split legacy::hook(int)
   xfail bad-2: the walk does not write statements yet (WP-034)
   ```
 
   - `verified`: the run's verdict is `verified`.
   - `not_parsed`: the observer's state is `not_parsed`.
+  - `ownership <split|merge> <entity>`: the run's verdict is `not_verified`
+    (with no failed observer) and the report's `ownership.conflicts.listed`
+    (`verify.md` §9.6) has a conflict of that kind whose `name` is
+    `<entity>`. A tree may have several such lines; every one must be met.
   - `mismatch <kind> <entity>`: the state is `mismatch` and the report
     has a finding of that kind whose `name` is `<entity>`. With
     ` @ <file>:<line>` the finding's `where.post` (`where.pre` for
@@ -236,6 +245,8 @@ rule maps `acme` onto `legacy`.
 | N45 | A relocation beside a conversion function of a class template (Demo 1's failure on LLVM, WP-131): `W<bool>::operator bool()` is instantiated from `W::operator T()`, whose name is another type. Setting: `relocate a::detail => a :: impl`, which matches nothing of `W`. Four subjects: the three lines of WP-131; a conversion function template beside it; the class template in `dep/`; conversions to a type the relocation moves (`W<a::detail::X>`, `operator a::detail::X()` in a template) | relocated; nothing else touched | the conversion's result type changed in the same edit (`operator long`); `operator T` made `explicit`, so that `return s;` resolves to the template `operator U<int>` | `mismatch changed` the caller. Every `good` tree `verified`: the member keeps its own conversion name under any rule table (`digest.md` §3.4); before WP-131 each was `changed`, `added` and `removed` at the conversion function |
 | N46 | A move into a namespace that `dep/` also opens (WP-140, `verify.md` §2.1 "So `acme` mapped to `legacy`"). Setting: `dep/` opens `acme`, not `legacy`. Five subjects: the move; nested, `acme::detail` opened by both; `dep/`'s `acme::v1` inline where `legacy::v1` was not; a member left in `legacy`, declared `kept`; `dep/` also opening `legacy` (the motivating migration's shape: the dependency keeps the old namespace) | moved into owned openings of `acme`; in subject 4, `h` left and declared `kept` | the moved opening made `[[deprecated]]`, which deprecates the dependency's `acme`; subject 3, `legacy::v1` moved into the inline `acme::v1` (no correct edit) | `mismatch changed acme`; `mismatch changed legacy::v1`. Every `good` tree `verified`: `acme` has a unit in the owned view, keyed `legacy`, with the namespace's one digest (`digest.md` §3.4); before WP-140 each was `mismatch removed legacy`. A member left behind with no `kept` is the run's stale check, which has no line here (`rules/views/member-left`) |
 | N47 | A candidate that substitution removes (WP-136, `digest.md` §2.1, §8): `enable_if_t<sizeof(T) == 100, int> pick(T)` and `auto measure(T t) -> decltype(t.size())` fail substitution for `Mine`, so the fallback overloads win | moved into `acme` beside the failing candidates | an edit adds `int size() const;` to `Mine`, so `measure<Mine>` succeeds and wins | `good`: `verified` (before WP-136, `pick<Mine>` and `measure<Mine>` were indeterminate `error` units); `bad`: `mismatch changed legacy::use()` |
+| N48 | Ownership split between observers (WP-150, `verify.md` §9.6): `dep/d.h` declares `legacy::hook(int)`, `u0.cpp` includes `dep/d.h` and calls it, while `u1.cpp` defines `legacy::hook(int)` without including `dep/d.h` and moves it into `acme` | subject 2: `legacy::hook(int)` stays in `legacy` with `kept legacy::hook(int)` while another owned entity moves (`good-2: verified`) | `u1.cpp` moves `legacy::hook(int)` into `acme` (each observer verifies alone, yet the linked program has no definition of `legacy::hook(int)`) | `ownership split legacy::hook(int)` (`verdict not_verified`) |
+| N49 | Ownership merge between observers (WP-150, `verify.md` §9.6): `dep/e.h` already declares `acme::g(int)`, `u0.cpp` includes `dep/e.h` and calls it, while `u1.cpp` defines `legacy::g(int)` without including `dep/e.h` and moves it into `acme` | subject 2: rename-as-you-move (`relocate legacy::g(int) => acme :: g2`) moves `legacy::g` to `acme::g2` beside the dependency's `acme::g` (`good-2: verified`) | `u1.cpp` moves `legacy::g(int)` to `acme::g(int)` (each observer verifies alone, yet the moved definition merges onto the dependency's entity) | `ownership merge acme::g(int)` (`verdict not_verified`) |
 
 ## 3. Renaming an entity
 

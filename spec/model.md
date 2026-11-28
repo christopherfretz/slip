@@ -1302,7 +1302,7 @@ reader of section 35 (stage 3) still fails closed: any observer whose named
 id is `failed`.
 
 ```
-OwnershipList := version: uv             1 (`OwnershipList::VERSION`)
+OwnershipList := version: uv             2 (`OwnershipList::VERSION`)
                  file:    bytes          subject path (empty only when the declaration has no location)
                  through: bytes          empty; else the read-only file through which `file` was entered
                                          when `file` is read-only here by the include-chain rule alone
@@ -1316,7 +1316,7 @@ Made          := key:     digest         mapped key id (pre-image key)
                  column:  uv             1-based, or 0 iff line is 0
 
 Fixed         := key:     digest         own key id (unmapped)
-                 as:      FixedAs        t = 0 | m = 1
+                 as:      FixedAs        t = 0 | m = 1 | unkeyable = 2
                  line:    uv             1-based, or 0 iff column is 0
                  column:  uv             1-based, or 0 iff line is 0
                  name:    str            display-only entity name (never joined), at most 4096 bytes
@@ -1326,12 +1326,16 @@ Fixed         := key:     digest         own key id (unmapped)
 `key` and `post` digests only). On write, the verify task clips any
 `Fixed.name` longer than 4096 bytes at a UTF-8 character boundary to at
 most 4096 bytes (`clip_message`) and counts the clipped entries in
-`verify.ownership.clipped`.
+`verify.ownership.clipped`. `FixedAs::Unkeyable` (`2`, added in version 2,
+WP-150 stage 3 item 9) records a dependency entity whose as-if-owned (or
+namespace-chain) key could not be formed, so the fold reports it and fails
+closed rather than dropping it.
 
 **Version rule.** `version` is checked first at byte 0 (JSON path
-`version`): `0` or any value above `OwnershipList::VERSION` (1) is
-`UnsupportedVersion`. Any future change to the blob layout increments
-`OwnershipList::VERSION`.
+`version`): any value other than `OwnershipList::VERSION` (2) — including
+version `1` (which silently dropped unkeyable `fixed` entries) — is
+`UnsupportedVersion` (fail closed). Any future change to the blob layout
+increments `OwnershipList::VERSION`.
 
 **`OwnershipList` reader rows**, checked in order after wire decoding and
 trailing-byte check (`Malformed` at the named offset, JSON path as listed):
@@ -1343,7 +1347,7 @@ trailing-byte check (`Malformed` at the named offset, JSON path as listed):
 | 3 | `made` empty whenever `through` is non-empty: "a made entry in a list entered through a read-only file" | `made[0]` | `made[0]` |
 | 4 | `made` strictly ascending by `(key, post)` (`None < Some`): "made entries are not strictly ascending by (key, post)" | `made[i]` | `made[i]` |
 | 5 | each `made` entry has `line == 0` iff `column == 0` | `made[i].line` | `made[i].line` |
-| 6 | `fixed` strictly ascending by `(key, as)` (`t < m`): "fixed entries are not strictly ascending by (key, as)" | `fixed[i]` | `fixed[i]` |
+| 6 | `fixed` strictly ascending by `(key, as)` (`t < m < unkeyable`): "fixed entries are not strictly ascending by (key, as)" | `fixed[i]` | `fixed[i]` |
 | 7 | each `fixed` entry has `line == 0` iff `column == 0` | `fixed[i].line` | `fixed[i].line` |
 | 8 | each `fixed` entry's `name` is at most 4096 bytes: "longer than 4096 bytes" | `fixed[i].name` | `fixed[i].name` |
 
@@ -1358,7 +1362,10 @@ of worker blob caching:
   `OwnershipList` blobs;
 - `verify.ownership.clipped`: number of `Fixed` entries across the
   observer's lists whose display `name` was clipped at a UTF-8 character
-  boundary to at most 4096 bytes (0 when none were clipped).
+  boundary to at most 4096 bytes (0 when none were clipped);
+- `verify.ownership.unkeyable`: number of unkeyable entries across the
+  observer's lists (`Made` with `post: None` plus `Fixed` with
+  `as: unkeyable`; 0 when none).
 
 ## 9. The run record
 
