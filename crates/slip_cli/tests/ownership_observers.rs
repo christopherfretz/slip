@@ -204,7 +204,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -213,6 +213,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     };
                     slip_digest::records::records(
                         &input,
@@ -1069,11 +1070,20 @@ fn s17(through_first: bool) -> Shape<'static> {
 
 #[test]
 fn s17_guard_skipped_inclusion_today() {
+    // WP-180 closed S17 per observer: even when own/user_types.h is entered
+    // directly first, dep/dep.h's #pragma once-skipped #include makes it
+    // read-only, so both u0 and u1 mismatch and the run is NotVerified.
     pin(
         s17(false),
-        "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         u1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+        "u0.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] \
+         [Removed old::UserData] [Removed old::UserData::v] [Removed user0(old::UserData *)] \
+         [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] \
+         [Added fresh::UserData] [Added user0(fresh::UserData *)]\n\
+         u1.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] \
+         [Removed old::UserData] [Removed old::UserData::v] [Removed user1(old::UserData *)] \
+         [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] \
+         [Added fresh::UserData] [Added user1(fresh::UserData *)]\n\
+         run: NotVerified stale 0 unused 1\n",
     );
     pin(
         s17(true),
@@ -1081,8 +1091,11 @@ fn s17_guard_skipped_inclusion_today() {
          [Removed old::UserData] [Removed old::UserData::v] [Removed user0(old::UserData *)] \
          [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] \
          [Added fresh::UserData] [Added user0(fresh::UserData *)]\n\
-         u1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: NotVerified stale 0 unused 0\n",
+         u1.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] \
+         [Removed old::UserData] [Removed old::UserData::v] [Removed user1(old::UserData *)] \
+         [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] \
+         [Added fresh::UserData] [Added user1(fresh::UserData *)]\n\
+         run: NotVerified stale 0 unused 1\n",
     );
 }
 

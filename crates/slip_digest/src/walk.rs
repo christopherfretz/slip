@@ -207,6 +207,8 @@ pub(crate) struct Walk<'a> {
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
     pub subject_path: &'a dyn Fn(slip_kiln::kiln::source::FileId) -> Vec<u8>,
+    /// Inclusion rows of the translation unit (`spec/verify.md` §2.1, WP-180).
+    pub inclusions: Option<&'a slip_kiln::inclusions::Inclusions>,
     pub rules: &'a RuleTable,
     /// Which files are read-only, read under a non-empty table only
     /// (`owned.rs`, WP-110).
@@ -427,6 +429,7 @@ impl<'a> Walk<'a> {
             ast: input.ast,
             sm: input.sm,
             subject_path: input.subject_path,
+            inclusions: input.inclusions,
             rules,
             read_only: crate::ReadOnly::EVERY_FILE,
             existing: &[],
@@ -871,6 +874,9 @@ pub(crate) fn run_kept<R>(
     if options.rule_use && !options.rules.is_empty() {
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
         w.owned_state.record_parents = true;
+    }
+    if !options.rules.is_empty() {
+        w.init_inclusions();
     }
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);

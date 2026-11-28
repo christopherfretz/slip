@@ -1,4 +1,8 @@
-# WP-144 ns_refs.rs:580 (direct-first): own_dir.h is entered directly first,
-# so its using-directive in acme is owned (`in_owned_file` is true) and routes
-# `acme::forward<T>(t)` to the owned view (`legacy`).
-use 1 via 1 direct 0
+# WP-180: own_dir.h is entered directly first, then ro_inc.h's #include of it
+# is skipped by #pragma once; the skipped read-only inclusion makes own_dir.h
+# read-only, matching wp144-directive-in-owned-header-ro-first.
+added acme::<using_directive std>
+changed template <class> type-parameter-0-0 f(type-parameter-0-0)
+removed legacy
+removed legacy::<using_directive std>
+use 1 via 0 direct 0

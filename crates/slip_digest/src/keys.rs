@@ -1771,7 +1771,12 @@ mod tests {
         let seen = slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let mut w = Walk::new(&input, &rules);
             let (mut seen, mut names) = (BTreeSet::new(), BTreeSet::new());
             for d in p.ast.decls.ids() {

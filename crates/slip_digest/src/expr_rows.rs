@@ -98,7 +98,12 @@ fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>)) {
         };
         slip_kiln::snippet::parse(&snippet, |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             f(&mut w);
@@ -531,7 +536,8 @@ fn opaque_values_are_numbered() {
     };
     slip_kiln::snippet::parse(&snippet, |p| {
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let mut w = Walk::new(&input, &rules);
         let ovs: Vec<ExprId> = exprs(&w)
@@ -577,7 +583,8 @@ fn with_source(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>)) {
         slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
     slip_kiln::snippet::parse(&snippet, |p| {
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let mut w = Walk::new(&input, &rules);
         f(&mut w);

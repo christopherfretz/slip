@@ -688,7 +688,12 @@ mod tests {
         slip_kiln::snippet::parse_with(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |_: FileId| b"main.cpp".to_vec();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let none = RuleTable::empty();
             let mut keys = Keys::new(&input);
             let f = p

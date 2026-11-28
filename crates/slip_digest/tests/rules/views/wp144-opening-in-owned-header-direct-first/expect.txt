@@ -1,3 +1,6 @@
-# WP-144 ns_refs.rs:563 (direct-first): own_open.h is entered directly first,
-# so its empty opening of legacy is owned and holds nothing.
+# WP-180: own_open.h is entered directly first, then ro_inc.h's #include of it
+# is skipped by #pragma once; the skipped read-only inclusion makes own_open.h
+# read-only, matching wp144-opening-in-owned-header-ro-first.
+added <using_directive acme (the part the rule moves)>
+removed <using_directive legacy>
 use 1 via 1 direct 0

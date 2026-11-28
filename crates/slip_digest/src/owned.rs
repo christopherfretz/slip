@@ -29,8 +29,10 @@
 //! on it; the set is accounting only (`rule_use.rs`, R6.4), so the
 //! decisions read two states as before.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+use slip_kiln::inclusions::InclusionOutcome;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
@@ -118,6 +120,16 @@ impl<'a> ReadOnly<'a> {
     /// Whether `file` is read-only (its class is [`Class::ReadOnly`]).
     pub fn read_only(&self, file: FileId) -> bool {
         self.class(file) == Class::ReadOnly
+    }
+
+    /// Every file is read-only ([`Self::EVERY_FILE`]).
+    pub(crate) fn is_every_file(&self) -> bool {
+        matches!(self.0, Inner::Every)
+    }
+
+    /// No file is read-only ([`Self::NO_FILE`]).
+    pub(crate) fn is_no_file(&self) -> bool {
+        matches!(self.0, Inner::NoFile)
     }
 }
 
@@ -272,6 +284,23 @@ impl Sets {
     }
 }
 
+/// Computed state of the translation unit's inclusion table (`spec/verify.md`
+/// §2.1, WP-180).
+#[derive(Default)]
+enum SkippedInclusions {
+    /// Not yet read from `Walk::inclusions`.
+    #[default]
+    Unread,
+    /// Read: files tainted read-only in this translation unit (by a read-only
+    /// inclusion or its transitive closure), mapped to the first read-only
+    /// file that cut the chain (for WP-118 hints).
+    Ready(HashMap<FileId, Option<FileId>>),
+    /// Fail closed (Decision 5): absent/incomplete record or unmatched target;
+    /// every file answers read-only (never owned by default) and `<order>` is
+    /// tainted.
+    Unmatched,
+}
+
 /// The walk's ownership state: entities by ownership, and the keys of
 /// namespaces seen from a member of the other ownership (rule 2).
 #[derive(Default)]
@@ -281,8 +310,11 @@ pub(crate) struct OwnedState {
     /// Files by class, as `ReadOnly` answered.
     files: HashMap<FileId, Class>,
     /// Inclusions, by the location of the `#include` that entered them:
-    /// their include chain (WP-118: read-only, or clear with its set).
-    inclusions: HashMap<Loc, Chain>,
+    /// their include chain (WP-118: read-only, or clear with its set) and
+    /// the first read-only cutter file on a read-only chain.
+    inclusions: HashMap<Loc, (Chain, Option<FileId>)>,
+    /// Read-only inclusion closure from `Walk::inclusions` (WP-180).
+    skipped: SkippedInclusions,
     /// The sets of `rebuilt` entries of the chains (WP-118).
     pub(crate) sets: Sets,
     /// The read-only files that cut a chain (WP-118 R1.3 rule 3): the
@@ -315,6 +347,18 @@ pub(crate) struct OwnedState {
     /// (WP-146 ruling 2, F5).
     pub keyed: HashMap<DeclId, (bool, slip_model::keys::Key)>,
 }
+
+/// A skipped inclusion in a read-only chain named a file that could not be
+/// matched to an entered file (`spec/verify.md` §2.1, WP-180 Decision 5).
+const UNMATCHED_SKIPPED: Cause = Cause::Unaccounted("owned/unmatched-skipped-inclusion");
+
+/// Kiln's inclusion table was truncated or ran out of location space
+/// (`RecordFlags::TRUNCATED` / `LOC_SPACE_EXHAUSTED`, WP-180 Decision 5).
+const INCOMPLETE_INCLUSIONS: Cause = Cause::Unaccounted("owned/incomplete-inclusions");
+
+/// A walk under rules with per-file ownership was given no inclusion table
+/// (`Input::inclusions` is `None`, WP-180 fail closed).
+const NO_INCLUSIONS: Cause = Cause::Unaccounted("owned/no-inclusions");
 
 /// A probe key could not be formed without a more specific cause.
 const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
@@ -888,24 +932,180 @@ impl Walk<'_> {
         }
     }
 
+    /// Reads the translation unit's inclusion table once (`spec/verify.md`
+    /// §2.1, WP-180) and computes the transitive closure of files that have
+    /// a read-only inclusion in this translation unit.
+    ///
+    /// - Under `ReadOnly::EVERY_FILE` every file is already read-only;
+    ///   nothing can become more read-only and empty-table equivalence holds.
+    /// - Under `ReadOnly::NO_FILE` no file is read-only anywhere; skipped
+    ///   inclusions in owned chains change nothing (Decision 3).
+    /// - Rebuilt files are not read-only by path and pass nothing on
+    ///   (Decision 4, WP-118), unless themselves entered through a read-only
+    ///   chain or tainted by the closure.
+    /// - Where the record is absent or incomplete under per-file ownership,
+    ///   or a read-only inclusion's target cannot be matched to an entered
+    ///   file (Decision 5), every file answers read-only (never owned by
+    ///   default) and `<order>` is tainted indeterminate.
+    pub(crate) fn init_inclusions(&mut self) {
+        if !matches!(self.owned_state.skipped, SkippedInclusions::Unread) {
+            return;
+        }
+        if self.read_only.is_every_file() || self.read_only.is_no_file() {
+            self.owned_state.skipped = SkippedInclusions::Ready(HashMap::new());
+            return;
+        }
+        let Some(inc) = self.inclusions else {
+            self.owned_state.skipped = SkippedInclusions::Unmatched;
+            self.taints.push((None, NO_INCLUSIONS));
+            return;
+        };
+        if inc.incomplete {
+            self.owned_state.skipped = SkippedInclusions::Unmatched;
+            self.taints.push((None, INCOMPLETE_INCLUSIONS));
+            return;
+        }
+        if inc.rows.is_empty() {
+            self.owned_state.skipped = SkippedInclusions::Ready(HashMap::new());
+            return;
+        }
+
+        let mut entered: HashSet<FileId> = HashSet::new();
+        if let Some(main) = inc.main_file {
+            entered.insert(main);
+        }
+        for row in &inc.rows {
+            if matches!(row.outcome, InclusionOutcome::Entered { .. })
+                && let Some(f) = row.file
+            {
+                entered.insert(f);
+            }
+        }
+
+        let mut edges: HashMap<FileId, Vec<usize>> = HashMap::new();
+        let mut tainted: HashMap<FileId, Option<FileId>> = HashMap::new();
+        let mut queue: VecDeque<(FileId, Option<FileId>)> = VecDeque::new();
+        let mut unmatched = false;
+
+        for (idx, row) in inc.rows.iter().enumerate() {
+            if row.outcome == InclusionOutcome::Other {
+                continue;
+            }
+            let (includer, site_ro, site_cutter) = self.inclusion_site(inc, row);
+            if site_ro {
+                match row.file {
+                    Some(target) if entered.contains(&target) => {
+                        if let Entry::Vacant(e) = tainted.entry(target) {
+                            e.insert(site_cutter);
+                            queue.push_back((target, site_cutter));
+                        }
+                    }
+                    _ => {
+                        unmatched = true;
+                    }
+                }
+            } else if let Some(from) = includer {
+                edges.entry(from).or_default().push(idx);
+            }
+        }
+
+        // Decision 2: transitive closure over every inclusion (entered or
+        // skipped) written inside a file that has a read-only inclusion.
+        while let Some((from, cutter)) = queue.pop_front() {
+            let Some(out) = edges.get(&from) else { continue };
+            for &idx in out {
+                let row = &inc.rows[idx];
+                match row.file {
+                    Some(target) if entered.contains(&target) => {
+                        if let Entry::Vacant(e) = tainted.entry(target) {
+                            e.insert(cutter);
+                            queue.push_back((target, cutter));
+                        }
+                    }
+                    _ => {
+                        unmatched = true;
+                    }
+                }
+            }
+        }
+
+        if unmatched {
+            self.owned_state.skipped = SkippedInclusions::Unmatched;
+            self.taints.push((None, UNMATCHED_SKIPPED));
+        } else {
+            self.owned_state.skipped = SkippedInclusions::Ready(tainted);
+        }
+    }
+
+    /// The includer file of `row`, whether its directive site is on a
+    /// read-only chain, and the first read-only cutter file on that chain.
+    fn inclusion_site(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row: &slip_kiln::inclusions::InclusionRow,
+    ) -> (Option<FileId>, bool, Option<FileId>) {
+        let raw_loc = self.sm.expansion_loc(row.hash);
+        let (includer, site_loc) = match self.buffer_of(raw_loc) {
+            Some(f) => (Some(f), raw_loc),
+            None => match row.parent.and_then(|p| inc.rows.get(p as usize)) {
+                Some(pr) => {
+                    let base = match pr.outcome {
+                        InclusionOutcome::Entered { base } => base,
+                        _ => raw_loc,
+                    };
+                    (pr.file, base)
+                }
+                None => (None, raw_loc),
+            },
+        };
+        let (site_ro, site_cutter) = match includer {
+            Some(f) if self.file_class(f) == Class::ReadOnly => (true, Some(f)),
+            Some(_) => match self.include_chain_info(self.sm.include_loc(site_loc)) {
+                (Chain::ReadOnly, cutter) => (true, cutter),
+                (Chain::Clear(_), _) => (false, None),
+            },
+            None => (false, None),
+        };
+        (includer, site_ro, site_cutter)
+    }
+
     /// For a file location: `None` if it is in no file (invalid, scratch
     /// space, a buffer whose name begins with `<`); else read-only if its
-    /// file is read-only or it was entered through an include chain that
-    /// passes through a read-only file, and clear otherwise, with the set
-    /// of the `rebuilt` entries of its chain and of its own file, and its
-    /// own file when that is rebuilt (WP-118 R3.1). Kiln has one buffer
-    /// per file but one location range per inclusion
-    /// (`SourceManager::add_inclusion`, `include_loc`), so this is decided
-    /// per inclusion.
+    /// file is read-only, has a read-only inclusion in this translation unit
+    /// (including a guard-skipped or `#pragma once`-skipped inclusion or its
+    /// transitive closure, WP-180), or was entered through an include chain
+    /// that passes through a read-only file, and clear otherwise, with the
+    /// set of the `rebuilt` entries of its chain and of its own file, and
+    /// its own file when that is rebuilt (WP-118 R3.1).
     pub(crate) fn read_only_at(&mut self, loc: Loc) -> Option<At> {
         let file = self.buffer_of(loc)?;
         let class = self.file_class(file);
         if class == Class::ReadOnly {
             return Some(At::ReadOnly);
         }
-        match self.include_chain(self.sm.include_loc(loc)) {
-            Chain::ReadOnly => Some(At::ReadOnly),
-            Chain::Clear(set) => Some(match class {
+        if matches!(self.owned_state.skipped, SkippedInclusions::Unread) {
+            self.init_inclusions();
+        }
+        match &self.owned_state.skipped {
+            SkippedInclusions::Unmatched => return Some(At::ReadOnly),
+            SkippedInclusions::Ready(map) => {
+                if let Some(&cutter) = map.get(&file) {
+                    if let Some(c) = cutter {
+                        self.owned_state.cutters.insert(c);
+                    }
+                    return Some(At::ReadOnly);
+                }
+            }
+            SkippedInclusions::Unread => {}
+        }
+        match self.include_chain_info(self.sm.include_loc(loc)) {
+            (Chain::ReadOnly, cutter) => {
+                if let Some(c) = cutter {
+                    self.owned_state.cutters.insert(c);
+                }
+                Some(At::ReadOnly)
+            }
+            (Chain::Clear(set), _) => Some(match class {
                 Class::Rebuilt(i) => {
                     At::Clear { set: self.owned_state.sets.with(set, i), own: Some(file) }
                 }
@@ -946,17 +1146,16 @@ impl Walk<'_> {
     /// `inc` (WP-118 R3.1): read-only if a file on it (the file holding
     /// `inc`, or one further up) is read-only by its own path, else clear
     /// with the set of the `rebuilt` entries covering a file on it. An
-    /// includer that is no file (the command line) decides nothing. The
-    /// first read-only file met is recorded as a cutter (R1.3). Memoised
-    /// per inclusion: each element of the path walked gets the union of
-    /// the entries from itself upwards, or read-only for all when the walk
-    /// ended read-only.
-    fn include_chain(&mut self, inc: Loc) -> Chain {
+    /// includer that is no file (the command line) decides nothing. Returns
+    /// the chain and the first read-only cutter file met (R1.3), without
+    /// mutating `cutters` directly so `init_inclusions` can query chains
+    /// without recording unused cutters. Memoised per inclusion.
+    fn include_chain_info(&mut self, inc: Loc) -> (Chain, Option<FileId>) {
         // Each `#include` location walked, with the entry of its file
         // when that is rebuilt.
         let mut path: Vec<(Loc, Option<u32>)> = Vec::new();
         let mut at = inc;
-        let mut end = Chain::Clear(SetId::EMPTY);
+        let mut end = (Chain::Clear(SetId::EMPTY), None);
         while at.is_valid() {
             if let Some(&c) = self.owned_state.inclusions.get(&at) {
                 end = c;
@@ -966,8 +1165,7 @@ impl Walk<'_> {
             match class {
                 Some((f, Class::ReadOnly)) => {
                     path.push((at, None));
-                    self.owned_state.cutters.insert(f);
-                    end = Chain::ReadOnly;
+                    end = (Chain::ReadOnly, Some(f));
                     break;
                 }
                 Some((_, Class::Rebuilt(i))) => path.push((at, Some(i))),
@@ -976,24 +1174,24 @@ impl Walk<'_> {
             // A chain longer than any the preprocessor allows is taken as
             // passing through a read-only file.
             if path.len() > INCLUDE_CHAIN_LIMIT {
-                end = Chain::ReadOnly;
+                end = (Chain::ReadOnly, None);
                 break;
             }
             at = self.sm.include_loc(at);
         }
-        let Chain::Clear(mut set) = end else {
+        let (Chain::Clear(mut set), _) = end else {
             for (p, _) in path {
-                self.owned_state.inclusions.insert(p, Chain::ReadOnly);
+                self.owned_state.inclusions.insert(p, end);
             }
-            return Chain::ReadOnly;
+            return end;
         };
         for &(p, entry) in path.iter().rev() {
             if let Some(i) = entry {
                 set = self.owned_state.sets.with(set, i);
             }
-            self.owned_state.inclusions.insert(p, Chain::Clear(set));
+            self.owned_state.inclusions.insert(p, (Chain::Clear(set), None));
         }
-        Chain::Clear(set)
+        (Chain::Clear(set), None)
     }
 }
 

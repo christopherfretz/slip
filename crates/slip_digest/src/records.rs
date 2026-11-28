@@ -465,7 +465,12 @@ mod tests {
         let rules = RuleTable::empty();
         slip_kiln::snippet::parse(&snippet, |p| {
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let mut w = Walk::new(&input, &rules);
             let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
             let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -537,7 +542,12 @@ mod tests {
         let rules = RuleTable::empty();
         slip_kiln::snippet::parse(&snippet, |p| {
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let mut w = Walk::new(&input, &rules);
             let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
             let m = w.entity(named(&w, "m", DeclKind::Field));

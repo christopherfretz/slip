@@ -499,7 +499,8 @@ mod tests {
         g: impl FnOnce(&mut Walk<'_>, &mut Stream),
     ) -> Vec<u8> {
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let mut w = Walk::new(&input, &rules);
         let mut s = Stream::new();
@@ -652,7 +653,12 @@ mod tests {
     fn stack_of(src: &str) -> usize {
         parse(src, "c++20", |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             // As `walk::run_with`: owners are numbered before any walk.

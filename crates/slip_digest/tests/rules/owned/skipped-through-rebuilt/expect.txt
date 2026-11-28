@@ -1,0 +1,4 @@
+# WP-180 Decision 4: gen.inc is rebuilt and passes nothing on, even when its
+# #include "own.h" is skipped. Equal, and made agrees with the walk.
+use 1 via 1 direct 0
+made acme::RebuiltKeptOwned

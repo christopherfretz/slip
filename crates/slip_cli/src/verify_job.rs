@@ -270,7 +270,7 @@ fn post_walk(
     let existing_local = params.declared.existing_local();
     params
         .image
-        .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
+        .parse_looking_pp(observer, Side::Post, Phase::Verify, round, !rules.is_empty(), |input| {
             let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
             let options = Options {
                 rules,
@@ -394,6 +394,7 @@ fn overlay_walk<'o>(
         let l = &loaded;
         let mut options = l.parse_options();
         options.lookups = true;
+        options.pp_record = !rules.is_empty();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -506,7 +507,14 @@ fn post_again<R: Send>(
     f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
     match through {
-        None => params.image.parse(observer, Side::Post, Phase::Verify, round, f),
+        None => params.image.parse_pp(
+            observer,
+            Side::Post,
+            Phase::Verify,
+            round,
+            !params.declared.rules().is_empty(),
+            f,
+        ),
         Some(t) => overlay_again(params, &t.loaded, observer, round, f),
     }
 }
@@ -525,12 +533,14 @@ fn overlay_again<R: Send>(
     round: u64,
     f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
+    let mut options = loaded.parse_options();
+    options.pp_record = !params.declared.rules().is_empty();
     let (shard, ran) = params.image.parse_unit(
         observer,
         Side::Post,
         Phase::Verify,
         round,
-        loaded.parse_options(),
+        options,
         |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
     )?;
     let value = ran.flatten().transpose()?;

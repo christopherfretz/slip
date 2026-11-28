@@ -4,8 +4,8 @@
 //! over a normalised compile command and turns what Kiln produced into
 //! Slip's own model types (`slip_model`).
 //!
-//! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`ranges`],
-//! [`sites`], [`snippet`] and [`written`].**
+//! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`inclusions`],
+//! [`ranges`], [`sites`], [`snippet`] and [`written`].**
 //! The public interface is:
 //!
 //! - the parse task (`spec/model.md` §8.4): [`parse_observer`] (an
@@ -44,6 +44,7 @@
 #![forbid(unsafe_code)]
 
 mod check;
+pub mod inclusions;
 mod lookups;
 mod parse;
 pub mod ranges;

@@ -1,3 +1,15 @@
-# WP-146 stage 1. S17, a limit: the owned header entered directly first; dep.h's #include skipped by #pragma once.
-made fresh::UserData
+# WP-180 (closed WP-146 S17 limit): the owned header entered directly first;
+# dep.h's #include skipped by #pragma once still makes user_types.h read-only,
+# matching s17-through-first.
 fixed T old::consume(fresh::UserData *)
+fixed M fresh::UserData
+removed user1(old::UserData *)
+removed old::consume(old::UserData *)
+removed old::UserData
+removed old::UserData::v
+changed old_cfg::data_t
+added fresh::UserData::v
+added old::consume(fresh::UserData *)
+added fresh::UserData
+added user1(fresh::UserData *)
+added fresh

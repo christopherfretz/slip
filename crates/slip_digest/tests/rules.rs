@@ -1271,7 +1271,12 @@ fn wp144_probe_abort_on_using_directive() {
                 slip_kiln::snippet::parse(&snippet, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
                     let plain =
                         records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
                             .unwrap();
@@ -1494,8 +1499,10 @@ const JOINS: &[Join] = &[
     Join::No("s14-u1", "s14-u0"),
     Join::No("s15-u0", "s15-u0"),
     Join::No("s16-u0", "s16-u0"),
+    // WP-180 closed S17 per observer: both direct-first and through-first now
+    // mark fresh::UserData fixed M (and fail with Mismatch), so neither makes it.
     Join::No("s17-direct-first", "s17-direct-first"),
-    Join::M("s17-direct-first", "fresh::UserData", "s17-through-first", "fresh::UserData"),
+    Join::No("s17-direct-first", "s17-through-first"),
     Join::M("s18-own-macro", "fresh::Thing", "s18-dep-macro", "fresh::Thing"),
     Join::No("s19-u0", "s19-u1"),
     Join::No("s20-u0", "s20-u1"),
@@ -1607,5 +1614,442 @@ fn rules_txt_forms() {
         "rule function | root | id f | some | root | id g",
     ] {
         assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+/// WP-180 Decision 5 (`spec/verify.md` §2.1): an unmatched skipped inclusion
+/// in a read-only chain (or transitive closure), an incomplete inclusion
+/// record, or a missing inclusion record under per-file ownership makes
+/// `<order>` indeterminate and answers read-only for every file (never owned
+/// by default), with `made` and `fixed` agreeing with the walk.
+///
+/// Pair: under `ReadOnly::NO_FILE` (every file owned) the same unmatched
+/// record has no effect and `made` holds the moved entity; under
+/// `ReadOnly::EVERY_FILE` the digests equal the empty-table digests with no
+/// indeterminate units.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end check of every Decision 5 fail-closed case")]
+fn skipped_unmatched_indeterminate() {
+    use slip_digest::{FixedAs, digest};
+    use slip_kiln::inclusions::InclusionOutcome;
+    use slip_kiln::snippet::{Snippet, parse};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let own_h = "#pragma once\n\
+                 #ifdef POST\n\
+                 namespace acme { struct Thing { int v; }; }\n\
+                 #else\n\
+                 namespace legacy { struct Thing { int v; }; }\n\
+                 #endif\n";
+    let dep_h = "#include \"own.h\"\nnamespace dep_ns { void keep(); }\n";
+    let pre_src =
+        "#include \"own.h\"\n#include \"dep.h\"\nint u(legacy::Thing* p) { return p->v; }\n";
+    let post_src = "#define POST 1\n#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Thing* p) { return p->v; }\n";
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let order_unit = |out: &Output| {
+                out.digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .find(|u| u.key == order_key)
+                    .copied()
+                    .expect("<order> unit")
+            };
+            let order_cause = |out: &Output| -> Option<Cause> {
+                out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c)
+            };
+            let empty_table = RuleTable::empty();
+            let empty_opts = Options {
+                rules: &empty_table,
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+            };
+            let pre_files = [("main.cpp", pre_src), ("own.h", own_h), ("dep.h", dep_h)];
+            let pre_snip =
+                Snippet { files: &pre_files, main: "main.cpp", include: &[""], std: "c++20" };
+            let pre_out = parse(&pre_snip, |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &empty_opts,
+                )
+            })
+            .expect("pre parses");
+
+            let post_files = [("main.cpp", post_src), ("own.h", own_h), ("dep.h", dep_h)];
+            let post_snip =
+                Snippet { files: &post_files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse(&post_snip, |p| {
+                let post_subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let post_empty = digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &post_subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &empty_opts,
+                );
+                let ro_files = ReadOnlyFiles::new(Some(&ownership), p.sm, &post_subj);
+                let run = |inclusions: Option<&slip_kiln::inclusions::Inclusions>,
+                           ro: ReadOnly<'_>| {
+                    let opts = Options {
+                        rules: &table,
+                        read_only: ro,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: true,
+                    };
+                    digest(
+                        &Input { ast: p.ast, sm: p.sm, subject_path: &post_subj, inclusions },
+                        &opts,
+                    )
+                };
+
+                // 1. Control pair (matched): <order> is determinate, Thing is fixed M (read-only).
+                let matched = run(Some(p.inclusions()), ReadOnly::files(&ro_files));
+                assert_eq!(order_unit(&matched).flags & 1, 0, "matched skipped row is determinate");
+                assert!(
+                    matched.made.is_empty(),
+                    "matched: Thing must not be made: {:?}",
+                    matched.made
+                );
+                assert!(
+                    matched.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Thing"),
+                    "matched: Thing must be fixed M: {:?}",
+                    matched.fixed
+                );
+                assert_ne!(matched.digests, pre_out.digests);
+
+                // 2. Unmatched skipped row (`file: None`): <order> indeterminate, Thing fixed M.
+                let mut unmatched_none = p.inclusions().clone();
+                let mut cleared = 0usize;
+                for row in &mut unmatched_none.rows {
+                    if row.outcome == InclusionOutcome::SkippedOnce {
+                        row.file = None;
+                        cleared += 1;
+                    }
+                }
+                assert_eq!(cleared, 1, "expected exactly one SkippedOnce row");
+                let out_none = run(Some(&unmatched_none), ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_none).flags & 1,
+                    0,
+                    "unmatched (None) must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_none),
+                    Some(Cause::Unaccounted("owned/unmatched-skipped-inclusion"))
+                );
+                assert!(out_none.made.is_empty(), "unmatched (None): must never default to owned");
+                assert!(
+                    out_none.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Thing"),
+                    "unmatched (None): Thing must be fixed M: {:?}",
+                    out_none.fixed
+                );
+
+                // 3. Pair under ReadOnly::NO_FILE (every file owned): equal to pre, determinate.
+                let owned_pair = run(Some(&unmatched_none), ReadOnly::NO_FILE);
+                assert_eq!(order_unit(&owned_pair).flags & 1, 0, "NO_FILE stays determinate");
+                assert_eq!(owned_pair.digests, pre_out.digests, "NO_FILE pair equals pre");
+                assert!(
+                    owned_pair.made.iter().any(|m| m.name == "acme::Thing"),
+                    "NO_FILE pair: Thing is made: {:?}",
+                    owned_pair.made
+                );
+                assert!(owned_pair.fixed.is_empty(), "NO_FILE pair: fixed must be empty");
+
+                // 4. Under ReadOnly::EVERY_FILE: equals empty-table digests, determinate.
+                let every_pair = run(Some(&unmatched_none), ReadOnly::EVERY_FILE);
+                assert_eq!(order_unit(&every_pair).flags & 1, 0, "EVERY_FILE stays determinate");
+                assert_eq!(every_pair.digests, post_empty.digests, "EVERY_FILE equals empty table");
+
+                // 5. Unmatched skipped row pointing at a FileId that was never entered.
+                let unentered = p.sm.add_virtual("ghost.h", String::new()).expect("virtual buffer");
+                let mut unmatched_fid = p.inclusions().clone();
+                for row in &mut unmatched_fid.rows {
+                    if row.outcome == InclusionOutcome::SkippedOnce {
+                        row.file = Some(unentered);
+                    }
+                }
+                let out_fid = run(Some(&unmatched_fid), ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_fid).flags & 1,
+                    0,
+                    "unentered FileId must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_fid),
+                    Some(Cause::Unaccounted("owned/unmatched-skipped-inclusion"))
+                );
+                assert!(out_fid.made.is_empty(), "unentered FileId: must never default to owned");
+                assert!(
+                    out_fid.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Thing"),
+                    "unentered FileId: Thing must be fixed M"
+                );
+
+                // 6. Incomplete inclusion record (`inc.incomplete = true`): fail closed.
+                let mut incomplete = p.inclusions().clone();
+                incomplete.incomplete = true;
+                let out_inc = run(Some(&incomplete), ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_inc).flags & 1,
+                    0,
+                    "incomplete record must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_inc),
+                    Some(Cause::Unaccounted("owned/incomplete-inclusions"))
+                );
+                assert!(out_inc.made.is_empty(), "incomplete record: must never default to owned");
+
+                // 7. Missing inclusion record (`inclusions: None`): fail closed.
+                let out_missing = run(None, ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_missing).flags & 1,
+                    0,
+                    "missing record must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_missing),
+                    Some(Cause::Unaccounted("owned/no-inclusions"))
+                );
+                assert!(out_missing.made.is_empty(), "missing record: must never default to owned");
+            })
+            .expect("post parses");
+
+            // 8. Unmatched row reached via transitive closure (Decision 2 + Decision 5):
+            //    dep.h -> x.h (matched), x.h -> y.h (file: None).
+            let y_h = "#pragma once\nnamespace acme { struct Deep { int v; }; }\n";
+            let x_h = "#pragma once\n#include \"y.h\"\n";
+            let dep_x = "#include \"x.h\"\n";
+            let tr_src =
+                "#include \"x.h\"\n#include \"dep.h\"\nint u(acme::Deep* p) { return p->v; }\n";
+            let tr_files = [("main.cpp", tr_src), ("y.h", y_h), ("x.h", x_h), ("dep.h", dep_x)];
+            let tr_snip =
+                Snippet { files: &tr_files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse(&tr_snip, |p| {
+                let tr_subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let tr_ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &tr_subj);
+                let mut tr_inc = p.inclusions().clone();
+                let mut cleared_y = 0usize;
+                for row in &mut tr_inc.rows {
+                    if row.written.as_ref() == "\"y.h\"" {
+                        row.file = None;
+                        cleared_y += 1;
+                    }
+                }
+                assert_eq!(cleared_y, 1);
+                let tr_opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&tr_ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                };
+                let tr_out = digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &tr_subj,
+                        inclusions: Some(&tr_inc),
+                    },
+                    &tr_opts,
+                );
+                assert_ne!(
+                    order_unit(&tr_out).flags & 1,
+                    0,
+                    "unmatched transitive row must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&tr_out),
+                    Some(Cause::Unaccounted("owned/unmatched-skipped-inclusion"))
+                );
+                assert!(
+                    tr_out.made.is_empty(),
+                    "unmatched transitive row: must never default to owned"
+                );
+            })
+            .expect("transitive parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 STOP check 1 (real disk): verifies that Kiln's skipped inclusion
+/// rows match the entered `FileId` even when the read-only file includes the
+/// owned header through a symlink or through a different path spelling
+/// (`../sub/../own/own.h`). No hard links are created.
+#[test]
+#[allow(clippy::too_many_lines, reason = "real-disk fixture for symlink and dotdot path spellings")]
+fn wp180_symlink_and_path_spelling_match() {
+    use slip_digest::FixedAs;
+    use slip_kiln::inclusions::InclusionOutcome;
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::hash::content_digest;
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+    use slip_model::{Command, FileRef, Language, Observer, Phase};
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-symlink-spelling");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::create_dir_all(root.join("alias")).unwrap();
+
+    std::fs::write(
+        root.join("own/own.h"),
+        "#pragma once\nnamespace acme { struct SymType { int v; }; }\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../own/own.h", root.join("alias/sym_own.h")).unwrap();
+    std::fs::write(root.join("dep/dep_sym.h"), "#include \"../alias/sym_own.h\"\n").unwrap();
+    std::fs::write(root.join("dep/dep_dotdot.h"), "#include \"../sub/../own/own.h\"\n").unwrap();
+
+    let real_root = std::fs::canonicalize(&root).unwrap();
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    for (case, dep_hdr) in [("symlink", "dep/dep_sym.h"), ("dotdot", "dep/dep_dotdot.h")] {
+        let main_path = root.join(format!("main_{case}.cpp"));
+        let src = format!(
+            "#include \"own/own.h\"\n#include \"{dep_hdr}\"\nint u(acme::SymType* p) {{ return p->v; }}\n"
+        );
+        std::fs::write(&main_path, &src).unwrap();
+        let real_main = std::fs::canonicalize(&main_path).unwrap();
+        let real_main_bytes = real_main.as_os_str().as_encoded_bytes().to_vec();
+        let command = Command {
+            directory: real_root.as_os_str().as_encoded_bytes().to_vec(),
+            argv: vec![
+                b"clang++".to_vec(),
+                b"-std=c++20".to_vec(),
+                b"-c".to_vec(),
+                real_main_bytes.clone(),
+            ],
+            env: Vec::new(),
+        };
+        let obs = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef {
+                path: real_main_bytes,
+                size: src.len() as u64,
+                content: content_digest(src.as_bytes()),
+            },
+            cost_hint: src.len() as u64,
+            origins: Vec::new(),
+        };
+        let mut p_opts = ParseOptions::default();
+        p_opts.pp_record = true;
+        let (_shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
+            let inc = unit.inclusions().expect("pp_record enabled");
+            let skipped_count = inc
+                .rows
+                .iter()
+                .filter(|r| r.outcome == InclusionOutcome::SkippedOnce && r.file.is_some())
+                .count();
+            assert_eq!(
+                skipped_count, 1,
+                "{case}: expected 1 matched SkippedOnce row: {:?}",
+                inc.rows
+            );
+            let subject = |p: &[u8]| p.to_vec();
+            let subj_id = |f: slip_kiln::kiln::source::FileId| {
+                unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+            };
+            let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
+            let d_opts = Options {
+                rules: &table,
+                read_only: ReadOnly::files(&ro),
+                existing: &[],
+                existing_local: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: true,
+            };
+            slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
+        })
+        .expect("parse");
+        let out = res.expect("ok parse");
+        let ord = out
+            .digests
+            .groups
+            .iter()
+            .flat_map(|g| g.units.iter().flatten())
+            .find(|u| u.key == order_key)
+            .copied()
+            .expect("<order>");
+        assert_eq!(
+            ord.flags & 1,
+            0,
+            "{case}: Kiln matched symlink/spelling so <order> must be determinate; causes={:?}",
+            out.causes
+        );
+        assert!(out.made.is_empty(), "{case}: SymType must be read-only (not made)");
+        assert!(
+            out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::SymType"),
+            "{case}: SymType must be fixed M: {:?}",
+            out.fixed
+        );
     }
 }

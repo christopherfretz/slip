@@ -444,12 +444,12 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let output = on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let made;
             let rules = match tables {
                 Tables::Given(r) => *r,
@@ -560,12 +560,12 @@ pub fn with_side<R: Send>(
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             f(&input)
         });
         (r, p.errors, p.diagnostics.clone())

@@ -18,7 +18,8 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
     slip_kiln::snippet::parse(&snippet, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         crate::digest(
             &input,
             &Options {
@@ -486,7 +487,8 @@ fn with_walk_std<R>(src: &str, std: &str, f: impl FnOnce(&mut crate::walk::Walk<
     slip_kiln::snippet::parse(&snippet, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let mut w = crate::walk::Walk::new(&input, &rules);
         f(&mut w)
     })
@@ -576,7 +578,8 @@ fn a_key_keeps_its_parents_cause() {
     let o = slip_kiln::snippet::parse(&snippet, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         crate::digest(
             &input,
             &Options {
@@ -722,7 +725,8 @@ fn view_units_of(
         assert_eq!(ro.len(), read_only.len(), "every read-only file is a buffer");
         let pred = move |f: slip_kiln::kiln::source::FileId| ro.contains(&f);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let options = Options {
             rules,
             read_only: crate::ReadOnly::new(&pred),

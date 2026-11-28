@@ -228,6 +228,7 @@ pub struct Parsed<'r> {
     /// Every diagnostic as Kiln's text sink renders it, in order.
     pub diagnostics: String,
     paths: &'r HashMap<FileId, &'r str>,
+    inclusions: &'r crate::inclusions::Inclusions,
     unit: crate::Unit<'r>,
 }
 
@@ -247,6 +248,12 @@ impl<'r> Parsed<'r> {
     /// front end made itself.
     pub fn path(&self, file: FileId) -> Option<&str> {
         self.paths.get(&file).copied()
+    }
+
+    /// The inclusion rows recorded during preprocessing (`spec/verify.md`
+    /// §2.1, WP-180).
+    pub fn inclusions(&self) -> &'r crate::inclusions::Inclusions {
+        self.inclusions
     }
 
     /// The unit as [`crate::parse_observer_with`]'s closure would see it
@@ -344,6 +351,7 @@ fn parse_on<R>(
         warnings: done.warnings,
         diagnostics: done.diagnostics,
         paths: &paths,
+        inclusions: &done.inclusions,
         unit: crate::Unit::of_snippet(
             &done.ast,
             &done.sm,
@@ -352,7 +360,8 @@ fn parse_on<R>(
             done.lex,
             done.main_file,
             done.errors,
-        ),
+        )
+        .with_inclusions(&done.inclusions),
     };
     catch_unwind(AssertUnwindSafe(|| f(&parsed)))
         .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
@@ -585,6 +594,8 @@ struct Done {
     /// for [`Parsed::unit`].
     interner: Arc<Interner>,
     lex: kiln_lex::LexOptions,
+    /// Inclusion rows extracted from the preprocessing record (WP-180).
+    inclusions: crate::inclusions::Inclusions,
 }
 
 /// The language options of `kiln -std=<std> [--target=<t>] <args>
@@ -1387,17 +1398,23 @@ fn front_end(
         .map_err(|_| "the source manager's location space is exhausted".to_owned())?;
     let loaded = std::rc::Rc::new(std::cell::RefCell::new(vec![(main_file, checked.main)]));
 
-    let (tu, lex, errors, warnings) = {
+    let (tu, lex, inclusions, errors, warnings) = {
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
-        let mut pp = Preprocessor::new(&sm, &engine, &interner, lang.pp_options());
+        let mut ppo = lang.pp_options();
+        ppo.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
         configure(&mut pp, snippet, checked, lang, &loaded, features);
         pp.enter_main_file(main_file);
         let (tu, pp) =
             parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
         let lex = *pp.lex_options();
+        let inclusions = pp
+            .record()
+            .map(|r| crate::inclusions::Inclusions::from_record(r, Some(main_file)))
+            .unwrap_or_default();
         drop(pp);
         engine.flush();
-        (tu, lex, engine.error_count(), engine.warning_count())
+        (tu, lex, inclusions, engine.error_count(), engine.warning_count())
     };
     let diagnostics = buffer.contents();
     let loaded = loaded.borrow().clone();
@@ -1412,6 +1429,7 @@ fn front_end(
         loaded,
         interner,
         lex,
+        inclusions,
     })
 }
 

@@ -1436,7 +1436,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |_| Vec::new();
-            let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = crate::Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = slip_model::keys::RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             f(&mut w)

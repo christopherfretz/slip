@@ -1345,7 +1345,12 @@ mod tests {
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
         slip_kiln::snippet::parse(&snippet, |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             f(&input, &rules);
         })

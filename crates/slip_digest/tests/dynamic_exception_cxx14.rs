@@ -29,7 +29,7 @@ fn unit_of(label: &str, source: &str, name: &str) -> (Digest, bool) {
                 std::thread::Builder::new()
                     .stack_size(slip_digest::STACK_SIZE)
                     .spawn_scoped(scope, || {
-                        let input = Input { ast, sm, subject_path: &path };
+                        let input = Input { ast, sm, subject_path: &path, inclusions: None };
                         let options = Options {
                             rules: &rules,
                             read_only: slip_digest::ReadOnly::NO_FILE,

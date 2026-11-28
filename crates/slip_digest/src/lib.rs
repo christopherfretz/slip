@@ -265,6 +265,12 @@ pub struct Input<'a> {
     /// The subject path of a buffer (digest §11): the caller knows the
     /// roots. Empty for a buffer that is no file.
     pub subject_path: &'a dyn Fn(kiln::source::FileId) -> Vec<u8>,
+    /// The translation unit's inclusion directives (`spec/verify.md` §2.1,
+    /// WP-180), read under a non-empty rule table (or ownership query) to
+    /// account for guard-skipped inclusions. `None` when not recorded (empty
+    /// rule table walks do not read it; a walk under rules with per-file
+    /// ownership fails closed if absent).
+    pub inclusions: Option<&'a slip_kiln::inclusions::Inclusions>,
 }
 
 impl std::fmt::Debug for Input<'_> {

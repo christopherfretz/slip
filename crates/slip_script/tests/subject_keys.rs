@@ -39,7 +39,7 @@ fn digested(p: &Parsed<'_>) -> Digested {
                     paths.get(f.index()).cloned().unwrap_or_default()
                 };
                 let rules = RuleTable::empty();
-                let input = slip_digest::Input { ast, sm, subject_path: &path };
+                let input = slip_digest::Input { ast, sm, subject_path: &path, inclusions: None };
                 let options = slip_digest::Options {
                     rules: &rules,
                     read_only: slip_digest::ReadOnly::EVERY_FILE,

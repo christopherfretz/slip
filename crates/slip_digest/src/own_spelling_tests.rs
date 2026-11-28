@@ -67,7 +67,8 @@ fn units(src: &str) -> BTreeMap<String, U> {
     slip_kiln::snippet::parse(&snippet, |p| {
         assert_eq!(p.errors, 0, "{src}\n{}", p.diagnostics);
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         units_of(&input)
     })
     .expect("the snippet parses")

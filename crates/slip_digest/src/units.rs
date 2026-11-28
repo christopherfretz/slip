@@ -1757,7 +1757,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = crate::Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let options = crate::Options {
                 rules: &rules,
                 read_only: crate::ReadOnly::NO_FILE,
@@ -1889,7 +1894,7 @@ mod tests {
                         let path = |f: slip_kiln::kiln::source::FileId| {
                             paths.get(f.index()).cloned().unwrap_or_default()
                         };
-                        let input = crate::Input { ast, sm, subject_path: &path };
+                        let input = crate::Input { ast, sm, subject_path: &path, inclusions: None };
                         let options = crate::Options {
                             rules: &rules,
                             read_only: crate::ReadOnly::NO_FILE,
@@ -2177,7 +2182,8 @@ mod tests {
                         let path = |f: slip_kiln::kiln::source::FileId| {
                             paths.get(f.index()).cloned().unwrap_or_default()
                         };
-                        let input = crate::Input { ast: &ast, sm, subject_path: &path };
+                        let input =
+                            crate::Input { ast: &ast, sm, subject_path: &path, inclusions: None };
                         let options = crate::Options {
                             rules: &rules,
                             read_only: crate::ReadOnly::NO_FILE,
@@ -2478,7 +2484,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = crate::Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let mut keys = crate::query::Keys::new(&input);
             let failed = p
                 .ast
@@ -2523,7 +2534,8 @@ mod tests {
                                 let path = |f: slip_kiln::kiln::source::FileId| {
                                     paths.get(f.index()).cloned().unwrap_or_default()
                                 };
-                                let input = crate::Input { ast, sm, subject_path: &path };
+                                let input =
+                                    crate::Input { ast, sm, subject_path: &path, inclusions: None };
                                 let options = crate::Options {
                                     rules: &rules,
                                     read_only: crate::ReadOnly::NO_FILE,

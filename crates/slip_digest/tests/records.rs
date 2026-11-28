@@ -42,7 +42,7 @@ fn with_input<R: Send>(
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             f(&input)
         });
         (r, p.errors)
@@ -303,7 +303,7 @@ fn sweep_side_with<R: Send>(
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             f(&input)
         })
     });

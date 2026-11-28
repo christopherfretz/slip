@@ -287,17 +287,49 @@ is a **dependency entity** if
   owned or rebuilt, entered through an include chain that passes
   through a read-only file (a file that includes it, or one further
   up, is read-only by its own path) is read-only for that inclusion in
-  that translation unit, whatever the run's files say of it. A rebuilt
-  file on the chain passes nothing on: `rebuilt → owned` is owned,
-  `rebuilt → read-only → owned` and `read-only → rebuilt` are
-  read-only. The dependency was compiled against what it
-  includes, so its binary bakes in the types, typedefs, exception types
-  and RTTI of an owned header it includes: moving them breaks it
-  (`tests/rules/owned/dependency-built-against-owned-*`). Kiln has one
-  buffer per file and one location range per inclusion, so each
-  inclusion is decided on its own; an includer that is no file (the
-  command line) does not make a file read-only. An owned file that
-  includes a read-only one stays owned;
+  that translation unit, whatever the run's files say of it. A
+  **skipped** inclusion counts as an inclusion for this purpose
+  (WP-180, from Kiln's preprocessing record inclusions table): in a
+  translation unit, a file `F` has a **read-only inclusion** if (a) a
+  file that is read-only by its own path or entered through a
+  read-only include chain holds an inclusion directive (`#include`,
+  `#include_next`, `#import`, or header-unit `import`) that resolves
+  to `F` — whether that directive entered `F` or was skipped
+  (`SkippedOnce`, `SkippedGuard`, `Imported`, `AfterDepthLimit`) — or
+  (b) **transitively**, a file `X` that has a read-only inclusion holds
+  an inclusion directive (entered or skipped) that resolves to `F`.
+  Every entity declared in a file `F` that has a read-only inclusion in
+  that translation unit is a dependency entity there, exactly as if the
+  read-only inclusion had been the one entered (this also covers a
+  header with a non-MI-optimized include guard such as
+  `#ifndef ... #else ... #endif`, where Kiln enters the second
+  inclusion and skips its body). A skipped inclusion in an owned chain
+  changes nothing. A rebuilt file on a clear chain passes nothing on:
+  `rebuilt → owned` (entered or skipped) is owned, while
+  `rebuilt → read-only → owned` and `read-only → rebuilt` (entered or
+  skipped) are read-only and propagate transitively. If the inclusion
+  record is absent or incomplete (`TRUNCATED` or `LOC_SPACE_EXHAUSTED`)
+  under per-file ownership, or if any inclusion directive in a
+  read-only chain or in the transitive closure resolves to no file or
+  to a file that was never entered in that translation unit, the walk
+  fails closed: every file answers read-only (never owned by default)
+  and the `<order>` unit is marked indeterminate
+  (`owned/unmatched-skipped-inclusion`, `owned/incomplete-inclusions`,
+  `owned/no-inclusions`). *Limit*: where a skipped file's declarations
+  cannot be known in the translation unit that skipped it (for example,
+  a macro-conditional branch that was not taken on the first entry, or
+  a guard macro defined before any entry so the file body was never
+  parsed), the walk does not parse the file a second time; only the
+  declarations present in the translation unit's AST are read. The
+  dependency was compiled against what it includes, so its binary bakes
+  in the types, typedefs, exception types and RTTI of an owned header it
+  includes: moving them breaks it
+  (`tests/rules/owned/dependency-built-against-owned-*`,
+  `tests/rules/owned/skipped-*`). Kiln has one buffer per file and one
+  location range per inclusion, so each inclusion is decided on its own
+  (subject to the read-only-inclusion closure above); an includer that
+  is no file (the command line) does not make a file read-only. An
+  owned file that includes a read-only one stays owned;
 - or it is a specialisation of a template, implicit, explicit or
   partial, or a deduction guide made from a template's constructors, and
   the template is a dependency entity. A specialisation is keyed by its
@@ -432,17 +464,25 @@ not include is owned here; an observer that includes both sees the
 entity declared in two namespaces and reports it; if no observer
 includes both, nothing shows it (§8).
 
-Three holes remain where ownership reads as owned what the dependency's
+Two holes remain where ownership reads as owned what the dependency's
 binary fixes. Each verifies wrongly today; each is pinned by a pending
 case beside the case it is the pair of. Only the second has a planned
 answer, the run-level check of WP-116 (an entity a rule renames is
 defined in an owned file by some observer). That check does not close
-the first or the third: there owned code defines the entity (`Both`,
-`UserData`), and where no observer shows the dependency's reading
-nothing does (`spec/landed/verify/WP-146.md` §0.2, §3.6; WP-146's
-fold across observers needs one observer that shows it). The first has
-no planned answer ("Open questions", "A dependency's header no observer
-includes"); the third waits for Kiln's WP-2111 (below).
+the first: there owned code defines the entity (`Both`), and where no
+observer shows the dependency's reading nothing does
+(`spec/landed/verify/WP-146.md` §0.2, §3.6; WP-146's fold across
+observers needs one observer that shows it). The first has no planned
+answer ("Open questions", "A dependency's header no observer
+includes"). A former third hole — **a guard-skipped inclusion**, where
+a file entered directly first was later `#include`d by a read-only file
+and skipped by its include guard or `#pragma once` — was closed per
+translation unit by WP-180 (`spec/landed/verify/WP-180.md`) using
+Kiln's preprocessing record inclusions table (`SkippedOnce`,
+`SkippedGuard`, and the transitive closure above); both former pending
+cases (`dependency-built-against-owned-eh-direct-first`,
+`dependency-built-against-owned-type-direct-first`) now match their
+`-through-dependency-first` pairs.
 
 - **Two observers.** As above: the owned declaration and the
   dependency's are never in one translation unit
@@ -455,15 +495,6 @@ includes"); the third waits for Kiln's WP-2111 (below).
   `dependency-macro-fixed-functions`). At this pin Kiln does not say
   which operands of `##` came from an argument, and a pasted name made
   from an owned argument (`TEST(Suite, Name)`) must stay renamable.
-- **A guard-skipped inclusion.** A file, owned or rebuilt, entered first directly, then
-  included by a read-only file whose `#include` the include guard or
-  `#pragma once` skips, is owned for its only inclusion: the skipped one
-  makes no location range, and nothing the walk reads at this pin
-  records it (`dependency-built-against-owned-eh-direct-first`,
-  `dependency-built-against-owned-type-direct-first`, pending; their
-  pairs, the `-through-dependency-first` cases). Kiln's WP-2111
-  (every inclusion directive recorded, skipped ones included) would let
-  the walk close it per translation unit.
 
 **The cost of the include-chain rule, and the class that answers
 it.** The rule errs in the safe direction in one common shape: a file
@@ -608,8 +639,8 @@ key, its own, and it is mapped, so the member's key is mapped with it
 harmless unless the dependency's binary defines the member under the
 class's old name, which needs the dependency compiled against the owned
 class: the include-chain rule above makes such a class read-only where
-an observer sees the dependency include it, and otherwise it is the
-guard-skipped or two-observer hole.
+an observer sees the dependency include it (whether entered or skipped
+by its guard, WP-180), and otherwise it is the two-observer hole.
 
 **Entities that were already there** (WP-144). Owned code that already
 lived in a rule's target namespace before the edit (`acme::x` beside a
@@ -2668,16 +2699,13 @@ empty message.
   read from the declarations an observer has (§2.1). An owned
   declaration of an entity that the dependency also declares, in a
   header that no observer includes together with the owned one, is
-  moved as owned, and the dependency's binary keeps the old name. Two
-  more forms of the same thing (§2.1, the three holes): a name a
+  moved as owned, and the dependency's binary keeps the old name. One
+  more form of the same thing (§2.1, the two holes): a name a
   dependency macro makes by `##` (`#define DECL_INIT() void
-  legacy_##init();`, invoked in owned code), which is owned; and an
-  owned header that a read-only file includes, where every observer
-  enters it directly first and the read-only file's `#include` is
-  skipped by its guard, which is owned there although the dependency was
-  compiled against it (a moved exception type is no longer caught, a
-  function taking a moved type no longer links). WP-116's run-level
-  check is to close the second only (§2.1).
+  legacy_##init();`, invoked in owned code), which is owned. WP-116's
+  run-level check is to close the second only (§2.1). (A guard-skipped
+  read-only inclusion of an owned header is closed per observer by
+  §2.1, WP-180.)
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
@@ -3842,7 +3870,7 @@ is pending, until Kiln records a range for it
   ownership across observers (a count per key is too much; a count per
   rule of entities reached both ways is not exact) is WP-146's.
 - **A dependency's header no observer includes** (§2.1, the first of
-  the three holes; §8; WP-146 ruling 6). Where owned code defines an
+  the two holes; §8; WP-146 ruling 6). Where owned code defines an
   entity that a dependency's header also declares, and no observer of
   the run includes that header (`tests/rules/owned/observer-includes-owned-only`;
   `crates/slip_cli/tests/ownership_observers.rs`

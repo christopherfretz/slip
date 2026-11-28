@@ -583,7 +583,7 @@ fn snippet_std(src: &str, std: &str) -> Sided {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             let rules = RuleTable::empty();
             let out = slip_digest::digest(&input, &options(&rules));
             let t = trace(&input, &options(&rules), &all_keys(&out));

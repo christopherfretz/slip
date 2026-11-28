@@ -565,7 +565,7 @@ fn key_names(p: &slip_kiln::snippet::Parsed<'_>) -> BTreeMap<Digest, String> {
                     paths.get(f.index()).cloned().unwrap_or_default()
                 };
                 let rules = slip_model::keys::RuleTable::empty();
-                let input = slip_digest::Input { ast, sm, subject_path: &path };
+                let input = slip_digest::Input { ast, sm, subject_path: &path, inclusions: None };
                 let options = slip_digest::Options {
                     rules: &rules,
                     // The empty table reads no ownership (verify.md §2.1).

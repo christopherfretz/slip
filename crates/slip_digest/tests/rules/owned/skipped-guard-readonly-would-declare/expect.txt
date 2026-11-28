@@ -1,0 +1,12 @@
+# WP-180: own.h is entered directly first, then dep.h's #include of it is
+# skipped by #ifndef OWN_H; Guarded is a dependency entity here.
+added acme
+added acme::Guarded
+added acme::Guarded::v
+added use(acme::Guarded *)
+removed legacy
+removed legacy::Guarded
+removed legacy::Guarded::v
+removed use(legacy::Guarded *)
+use 1 via 0 direct 0
+fixed M acme::Guarded
