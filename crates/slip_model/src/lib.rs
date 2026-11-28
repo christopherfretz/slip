@@ -35,7 +35,7 @@ pub mod verdict;
 pub mod watched;
 pub mod wire;
 
-pub use agreement::{Binding, RebuiltUse, RuleUse};
+pub use agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
 pub use digest::Digest;
 pub use edits::{Claim, Edits, Piece, Place};
 pub use editset::EditSet;

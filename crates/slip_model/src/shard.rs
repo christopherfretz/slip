@@ -3,7 +3,7 @@
 //! Plain data. The binary and JSON forms are implemented in `formats`
 //! (work package WP-006).
 
-use crate::agreement::{Binding, RebuiltUse, RuleUse};
+use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
@@ -98,6 +98,11 @@ pub struct Shard {
     /// package WP-118); only for phase `Verify` and status `Ok`, and
     /// absent when it would be empty.
     pub rebuilt_use: Option<RebuiltUse>,
+    /// Section 34: which entries of `Declared.existing` and
+    /// `Declared.existing_local` some entity of the walk matched
+    /// (`spec/verify.md` §9.1, work package WP-144); only for phase
+    /// `Verify` and status `Ok`, and absent when it would be empty.
+    pub existing_use: Option<ExistingUse>,
     /// Section 36: what the verify walk saw of the run's declared dependent
     /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
     /// and status `Ok`.

@@ -1,0 +1,4 @@
+# Probe abort on an `existing_local` entity (`static` function template `f`) while `acme` is cleanly decided
+# by `existing_local` `acme::s()` and clean `acme::g()`: only `f` is indeterminate.
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

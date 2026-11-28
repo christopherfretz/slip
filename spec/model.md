@@ -337,8 +337,8 @@ whole file. The order of checks is:
 4. The format's invariants, the first violation in section and element
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
    (§8.2), then those of `verdict` (§8.3), then those of `binding`,
-   `spellings`, `names`, `rule_use`, `rebuilt_use`, `negatives`, `found`,
-   `edits`, `token_use` and `watched_rows` (§8). Within `digests` and
+   `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
+   `negatives`, `found`, `edits`, `token_use` and `watched_rows` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -417,9 +417,9 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
 - `Shard` has, besides the fields of §8, `digests: Option<Digests>`
   (`slip_model::digests`), `verdict: Option<Verdict>`
   (`slip_model::verdict`), `edits: Option<Edits>` (`slip_model::edits`),
-  `binding: Option<Binding>` and `rule_use: Option<RuleUse>`
-  (`slip_model::agreement`), `rebuilt_use: Option<RebuiltUse>`
-  (`slip_model::rebuilt_use`), `spellings: Option<Spellings>`
+  `binding: Option<Binding>`, `rule_use: Option<RuleUse>`,
+  `rebuilt_use: Option<RebuiltUse>` and `existing_use: Option<ExistingUse>`
+  (`slip_model::agreement`), `spellings: Option<Spellings>`
   (`slip_model::spellings`), `names: Option<Names>` (`slip_model::names`),
   `negatives: Option<Vec<Vec<u8>>>` (§8.6), `found: Option<Found>`
   (§8.8; `Found { places: Vec<FoundPlace>, classes: Vec<Vec<u64>> }`,
@@ -579,6 +579,7 @@ the same bytes.
 | 31 | found | no | `Found` (§8.8): each place where the map parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map` |
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
+| 34 | existing_use | no | `ExistingUse` (`verify.md` §9.1): indices into `Declared.existing` and `Declared.existing_local` that some entity matched (WP-144); phase `verify`, status `ok`, non-empty |
 | 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
 | 37 | watched_rows | no | `WatchedRows` (§8.9): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
 
@@ -610,11 +611,11 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 22, 23, 30, 34
-and 35 are not assigned on this branch (22/23, 34 and 35 are assigned to
-in-flight packages). Sections 17, 24, 25 and 26 were added by M2, 28 by work
+reader knows: a file with one is `UnknownSection`. Ids 22, 23, 30 and 35
+are not assigned on this branch (22/23 and 35 are assigned to in-flight
+packages). Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
-and 36 and 37 by WP-154, without a change of the
+34 by WP-144, and 36 and 37 by WP-154, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -625,21 +626,22 @@ so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 `instances`, `edits.md` §4.5). An `edits` or `watched_rows` section
 in a shard of phase `verify`, or a `binding`, `rule_use`, `spellings`,
-`rebuilt_use` or `token_use` section in a shard of phase `map`, is
-`Malformed` at the first byte of the section's payload, JSON path
-`sections.<name>`.
-So are `edits`, `rule_use`, `spellings`, `rebuilt_use`, `token_use` and
-`watched_rows` in a shard whose status is not `ok`, and
+`rebuilt_use`, `existing_use` or `token_use` section in a shard of phase
+`map`, is `Malformed` at the first byte of the section's payload, JSON
+path `sections.<name>`.
+So are `edits`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
+`token_use` and `watched_rows` in a shard whose status is not `ok`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
 `verify.md` §9.1 and §10.4, and §8.9, checked after those of §8.1 to
 §8.3: `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
-`negatives` (§8.6), `found` (§8.8), `edits` (32), `token_use` (36), and
-`watched_rows` (37), each section's phase and status first.
+`existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
+`token_use` (36), and `watched_rows` (37), each section's phase and
+status first.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29 and 31, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33 and 34, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -647,8 +649,11 @@ is: a shard with `digests` and without `names` is `Malformed` at the
 first byte of the `digests` payload, JSON path `sections.names` (a pre
 shard of an older build fails closed, not as "no note"); its own rows
 (§8.7) are checked after those of `spellings`, before `rule_use`'s and
-`negatives`'s. Those of `rebuilt_use` (33, `verify.md` §9.1) are
-checked after `rule_use`'s and before `negatives`'s.
+`negatives`'s. Those of `rebuilt_use` (33, `verify.md` §9.1) and
+`existing_use` (34, `verify.md` §9.1: `existing` strictly ascending,
+`local` strictly ascending, non-empty, phase `verify`, status `ok`, at
+`sections.existing_use` / `.existing[i]` / `.local[i]`) are checked after
+`rule_use`'s and before `negatives`'s.
 
 ### 8.1 Invariants
 
@@ -1389,13 +1394,13 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
   (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 4; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
+  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
 - The shard's optional sections appear in ascending id order after
   `"counters"`: `"digests"`, `"verdict"`, `"binding"`, `"spellings"`,
   `"names"`, `"negatives"`, `"rule_use"`, `"found"`, `"edits"`,
-  `"rebuilt_use"`, `"token_use"`, `"watched_rows"`. Their members are
+  `"rebuilt_use"`, `"existing_use"`, `"token_use"`, `"watched_rows"`. Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.9 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,

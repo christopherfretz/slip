@@ -586,6 +586,7 @@ fn map_shard(edits: Edits) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         token_use: None,
         watched_rows: None,
     }
@@ -649,6 +650,7 @@ fn small() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         token_use: None,
         watched_rows: None,
     }

@@ -599,6 +599,7 @@ impl ShardB {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            existing_use: None,
             token_use: None,
             watched_rows: None,
         }

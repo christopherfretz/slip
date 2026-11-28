@@ -315,7 +315,7 @@ fn result_of(
         spellings: result::Spellings { obligations, passed: obligations, failed: Vec::new() },
         residue: Vec::new(),
         exempt: Vec::new(),
-        tokens: slip_model::result::Tokens::default(),
+        tokens: result::Tokens::default(),
     }
 }
 

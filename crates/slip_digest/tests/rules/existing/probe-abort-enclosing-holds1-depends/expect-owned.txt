@@ -1,0 +1,9 @@
+# All files owned: `Dep` is a clean mapped member of `acme`, clearing `acme.holds1_cause`,
+# while `acme::inner` still depends on `f`.
+removed acme::Dep
+added acme::Dep
+removed u(acme::Dep *)
+added u(acme::Dep *)
+indeterminate acme::inner
+indeterminate template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)

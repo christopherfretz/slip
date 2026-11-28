@@ -475,7 +475,7 @@ impl World {
             spellings: result::Spellings { obligations: 0, passed: 0, failed: Vec::new() },
             residue,
             exempt: Vec::new(),
-            tokens: slip_model::result::Tokens::default(),
+            tokens: result::Tokens::default(),
         };
         let res_id = st.publish_object(Object::Result, &res.to_bytes()).unwrap();
         let phase = |phase: Phase, started: u64, rss: u64| {
@@ -513,6 +513,7 @@ impl World {
                             negatives: None,
                             found: None,
                             rebuilt_use: None,
+                            existing_use: None,
                             token_use: None,
                             watched_rows: None,
                         };
@@ -671,6 +672,7 @@ impl World {
                 negatives: Some(Vec::new()),
                 found: None,
                 rebuilt_use: None,
+                existing_use: None,
                 token_use: None,
                 watched_rows: None,
             };
@@ -1776,6 +1778,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            existing_use: None,
             token_use: None,
             watched_rows: None,
         };
@@ -2073,6 +2076,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        existing_use: None,
         token_use: None,
         watched_rows: None,
     }

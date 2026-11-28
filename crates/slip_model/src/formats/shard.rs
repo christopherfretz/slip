@@ -13,9 +13,9 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, found, names,
-    negatives, open, read_container, rebuilt_use, render_container, seal, spellings, token_use,
-    verdict, watched,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
+    found, names, negatives, open, read_container, rebuilt_use, render_container, seal, spellings,
+    token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -32,6 +32,7 @@ const NAMES: u64 = names::ID;
 const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
+const EXISTING_USE: u64 = existing_use::ID;
 const TOKEN_USE: u64 = token_use::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 
@@ -58,6 +59,7 @@ enum Loc {
     Negatives(negatives::Loc),
     Found(found::Loc),
     RebuiltUse(rebuilt_use::Loc),
+    ExistingUse(existing_use::Loc),
     TokenUse(token_use::Loc),
     WatchedRows(watched::Loc),
 }
@@ -80,6 +82,7 @@ impl Loc {
             Loc::Negatives(l) => l.path(),
             Loc::Found(l) => l.path(),
             Loc::RebuiltUse(l) => l.path(),
+            Loc::ExistingUse(l) => l.path(),
             Loc::TokenUse(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
         }
@@ -178,6 +181,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::RebuiltUse(l), what));
     }
+    // WP-144: section 34 (`existing_use`), after `rebuilt_use`.
+    if let Some(e) = &s.existing_use
+        && let Some((l, what)) = existing_use::violation(e, phase, status)
+    {
+        return Some((Loc::ExistingUse(l), what));
+    }
     if let Some(n) = &s.negatives
         && let Some((l, what)) = negatives::violation(n, phase, s.inputs.is_some())
     {
@@ -263,6 +272,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (FOUND, section(s.found.as_ref(), found::encode)),
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
+        (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
     ];
@@ -305,6 +315,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             FOUND,
             EDITS,
             REBUILT_USE,
+            EXISTING_USE,
             TOKEN_USE,
             WATCHED_ROWS,
         ],
@@ -328,6 +339,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         found,
         edits,
         rebuilt_use,
+        existing_use,
         token_use,
         watched_rows,
     ] = opened.sections;
@@ -445,6 +457,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (existing_use, existing_use_at) = match existing_use {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = existing_use::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (token_use, token_use_at) = match token_use {
         None => (None, None),
         Some(mut d) => {
@@ -479,6 +499,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         negatives,
         found,
         rebuilt_use,
+        existing_use,
         token_use,
         watched_rows,
     };
@@ -523,6 +544,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a rebuilt_use violation without rebuilt_use"),
                 |o| o.of(l),
             ),
+            Loc::ExistingUse(l) => existing_use_at.as_ref().map_or_else(
+                || unreachable!("an existing_use violation without existing_use"),
+                |o| o.of(l),
+            ),
             Loc::TokenUse(l) => token_use_at.as_ref().map_or_else(
                 || unreachable!("a token_use violation without token_use"),
                 |o| o.of(l),
@@ -540,7 +565,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 16] = [
+const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -555,6 +580,7 @@ const SECTION_NAMES: [SectionName; 16] = [
     SectionName { id: FOUND, name: "found", required: false },
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
+    SectionName { id: EXISTING_USE, name: "existing_use", required: false },
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
 ];
@@ -618,6 +644,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.rebuilt_use {
         sections.push(("rebuilt_use", rebuilt_use::render(x)));
     }
+    if let Some(x) = &s.existing_use {
+        sections.push(("existing_use", existing_use::render(x)));
+    }
     if let Some(x) = &s.token_use {
         sections.push(("token_use", token_use::render(x)));
     }
@@ -648,6 +677,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         found,
         edits,
         rebuilt_use,
+        existing_use,
         token_use,
         watched_rows,
     ] = s.known
@@ -698,6 +728,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let found = found.map(|v| found::read(v, &sections.key("found"))).transpose()?;
     let rebuilt_use =
         rebuilt_use.map(|v| rebuilt_use::read(v, &sections.key("rebuilt_use"))).transpose()?;
+    let existing_use =
+        existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
     let token_use =
         token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
     let watched_rows =
@@ -720,6 +752,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         negatives,
         found,
         rebuilt_use,
+        existing_use,
         token_use,
         watched_rows,
     };

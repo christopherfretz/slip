@@ -1375,7 +1375,7 @@ fn declared_derives_tokens_from_dependent_pieces_and_ignores_instances() {
     ];
     assert_eq!(decl_dep.tokens(), expected_tokens.as_slice());
     let dep_bytes = decl_dep.to_bytes();
-    assert_eq!(&dep_bytes[12..16], &4u32.to_le_bytes());
+    assert_eq!(&dep_bytes[12..16], &5u32.to_le_bytes());
     decl_dep.validate().unwrap();
 
     // 3. Adding instances to a set without dependent pieces derives NO token;
