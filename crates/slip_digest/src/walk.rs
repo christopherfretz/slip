@@ -979,9 +979,8 @@ fn run_kept_inner<R>(
     written.push(crate::units::order_unit(&mut w));
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);
-    if options.reach_net {
-        crate::reach::apply_net(&w, &mut written);
-    }
+    let net_counts =
+        if options.reach_net { Some(crate::reach::apply_net(&w, &mut written)) } else { None };
     let collisions = crate::units::mark_collisions(&mut written)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
     let collisions = collisions + crate::units::mark_part_collisions(&mut written);
@@ -1009,6 +1008,16 @@ fn run_kept_inner<R>(
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(&w, &mut counters);
+    if let Some(nc) = net_counts {
+        counters.push(slip_model::Counter {
+            name: "digest.reach.unowned_unaccounted".to_owned(),
+            value: nc.unowned_unaccounted,
+        });
+        counters.push(slip_model::Counter {
+            name: "digest.reach.tu_wide_triggers".to_owned(),
+            value: nc.tu_wide_triggers,
+        });
+    }
     let counting = w.rule_use.take();
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).

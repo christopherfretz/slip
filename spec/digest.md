@@ -2038,10 +2038,14 @@ true by mechanism, not by review alone.
    fails closed. The gate test `tests/reach.rs` enforces zero unaccounted
    nodes and checks the `(class, construct, count, example)` table against
    `tests/reach/expected.txt` over both sides of every pair directory.
-   Behind `Options::reach_net` (off by default), any templated unit (under
-   WP-041's stream predicate, not declaration chain alone) whose extent
-   holds an unaccounted unreached audited node becomes indeterminate with
-   `Cause::Unaccounted("spelling/unreached")`.
+   Behind `Options::reach_net` (off by default), `UnitLocator` locates strictly
+   by exact `Ast::decl_extents` (never a fallback span): any templated unit
+   (under WP-041's stream predicate, not declaration chain alone) whose exact
+   extent holds an unaccounted unreached audited node becomes indeterminate
+   with `Cause::Unaccounted("spelling/unreached")`, and any unaccounted node
+   with no exact owner (`None`) fails closed across every unit of the TU (and
+   is counted by `digest.reach.unowned_unaccounted` and
+   `digest.reach.tu_wide_triggers` when `reach_net` is enabled).
 
 ## 14. What the tests must show
 

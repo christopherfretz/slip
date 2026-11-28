@@ -54,6 +54,8 @@ struct DirResult {
     sides: usize,
     audited: usize,
     unreached: usize,
+    unowned_unaccounted: usize,
+    tu_wide_triggers: usize,
     net_refusals: usize,
     bitset_bytes_max: usize,
     time_off: Duration,
@@ -69,6 +71,8 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
         sides: 0,
         audited: 0,
         unreached: 0,
+        unowned_unaccounted: 0,
+        tu_wide_triggers: 0,
         net_refusals: 0,
         bitset_bytes_max: 0,
         time_off: Duration::ZERO,
@@ -81,7 +85,7 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
         return Ok(out);
     }
     for side in [Side::A, Side::B] {
-        let res = common::with_side(dir, side, |input| {
+        let res = common::with_side_tables(dir, side, |input| {
             let rules = RuleTable::empty();
             let o_off = opts(&rules, false);
             let t0 = Instant::now();
@@ -94,9 +98,15 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
 
             let net = slip_digest::digest(input, &opts(&rules, true));
             let net_refs = net.causes.iter().filter(|(_, c)| *c == SPELLING_UNREACHED).count();
-            (base, rep, dt_off, dt_on, net_refs)
+            let tu_wide = net
+                .counters
+                .iter()
+                .find(|c| c.name == "digest.reach.tu_wide_triggers")
+                .map_or(0, |c| c.value as usize);
+            (base, rep, dt_off, dt_on, net_refs, tu_wide)
         });
-        let Some((base, rep, dt_off, dt_on, net_refs)) = common::skip_unparsed(res)? else {
+        let Some((base, rep, dt_off, dt_on, net_refs, tu_wide)) = common::skip_unparsed(res)?
+        else {
             continue;
         };
         if rep.output != base {
@@ -106,6 +116,8 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
         out.sides += 1;
         out.audited += rep.total_audited;
         out.unreached += rep.unreached.len();
+        out.unowned_unaccounted += rep.unowned_unaccounted;
+        out.tu_wide_triggers += tu_wide;
         out.net_refusals += net_refs;
         out.bitset_bytes_max = out.bitset_bytes_max.max(rep.reach.byte_len());
         out.time_off += dt_off;
@@ -145,6 +157,8 @@ fn reach_gate_all_pairs() {
     let mut total_sides = 0usize;
     let mut total_audited = 0usize;
     let mut total_unreached = 0usize;
+    let mut total_unowned_unaccounted = 0usize;
+    let mut total_tu_wide_triggers = 0usize;
     let mut total_net_refusals = 0usize;
     let mut max_bitset_bytes = 0usize;
     let mut total_off = Duration::ZERO;
@@ -168,6 +182,8 @@ fn reach_gate_all_pairs() {
         total_sides += r.sides;
         total_audited += r.audited;
         total_unreached += r.unreached;
+        total_unowned_unaccounted += r.unowned_unaccounted;
+        total_tu_wide_triggers += r.tu_wide_triggers;
         total_net_refusals += r.net_refusals;
         max_bitset_bytes = max_bitset_bytes.max(r.bitset_bytes_max);
         total_off += r.time_off;
@@ -180,6 +196,21 @@ fn reach_gate_all_pairs() {
         }
     }
 
+    eprintln!(
+        "reach pairs: dirs={}, sides={}, audited={}, unreached={}, unaccounted={}, unowned_unaccounted={}, tu_wide_triggers={}, net_refusals={}, max_bitset={}B, walk_off={:.1}ms, walk_on={:.1}ms",
+        dirs.len(),
+        total_sides,
+        total_audited,
+        total_unreached,
+        unaccounted.len(),
+        total_unowned_unaccounted,
+        total_tu_wide_triggers,
+        total_net_refusals,
+        max_bitset_bytes,
+        total_off.as_secs_f64() * 1000.0,
+        total_on.as_secs_f64() * 1000.0,
+    );
+
     assert!(errors.is_empty(), "reach gate errors:\n{}", errors.join("\n"));
     assert!(
         unaccounted.is_empty(),
@@ -190,18 +221,6 @@ fn reach_gate_all_pairs() {
     assert_eq!(
         total_net_refusals, 0,
         "reach net must produce 0 spelling/unreached refusals over all pair directories"
-    );
-
-    eprintln!(
-        "reach pairs: dirs={}, sides={}, audited={}, unreached={}, net_refusals={}, max_bitset={}B, walk_off={:.1}ms, walk_on={:.1}ms",
-        dirs.len(),
-        total_sides,
-        total_audited,
-        total_unreached,
-        total_net_refusals,
-        max_bitset_bytes,
-        total_off.as_secs_f64() * 1000.0,
-        total_on.as_secs_f64() * 1000.0,
     );
 
     let got = format_table(&buckets);
@@ -270,12 +289,23 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
     .unwrap();
 }
 
+struct UnaccountedInfo {
+    file: String,
+    line: u64,
+    column: u64,
+    kind: slip_kiln::kiln::ast::expr::ExprKind,
+    unit_name: Option<String>,
+    describe: String,
+}
+
 struct StdlibSummary {
     exprs: usize,
     reached: usize,
     audited: usize,
     unreached: usize,
-    unaccounted: usize,
+    unaccounted: Vec<UnaccountedInfo>,
+    unowned_unaccounted: usize,
+    tu_wide_triggers: u64,
     net_refusals: Vec<String>,
     bitset_bytes: usize,
     dt_off: Duration,
@@ -343,11 +373,24 @@ fn run_stdlib_tu(tag: &str, main_src: &str, extra_files: &[(&str, &str)]) -> Std
                 .map(|(k, _)| name_map.get(k).copied().unwrap_or("<unnamed>").to_owned())
                 .collect();
 
+            let tu_wide_triggers = net
+                .counters
+                .iter()
+                .find(|c| c.name == "digest.reach.tu_wide_triggers")
+                .map_or(0, |c| c.value);
+
             let mut buckets: BTreeMap<(Class, Construct), (usize, String)> = BTreeMap::new();
-            let mut unaccounted = 0usize;
+            let mut unaccounted = Vec::new();
             for u in &rep.unreached {
                 if u.class == Class::Unaccounted {
-                    unaccounted += 1;
+                    unaccounted.push(UnaccountedInfo {
+                        file: String::from_utf8_lossy(&u.file).into_owned(),
+                        line: u.line,
+                        column: u.column,
+                        kind: u.kind,
+                        unit_name: u.unit_name.clone(),
+                        describe: u.describe(),
+                    });
                 }
                 let ex = format!("{} unit={:?}", u.place(), u.unit_name);
                 let e = buckets.entry((u.class, u.construct)).or_insert((0, ex));
@@ -359,6 +402,8 @@ fn run_stdlib_tu(tag: &str, main_src: &str, extra_files: &[(&str, &str)]) -> Std
                 audited: rep.total_audited,
                 unreached: rep.unreached.len(),
                 unaccounted,
+                unowned_unaccounted: rep.unowned_unaccounted,
+                tu_wide_triggers,
                 net_refusals,
                 bitset_bytes: rep.reach.byte_len(),
                 dt_off,
@@ -420,12 +465,14 @@ int main() {
         [("written_on_off (<vector>,<string>)", &small), ("broad (6 headers)", &broad)]
     {
         eprintln!(
-            "=== STDLIB [{label}]: exprs={}, reached={}, audited={}, unreached={}, unaccounted={}, net_refusals={} ({:?}), bitset={}B, off={:.1}ms, on={:.1}ms, net={:.1}ms ===",
+            "=== STDLIB [{label}]: exprs={}, reached={}, audited={}, unreached={}, unaccounted={}, unowned_unaccounted={}, tu_wide_triggers={}, net_refusals={} ({:?}), bitset={}B, off={:.1}ms, on={:.1}ms, net={:.1}ms ===",
             s.exprs,
             s.reached,
             s.audited,
             s.unreached,
-            s.unaccounted,
+            s.unaccounted.len(),
+            s.unowned_unaccounted,
+            s.tu_wide_triggers,
             s.net_refusals.len(),
             s.net_refusals,
             s.bitset_bytes,
@@ -436,20 +483,50 @@ int main() {
         for (&(cls, con), (cnt, ex)) in &s.buckets {
             eprintln!("  {:20} {:28} {:5}  {ex}", cls.as_str(), con.as_str(), cnt);
         }
+        for info in &s.unaccounted {
+            eprintln!("  UNACCOUNTED: {}", info.describe);
+        }
     }
 
-    // Both TUs have only the known Kiln For-Kiln #2 partial-spec redecl node
-    // (`std::iterator_traits<_Tp*>`), at most 1 unaccounted node / 1 net refusal.
-    assert!(
-        small.unaccounted <= 1,
-        "unexpected unaccounted nodes in small stdlib TU: {}",
-        small.unaccounted
-    );
-    assert!(
-        broad.unaccounted <= 1,
-        "unexpected unaccounted nodes in broad stdlib TU: {}",
-        broad.unaccounted
-    );
+    // Should-fix 5: bless the EXACT libstdc++ 14 unaccounted set (not a loose
+    // `<= 1` bound). Both TUs must have exactly the 1 known Kiln For-Kiln #2
+    // partial-spec redeclaration requires node (`std::iterator_traits<_Tp*>`).
+    let expected_unit =
+        "template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>";
+    for (label, s) in [("small (<vector>,<string>)", &small), ("broad (6 headers)", &broad)] {
+        assert_eq!(
+            s.unaccounted.len(),
+            1,
+            "{label}: expected exact 1 unaccounted node, got: {:?}",
+            s.unaccounted.iter().map(|i| &i.describe).collect::<Vec<_>>()
+        );
+        let u = &s.unaccounted[0];
+        assert!(
+            u.file.ends_with("bits/stl_iterator_base_types.h"),
+            "{label}: unexpected file: {}",
+            u.file
+        );
+        assert_eq!((u.line, u.column), (196, 14), "{label}: unexpected line/col: {}", u.describe);
+        assert_eq!(
+            u.kind,
+            slip_kiln::kiln::ast::expr::ExprKind::UnresolvedLookupExpr,
+            "{label}: unexpected kind: {}",
+            u.describe
+        );
+        assert_eq!(
+            u.unit_name.as_deref(),
+            Some(expected_unit),
+            "{label}: unexpected unit: {}",
+            u.describe
+        );
+        assert_eq!(s.unowned_unaccounted, 0, "{label}: expected 0 unowned unaccounted");
+        assert_eq!(s.tu_wide_triggers, 0, "{label}: expected 0 TU-wide net triggers");
+        assert_eq!(
+            s.net_refusals,
+            vec![expected_unit.to_owned()],
+            "{label}: exact net_refusals mismatch"
+        );
+    }
 }
 
 /// Empirical check for WP-122 item 6: inspect what Kiln's `written_refs` table

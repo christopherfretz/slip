@@ -1601,8 +1601,8 @@ The rest of profile mode:
      in-class) declaration of a templated entity and its definition
      changes the earlier declaration's found sets or instantiation-dependent
      spellings without changing the defining declaration's. For any
-     templated entity with multiple written, non-implicit, non-instantiated
-     declarations, `own_spelling::redecl_spellings` reads each redeclaration's
+     templated entity with multiple non-implicit declarations in
+     `Walk::redecls(e)`, `own_spelling::redecl_spellings` reads each redeclaration's
      written signature (`ty`, parameter `original_ty`, `own_proto`
      exception specification, template head `requires`/parameter constraints,
      and `trailing_requires`) and emits a sorted, deduplicated `Redecl`
@@ -1610,9 +1610,11 @@ The rest of profile mode:
      from the read declaration's (`differ/_/spelling-redecl-*`). When
      every redeclaration agrees with the read declaration, nothing is
      written (`equal/_/spelling-redecl-identical`). Under the opt-in reach
-     net (`Options::reach_net`, `reach.rs`), a templated unit whose
-     extent still holds an unaccounted unreached audited expression node
-     becomes indeterminate with `Cause::Unaccounted("spelling/unreached")`.
+     net (`Options::reach_net`, `reach.rs`), `UnitLocator` locates strictly
+     by exact `decl_extents`: a templated unit whose exact extent holds an
+     unaccounted unreached audited expression node becomes indeterminate
+     with `Cause::Unaccounted("spelling/unreached")`, and any unaccounted
+     node with no exact owner fails closed across every unit of the TU.
   A key reads no spelling: two declarations are one entity by
   [temp.over.link] whatever their found sets, and a difference in the
   sets is a difference of the units. No hazard of first spellings is

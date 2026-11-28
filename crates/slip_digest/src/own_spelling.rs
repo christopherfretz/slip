@@ -366,9 +366,7 @@ pub(crate) fn redecl_spellings(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, e: D
     let others: Vec<DeclId> = redecls
         .into_iter()
         .filter(|&x| {
-            x != d
-                && !w.ast.decls.get(x).has(slip_kiln::kiln::ast::decl::DeclFlags::IMPLICIT)
-                && !crate::templ::made_by_instantiation(w, x)
+            x != d && !w.ast.decls.get(x).has(slip_kiln::kiln::ast::decl::DeclFlags::IMPLICIT)
         })
         .collect();
     if others.is_empty() {
@@ -1480,7 +1478,6 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
 #[allow(clippy::many_single_char_names, reason = "s stream, e expression, n node, k kind, x arena")]
 fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>) {
     crate::walk::stack_probe();
-    w.record_reach(e);
     let ast = w.ast;
     let x = &ast.exprs;
     let n = *x.get(e);
@@ -1496,6 +1493,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         push(w, Fact::Oper(ds));
     }
     let cast_written = || x.cast_written_type(e);
+    let mut mark_reached = true;
     match k {
         K::SubstNonTypeTemplateParmExpr => opt(kids, id(n.b())),
         K::OpaqueValueExpr => opt(kids, x.opaque_source(e)),
@@ -1697,8 +1695,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
             opt(kids, x.array_trait(e).dim);
         }
         K::ExpressionTraitExpr => kids.push(I::E(x.expression_trait_operand(e))),
-        K::RequiresExpr => match ast.requires_of(e).copied() {
-            Some(r) => {
+        K::RequiresExpr => {
+            if let Some(r) = ast.requires_of(e).copied() {
                 for p in ast.lists.iter::<DeclId>(r.params) {
                     kids.extend(ast.decls.get(p).ty().map(I::T));
                 }
@@ -1712,15 +1710,18 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
                         }
                     }
                 }
+            } else {
+                no_spelling(w, s, ctx, "spelling/full");
+                mark_reached = false;
             }
-            None => no_spelling(w, s, ctx, "spelling/full"),
-        },
+        }
         K::ConceptSpecializationExpr => {
             kids.extend(ArgListId::try_new(n.b()).map(I::A));
         }
         // Walked in full by profile mode (`expr_profile.rs`): their
         // found sets are in the bytes; a set left out of a type nested in
         // one is not read here (rule 5 when it is marked).
+        // `full()` writes no lookup facts of `e`, so `e` is NOT marked reached.
         K::CXXReflectExpr
         | K::CXXSpliceExpr
         | K::UserDefinedLiteral
@@ -1745,7 +1746,13 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         | K::ConvertVectorExpr
         | K::ExtVectorElementExpr
         | K::RecoveryExpr
-        | K::CXXExpansionSelectExpr => full(w, s, e),
+        | K::CXXExpansionSelectExpr => {
+            full(w, s, e);
+            mark_reached = false;
+        }
+    }
+    if mark_reached {
+        w.record_reach(e);
     }
 }
 
