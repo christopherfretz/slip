@@ -737,6 +737,7 @@ impl Report {
     /// `Err` is the reason the shard is not this run's, in the order of
     /// the checks: it is the observer's message in `not_verified` and on
     /// standard error (§7.1; `spec/landed/verify/WP-121.md` §4).
+    #[allow(clippy::too_many_lines, reason = "one check per shard section of §7.3, §9.3, §10.4")]
     fn ours(&self, s: &Shard, observer: &Digest) -> Result<(), String> {
         let h = &self.header;
         // The phase first: a map shard in the verify slot has no binding,
@@ -839,6 +840,20 @@ impl Report {
                 (None, true) => return Err("the shard has no spellings".to_owned()),
                 (Some(_), false) => {
                     return Err("the shard has spellings and the run has no obligation".to_owned());
+                }
+                _ => {}
+            }
+            // WP-150 stage 2 (`spec/model.md` §8.9, `spec/verify.md` §9.3):
+            // section 35 (`ownership`) is always present (empty when the
+            // observer has no entries) on an `ok` verify shard of a run with
+            // rules, and absent without rules. Fail closed: an absent
+            // section is never read as "no entries".
+            match (&s.ownership, self.has_rules()) {
+                (None, true) => return Err("the shard has no ownership".to_owned()),
+                (Some(_), false) => {
+                    return Err(
+                        "the shard has an ownership section and the run has no rule".to_owned()
+                    );
                 }
                 _ => {}
             }
