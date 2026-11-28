@@ -1,0 +1,6 @@
+# Every file owned: acme maps to legacy, both namespaces share key legacy.
+added acme::Dep
+added legacy::<using_directive acme (the part the rule moves)>
+removed acme
+removed acme::Dep
+use 1 via 1 direct 2

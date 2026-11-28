@@ -23,8 +23,9 @@ const OUTCOME: u64 = 2;
 const INPUTS: u64 = 3;
 const COUNTERS: u64 = 4;
 const EDITS: u64 = edits::ID;
-const DIGESTS: u64 = digests::ID;
 const VERDICT: u64 = verdict::ID;
+const DIGESTS: u64 = digests::ID;
+const SURPLUS: u64 = agreement::SURPLUS;
 const BINDING: u64 = agreement::BINDING;
 const RULE_USE: u64 = agreement::RULE_USE;
 const SPELLINGS: u64 = spellings::ID;
@@ -140,6 +141,11 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     }
     // spec/model.md §8: the sections of M2, in the order of their ids.
     let (phase, status) = (s.phase, s.outcome.status);
+    if let Some(x) = &s.surplus
+        && let Some((l, what)) = agreement::surplus_violation(x, phase, status)
+    {
+        return Some((Loc::Agreement(l), what));
+    }
     if s.binding.is_some()
         && let Some((l, what)) = agreement::binding_violation(phase, status)
     {
@@ -252,12 +258,14 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         sections.push((INPUTS, inputs));
     }
     sections.push((COUNTERS, counters.as_bytes()));
-    // The optional sections, in the order of their ids: `edits` is id 32
-    // since WP-139 (17 retired), so after `found`; `rebuilt_use` is id 33
-    // (WP-118), after `edits`.
+    // The optional sections, in the order of their ids: `digests` is id 22
+    // since WP-143 (19 retired), after `verdict` (21); `surplus` is id 23;
+    // `edits` is id 32 since WP-139 (17 retired), after `found`;
+    // `rebuilt_use` is id 33 (WP-118), after `edits`.
     let optional = [
-        (DIGESTS, section(s.digests.as_ref(), digests::encode)),
         (VERDICT, section(s.verdict.as_ref(), verdict::encode)),
+        (DIGESTS, section(s.digests.as_ref(), digests::encode)),
+        (SURPLUS, section(s.surplus.as_ref(), |e, x| agreement::encode_surplus(e, x))),
         (BINDING, section(s.binding.as_ref(), agreement::encode_binding)),
         (SPELLINGS, section(s.spellings.as_ref(), spellings::encode)),
         (NAMES, section(s.names.as_ref(), names::encode)),
@@ -298,8 +306,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             OUTCOME,
             INPUTS,
             COUNTERS,
-            DIGESTS,
             VERDICT,
+            DIGESTS,
+            SURPLUS,
             BINDING,
             SPELLINGS,
             NAMES,
@@ -321,8 +330,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         outcome,
         inputs,
         counters,
-        digests,
         verdict,
+        digests,
+        surplus,
         binding,
         spellings,
         names,
@@ -388,6 +398,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = verdict::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (surplus, surplus_at) = match surplus {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = agreement::decode_surplus(&mut d)?;
             d.finish()?;
             (Some(v), Some(at))
         }
@@ -482,6 +500,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         negatives,
         found,
         rebuilt_use,
+        surplus,
         existing_use,
         ownership,
     };
@@ -501,6 +520,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 .as_ref()
                 .map_or_else(|| unreachable!("an edits violation without edits"), |o| o.of(l)),
             Loc::Agreement(agreement::Loc::Binding) => binding_at,
+            Loc::Agreement(l @ (agreement::Loc::Surplus | agreement::Loc::SurplusEntry(_))) => {
+                surplus_at.as_ref().map_or_else(
+                    || unreachable!("a surplus violation without surplus"),
+                    |o| o.of(l),
+                )
+            }
             Loc::Agreement(l) => rule_use_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a rule_use violation without rule_use"), |o| o.of(l)),
@@ -543,13 +568,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 16] = [
+const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
     SectionName { id: COUNTERS, name: "counters", required: true },
-    SectionName { id: DIGESTS, name: "digests", required: false },
     SectionName { id: VERDICT, name: "verdict", required: false },
+    SectionName { id: DIGESTS, name: "digests", required: false },
+    SectionName { id: SURPLUS, name: "surplus", required: false },
     SectionName { id: BINDING, name: "binding", required: false },
     SectionName { id: SPELLINGS, name: "spellings", required: false },
     SectionName { id: NAMES, name: "names", required: false },
@@ -591,11 +617,14 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
         .map(|c| object(vec![("name", Value::Str(c.name.clone())), ("value", json_uv(c.value))]))
         .collect();
     sections.push(("counters", Value::Array(counters)));
+    if let Some(v) = &s.verdict {
+        sections.push(("verdict", verdict::render(v)));
+    }
     if let Some(d) = &s.digests {
         sections.push(("digests", digests::render(d)));
     }
-    if let Some(v) = &s.verdict {
-        sections.push(("verdict", verdict::render(v)));
+    if let Some(x) = &s.surplus {
+        sections.push(("surplus", agreement::render_surplus(x)));
     }
     if let Some(b) = &s.binding {
         sections.push(("binding", agreement::render_binding(b)));
@@ -641,8 +670,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         Some(outcome),
         inputs,
         Some(counters),
-        digests,
         verdict,
+        digests,
+        surplus,
         binding,
         spellings,
         names,
@@ -689,6 +719,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let edits = edits.map(|v| edits::read(v, &sections.key("edits"))).transpose()?;
     let digests = digests.map(|v| digests::read(v, &sections.key("digests"))).transpose()?;
     let verdict = verdict.map(|v| verdict::read(v, &sections.key("verdict"))).transpose()?;
+    let surplus =
+        surplus.map(|v| agreement::read_surplus(v, &sections.key("surplus"))).transpose()?;
     let binding =
         binding.map(|v| agreement::read_binding(v, &sections.key("binding"))).transpose()?;
     let rule_use =
@@ -723,6 +755,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         negatives,
         found,
         rebuilt_use,
+        surplus,
         existing_use,
         ownership,
     };

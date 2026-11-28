@@ -619,7 +619,12 @@ mod tests {
         let mut names = crate::names::names(w, written);
         names.sort();
         Output {
-            digests: Digests { scheme: 0, tu: slip_model::Digest([0; 32]), groups: Vec::new() },
+            digests: Digests {
+                scheme: 0,
+                tu: slip_model::Digest([0; 32]),
+                groups: Vec::new(),
+                alt: None,
+            },
             counters: Vec::new(),
             causes: Vec::new(),
             names,
@@ -627,6 +632,8 @@ mod tests {
             kept: Vec::new(),
             name_strings: Vec::new(),
             namespace_parts: Vec::new(),
+            namespace_openings: Vec::new(),
+            namespace_surplus: Vec::new(),
             made: Vec::new(),
             fixed: Vec::new(),
             rebuilt: crate::RebuiltOutput::default(),
@@ -689,7 +696,12 @@ mod tests {
             let mut names = crate::names::names(&w, &written);
             names.sort();
             let output = Output {
-                digests: Digests { scheme: 0, tu: slip_model::Digest([0; 32]), groups: Vec::new() },
+                digests: Digests {
+                    scheme: 0,
+                    tu: slip_model::Digest([0; 32]),
+                    groups: Vec::new(),
+                    alt: None,
+                },
                 counters: Vec::new(),
                 causes: Vec::new(),
                 names,
@@ -697,6 +709,8 @@ mod tests {
                 kept: Vec::new(),
                 name_strings: Vec::new(),
                 namespace_parts: Vec::new(),
+                namespace_openings: Vec::new(),
+                namespace_surplus: Vec::new(),
                 made: Vec::new(),
                 fixed: Vec::new(),
                 rebuilt: crate::RebuiltOutput::default(),
