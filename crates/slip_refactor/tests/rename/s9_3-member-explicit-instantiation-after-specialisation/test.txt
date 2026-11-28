@@ -1,0 +1,4 @@
+spec: edits.md §9.3, §9.2 (explicit instantiation of a member after its explicit specialisation: all three tokens claimed and verified end to end by the digest; WP-149, was pending s9_5-unreachable-explicit-instantiation-after-specialisation)
+from: n::S::f
+to: g
+kind: function

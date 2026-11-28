@@ -1189,15 +1189,15 @@ on top, or consume its format.
 | # | Shared piece | Owner | What 08 does |
 |---|---|---|---|
 | 1 | The survey (round 0) | **M4-S0** | nothing; M4-C1 and every rung need it |
-| 2 | The insertion format (`spec/edits.md`; reduce, apply, overlay); TB for its obligations part | **M4-F1** | E2b and E8 lower to it |
-| 3 | The facts section, blobs, the fold engine, the basis | **M4-F2** | 08 F1 (and F2, F3 on it) are API contributions on top: a transform's own facts are more rows in the same section, folded by the same engine |
+| 2 | The insertion format (`spec/edits.md`; reduce, apply, overlay); TB for its obligations part | **M4-F1** (WP-174) | E2b and E8 lower to it |
+| 3 | The facts section, blobs, the fold engine, the basis | **M4-F2** (WP-175) | 08 F1 (and F2, F3 on it) are API contributions on top: a transform's own facts are more rows in the same section, folded by the same engine |
 | 4 | Rounds and the store | **M4-C1** | 08 F5 (the `reduce` entry and rounds) on top |
-| 5 | Operator and literal-operator roles in `slip_kiln::written` | **M4-R3a** | used through the engine |
+| 5 | Operator and literal-operator roles in `slip_kiln::written` | **M4-R3a** (WP-176) | used through the engine |
 | 6 | **One Rust rule engine**: R1–R12, U1–U4 | **M4-R1a, R1b, R2, R4, R6** | 08 R1b, R1c and R2 bind it as host calls (`spell`, `requalify`, `insert_using_directive`); no second implementation, no second test list |
 | 7 | The declared writer (`rules`, `files`, `kept`, `existing`, `tokens`); TB | **M4-V1** | 08 R1a's `expect_relocated`, `expect_kept`, `expect_existing` call it |
-| 8 | G-dep, G-pat, G-str; TB | **M4-VD** (design), **M4-V2**, **M4-V3** | depends on them |
+| 8 | G-dep, G-pat, G-str; TB | **M4-VD** (WP-179; design), **M4-V2**, **M4-V3** | depends on them |
 | 9 | One wrap and header-copy routine | **M4-M1b** | 08 E8 (`reopen`) calls it |
-| 10 | The fixture family as the shared oracle; the equality test | **M4-H1a, H1b, H1c**, **M4-EQ** | 08 L2 is tested against them |
+| 10 | The fixture family as the shared oracle; the equality test | **M4-H1a** (WP-177), **H1b** (WP-178), **H1c**, **M4-EQ** | 08 L2 is tested against them |
 
 ### 17.2 Order and the critical path
 
@@ -1221,14 +1221,17 @@ them a migration made *by any means* can be verified; then the plan
 side.
 
 **Can be cut right after this revision:** M4-R3a, M4-VD, M4-F1,
-M4-F2, M4-H1a, M4-H1b, M4-V4. (Review 1 held F2 and H1b for the
+M4-F2, M4-H1a, M4-H1b, M4-V4. **Cut:** M4-F1 = WP-174, M4-F2 =
+WP-175, M4-R3a = WP-176, M4-H1a = WP-177, M4-H1b = WP-178, M4-VD =
+WP-179, M4-V4 = WP-180 (`docs/wp/`); the reviews' shapes are in
+`docs/design/notes/m4-shapes/`. (Review 1 held F2 and H1b for the
 amendments; they are in: raw facts, the observer list, S4's facts,
 negative consulted entries; the scope exemption and the rest of §6
 and §7.)
 
 ### 17.3 Wave 1
 
-**M4-F1. Insertion claims** (M; **TB** for the obligations part;
+**M4-F1 (WP-174). Insertion claims** (M; **TB** for the obligations part;
 **critical path**; shared #2)
 - Does: §5.4 in `spec/edits.md` (format, reader guards, reduce order,
   apply, overlay), `slip check`; a `spelled` piece in an insertion
@@ -1250,7 +1253,7 @@ and §7.)
 - Cost: reduce and apply within 2% of the recorded figures on `corpus
   rename` (no insertions there).
 
-**M4-F2. Raw facts, blobs, the fold, the basis** (M; **critical
+**M4-F2 (WP-175). Raw facts, blobs, the fold, the basis** (M; **critical
 path**; shared #3)
 - Does: §3.3 as an engine: the shard section; per-file content-addressed
   fact blobs (§14.2); the fold as a reduce mode with S1–S7 and the
@@ -1277,7 +1280,7 @@ path**; shared #3)
   the fold must take the raw form).
 - Cost: fold of 2,400 synthetic shards under 60 s and 2 GB.
 
-**M4-R3a. Operator and literal-operator roles in `slip_kiln::written`**
+**M4-R3a (WP-176). Operator and literal-operator roles in `slip_kiln::written`**
 (S; **critical path**; shared #5)
 - Does: stop filtering `Operator` and `UdSuffix`; expose `how`, the
   directive, the found-in scope, the using-shadow and the associated
@@ -1295,7 +1298,7 @@ path**; shared #3)
 - STOP: any Kiln row that contradicts §18.13 (a Kiln defect).
 - Cost: written-reference table build within 5% on `lib/Support`.
 
-**M4-H1a. Fixtures: moving declarations, and review 2's shapes** (M;
+**M4-H1a (WP-177). Fixtures: moving declarations, and review 2's shapes** (M;
 **critical path**; shared #10)
 - Does: `tests/transform/migrate/<case>/` with pre-image, policy,
   expected edit set or refusal, expected verify verdict, **written from
@@ -1308,13 +1311,13 @@ path**; shared #3)
 - STOP: a case this document does not determine: return it as a
   question, do not choose.
 
-**M4-H1b. Fixtures: the rules** (M; **critical path**; shared #10)
+**M4-H1b (WP-178). Fixtures: the rules** (M; **critical path**; shared #10)
 - Does: §6 and §7 (about 60 cases, one per rule clause and refusal),
   review 1's `s01` to `s13`, 03 §7's hazards 1 to 16 as migrations,
   variant 1p's planted hazards as small cases.
 - Needs: nothing. STOP as H1a.
 
-**M4-VD. Design: G-dep, G-pat, G-str** (S, design seat; **TB design**;
+**M4-VD (WP-179). Design: G-dep, G-pat, G-str** (S, design seat; **TB design**;
 **critical path**; shared #8)
 - Does: one specification for the three gaps of §12.3, as additions to
   `spec/landed/edits/WP-154.md`, `spec/verify.md` §10 and
@@ -1325,7 +1328,7 @@ path**; shared #3)
   needs a Kiln fact §18.9 or §18.12 does not give; G-str's marker rule
   could hide a string change outside an applied edit range.
 
-**M4-V4. The guard-skipped inclusion** (S; **TB**)
+**M4-V4 (WP-180). The guard-skipped inclusion** (S; **TB**)
 - Does: the ownership walk reads `SkippedOnce` and `SkippedGuard`;
   `spec/verify.md` §9.2's hole and its stale sentence corrected.
 - Needs: nothing.

@@ -1,0 +1,4 @@
+spec: edits.md §9.3 (Elaborated: a friend naming a member of every specialisation of a class template resolves to the pattern member and is edited; WP-149, was s9_5-unreachable-friend-of-dependent-member)
+from: n::S::f
+to: g
+kind: function

@@ -355,6 +355,32 @@ fn site_refused_captured_at_instance() {
     assert_eq!(set.reports.len(), 1);
 }
 
+/// `spec/edits.md` §4.2, §9.3, §9.5 (WP-149): `Reason::UnsupportedRole`
+/// round-trips through reduce's record encoding and keeps the `note` report
+/// naming the role and the place.
+#[test]
+fn site_refused_unsupported_role() {
+    let set = ok(
+        &rename(),
+        vec![
+            ShardB::new(0).seed(d(1)).claim(the_edit(A, 0, 1, "g").subjects(&[d(1)])),
+            ShardB::new(1)
+                .seed(d(1))
+                .claim(refuse(A, 10, 11).reason(Reason::UnsupportedRole).subjects(&[d(1)]))
+                .report(
+                    Some((A, 10, 11)),
+                    Severity::Note,
+                    "written reference role `designator` is not served by rename",
+                ),
+        ],
+        "site-refused-unsupported-role",
+    );
+    let r = refusal_at(&set, Cause::SiteRefused, A, 10, 11);
+    assert_eq!(r.reason, Reason::UnsupportedRole);
+    assert_eq!(set.state, SetState::Refused);
+    assert_eq!(set.reports.len(), 1);
+}
+
 /// §5.4 rows 6 and 7: `keep` only, `keep` and `unresolved`, `unresolved`
 /// only.
 #[test]
