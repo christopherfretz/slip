@@ -272,6 +272,7 @@ fn post_walk(
                 detail,
                 names: false,
                 rule_use: !rules.is_empty(),
+                reach_net: false,
             };
             // `Declared.kept` decides a namespace rule's `direct` and
             // `kept_via` (§9.2, WP-111).
@@ -404,6 +405,7 @@ fn overlay_walk<'o>(
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                     };
                     let output = digest_kept(input, &options, kept);
                     let checked = (!l.overlay().spellings.is_empty()).then(|| {
@@ -585,6 +587,7 @@ fn pre_image(
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
+        reach_net: false,
     };
     let (pre_shard, parsed): (Shard, Option<PreParse>) =
         params.image.parse(observer, Side::Pre, Phase::Map, params.pre, |input| {

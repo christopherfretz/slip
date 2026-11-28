@@ -1432,15 +1432,19 @@ The rest of profile mode:
      written once, after the unit stream (`UnitState::facts`,
      `units::write`, `Walk::content_hash`): `count`, then per entry
      `uv` kind (`1` `Found`, `2` `Oper`, `3` `Alias`, `4` `Chosen`,
-     `5` `Profile`, `6` `Round`) and its payload: `ref*sorted` (sorted by
+     `5` `Profile`, `6` `Round`, `7` `Redecl`) and its payload: `ref*sorted` (sorted by
      the `Ref`'s bytes, duplicates removed, a using-shadow written as its
      target, as the full walk writes an `UnresolvedLookupExpr`) for `Found`
      and `Oper`, `ref` for `Alias`, `count` and `ref?` each (allocation
-     then deallocation function) for `Chosen`, `bytes` for `Profile`, and
+     then deallocation function) for `Chosen`, `bytes` for `Profile`,
      for `Round` `uv` the reading's ordinal in the unit, `count`, then per
      node `uv` its pre-order ordinal in the reading and `tag` its
-     `FpRound`. The list is written only when an entry is due: a non-empty
-     set, a chosen function, an alias, a profile, a rounding. A unit with no
+     `FpRound`, and for `Redecl` `count` and `bytes` each (the encoded
+     fact list of each distinct non-defining redeclaration of a templated
+     entity whose spellings differ from the defining declaration's, sorted
+     and deduplicated, rule 13). The list is written only when an entry is due: a non-empty
+     set, a chosen function, an alias, a profile, a rounding, a differing
+     redeclaration. A unit with no
      such entry writes nothing more, so its bytes are those it had before
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
@@ -1591,6 +1595,24 @@ The rest of profile mode:
      parenthesis (`It<T, (n::k)>` against `It<T, n::k>`) is a difference:
      a known false mismatch, the loud direction, and the profile of the
      pin before (`differ/_/converted-arg-paren`).
+  13. *Non-defining redeclarations of a templated entity* (WP-122).
+     Because a unit's stream is read from its defining declaration
+     (`units::read_decl`), an overload declared between a forward (or
+     in-class) declaration of a templated entity and its definition
+     changes the earlier declaration's found sets or instantiation-dependent
+     spellings without changing the defining declaration's. For any
+     templated entity with multiple written, non-implicit, non-instantiated
+     declarations, `own_spelling::redecl_spellings` reads each redeclaration's
+     written signature (`ty`, parameter `original_ty`, `own_proto`
+     exception specification, template head `requires`/parameter constraints,
+     and `trailing_requires`) and emits a sorted, deduplicated `Redecl`
+     entry (tag `7`) for every redeclaration whose encoded facts differ
+     from the read declaration's (`differ/_/spelling-redecl-*`). When
+     every redeclaration agrees with the read declaration, nothing is
+     written (`equal/_/spelling-redecl-identical`). Under the opt-in reach
+     net (`Options::reach_net`, `reach.rs`), a templated unit whose
+     extent still holds an unaccounted unreached audited expression node
+     becomes indeterminate with `Cause::Unaccounted("spelling/unreached")`.
   A key reads no spelling: two declarations are one entity by
   [temp.over.link] whatever their found sets, and a difference in the
   sets is a difference of the units. No hazard of first spellings is

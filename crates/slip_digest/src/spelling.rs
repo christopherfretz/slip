@@ -595,7 +595,14 @@ const NAME_LIMIT: usize = 4096;
 /// and the mapped collisions are marked again (the units' other marks on
 /// the copy are not read).
 fn collisions(input: &Input<'_>, rules: &RuleTable, read_only: ReadOnly<'_>) -> Collisions {
-    let options = Options { rules, read_only, detail: Detail::None, names: true, rule_use: false };
+    let options = Options {
+        rules,
+        read_only,
+        detail: Detail::None,
+        names: true,
+        rule_use: false,
+        reach_net: false,
+    };
     crate::walk::run_with(input, &options, |w, written, output| {
         let mut keys = HashSet::new();
         let mut with_unit = HashSet::new();
@@ -686,6 +693,7 @@ mod tests {
                     detail: Detail::None,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
                     written.iter().filter(|u| u.owner.is_some()).map(|u| u.key).collect::<Vec<_>>()

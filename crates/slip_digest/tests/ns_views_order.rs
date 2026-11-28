@@ -87,6 +87,7 @@ fn with_post<R>(
             detail: Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
         };
         f(&input, &options)
     })

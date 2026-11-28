@@ -69,6 +69,7 @@ fn digest(input: &Input<'_>, rules: &RuleTable) -> Output {
             detail: Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
         },
     )
 }

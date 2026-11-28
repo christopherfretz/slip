@@ -484,6 +484,7 @@ pub fn walk_units(
         detail: crate::Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
     };
     crate::walk::run_with(input, &options, |w, written, _| {
         written

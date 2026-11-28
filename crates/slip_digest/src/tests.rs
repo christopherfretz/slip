@@ -27,6 +27,7 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
                 detail,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             },
         )
     })
@@ -228,6 +229,7 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
         view: None,
         denotes: None,
         emitted: false,
+        templated_stream: false,
     }
 }
 
@@ -582,6 +584,7 @@ fn a_key_keeps_its_parents_cause() {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             },
         )
     })
@@ -724,6 +727,7 @@ fn view_units_of(
             detail: Detail::None,
             names: false,
             rule_use: true,
+            reach_net: false,
         };
         crate::walk::run_with(&input, &options, |_, written, out| {
             let views = written

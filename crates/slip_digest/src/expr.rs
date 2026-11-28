@@ -418,6 +418,7 @@ fn write_node(
         return;
     };
     s.mark(NodeRef::Expr(e));
+    w.record_reach(e);
     let ast = w.ast;
     let words = ast.exprs.get(e);
     if let Some(count) = written_before(w, s, e, words.kind()) {
@@ -1009,6 +1010,7 @@ mod tests {
                 detail: Detail::All,
                 names: false,
                 rule_use: false,
+                reach_net: false,
             };
             STACK_LOW.with(|l| l.set(usize::MAX));
             let base = here();

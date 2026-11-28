@@ -184,6 +184,7 @@ fn write_part(
     let mut stream = Stream::new();
     body(w, &mut stream);
     let emits = std::mem::take(&mut w.unit.emits);
+    let stream_generic = w.unit.has_templated_stream;
     w.unit = saved;
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
     let emitted = crate::emitted::written(w, e, emits);
@@ -228,6 +229,7 @@ fn write_part(
         view: None,
         denotes: None,
         emitted,
+        templated_stream: owner.templated_stream || stream_generic,
     }
 }
 
@@ -1107,6 +1109,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         view: None,
         denotes: None,
         emitted: false,
+        templated_stream: crate::own_spelling::templated_decl_chain(w, e),
     }
 }
 
@@ -1334,6 +1337,7 @@ mod tests {
                 detail: crate::Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             };
             let o = crate::digest(&input, &options);
             let names: BTreeMap<Digest, String> = o.names.iter().cloned().collect();

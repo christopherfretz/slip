@@ -81,6 +81,7 @@ fn digest(dep: &str, body: &str) -> Output {
             detail: Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
         };
         slip_digest::digest(&input, &options)
     })

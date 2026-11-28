@@ -80,6 +80,10 @@ pub(crate) struct UnitState {
     /// The stream's holder and the local types it declared
     /// (`local::UnitLocals`).
     pub local: crate::local::UnitLocals,
+    /// Whether this unit's stream entered a templated local context (a generic
+    /// lambda body, `local::lambda_expr`), matching WP-041's stream predicate
+    /// for the reach net (`reach.rs`, WP-122).
+    pub has_templated_stream: bool,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -294,6 +298,9 @@ pub(crate) struct Walk<'a> {
     /// stream (`Walk::content_hash`, memoised), read when its unit is
     /// written.
     pub content_emits: HashMap<DeclId, Vec<DeclId>>,
+    /// Content-keyed entities whose stream entered a templated local context
+    /// (`UnitState::has_templated_stream`, memoised for `units::write`).
+    pub content_templated: HashSet<DeclId>,
     /// The local functions with `constructor`, `destructor` or `used` the
     /// mark placed: met by rule 1 in a unit's own stream, or reached by
     /// [`crate::emitted`]'s second way (`emitted::unplaced`).
@@ -358,6 +365,10 @@ pub(crate) struct Walk<'a> {
     /// [`Walk::const_memo`] (computed with [`Walk::by_value`] at 0); a
     /// constant with no entry has none (`value::const_names`).
     pub const_names: HashMap<u32, Digest>,
+    /// The reach record (`reach.rs`, WP-122): one bit per `Ast::exprs` node
+    /// written or read by the walk. `None` unless asked for, so the ordinary
+    /// walk allocates nothing and does not touch it.
+    pub reach: Option<crate::reach::ReachBits>,
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -420,6 +431,7 @@ impl<'a> Walk<'a> {
             lets: None,
             emitted_hosts: None,
             content_emits: HashMap::new(),
+            content_templated: HashSet::new(),
             emits_placed: HashSet::new(),
             hosts_hit: HashSet::new(),
             held_bodies: HashSet::new(),
@@ -435,6 +447,20 @@ impl<'a> Walk<'a> {
             rule_use: None,
             names: None,
             const_names: HashMap::new(),
+            reach: None,
+        }
+    }
+
+    /// Records expression `e` in the reach bitset when recording is on and
+    /// the walk is not in numbering mode or a dropped scratch stream (WP-122).
+    #[inline]
+    pub(crate) fn record_reach(&mut self, e: slip_kiln::kiln::ast::ExprId) {
+        if self.reach.is_some()
+            && !crate::local::numbering_mode(self)
+            && self.dropped == 0
+            && let Some(r) = self.reach.as_mut()
+        {
+            r.mark(e);
         }
     }
 
@@ -755,7 +781,16 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept(input, options, &[], f)
+    run_kept_inner(input, options, &[], false, f)
+}
+
+/// The walk with the reach record enabled (`reach.rs`, WP-122).
+pub(crate) fn run_with_reach<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_kept_inner(input, options, &[], true, f)
 }
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
@@ -773,7 +808,20 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
+    run_kept_inner(input, options, kept, false, f)
+}
+
+fn run_kept_inner<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    record_reach: bool,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
     let mut w = Walk::new(input, options.rules);
+    if record_reach || options.reach_net {
+        w.reach = Some(crate::reach::ReachBits::new(input.ast.exprs.len()));
+    }
     w.read_only = options.read_only;
     if options.rule_use && !options.rules.is_empty() {
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
@@ -833,6 +881,9 @@ pub(crate) fn run_kept<R>(
     written.push(crate::units::order_unit(&mut w));
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);
+    if options.reach_net {
+        crate::reach::apply_net(&w, &mut written);
+    }
     let collisions = crate::units::mark_collisions(&mut written)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
     let collisions = collisions + crate::units::mark_part_collisions(&mut written);

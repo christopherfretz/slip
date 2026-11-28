@@ -54,7 +54,14 @@ pub fn records(
     rules: &RuleTable,
     read_only: crate::ReadOnly<'_>,
 ) -> Result<Vec<Record>, String> {
-    let options = Options { rules, read_only, detail: Detail::None, names: true, rule_use: false };
+    let options = Options {
+        rules,
+        read_only,
+        detail: Detail::None,
+        names: true,
+        rule_use: false,
+        reach_net: false,
+    };
     walk::run_with(input, &options, |w, written, output| collect(w, written, &output))
 }
 
@@ -94,8 +101,14 @@ impl Facts {
 /// does not depend on the table, is asked after it.
 pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
     let empty = RuleTable::empty();
-    let options =
-        Options { rules: &empty, read_only, detail: Detail::None, names: false, rule_use: false };
+    let options = Options {
+        rules: &empty,
+        read_only,
+        detail: Detail::None,
+        names: false,
+        rule_use: false,
+        reach_net: false,
+    };
     walk::run_with(input, &options, |w, written, _| {
         w.owned_state.query = true;
         let mut out = Facts::default();
@@ -155,7 +168,14 @@ pub fn key_agreement(
     rules: &RuleTable,
     read_only: crate::ReadOnly<'_>,
 ) -> Result<usize, String> {
-    let options = Options { rules, read_only, detail: Detail::None, names: false, rule_use: false };
+    let options = Options {
+        rules,
+        read_only,
+        detail: Detail::None,
+        names: false,
+        rule_use: false,
+        reach_net: false,
+    };
     let (memo, views) = walk::run_with(input, &options, |w, _, _| {
         let mut memo: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
         memo.sort_by_key(|&(e, _)| e.index());

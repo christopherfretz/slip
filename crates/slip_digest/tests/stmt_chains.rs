@@ -71,6 +71,7 @@ fn digest(src: &str) -> (Output, Duration, u64) {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             };
             let mut best = Duration::MAX;
             let mut out: Option<Output> = None;

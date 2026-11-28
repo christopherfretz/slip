@@ -1455,6 +1455,7 @@ fn digest_units(
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                     },
                 );
                 let names: std::collections::BTreeMap<Digest, String> =

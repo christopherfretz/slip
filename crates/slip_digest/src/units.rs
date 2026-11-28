@@ -73,6 +73,10 @@ pub(crate) struct Written {
     /// unit emits unreferenced (`emitted.rs`, WP-155): `Unit::EMITTED`,
     /// part of no digest.
     pub emitted: bool,
+    /// Whether this unit's stream is templated under WP-041's stream predicate
+    /// (templated declaration chain OR generic lambda walked in the stream;
+    /// `reach.rs`, WP-122).
+    pub templated_stream: bool,
 }
 
 /// Every declaration that is the first of a unit, in arena order
@@ -747,9 +751,13 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let content = matches!(info(w.ast.decls.get(e).kind()).role, Role::Content(_));
     let outside = !content && outside_only(w, e);
     let read = if outside { canonical_decl(w, e) } else { w.representative(e) };
-    let (hashed, emits) = if content {
+    let (hashed, emits, stream_templated) = if content {
         let h = w.content_hash(e);
-        (h, w.content_emits.get(&e).cloned().unwrap_or_default())
+        (
+            h,
+            w.content_emits.get(&e).cloned().unwrap_or_default(),
+            w.content_templated.contains(&e) || crate::own_spelling::templated_decl_chain(w, e),
+        )
     } else {
         // `local::stream_source`, which numbering an owner reads from.
         let from = if outside { read } else { read_decl(w, e) };
@@ -762,11 +770,15 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // (digest-kinds §1.7, §4.4 "Spellings" item 6).
         crate::own_spelling::write_unit_list(w, &mut s);
         let emits = std::mem::take(&mut w.unit.emits);
+        let stream_generic = w.unit.has_templated_stream;
         w.unit = saved;
         #[cfg(test)]
         tests::count_read(e);
         let h = s.finish(UNIT_TAG);
-        (w.hashed(h), emits)
+        let templated = stream_generic
+            || crate::own_spelling::templated_decl_chain(w, from)
+            || crate::own_spelling::templated_decl_chain(w, e);
+        (w.hashed(h), emits, templated)
     };
     let (key, kind, key_cause) = match w.key(e) {
         KeyRes::Key { id, kind, cause } => (id, kind, cause),
@@ -819,6 +831,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         view: None,
         denotes: None,
         emitted,
+        templated_stream: stream_templated,
     })
 }
 
@@ -1061,6 +1074,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         view: None,
         denotes: None,
         emitted: false,
+        templated_stream: false,
     }
 }
 
@@ -1752,6 +1766,7 @@ mod tests {
                 detail: crate::Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             };
             let t = std::time::Instant::now();
             let o = crate::digest(&input, &options);
@@ -1882,6 +1897,7 @@ mod tests {
                             detail: crate::Detail::All,
                             names: true,
                             rule_use: false,
+                            reach_net: false,
                         };
                         crate::digest(&input, &options)
                     })
@@ -2168,6 +2184,7 @@ mod tests {
                             detail: crate::Detail::All,
                             names: true,
                             rule_use: false,
+                            reach_net: false,
                         };
                         crate::digest(&input, &options)
                     })
@@ -2512,6 +2529,7 @@ mod tests {
                                     detail: crate::Detail::All,
                                     names: true,
                                     rule_use: false,
+                                    reach_net: false,
                                 };
                                 crate::digest(&input, &options)
                             })

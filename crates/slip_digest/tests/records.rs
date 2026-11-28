@@ -62,6 +62,7 @@ fn snippet(source: &str, rules: &RuleTable) -> (Vec<Record>, Output) {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             },
         );
         (recs, out)
@@ -332,6 +333,7 @@ fn sweep_side(dir: &Path, side: Side, t: &mut Tally) {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             },
         );
         (recs, out)

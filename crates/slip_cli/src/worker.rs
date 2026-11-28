@@ -180,6 +180,7 @@ fn map_shard(
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
     };
     let identity = |path: &[u8]| path.to_vec();
     let mut parse = ParseOptions::default();

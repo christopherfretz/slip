@@ -88,6 +88,7 @@ fn walk(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        reach_net: false,
     };
     let (shard, walked) = parse_observer_with(o, Phase::Map, 0, ParseOptions::default(), |unit| {
         map_unit(unit, &options, subject)
@@ -107,6 +108,7 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
     };
     let identity = |p: &[u8]| p.to_vec();
     let (mut shard, walked) =
@@ -687,6 +689,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             detail: Detail::None,
             names: false,
             rule_use: true,
+            reach_net: false,
         };
         let off = Options { rule_use: false, ..on };
         (map_unit(unit, &on, &identity), map_unit(unit, &off, &identity))

@@ -128,6 +128,7 @@ pub fn take(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        reach_net: false,
     };
     let run = trace(input, &options, keys);
     let wanted = |k: &Digest| keys.binary_search(k).is_ok();

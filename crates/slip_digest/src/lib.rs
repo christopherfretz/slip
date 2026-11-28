@@ -235,6 +235,7 @@ mod own_lists;
 mod own_spelling;
 mod owned;
 pub mod query;
+pub mod reach;
 pub mod records;
 mod refs;
 mod rule_use;
@@ -301,6 +302,11 @@ pub struct Options<'a> {
     pub names: bool,
     /// Fill `Output::rule_use` (`spec/verify.md` §9.1, §9.5).
     pub rule_use: bool,
+    /// Enable the reach net (`reach.rs`, WP-122): record every expression node
+    /// the walk writes or reads, and make any templated unit whose extent holds
+    /// an unreached audited node in no accounted class indeterminate with
+    /// `Cause::Unaccounted("spelling/unreached")`. Off by default.
+    pub reach_net: bool,
 }
 
 /// What a walk produces.

@@ -1957,6 +1957,22 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
+8. **Every dependent-lookup expression is reached or accounted for** (WP-122,
+   `reach.rs`, `spec/landed/digest/WP-122.md`). An opt-in reach record
+   (`ReachBits`, one bit per `Ast::exprs` node, `None` on the ordinary walk)
+   marks every expression node the walk writes (first writing and
+   back-reference) or reads via `own_spelling`, changing zero output bytes.
+   `reach::audit` checks every unreached node of the audited `ExprKind`s
+   (an exhaustive 98-variant ledger with no wildcard) against the accounted
+   verdict classes (*read elsewhere*, *not part of the program*,
+   *instantiation copy*); anything in no class lands in `unaccounted` and
+   fails closed. The gate test `tests/reach.rs` enforces zero unaccounted
+   nodes and checks the `(class, construct, count, example)` table against
+   `tests/reach/expected.txt` over both sides of every pair directory.
+   Behind `Options::reach_net` (off by default), any templated unit (under
+   WP-041's stream predicate, not declaration chain alone) whose extent
+   holds an unaccounted unreached audited node becomes indeterminate with
+   `Cause::Unaccounted("spelling/unreached")`.
 
 ## 14. What the tests must show
 
@@ -2050,6 +2066,8 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
 - `crates/slip_digest/tests/runner.rs` — §14.1, the runners' reading of
   `expect.txt`, over the fixtures of `tests/runner/`.
 - `crates/slip_digest/tests/records.rs`, `trace.rs` — §4.4.
+- `crates/slip_digest/tests/reach.rs`, `tests/reach/expected.txt` — §13
+  item 8, the reach audit gate and reach net (WP-122).
 - `crates/slip_digest/tests/names.rs` and the `names-changed` lines of
   the pairs — §9 "The names digest" (WP-112).
 - `frames_fit_the_stack` in `crates/slip_digest/src/expr.rs` and the

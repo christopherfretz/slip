@@ -460,7 +460,7 @@ fn digest_with(
 ) -> Output {
     slip_digest::digest_kept(
         input,
-        &Options { rules, read_only, detail: Detail::All, names: true, rule_use },
+        &Options { rules, read_only, detail: Detail::All, names: true, rule_use, reach_net: false },
         kept,
     )
 }

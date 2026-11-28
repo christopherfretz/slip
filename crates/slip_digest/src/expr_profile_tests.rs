@@ -121,6 +121,7 @@ fn causes_of(input: &Input<'_>, name: &str) -> Vec<Vec<crate::Cause>> {
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
         },
     );
     o.names
@@ -494,6 +495,7 @@ fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)>
                 detail: crate::Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             },
         );
         o.names
@@ -710,6 +712,7 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
                 detail: crate::Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
             },
         );
         let key = o.names.iter().find(|(_, n)| n == name).map(|(k, _)| *k).expect("the unit");

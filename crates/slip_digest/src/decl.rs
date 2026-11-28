@@ -72,6 +72,7 @@ impl Walk<'_> {
         // What rule 1 of the mark met, read when the unit is written
         // (`units::write`).
         let emits = std::mem::take(&mut self.unit.emits);
+        let stream_templated = self.unit.has_templated_stream;
         self.keys_in_progress = keys;
         self.in_key = in_key;
         self.restore_types(types);
@@ -84,6 +85,9 @@ impl Walk<'_> {
         }
         if !emits.is_empty() {
             self.content_emits.insert(e, emits);
+        }
+        if stream_templated {
+            self.content_templated.insert(e);
         }
         h
     }
@@ -167,6 +171,9 @@ impl Walk<'_> {
         // An out-of-line member of a partial specialisation whose
         // qualifier's arguments Kiln does not keep (rule 12).
         crate::own_spelling::out_of_line_member(self, s, d);
+        // Non-defining redeclarations of a templated entity whose written
+        // spellings differ from the defining declaration's (rule 13, WP-122).
+        crate::own_spelling::redecl_spellings(self, s, d, e);
         self.decl_data(s, d, kind);
     }
 

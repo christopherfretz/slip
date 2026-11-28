@@ -74,6 +74,7 @@ fn wp067_written_changes_no_digest() {
                             detail: Detail::All,
                             names: true,
                             rule_use: false,
+                            reach_net: false,
                         };
                         (slip_digest::digest(&input, &options), ast.decls.len())
                     })
