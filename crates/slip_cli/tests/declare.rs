@@ -18,7 +18,7 @@ use slip_cli::declare::{
 use slip_digest::records::{Facts, Record, facts, records};
 use slip_digest::{Detail, Input, Options, Output};
 use slip_model::Digest;
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::digests::{Group, GroupClass};
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::FindingKind;
@@ -78,6 +78,17 @@ fn read_every_line_form() {
         [(1, Line::Kept(ent(Some(KeyKind::Class), "a::B")))]
     );
     assert_eq!(read("kept").unwrap_err().kind, ErrorKind::Syntax);
+    // WP-144: `existing`.
+    assert_eq!(
+        read("existing  [function] acme::x(int) ").unwrap(),
+        [(1, Line::Existing(ent(Some(KeyKind::Function), "acme::x(int)")))]
+    );
+    assert_eq!(
+        read("existing acme::newlib").unwrap(),
+        [(1, Line::Existing(ent(None, "acme::newlib")))]
+    );
+    assert_eq!(read("existing").unwrap_err().kind, ErrorKind::Syntax);
+    assert_eq!(read("existing   ").unwrap_err().kind, ErrorKind::Syntax);
     assert_eq!(read("").unwrap(), vec![]);
     // A parent with `::` in it: the name is after the last one.
     let l = read("relocate x => a::b :: y").unwrap();
@@ -137,6 +148,7 @@ fn what_lines_need() {
     assert_eq!(n("created a"), Needs { post: false, post_mapped: true });
     assert_eq!(n("created a\nrelocate a => x :: ="), Needs { post: true, post_mapped: true });
     assert_eq!(n("kept a"), Needs { post: false, post_mapped: true });
+    assert_eq!(n("existing a"), Needs { post: false, post_mapped: false });
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +162,8 @@ fn rec(key: &Key, name: &str) -> Record {
         class: GroupClass::Declared,
         name: name.to_owned(),
         indeterminate: false,
+        local: false,
+        files: Vec::new(),
     }
 }
 
@@ -190,6 +204,8 @@ fn pre() -> Pre {
         class: GroupClass::Declared,
         name: "n::C::<friend>".into(),
         indeterminate: true,
+        local: false,
+        files: Vec::new(),
     };
     let recs = sorted(vec![
         rec(&n, "n"),
@@ -329,7 +345,14 @@ fn exemptions_resolve_in_the_pre_image() {
     changed.sort_unstable();
     assert_eq!(
         r,
-        Resolved { rules: RuleTable::empty(), changed, removed: vec![p.c.id()], unwritten: vec![] }
+        Resolved {
+            rules: RuleTable::empty(),
+            changed,
+            removed: vec![p.c.id()],
+            existing: vec![],
+            existing_local: vec![],
+            unwritten: vec![],
+        }
     );
 }
 
@@ -1117,8 +1140,14 @@ fn records_in_any_order() {
     let f = key(KeyKind::Variable, Parent::Root, ident("fresh"), None);
     let o = key(KeyKind::Variable, Parent::Root, ident("other"), None);
     let mut mapped = vec![rec(&f, "D::fresh"), rec(&o, "D::other")];
-    let r =
-        Resolved { rules: RuleTable::empty(), changed: vec![], removed: vec![], unwritten: vec![] };
+    let r = Resolved {
+        rules: RuleTable::empty(),
+        changed: vec![],
+        removed: vec![],
+        existing: vec![],
+        existing_local: vec![],
+        unwritten: vec![],
+    };
     let want = finish(&lines, r.clone(), &mapped).unwrap();
     mapped.reverse();
     assert_eq!(finish(&lines, r, &mapped).unwrap(), want);
@@ -1343,4 +1372,320 @@ fn facts_of_a_parse() {
     let mut m = none.clone();
     m.merge(all.clone());
     assert_eq!(m, all);
+}
+
+// ---------------------------------------------------------------------------
+// WP-144 (PR 2b): `existing` lines, errors, and end-to-end verification loop
+
+fn local_rec(key: &Key, name: &str, files: &[&str]) -> Record {
+    Record {
+        local: true,
+        files: files.iter().map(|s| s.as_bytes().to_vec()).collect(),
+        ..rec(key, name)
+    }
+}
+
+struct ExistingFixture {
+    pre: Vec<Record>,
+    post: Vec<Record>,
+    facts: Facts,
+    x: Key,
+    newlib: Key,
+    helper: Key,
+}
+
+fn existing_fixture() -> ExistingFixture {
+    let legacy = key(KeyKind::Namespace, Parent::Root, ident("legacy"), None);
+    let acme = key(KeyKind::Namespace, Parent::Root, ident("acme"), None);
+    let newlib = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("newlib"), None);
+    let sub = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("sub"), None);
+    let old_sub = key(KeyKind::Namespace, Parent::Root, ident("old_sub"), None);
+    let modern = key(KeyKind::Namespace, Parent::Root, ident("modern"), None);
+    let anon = key(KeyKind::Namespace, Parent::Unit(acme.id()), Name::Anonymous, None);
+    let x = key(KeyKind::Function, Parent::Unit(acme.id()), ident("x"), Some(Digest([1; 32])));
+    let helper =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("helper"), Some(Digest([2; 32])));
+    let no_file =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("no_file"), Some(Digest([3; 32])));
+    let rel_file =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("rel_file"), Some(Digest([4; 32])));
+    let amb_fn =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("amb"), Some(Digest([5; 32])));
+    let amb_var = key(KeyKind::Variable, Parent::Unit(acme.id()), ident("amb"), None);
+    let dep_fn =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("dep"), Some(Digest([6; 32])));
+    let dep_ns = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("dep_ns"), None);
+    let c_rebuilt =
+        key(KeyKind::Function, Parent::CLinkage, ident("c_rebuilt"), Some(Digest([7; 32])));
+    let fallback = Record {
+        id: Digest([0xfe; 32]),
+        key: None,
+        kind: KeyKind::Friend,
+        class: GroupClass::Declared,
+        name: "acme::fb".into(),
+        indeterminate: true,
+        local: false,
+        files: Vec::new(),
+    };
+    let pre = vec![
+        rec(&legacy, "legacy"),
+        rec(&acme, "acme"),
+        rec(&newlib, "acme::newlib"),
+        rec(&sub, "acme::sub"),
+        rec(&old_sub, "old_sub"),
+        rec(&modern, "modern"),
+        rec(&anon, "acme::(anonymous namespace)"),
+        rec(&x, "acme::x(int)"),
+        local_rec(&helper, "acme::helper()", &["/s/a.cpp", "/s/h.h"]),
+        local_rec(&helper, "acme::helper()", &["/s/b.cpp", "/s/h.h"]),
+        local_rec(&no_file, "acme::no_file()", &[]),
+        local_rec(&rel_file, "acme::rel_file()", &["rel.cpp"]),
+        rec(&amb_fn, "acme::amb"),
+        rec(&amb_var, "acme::amb"),
+        rec(&dep_fn, "acme::dep()"),
+        rec(&dep_ns, "acme::dep_ns"),
+        rec(&c_rebuilt, "acme::c_rebuilt()"),
+        fallback,
+    ];
+    let post = vec![rec(&acme, "acme"), rec(&sub, "acme::sub"), rec(&modern, "modern")];
+    let facts = Facts {
+        dependency: [dep_fn.id(), dep_ns.id(), c_rebuilt.id()].into_iter().collect(),
+        c_linkage_rebuilt: [c_rebuilt.id()].into_iter().collect(),
+        ..Facts::default()
+    };
+    ExistingFixture { pre, post, facts, x, newlib, helper }
+}
+
+// WP-144: `existing` resolves program-wide entities and whole namespaces
+// into `Declared::existing`, and local entities (with files merged across
+// multiple pre-image records) into `Declared::existing_local`.
+#[test]
+fn wp144_existing_resolution_and_errors() {
+    let f = existing_fixture();
+    let go = |text: &str| resolve_with(&read(text).unwrap(), &f.pre, &f.post, &f.facts);
+
+    let ok_a = "relocate legacy => :: acme\nexisting acme::x(int)\nexisting acme::newlib\nexisting acme::helper()\n";
+    let ok_b = "existing acme::helper()\nexisting acme::newlib\nexisting acme::x(int)\nrelocate legacy => :: acme\n";
+    let (ra, rb) = (go(ok_a).unwrap(), go(ok_b).unwrap());
+    assert_eq!(ra, rb);
+    let mut want_existing = vec![f.x.id(), f.newlib.id()];
+    want_existing.sort_unstable();
+    assert_eq!(ra.existing, want_existing);
+    assert_eq!(
+        ra.existing_local,
+        vec![
+            ExistingLocal { key: f.helper.id(), file: b"/s/a.cpp".to_vec() },
+            ExistingLocal { key: f.helper.id(), file: b"/s/b.cpp".to_vec() },
+            ExistingLocal { key: f.helper.id(), file: b"/s/h.h".to_vec() },
+        ]
+    );
+    let d = finish(&read(ok_a).unwrap(), ra, &[]).unwrap();
+    assert_eq!((d.existing(), d.existing_local().len()), (want_existing.as_slice(), 3));
+
+    // `DependencyEntity`: non-namespace and C-linkage-in-rebuilt.
+    for text in [
+        "relocate legacy => :: acme\nexisting acme::dep()\n",
+        "relocate legacy => :: acme\nexisting acme::c_rebuilt()\n",
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (2, ErrorKind::DependencyEntity), "{text}: {e}");
+    }
+
+    // M1: a dep-opened named namespace IS accepted in `existing` (lists its owned part).
+    let dep_ns_ok =
+        go("relocate legacy => :: acme\nexisting acme::dep_ns\n").expect("dep-opened ns allowed");
+    assert_eq!(dep_ns_ok.existing.len(), 1);
+
+    // `Refused`: target namespace (after, before, nested, chained), unnamed,
+    // without a namespace rule, local in no file or non-canonical path.
+    for (text, line) in [
+        ("relocate legacy => :: acme\nexisting acme\nchanged nothing\n", 2),
+        ("existing acme\nrelocate legacy => :: acme\nchanged nothing\n", 1),
+        ("relocate legacy => :: acme\nrelocate old_sub => acme :: sub\nexisting acme::sub\n", 3),
+        ("relocate legacy => :: acme\nrelocate acme => :: modern\nexisting modern\n", 3),
+        ("relocate legacy => :: acme\nrelocate acme => :: modern\nexisting acme\n", 3),
+        ("relocate legacy => :: acme\nexisting acme::(anonymous namespace)\n", 2),
+        ("existing acme::x(int)\n", 1),
+        ("relocate acme::x(int) => :: y\nexisting acme::newlib\n", 2),
+        ("relocate legacy => :: acme\nexisting acme::no_file()\n", 2),
+        ("relocate legacy => :: acme\nexisting acme::rel_file()\n", 2),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "{text}: {e}");
+    }
+
+    // `Duplicate`: program-wide, whole namespace, and local.
+    for text in [
+        "relocate legacy => :: acme\nexisting acme::x(int)\nexisting acme::x(int)\n",
+        "relocate legacy => :: acme\nexisting acme::newlib\nexisting acme::newlib\n",
+        "relocate legacy => :: acme\nexisting acme::helper()\nexisting acme::helper()\n",
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{text}: {e}");
+    }
+
+    // `NoUnit`, `Ambiguous`, `Fallback`.
+    for (text, kind) in [
+        ("relocate legacy => :: acme\nexisting acme::missing()\n", ErrorKind::NoUnit),
+        ("relocate legacy => :: acme\nexisting acme::amb\n", ErrorKind::Ambiguous),
+        ("relocate legacy => :: acme\nexisting acme::fb\n", ErrorKind::Fallback),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (2, kind), "{text}: {e}");
+    }
+}
+
+/// Parses multi-file snippet with canonical absolute `/case/<name>` subject
+/// paths and runs `f` on the walk stack.
+fn with_files<R: Send>(
+    files: &[(&str, &str)],
+    main: &str,
+    f: impl FnOnce(&Input<'_>) -> R + Send,
+) -> R {
+    let snippet = slip_kiln::snippet::Snippet { files, main, include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let (r, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        let paths: Vec<Vec<u8>> = p
+            .sm
+            .file_ids()
+            .map(|f| p.path(f).map(|s: &str| format!("/case/{s}").into_bytes()).unwrap_or_default())
+            .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let r = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    f(&Input {
+                        ast,
+                        sm,
+                        subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                    })
+                })
+                .expect("a thread for the walk")
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        });
+        (r, p.errors)
+    })
+    .expect("the snippet parses");
+    assert_eq!(errors, 0, "{main}");
+    r
+}
+
+fn digest_files(
+    files: &[(&str, &str)],
+    main: &str,
+    rules: &RuleTable,
+    existing: &[Digest],
+    existing_local: &[ExistingLocal],
+    rule_use: bool,
+) -> Output {
+    with_files(files, main, |i| {
+        slip_digest::digest(
+            i,
+            &Options {
+                rules,
+                read_only: slip_digest::ReadOnly::NO_FILE,
+                existing,
+                existing_local,
+                detail: Detail::All,
+                names: true,
+                rule_use,
+            },
+        )
+    })
+}
+
+// WP-144 (PR 2b) end-to-end loop: `slip declare` with `relocate` +
+// `existing` for a program-wide entity (`acme::x`), a local entity across
+// files (`acme::helper()` in `a.h` + `a.cpp`, colliding in name with moved
+// `legacy::helper()` in `b.cpp`), and a whole namespace (`acme::newlib`) ->
+// `slip_digest` + `compare_groups` finds 0 real findings on both observers
+// (and produces findings without `existing`), and `existing_use` marks
+// every declared entry matched across the two observers.
+#[test]
+fn loop_existing_program_wide_local_and_whole_namespace() {
+    let header = "namespace acme {\n  int x(int);\n  static int helper();\n  namespace newlib { int k(); }\n}\n";
+    let pre_files = [
+        ("a.h", header),
+        (
+            "a.cpp",
+            "#include \"a.h\"\n\
+             namespace acme {\n  int x(int a) { return a + 1; }\n  static int helper() { return 10; }\n  namespace newlib { int k() { return 20; } }\n}\n\
+             namespace legacy { int g(int a) { return a + 2; } }\n\
+             int use_a() { return acme::x(1) + acme::helper() + acme::newlib::k() + legacy::g(2); }\n",
+        ),
+        (
+            "b.cpp",
+            "namespace legacy {\n  static int helper() { return 30; }\n  int m() { return helper(); }\n}\n",
+        ),
+    ];
+    let post_files = [
+        ("a.h", header),
+        (
+            "a.cpp",
+            "#include \"a.h\"\n\
+             namespace acme {\n  int x(int a) { return a + 1; }\n  static int helper() { return 10; }\n  namespace newlib { int k() { return 20; } }\n  int g(int a) { return a + 2; }\n}\n\
+             int use_a() { return acme::x(1) + acme::helper() + acme::newlib::k() + acme::g(2); }\n",
+        ),
+        (
+            "b.cpp",
+            "namespace acme {\n  static int helper() { return 30; }\n  int m() { return helper(); }\n}\n",
+        ),
+    ];
+    let text = "relocate legacy => :: acme\nexisting acme::x(int)\nexisting acme::helper()\nexisting acme::newlib\n";
+    let lines = read(text).unwrap();
+    let empty = RuleTable::empty();
+    let (mut pre_recs, mut pre_facts) = (Vec::new(), Facts::default());
+    for main in ["a.cpp", "b.cpp"] {
+        let (r, f) = with_files(&pre_files, main, |i| {
+            (
+                records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+                facts(i, slip_digest::ReadOnly::NO_FILE),
+            )
+        });
+        pre_recs.extend(r);
+        pre_facts.merge(f);
+    }
+    let resolved =
+        resolve_with(&lines, &pre_recs, &[], &pre_facts).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((resolved.existing.len(), resolved.existing_local.len()), (2, 2), "{resolved:#?}");
+    let local_files: Vec<&[u8]> =
+        resolved.existing_local.iter().map(|e| e.file.as_slice()).collect();
+    assert_eq!(local_files, vec![b"/case/a.cpp".as_slice(), b"/case/a.h".as_slice()]);
+    let declared = finish(&lines, resolved, &[]).unwrap();
+    let owned = slip_model::transform::Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let roundtripped = Declared::from_bytes(&declared.clone().with_files(Some(owned)).to_bytes())
+        .expect("DECL v4");
+    assert_eq!(roundtripped.existing(), declared.existing());
+    assert_eq!(roundtripped.existing_local(), declared.existing_local());
+
+    let mut matched_existing = std::collections::BTreeSet::new();
+    let mut matched_local = std::collections::BTreeSet::new();
+    for main in ["a.cpp", "b.cpp"] {
+        let pre_out = digest_files(&pre_files, main, &empty, &[], &[], false);
+        let post_with = digest_files(
+            &post_files,
+            main,
+            declared.rules(),
+            declared.existing(),
+            declared.existing_local(),
+            true,
+        );
+        let with = named_findings(&pre_out, &post_with, &Exemptions::from_declared(&declared));
+        assert!(with.is_empty(), "{main}: with existing: {with:?}");
+        if main == "a.cpp" {
+            let post_without = digest_files(&post_files, main, declared.rules(), &[], &[], true);
+            let without = named_findings(&pre_out, &post_without, &Exemptions::none());
+            assert!(without.iter().any(|(k, _)| real(*k)), "without existing: {without:?}");
+        }
+        matched_existing.extend(post_with.existing_use.existing);
+        matched_local.extend(post_with.existing_use.local);
+    }
+    assert_eq!(matched_existing.into_iter().collect::<Vec<_>>(), vec![0, 1]);
+    assert_eq!(matched_local.into_iter().collect::<Vec<_>>(), vec![0, 1]);
 }

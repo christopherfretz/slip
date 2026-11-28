@@ -252,7 +252,7 @@ mod walk;
 mod tests;
 
 pub use names::display_name;
-pub use ns_refs::NamespacePart;
+pub use ns_refs::{NamespaceOpening, NamespacePart};
 pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{Class, ReadOnly, ReadOnlyFiles, is_program_wide};
 pub use rule_use::{Declares, RebuiltOutput};
@@ -342,6 +342,16 @@ pub struct Output {
     /// of `spec/verify.md`; sorted; empty under a table that gives no
     /// namespace a second view.
     pub namespace_parts: Vec<NamespacePart>,
+    /// Owned whole-namespace references to a dependency namespace with no
+    /// owned opening in this observer, where a namespace rule maps its owned
+    /// view to another key (WP-143 F3): informational, sorted; empty under
+    /// the empty table or an inert table.
+    pub namespace_openings: Vec<NamespaceOpening>,
+    /// Per-rule surplus reference counts (`spec/verify.md` §8, §9.4; WP-143
+    /// Item 5): owned whole-namespace references naming a namespace with
+    /// both a rule-mapped owned part and a dependency part; empty when
+    /// `rule_use` is off or no namespace has both parts.
+    pub namespace_surplus: Vec<slip_model::agreement::Surplus>,
     /// The owned entities whose key a rule made (WP-146 stage 1,
     /// `spec/landed/verify/WP-146.md` "Stages 0 and 1 as built"), sorted;
     /// empty when `rule_use` is not asked for or the table is empty.

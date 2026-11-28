@@ -3,13 +3,15 @@
 //! Plain data. The binary and JSON forms are implemented in `formats`
 //! (work package WP-006).
 
-use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
+use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::spellings::Spellings;
+use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
+use crate::watched::WatchedRows;
 use crate::{Digest, FileRef};
 
 /// A parallel phase.
@@ -97,6 +99,11 @@ pub struct Shard {
     /// package WP-118); only for phase `Verify` and status `Ok`, and
     /// absent when it would be empty.
     pub rebuilt_use: Option<RebuiltUse>,
+    /// Section 23: per namespace rule, how many owned whole-namespace
+    /// references in this observer name a namespace with a surplus part
+    /// (`spec/verify.md` §8, §9.1; WP-143); only for phase `Verify` and
+    /// status `Ok`, and absent when empty.
+    pub surplus: Option<Vec<Surplus>>,
     /// Section 34: which entries of `Declared.existing` and
     /// `Declared.existing_local` some entity of the walk matched
     /// (`spec/verify.md` §9.1, work package WP-144); only for phase
@@ -107,6 +114,13 @@ pub struct Shard {
     /// only for phase `Verify` and status `Ok`, always present (empty when
     /// the observer has no entries) in a run with rules.
     pub ownership: Option<Vec<Digest>>,
+    /// Section 36: what the verify walk saw of the run's declared dependent
+    /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
+    /// and status `Ok`.
+    pub token_use: Option<TokenUse>,
+    /// Section 37: what the map walk saw of watched dependent entries
+    /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
+    pub watched_rows: Option<WatchedRows>,
     /// Section 40: namespace-migration raw fact blob references and
     /// preprocessing completeness (`spec/migrate.md` §3, work package
     /// WP-175); only for phase `Map` and status `Ok` or `Diagnosed`.

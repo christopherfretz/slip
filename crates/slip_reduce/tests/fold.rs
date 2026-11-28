@@ -70,8 +70,11 @@ fn make_shard(observer: Digest, pp_complete: bool, mut blobs: Vec<Digest>) -> Ve
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
         facts: Some(Facts { rule: rule(), pp_complete, blobs }),
         consulted: None,
     };
