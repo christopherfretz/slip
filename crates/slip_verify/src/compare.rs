@@ -354,6 +354,10 @@ fn units_of(g: &Group) -> &[Unit] {
 /// One occurrence of a unit in the multiset of §3, with its group's id and
 /// whether that group's units are the same in both images (§6 `file`).
 #[derive(Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the unit's flag bits and its group's fact, read one at a time"
+)]
 struct Occ<'a> {
     key: Digest,
     digest: Digest,
