@@ -49,6 +49,7 @@ fn base_map_shard() -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
         facts: None,
         consulted: None,
     }
@@ -316,8 +317,8 @@ fn shard_facts_and_consulted_round_trip_and_guards() {
     });
     assert!(bad_rule.validate().unwrap_err().contains("sections.facts.rule"));
 
-    // Unassigned section IDs 35..=39 MUST remain UnknownSection.
-    for id in 35..=39u64 {
+    // Unassigned section IDs 36..=39 MUST remain UnknownSection.
+    for id in 36..=39u64 {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         let mut hdr = Encoder::new();
         hdr.digest(&d(1)).uv(1).uv(0);

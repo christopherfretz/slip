@@ -1,7 +1,8 @@
 subjects:
-  725d1d7a seed unreachable rule=yes n::f
+  725d1d7a seed - rule=yes n::f
 links:
 claims:
+  main.cpp:1:14+1 refuse t2 votes=1 macro_body [725d1d7a] macro=NAME@78
   main.cpp:3:25+1 replace "g" t0 votes=1 none [725d1d7a]
   main.cpp:6:15+1 replace spell(725d1d7a, "g") t0 votes=1 none [725d1d7a]
 changed:

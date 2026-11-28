@@ -140,6 +140,7 @@ fn check_valid(v: &Verdict) {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
         facts: None,
         consulted: None,
     };

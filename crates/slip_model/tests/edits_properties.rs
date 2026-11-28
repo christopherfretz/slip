@@ -42,6 +42,7 @@ fn map_shard(edits: Edits) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
         facts: None,
         consulted: None,
     }
