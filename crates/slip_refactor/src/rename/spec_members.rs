@@ -78,7 +78,7 @@ use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, FriendTarget, TemplLinkKi
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::sites::{Located, Reason};
-use slip_kiln::written;
+use slip_kiln::written::{self, Role as RefRole, WrittenRef};
 use slip_model::edits::{KeyId, Role, subject_flags};
 use slip_model::keys::Name;
 
@@ -89,7 +89,7 @@ use super::{CTX_LIMIT, Ctx};
 /// Collects the followers of the subjects in class patterns, and flags
 /// those subjects where a name of theirs is in no table or in no link
 /// (module documentation).
-pub(crate) fn collect(ctx: &mut Ctx<'_, '_, '_>) {
+pub(crate) fn collect(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
     let ast = ctx.unit.ast();
     // What each entity resolved to: the subject it is (one in a class
     // pattern, or a follower), or `None`, not one.
@@ -105,11 +105,19 @@ pub(crate) fn collect(ctx: &mut Ctx<'_, '_, '_>) {
         return;
     }
     let named: HashSet<DeclId> = ctx.named.old.iter().map(|d| d.decl).collect();
+    // Spans of friend references Kiln already resolved via `Role::Elaborated`
+    // (WP-149 / Kiln WP-3008: `template <class T> friend void S<T>::f();`
+    // resolves directly to the pattern member and is served by `refs::claim`).
+    let resolved_elaborated: HashSet<(u32, u32)> = hits
+        .iter()
+        .filter(|r| r.role == RefRole::Elaborated)
+        .map(|r| (r.name.lo.to_raw(), r.name.hi.to_raw()))
+        .collect();
     let mut friend = false;
     let mut unlinked = false;
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() == DeclKind::Friend {
-            friend |= friend_of_dependent_member(ctx, d);
+            friend |= friend_of_dependent_member(ctx, d, &resolved_elaborated);
             continue;
         }
         if !named_old(ast, d, ctx.old) {
@@ -141,14 +149,18 @@ pub(crate) fn collect(ctx: &mut Ctx<'_, '_, '_>) {
 /// `d`, a `Friend` declaration, befriends a function the front end
 /// records only as a type, with no declaration (a member of a dependent
 /// specialisation, `template <class T> friend void n::S<T>::f();`), and
-/// its declarator-id may be the old name: then the name is claimed
-/// `unresolved`, and the caller flags the subjects in class patterns
-/// `unreachable`. "May be":
-/// `Sites::name_token` locates the name and its bytes are the old name's,
-/// or it refuses the name before comparing them (a macro's body, a pasted
-/// token, a file that is not owned); `not_plain` is a name spelled
-/// otherwise.
-fn friend_of_dependent_member(ctx: &mut Ctx<'_, '_, '_>, d: DeclId) -> bool {
+/// Kiln did not resolve it to a pattern member via `Role::Elaborated`
+/// (`resolved_elaborated`), and its declarator-id may be the old name:
+/// then the name is claimed `unresolved`, and the caller flags the
+/// subjects in class patterns `unreachable`. "May be": `Sites::name_token`
+/// locates the name and its bytes are the old name's, or it refuses the
+/// name before comparing them (a macro's body, a pasted token, a file that
+/// is not owned); `not_plain` is a name spelled otherwise.
+fn friend_of_dependent_member(
+    ctx: &mut Ctx<'_, '_, '_>,
+    d: DeclId,
+    resolved_elaborated: &HashSet<(u32, u32)>,
+) -> bool {
     let ast = ctx.unit.ast();
     let FriendTarget::Type { ty, owned_tag: None } = written::friend_target(ast, d) else {
         return false;
@@ -159,6 +171,9 @@ fn friend_of_dependent_member(ctx: &mut Ctx<'_, '_, '_>, d: DeclId) -> bool {
     let Some(name) = ast.decl_extents.get(d).map(|e| e.name).filter(|n| n.lo.is_valid()) else {
         return false;
     };
+    if resolved_elaborated.contains(&(name.lo.to_raw(), name.hi.to_raw())) {
+        return false;
+    }
     match ctx.sites.name_token(name, ctx.old) {
         Located::At { .. } => {
             ctx.claims.unresolved(&ctx.sites, name);
@@ -275,13 +290,16 @@ fn key_named_old(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> bool {
     ctx.keys.key(e).is_ok_and(|k| matches!(&k.name, Name::Identifier(n) if n.as_slice() == ctx.old))
 }
 
-/// A declaration of follower `e` names it where neither of Kiln's tables
-/// gives the name: an explicit instantiation of the member (no extent
-/// row; `SpecTarget` is stage 3), or an explicit specialisation of it
-/// whose row has no `decl_names` entry, or that no declaration names.
+/// A declaration of follower `e` names it where `decl_names` does not give
+/// the name: an explicit instantiation or explicit specialisation of the
+/// member whose row has no `decl_names` entry, or that no declaration
+/// names. Every explicit instantiation of a member that Kiln records in
+/// `written_refs` (`Role::SpecTarget`) also gets a declaration-extent row
+/// (`note_explicit_inst_named`), so `named` already covers it.
 fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
     let unit = ctx.unit;
     let ast = unit.ast();
+    let mut explicit_inst = false;
     let mut specialised = false;
     let mut any = false;
     for d in ast.redecls_of(e) {
@@ -289,7 +307,7 @@ fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
             Some(
                 SpecKind::ExplicitInstantiationDeclaration
                 | SpecKind::ExplicitInstantiationDefinition,
-            ) => return true,
+            ) => explicit_inst = true,
             Some(SpecKind::ExplicitSpecialization) => specialised = true,
             _ => {}
         }
@@ -299,5 +317,5 @@ fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
             return true;
         }
     }
-    specialised && !any
+    (explicit_inst || specialised) && !any
 }

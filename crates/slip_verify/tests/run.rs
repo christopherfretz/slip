@@ -11,12 +11,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::digests::{Digests, SCHEME, tu_digest};
 use slip_model::json::{self, Value};
+use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::names::{NameNote, Names, NamesEntry};
+use slip_model::transform::Ownership;
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
-use slip_model::{Binding, Counter, Digest, Outcome, Phase, Shard, Status};
+use slip_model::{Binding, Counter, Digest, ExistingUse, Outcome, Phase, RuleUse, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict, state};
 
 // ---------------------------------------------------------------------------
@@ -111,6 +113,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -141,6 +144,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         found: None,
         rebuilt_use: None,
         existing_use: None,
+        ownership: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1425,10 +1429,9 @@ fn s7_1_strict_names_after_add_panics() {
 
 #[test]
 fn wp144_existing_use_out_of_range_fails_shard() {
-    use slip_model::ExistingUse;
     use slip_model::declared::ExistingLocal;
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
-    use slip_model::transform::Ownership;
+    use slip_model::{ExistingUse, transform::Ownership};
 
     let ns_rule = Rule {
         parent: Parent::Root,
@@ -1457,7 +1460,8 @@ fn wp144_existing_use_out_of_range_fails_shard() {
         v.rules = rules;
         let mut s = ok_shard(obs, v, None);
         if has_rules {
-            s.rule_use = Some(slip_model::RuleUse { rules, uses: Vec::new(), kept: Vec::new() });
+            s.rule_use = Some(RuleUse { rules, uses: Vec::new(), kept: Vec::new() });
+            s.ownership = Some(Vec::new());
         }
         s.existing_use = Some(eu);
         s.validate().expect("valid shard");
@@ -1652,4 +1656,226 @@ fn wp136_unmarked_invalid_pre_image_and_unchanged() {
             && uj.contains("\"declarations\": 4"),
         "{uj}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// WP-144 (PR 2b): section 34 (`existing_use`) folding & unused-entry reporting
+
+fn existing_declared(existing: &[u8], local: &[(u8, &str)]) -> Declared {
+    let ns_rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let mut ex: Vec<Digest> = existing.iter().map(|&n| key(n)).collect();
+    ex.sort();
+    let mut ex_local: Vec<ExistingLocal> = local
+        .iter()
+        .map(|&(n, f)| ExistingLocal { key: key(n), file: f.as_bytes().to_vec() })
+        .collect();
+    ex_local.sort();
+    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![], rebuilt: vec![] };
+    Declared::new(vec![ns_rule], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(files))
+        .with_existing(ex, ex_local)
+        .unwrap()
+}
+
+fn existing_report(decl: &Declared, plan_observers: u64) -> Report {
+    let mut h = header(vec![], plan_observers);
+    h.rules = decl.rules_id();
+    Report::new(h, decl)
+}
+
+fn existing_shard(
+    obs: u8,
+    decl: &Declared,
+    kind: VerdictKind,
+    existing: Vec<u64>,
+    local: Vec<u64>,
+) -> Shard {
+    let rules = decl.rules_id();
+    let verdict = Verdict {
+        kind,
+        pre: d(0x70),
+        rules,
+        reason: if kind == VerdictKind::Unverifiable { "g3".to_owned() } else { String::new() },
+        only_pre: 0,
+        only_post: 0,
+        used: vec![],
+        total: 0,
+        findings: vec![],
+    };
+    let mut s = ok_shard(obs, verdict, None);
+    s.rule_use = Some(RuleUse { rules, uses: vec![], kept: vec![] });
+    // WP-150: a shard with a rule-use section carries its ownership section.
+    s.ownership = Some(Vec::new());
+    if !existing.is_empty() || !local.is_empty() {
+        s.existing_use = Some(ExistingUse { existing, local });
+    }
+    s.validate().expect("valid shard");
+    s
+}
+
+// WP-144: unused `existing` and `existing_local` entries are reported in
+// both text and JSON like a `kept` key with 0 observers, and change no
+// verdict (`Verified`).
+#[test]
+fn wp144_existing_unused_reported_in_text_and_json_verified() {
+    let decl = existing_declared(&[1, 2], &[(3, "/s/a.cpp"), (4, "/s/b.cpp")]);
+    let mut r = existing_report(&decl, 1);
+    r.add(
+        &d(1),
+        b"/s/a.cpp",
+        Some(&existing_shard(1, &decl, VerdictKind::Verified, vec![], vec![])),
+        MAP_OK,
+    );
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.unseen_existing(), vec![key(1), key(2)]);
+    assert_eq!(
+        r.unseen_existing_local(),
+        vec![
+            ExistingLocal { key: key(3), file: b"/s/a.cpp".to_vec() },
+            ExistingLocal { key: key(4), file: b"/s/b.cpp".to_vec() },
+        ]
+    );
+    let text = r.to_text();
+    let k1 = &key(1).to_string()[..16];
+    let k2 = &key(2).to_string()[..16];
+    let k3 = &key(3).to_string()[..16];
+    let k4 = &key(4).to_string()[..16];
+    assert!(text.contains(&format!("exemption existing {k1} observers 0\n")), "{text}");
+    assert!(text.contains(&format!("exemption existing {k2} observers 0\n")), "{text}");
+    assert!(
+        text.contains(&format!("exemption existing_local {k3} observers 0 /s/a.cpp\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("exemption existing_local {k4} observers 0 /s/b.cpp\n")),
+        "{text}"
+    );
+    assert_eq!(r.verdict_line(), "verdict verified");
+    let j = r.to_json();
+    let ex = j.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 4);
+    assert_eq!(ex[0].get("list").unwrap().as_str(), Some("existing"));
+    assert_eq!(ex[0].get("key").unwrap().as_str(), Some(key(1).to_string().as_str()));
+    assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
+    assert!(ex[0].get("file").is_none());
+    assert_eq!(ex[2].get("list").unwrap().as_str(), Some("existing_local"));
+    assert_eq!(ex[2].get("key").unwrap().as_str(), Some(key(3).to_string().as_str()));
+    assert_eq!(ex[2].get("file").unwrap().as_str(), Some("/s/a.cpp"));
+    assert_eq!(ex[2].get("observers").unwrap().as_u64(), Some(0));
+}
+
+// WP-144: entries matched via section 34 (`existing_use`) show their
+// observer count (> 0) and are NOT in `unseen_existing` /
+// `unseen_existing_local`; unmatched ones still show 0.
+#[test]
+fn wp144_existing_matched_not_reported_unused() {
+    let decl = existing_declared(&[1, 2], &[(3, "/s/a.cpp"), (4, "/s/b.cpp")]);
+    let mut r = existing_report(&decl, 1);
+    r.add(
+        &d(1),
+        b"/s/a.cpp",
+        Some(&existing_shard(1, &decl, VerdictKind::Verified, vec![0], vec![0])),
+        MAP_OK,
+    );
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.unseen_existing(), vec![key(2)]);
+    assert_eq!(
+        r.unseen_existing_local(),
+        vec![ExistingLocal { key: key(4), file: b"/s/b.cpp".to_vec() }]
+    );
+    let text = r.to_text();
+    let k1 = &key(1).to_string()[..16];
+    let k2 = &key(2).to_string()[..16];
+    let k3 = &key(3).to_string()[..16];
+    let k4 = &key(4).to_string()[..16];
+    assert!(text.contains(&format!("exemption existing {k1} observers 1\n")), "{text}");
+    assert!(text.contains(&format!("exemption existing {k2} observers 0\n")), "{text}");
+    assert!(
+        text.contains(&format!("exemption existing_local {k3} observers 1 /s/a.cpp\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("exemption existing_local {k4} observers 0 /s/b.cpp\n")),
+        "{text}"
+    );
+    let j = r.to_json();
+    let ex = j.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(1));
+    assert_eq!(ex[1].get("observers").unwrap().as_u64(), Some(0));
+    assert_eq!(ex[2].get("observers").unwrap().as_u64(), Some(1));
+    assert_eq!(ex[3].get("observers").unwrap().as_u64(), Some(0));
+}
+
+// WP-144: mixed observers where observer 1 matches entry 0 and observer 2
+// matches entry 1 -> neither is reported unused, both have observers 1.
+#[test]
+fn wp144_existing_mixed_observers_none_unused() {
+    let decl = existing_declared(&[1, 2], &[(3, "/s/a.cpp"), (4, "/s/b.cpp")]);
+    let mut r = existing_report(&decl, 2);
+    r.add(
+        &d(1),
+        b"/s/a.cpp",
+        Some(&existing_shard(1, &decl, VerdictKind::Verified, vec![0], vec![0])),
+        MAP_OK,
+    );
+    r.add(
+        &d(2),
+        b"/s/b.cpp",
+        Some(&existing_shard(2, &decl, VerdictKind::Verified, vec![1], vec![1])),
+        MAP_OK,
+    );
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert!(r.unseen_existing().is_empty());
+    assert!(r.unseen_existing_local().is_empty());
+    let j = r.to_json();
+    let ex = j.get("exemptions").unwrap().as_array().unwrap();
+    for (i, row) in ex.iter().enumerate() {
+        assert_eq!(row.get("observers").unwrap().as_u64(), Some(1), "entry {i}: {row:?}");
+    }
+    let text = r.to_text();
+    assert!(!text.contains("observers 0"), "{text}");
+}
+
+// WP-144: `existing_use` of an `unverifiable` shard is bounds-checked by
+// `ours` and NOT folded (matching `rule_use.kept`); an out-of-range index
+// makes the observer `failed`.
+#[test]
+fn wp144_existing_unverifiable_checked_not_folded_and_oob_fails() {
+    let decl = existing_declared(&[1], &[(2, "/s/a.cpp")]);
+    let mut r = existing_report(&decl, 3);
+    r.add(
+        &d(1),
+        b"/s/a.cpp",
+        Some(&existing_shard(1, &decl, VerdictKind::Unverifiable, vec![0], vec![0])),
+        MAP_OK,
+    );
+    assert_eq!(r.states()[at(State::Unverifiable)], 1);
+    assert_eq!(r.unseen_existing(), vec![key(1)]);
+    assert_eq!(
+        r.unseen_existing_local(),
+        vec![ExistingLocal { key: key(2), file: b"/s/a.cpp".to_vec() }]
+    );
+    // Out-of-bounds `existing` index -> Failed.
+    r.add(
+        &d(2),
+        b"/s/b.cpp",
+        Some(&existing_shard(2, &decl, VerdictKind::Verified, vec![1], vec![])),
+        MAP_OK,
+    );
+    // Out-of-bounds `local` index -> Failed.
+    r.add(
+        &d(3),
+        b"/s/c.cpp",
+        Some(&existing_shard(3, &decl, VerdictKind::Verified, vec![], vec![1])),
+        MAP_OK,
+    );
+    assert_eq!(r.states()[at(State::Failed)], 2);
 }

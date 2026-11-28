@@ -1,7 +1,7 @@
 subjects:
   27503f17 candidate - rule=yes n::B::f()
   3b98ec8e seed - rule=yes n::D::f()
-  491ff7fd follower unreachable rule=yes n::B<long>::f() of=27503f17
+  491ff7fd follower - rule=yes n::B<long>::f() of=27503f17
   da871802 follower - rule=yes n::B<int>::f() of=27503f17
 links:
   27503f17 3b98ec8e

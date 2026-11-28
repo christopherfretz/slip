@@ -1,23 +1,393 @@
-//! The written references (§9.3, the rows "an id-expression" to "a
-//! non-dependent name in a template pattern"): every entry of
-//! `written::written_refs` whose referent's origin the AST names like the
-//! old name. A reference to a subject is a `replace` with a spelled
-//! piece, `K` the key id of the referent's origin (`written::origin`,
-//! `Keys::entity`, `Keys::key_id`: the subject's id); a reference to
-//! anything else is a `keep` (§4.2). `via_using` is `followers`'
-//! business: here the name denotes the referent.
+//! The written references (`spec/edits.md` §9.3, `docs/wp/WP-149.md`):
+//! every entry of `written::written_refs` whose referent's origin the AST
+//! names like the old name, decided by the role × target kind table with
+//! no silent skip.
+//!
+//! - A reference to a subject in a role the table serves by editing is a
+//!   `replace` with a spelled piece, `K` the key id of the referent's
+//!   origin (`Claims::finish` joins it to a literal when `decls::claim`
+//!   also claims the same token).
+//! - `Role::UsingDecl` is served by `followers::using_declaration` (and
+//!   `decls::claim` for non-relevant ones) on the matching
+//!   `DeclNameKind::UsingDeclaration` row (§9.2, §9.3), because a
+//!   using-declarator names an overload set and hidden shadows rather than
+//!   the single declaration Kiln puts in `entity`. A `UsingDecl` entry
+//!   whose span has no `UsingDeclaration` row in `ctx.named.old` is never
+//!   silently skipped: if it denotes a subject it is refused
+//!   `unsupported_role`, else kept.
+//! - A reference to a subject in any role the table does not serve for
+//!   that target kind is an explicit `refuse(unsupported_role)` at the
+//!   name's place, with a `Severity::Note` report naming the role.
+//! - A reference to anything that is not a subject is a `keep` (§4.2).
+//!   `via_using` is `followers`' business: here the name denotes the
+//!   referent.
 
-use slip_kiln::written::WrittenRef;
+use std::collections::HashSet;
+
+use slip_kiln::kiln::source::Span;
+use slip_kiln::written::{DeclNameKind, Role, WrittenRef};
+use slip_model::edits::{Reason, Report, Severity};
+use slip_model::keys::KeyKind;
 
 use super::{Ctx, Written};
 
+/// What the role × target kind table decides for a reference to a subject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    /// Edit (`replace` with `Written::Spelled(id)`).
+    Edit,
+    /// Served by the `UsingDeclaration` follower row (`followers.rs`).
+    UsingDecl,
+    /// Refused (`Reason::UnsupportedRole` + `Severity::Note` naming role).
+    Refuse,
+}
+
+/// The role × target kind table (`spec/edits.md` §9.3, WP-149 item 1).
+/// Every `written::Role` is matched explicitly with no wildcard so a role
+/// Kiln adds cannot compile undecided.
+fn action(role: Role, kind: Option<KeyKind>) -> Action {
+    let is_function = matches!(kind, Some(KeyKind::Function | KeyKind::FunctionTemplate));
+    let is_variable = matches!(kind, Some(KeyKind::Variable | KeyKind::VariableTemplate));
+    let is_fn_or_var = is_function || is_variable;
+    let is_template = matches!(kind, Some(KeyKind::FunctionTemplate | KeyKind::VariableTemplate));
+    match role {
+        Role::Expr | Role::Member | Role::SpecTarget | Role::Redecl => {
+            if is_fn_or_var {
+                Action::Edit
+            } else {
+                Action::Refuse
+            }
+        }
+        Role::Template => {
+            if is_template {
+                Action::Edit
+            } else {
+                Action::Refuse
+            }
+        }
+        Role::Elaborated => {
+            if is_function {
+                Action::Edit
+            } else {
+                Action::Refuse
+            }
+        }
+        Role::UsingDecl => Action::UsingDecl,
+        // Not served for Function / Variable targets (§9.1 does not allow
+        // types, namespaces, fields, concepts, or operators yet; `Operator`
+        // and `UdSuffix` are also left out at `written::left_out`, WP-163).
+        Role::Type
+        | Role::Nns
+        | Role::Base
+        | Role::MemInit
+        | Role::UsingDirective
+        | Role::NamespaceAlias
+        | Role::Concept
+        | Role::Designator
+        | Role::Operator
+        | Role::UdSuffix => Action::Refuse,
+    }
+}
+
+fn span_key(s: Span) -> (u32, u32) {
+    (s.lo.to_raw(), s.hi.to_raw())
+}
+
 /// Claims `hits`, the references `target::seeds` kept.
 pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
+    let using_spans: HashSet<(u32, u32)> = ctx
+        .named
+        .old
+        .iter()
+        .filter(|d| d.kind == DeclNameKind::UsingDeclaration)
+        .map(|d| span_key(d.name))
+        .collect();
+
     for r in hits {
-        let o = super::origin_of(ctx, r.referent);
-        match ctx.subjects.of_decl(ctx.keys, o) {
-            Some(id) => ctx.claims.replace(&ctx.sites, r.name, &[id], Written::Spelled(id)),
-            None => ctx.claims.keep(&ctx.sites, r.name),
+        if r.role == Role::UsingDecl && using_spans.contains(&span_key(r.name)) {
+            // Served by `followers::using_declaration` (or `decls::claim`
+            // as `keep` when non-relevant): do not emit a conflicting
+            // claim from the single `entity` Kiln puts on `UsingDecl`.
+            continue;
         }
+        let o = super::origin_of(ctx, r.referent);
+        let Some(id) = ctx.subjects.of_decl(ctx.keys, o) else {
+            ctx.claims.keep(&ctx.sites, r.name);
+            continue;
+        };
+        let kind = ctx.keys.key(ctx.keys.entity(o)).ok().map(|k| k.kind);
+        match action(r.role, kind) {
+            Action::Edit => ctx.claims.replace(&ctx.sites, r.name, &[id], Written::Spelled(id)),
+            Action::UsingDecl | Action::Refuse => {
+                ctx.claims.refuse(&ctx.sites, r.name, &[id], Reason::UnsupportedRole);
+                ctx.claims.report(
+                    r.name,
+                    Report {
+                        place: None,
+                        severity: Severity::Note,
+                        message: format!(
+                            "written reference role `{}` is not served by rename",
+                            r.role.spelling()
+                        )
+                        .into_bytes(),
+                        attached: false,
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    use slip_digest::query::Keys;
+    use slip_kiln::ParseOptions;
+    use slip_kiln::sites::Sites;
+    use slip_kiln::tree::Tree;
+    use slip_kiln::written::{DeclNameKind, Role, WrittenRef};
+    use slip_model::edits::{Reason, Severity, Stance};
+    use slip_model::keys::KeyKind;
+    use slip_model::transform::{Dependent, Ownership, Rename, TargetKind};
+
+    use super::{Action, action, claim};
+    use crate::rename::{Claims, Ctx, Named, Subjects, target};
+
+    /// `spec/edits.md` §9.3 (WP-149 item 1): every Kiln `RefRole` is
+    /// decided against Function, Variable, and non-§9.1 target kinds.
+    ///
+    /// Two `Refuse` rows are defensive table entries unreachable from C++
+    /// source and are labeled explicitly below so they are not read as
+    /// runtime-tested decisions:
+    /// - `Role::Template` on `KeyKind::Function` / `KeyKind::Variable`:
+    ///   unreachable: Kiln never records `Role::Template` for a non-template.
+    /// - `Role::Elaborated` on `KeyKind::Variable` / `KeyKind::VariableTemplate`:
+    ///   unreachable: Kiln never records `Role::Elaborated` for a variable.
+    #[test]
+    fn wp149_role_table_covers_every_kiln_role() {
+        let fn_kinds = [KeyKind::Function, KeyKind::FunctionTemplate];
+        let var_kinds = [KeyKind::Variable, KeyKind::VariableTemplate];
+        let other_kinds = [
+            KeyKind::Field,
+            KeyKind::Class,
+            KeyKind::ClassTemplate,
+            KeyKind::Enumeration,
+            KeyKind::Enumerator,
+            KeyKind::Alias,
+            KeyKind::AliasTemplate,
+            KeyKind::Namespace,
+            KeyKind::NamespaceAlias,
+            KeyKind::Concept,
+        ];
+        for role in Role::ALL {
+            match role {
+                Role::Expr | Role::Member | Role::SpecTarget | Role::Redecl => {
+                    for k in fn_kinds.into_iter().chain(var_kinds) {
+                        assert_eq!(action(role, Some(k)), Action::Edit, "{role:?} {k:?}");
+                    }
+                    for k in other_kinds {
+                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                    }
+                }
+                Role::Template => {
+                    assert_eq!(action(role, Some(KeyKind::FunctionTemplate)), Action::Edit);
+                    assert_eq!(action(role, Some(KeyKind::VariableTemplate)), Action::Edit);
+                    // Unreachable: Kiln never records `Role::Template` for a
+                    // non-template function or variable (defensive `Refuse`).
+                    assert_eq!(
+                        action(role, Some(KeyKind::Function)),
+                        Action::Refuse,
+                        "unreachable: Kiln never records Role::Template for a non-template Function"
+                    );
+                    assert_eq!(
+                        action(role, Some(KeyKind::Variable)),
+                        Action::Refuse,
+                        "unreachable: Kiln never records Role::Template for a non-template Variable"
+                    );
+                    for k in other_kinds {
+                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                    }
+                }
+                Role::Elaborated => {
+                    for k in fn_kinds {
+                        assert_eq!(action(role, Some(k)), Action::Edit, "{role:?} {k:?}");
+                    }
+                    // Unreachable: Kiln never records `Role::Elaborated` for a
+                    // variable or variable template (defensive `Refuse`).
+                    for k in var_kinds {
+                        assert_eq!(
+                            action(role, Some(k)),
+                            Action::Refuse,
+                            "unreachable: Kiln never records Role::Elaborated for a {k:?}"
+                        );
+                    }
+                    for k in other_kinds {
+                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                    }
+                }
+                Role::UsingDecl => {
+                    for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
+                        assert_eq!(action(role, Some(k)), Action::UsingDecl, "{role:?} {k:?}");
+                    }
+                }
+                Role::Type
+                | Role::Nns
+                | Role::Base
+                | Role::MemInit
+                | Role::UsingDirective
+                | Role::NamespaceAlias
+                | Role::Concept
+                | Role::Designator
+                | Role::Operator
+                | Role::UdSuffix => {
+                    for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
+                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                    }
+                }
+            }
+            // Unknown / missing key kind never silently edits.
+            assert_ne!(action(role, None), Action::Edit, "{role:?} None");
+        }
+    }
+
+    fn new_ctx<'a, 'k, 'r>(
+        unit: &'a slip_kiln::Unit<'r>,
+        keys: &'a mut Keys<'k>,
+        ownership: &'a Ownership,
+        request: &'a Rename,
+    ) -> Ctx<'a, 'k, 'r> {
+        Ctx {
+            unit,
+            keys,
+            sites: Sites::new(unit, ownership),
+            request,
+            old: b"f",
+            new: b"g",
+            subjects: Subjects::default(),
+            claims: Claims::new(b"f", b"g"),
+            changed: Vec::new(),
+            named: Named::default(),
+            settled: HashSet::new(),
+        }
+    }
+
+    /// WP-149 (Fix round 1, S3): `Role::UsingDecl` is delegated to
+    /// `followers::using_declaration` only when a matching
+    /// `DeclNameKind::UsingDeclaration` row covers its span; if a
+    /// `Role::UsingDecl` arrives with no follower row, `refs::claim` fails
+    /// closed with `Reason::UnsupportedRole` + a `Severity::Note` report
+    /// naming `using-decl` (for a subject) or `keep` (for a non-subject),
+    /// never silently skipping it.
+    #[test]
+    fn wp149_using_decl_without_follower_row_refuses_unsupported_role() {
+        let src = b"\
+namespace a { int f(int x) { return x; } }
+namespace c { int f(int x) { return x; } }
+namespace b { using a::f; int u() { return f(1) + c::f(2); } }
+";
+        let work_dir = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
+            || std::env::current_exe().unwrap().parent().unwrap().to_path_buf(),
+            PathBuf::from,
+        );
+        let tree = Tree::new(&work_dir, "refs-using-decl-fallback", &[("main.cpp", &src[..])])
+            .expect("tree");
+        let root = tree.root().to_str().unwrap().to_owned();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.pp_record = true;
+        let ownership = Ownership {
+            owned: vec![root.as_bytes().to_vec()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        };
+        let request = Rename {
+            target: vec![b"a".to_vec(), b"f".to_vec()],
+            kind: TargetKind::Function,
+            new_name: b"g".to_vec(),
+            dependent: Dependent::Leave,
+        };
+        let (_, r) = tree
+            .parse(&obs, &opts, |u| {
+                assert_eq!(u.errors(), 0);
+                let main = u.main_file().expect("main file");
+                let subject = |p: &[u8]| p.to_vec();
+                slip_digest::map::with_input(u, &subject, |input| {
+                    let mut keys = Keys::new(input);
+
+                    // 1) Real `Role::UsingDecl` WITH a matching `UsingDeclaration` row:
+                    //    delegated to `followers::using_declaration` (no claim emitted here).
+                    let real_using = {
+                        let mut ctx = new_ctx(u, &mut keys, &ownership, &request);
+                        let (hits, _) = target::seeds(&mut ctx);
+                        let real_using = *hits
+                            .iter()
+                            .find(|r| r.role == Role::UsingDecl)
+                            .expect("real UsingDecl hit for `using a::f;`");
+                        assert!(ctx.named.old.iter().any(|d| {
+                            d.kind == DeclNameKind::UsingDeclaration && d.name == real_using.name
+                        }));
+                        claim(&mut ctx, &[real_using]);
+                        let sites = Sites::new(u, &ownership);
+                        let (_, delegated_claims, _, delegated_reports) =
+                            ctx.claims.finish(&|f| sites.file_ref(f), main).expect("finish");
+                        assert!(delegated_claims.is_empty() && delegated_reports.is_empty());
+                        real_using
+                    };
+
+                    // 2) Synthetic `Role::UsingDecl` pointing to a subject WITHOUT any
+                    //    matching `UsingDeclaration` row: fails closed with
+                    //    `refuse(unsupported_role)` + `Severity::Note` naming `using-decl`;
+                    //    pointing to a non-subject (`c::f`): claimed `keep`.
+                    let mut ctx = new_ctx(u, &mut keys, &ownership, &request);
+                    let (hits, _) = target::seeds(&mut ctx);
+                    let call_f = *hits.iter().find(|r| r.role == Role::Expr).expect("call f(1)");
+                    let call_other = *hits
+                        .iter()
+                        .find(|r| r.role == Role::Expr && r.name != call_f.name)
+                        .expect("call c::f(2)");
+                    let synth = |at: WrittenRef, referent| WrittenRef {
+                        role: Role::UsingDecl,
+                        name: at.name,
+                        first: at.name.lo,
+                        referent,
+                        global: false,
+                        via_using: false,
+                    };
+                    claim(
+                        &mut ctx,
+                        &[
+                            synth(call_f, real_using.referent),
+                            synth(call_other, call_other.referent),
+                        ],
+                    );
+                    let sites = Sites::new(u, &ownership);
+                    let (_, claims, _, reports) =
+                        ctx.claims.finish(&|f| sites.file_ref(f), main).expect("finish");
+                    assert_eq!(claims.len(), 2, "expected refuse + keep: {claims:?}");
+                    let refused = claims
+                        .iter()
+                        .find(|c| c.stance == Stance::Refuse)
+                        .expect("subject UsingDecl without follower row must refuse");
+                    assert_eq!(refused.reason, Reason::UnsupportedRole);
+                    let kept = claims
+                        .iter()
+                        .find(|c| c.stance == Stance::Keep)
+                        .expect("non-subject UsingDecl without follower row must keep");
+                    assert_ne!((kept.lo, kept.hi), (refused.lo, refused.hi));
+                    assert_eq!(reports.len(), 1, "expected one Note report: {reports:?}");
+                    assert_eq!(reports[0].severity, Severity::Note);
+                    assert_eq!(
+                        reports[0].place.map(|p| (p.lo, p.hi)),
+                        Some((refused.lo, refused.hi))
+                    );
+                    assert!(String::from_utf8_lossy(&reports[0].message).contains("`using-decl`"));
+                })
+                .expect("with_input");
+            })
+            .expect("parse");
+        r.expect("parsed");
     }
 }

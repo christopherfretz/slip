@@ -1152,6 +1152,207 @@ fn wp146_list_entries() {
         }
     }
     assert_eq!(got, ENTRIES, "\n{}", got.join("\n"));
+
+    // WP-150 stage 2 (additive `Fixed.through`): S9's owned header entered
+    // through a read-only includer names that includer; direct read-only
+    // declarations (S1) and dependency-macro declarations (S18) leave it empty.
+    let s9 = observer(&observers_dir("s9-u0"));
+    assert_eq!(s9.fixed.len(), 1);
+    assert!(
+        s9.fixed[0].through.ends_with(b"ro_inc.h"),
+        "expected ro_inc.h, got {:?}",
+        String::from_utf8_lossy(&s9.fixed[0].through)
+    );
+    for case in ["s1-u0", "s18-dep-macro"] {
+        let o = observer(&observers_dir(case));
+        assert!(!o.fixed.is_empty(), "{case}");
+        for f in &o.fixed {
+            assert!(
+                f.through.is_empty(),
+                "{case}: unexpected through {:?}",
+                String::from_utf8_lossy(&f.through)
+            );
+        }
+    }
+}
+
+fn fixed_through_entries(
+    files: &[(&str, &str)],
+    readonly: &[&str],
+) -> Vec<(String, String, String)> {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"fresh".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"old".to_vec()),
+    }])
+    .unwrap();
+    let snippet =
+        slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let ownership = Ownership {
+        owned: vec![b"/s".to_vec()],
+        readonly: readonly.iter().map(|r| format!("/s/{r}").into_bytes()).collect(),
+        rebuilt: Vec::new(),
+    };
+    let (out, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        let paths: Vec<Vec<u8>> = p
+            .sm
+            .file_ids()
+            .map(|f| p.path(f).map(|s: &str| format!("/s/{s}").into_bytes()).unwrap_or_default())
+            .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let out = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    let subject_path = |file: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                        paths.get(file.index()).cloned().unwrap_or_default()
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), sm, &subject_path);
+                    let input = Input { ast, sm, subject_path: &subject_path };
+                    let options = Options {
+                        rules: &rules,
+                        read_only: ReadOnly::files(&ro),
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: false,
+                        rule_use: true,
+                    };
+                    slip_digest::digest(&input, &options)
+                })
+                .expect("walk thread")
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        });
+        (out, p.errors)
+    })
+    .expect("snippet parses");
+    assert_eq!(errors, 0, "snippet had errors");
+    let strip = |b: &[u8]| {
+        let s = String::from_utf8_lossy(b);
+        s.strip_prefix("/s/").unwrap_or(&s).to_owned()
+    };
+    out.fixed.into_iter().map(|f| (f.name, strip(&f.file), strip(&f.through))).collect()
+}
+
+/// WP-150 stage 2 fix round 1 (SF1 #1-#5): `Fixed.through` include-chain rules:
+/// 1. Unguarded owned header reached through two read-only chains gives the
+///    first read-only includer, and flips when the include order is reversed.
+/// 2. A read-only file included through another read-only file gives empty `through`.
+/// 3. Nested read-only includers (`dep/outer.h -> dep/inner.h -> own/...`,
+///    including through an intermediate owned header) give the nearest
+///    read-only includer (`dep/inner.h`).
+/// 4. With `#pragma once`, the first read-only chain wins (both orders).
+/// 5. `through` is taken from the fixed entry's own declaration (`first_read_only`),
+///    not the entity's first declaration (`representative`).
+#[test]
+fn wp150_stage2_fixed_through_chains() {
+    let want = |name: &str, file: &str, through: &str| {
+        vec![(name.to_owned(), file.to_owned(), through.to_owned())]
+    };
+    let r1 = "#include \"../own/h.h\"\n";
+    let r2 = "#include \"../own/h.h\"\n";
+    let m12 = "#include \"dep/r1.h\"\n#include \"dep/r2.h\"\nint a = fresh::f(1);\n";
+    let m21 = "#include \"dep/r2.h\"\n#include \"dep/r1.h\"\nint a = fresh::f(1);\n";
+
+    // 1. Unguarded owned header reached through two read-only chains (both orders).
+    let unguarded = "namespace fresh { int f(int); }\n";
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", unguarded), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m12)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", unguarded), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m21)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r2.h"),
+    );
+
+    // 2. Read-only file included through a read-only file gives empty `through`.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("dep/inner.h", "namespace old { int h(int); }\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = old::h(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("old::h(int)", "dep/inner.h", ""),
+    );
+
+    // 3. Nested read-only includers give the nearest read-only includer
+    //    (both directly and across an intermediate owned header).
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "namespace fresh { int g(int); }\n"),
+                ("dep/inner.h", "#include \"../own/h.h\"\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = fresh::g(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::g(int)", "own/h.h", "dep/inner.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/leaf.h", "namespace fresh { int g(int); }\n"),
+                ("own/mid.h", "#include \"leaf.h\"\n"),
+                ("dep/inner.h", "#include \"../own/mid.h\"\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = fresh::g(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::g(int)", "own/leaf.h", "dep/inner.h"),
+    );
+
+    // 4. With `#pragma once`, the first chain wins (both orders).
+    let once_hdr = "#pragma once\nnamespace fresh { int f(int); }\n";
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", once_hdr), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m12)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", once_hdr), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m21)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r2.h"),
+    );
+
+    // 5. `through` is taken from the fixed entry's own declaration (`first_read_only`),
+    //    not the entity's first declaration (`representative` in owned `own/fwd.h`).
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/fwd.h", "namespace fresh { int f(int); }\n"),
+                ("own/via.h", "namespace fresh { int f(int); }\n"),
+                ("dep/ro.h", "#include \"../own/via.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/fwd.h\"\n#include \"dep/ro.h\"\nint a = fresh::f(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/via.h", "dep/ro.h"),
+    );
 }
 
 /// WP-144 (§3(b), section 34): on `existing/shared-detail`, the staying
@@ -1365,6 +1566,447 @@ fn wp144_probe_abort_on_using_directive() {
         indet_c.contains("template <class> int call_r1(type-parameter-0-0)"),
         "C: expected call_r1 indeterminate via route dir_cause, got: {indet_c:?}"
     );
+}
+
+/// WP-144 3rd-review N6 & N12 (fail-open mutations on `dirs` / `route`):
+/// - (1) Clean owned directive into `target`, followed by an aborted owned
+///   directive into `n1::...::n205` (which re-exports `target`, so both reach
+///   `target`): `clean[1]` is true while `clean[0]` is false, so `route` must
+///   still return `dir_cause` (kills N12: `clean[0] && clean[1]` ->
+///   `clean[0] || clean[1]`).
+/// - (2) Aborted owned directive into `n1::...::n205` BEFORE `m1..m205` warm
+///   `probe_memos.views`, followed by a clean owned directive to the SAME
+///   `n1::...::n205` AFTER `m1..m205`: `record_dir` hits the existing slot
+///   `(n205, true, Some(TOO_DEEP))` with `dir_cause = None` and must keep
+///   `Some(TOO_DEEP)` (kills `slot.2 = dir_cause`).
+/// - (3) Clean read-only directive (`dep.h`, view `false`) + aborted owned
+///   directive (`main.cpp`, view `true`): `clean[0]` is true while `clean[1]`
+///   is false, so `route` must still return `dir_cause` (kills N12 and kills
+///   setting `clean[own]` when `cause.is_some()`).
+/// - (4) Clean read-only directive (`dep.h`, view `false`, `clean[0] = true`)
+///   and clean owned directive to `target` (`clean[1] = true`) plus aborted owned
+///   directive to `n1::...::n205` (which re-exports `target`): both views are
+///   cleanly routed, so `call_r1` is NOT indeterminate (kills dropping
+///   `if clean[0] && clean[1] { None }`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "4-case directive merging and route-cause test")]
+fn wp144_probe_abort_clean_and_aborted_directives() {
+    use slip_model::declared::ExistingLocal;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use std::fmt::Write as _;
+
+    let mut deep_ns = String::new();
+    let mut deep_target = String::new();
+    for i in 1..=205 {
+        writeln!(deep_ns, "namespace n{i} {{").unwrap();
+        if i > 1 {
+            deep_target.push_str("::");
+        }
+        write!(deep_target, "n{i}").unwrap();
+    }
+    writeln!(deep_ns, "using namespace ::target;").unwrap();
+    for _ in 1..=205 {
+        deep_ns.push_str("}\n");
+    }
+
+    // Reopenings of `n1..n205` with local `static` members to warm
+    // `probe_memos.views` in ascending order during Pass 2.
+    let mut warm_deep = String::new();
+    for i in 1..=205 {
+        for j in 1..=i {
+            write!(warm_deep, "namespace n{j} {{ ").unwrap();
+        }
+        write!(warm_deep, "static int w{i}() {{ return {i}; }}").unwrap();
+        for _ in 1..=i {
+            warm_deep.push_str(" }");
+        }
+        warm_deep.push('\n');
+    }
+
+    let rule = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).unwrap();
+
+    let run_case = |dep_h: Option<String>, main_cpp: String| -> BTreeSet<String> {
+        let table = table.clone();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut files: Vec<(&str, &str)> = Vec::new();
+                if let Some(ref h) = dep_h {
+                    files.push(("dep.h", h.as_str()));
+                }
+                files.push(("main.cpp", main_cpp.as_str()));
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &files,
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                slip_kiln::snippet::parse(&snippet, |p| {
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let plain =
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                            .unwrap();
+                    let key =
+                        plain.iter().find(|r| r.name == "acme::s()").expect("missing acme::s()").id;
+                    let local = vec![ExistingLocal { key, file: b"main.cpp".to_vec() }];
+                    let own = if dep_h.is_some() {
+                        Own::Listed(vec!["dep.h".to_owned()])
+                    } else {
+                        Own::All
+                    };
+                    with_own(&input, &own, |ro| {
+                        let out = digest_under(&input, &table, ro, &[], &local);
+                        let d = common::digested(out);
+                        let (indet, _) = hard(&d);
+                        indet
+                    })
+                })
+                .expect("snippet parses")
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    // (1) Clean owned directive into `target` (`clean[1] = true`), followed by
+    // aborted owned directive into `n1::...::n205` (which re-exports `target`):
+    // kills N12 (`clean[0] && clean[1]` -> `clean[0] || clean[1]`).
+    let src_1 = format!(
+        "namespace target {{ int sym(int); int sym(double); }}\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace target;\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_1 = run_case(None, src_1);
+    assert!(
+        indet_1.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "1 (N12): expected call_r1 indeterminate, got: {indet_1:?}"
+    );
+    assert!(
+        !indet_1.contains("acme") && !indet_1.contains("ok()"),
+        "1 (N12): acme and ok() must stay clean, got: {indet_1:?}"
+    );
+
+    // (2) Aborted owned directive to `n1::...::n205` BEFORE `warm_deep`, then
+    // clean owned directive to the SAME `n1::...::n205` AFTER `warm_deep`:
+    // hits the same `(n205, true)` slot in `dirs[acme]` with `Some(TOO_DEEP)`
+    // then `None` (kills overwriting `slot.2 = dir_cause`).
+    let src_2 = format!(
+        "namespace target {{ int sym(int); int sym(double); }}\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         {warm_deep}\
+         namespace acme {{\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_2 = run_case(None, src_2);
+    assert!(
+        indet_2.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "2 (N6 reverse): expected call_r1 indeterminate, got: {indet_2:?}"
+    );
+
+    // (3) Clean read-only directive (`dep.h`, `clean[0] = true`) + aborted
+    // owned directive (`main.cpp`, view `true`): kills N12 (`clean[0] || clean[1]`)
+    // and kills setting `clean[own]` unconditionally when `cause.is_some()`.
+    let dep_3 = "namespace target { int sym(int); int sym(double); }\n\
+                 namespace acme { using namespace target; }\n"
+        .to_owned();
+    let src_3 = format!(
+        "#include \"dep.h\"\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_3 = run_case(Some(dep_3.clone()), src_3);
+    assert!(
+        indet_3.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "3 (N12 ro+aborted): expected call_r1 indeterminate, got: {indet_3:?}"
+    );
+
+    // (4) Clean read-only directive (`clean[0] = true`) + clean owned directive
+    // to `target` (`clean[1] = true`) + aborted owned directive to `deep_target`:
+    // both views are cleanly routed -> `call_r1` is NOT indeterminate!
+    let src_4 = format!(
+        "#include \"dep.h\"\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace target;\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_4 = run_case(Some(dep_3), src_4);
+    assert!(
+        !indet_4.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "4 (both clean): expected call_r1 CLEAN, got: {indet_4:?}"
+    );
+}
+
+/// WP-144 3rd-review E, K, M: a namespace nested >200 deep inside unnamed
+/// namespaces (so `probe_memos.views` stays cold during `ns_table` Pass 1 and
+/// `listed_res(target)` genuinely hits `DEPTH_LIMIT`):
+/// - (1) Unlisted `acme` containing 201 unnamed -> `namespace target {}`, with
+///   `relocate legacy => :: acme`, `relocate acme => :: modern`, and R2
+///   `r2_user::<using_directive modern>`: `target`'s `listed_cause` propagates
+///   upward via `stays_cause` (making `acme` indeterminate, kills E / `stays_cause`)
+///   and via `holds0_cause` (making `r2_user::<using_directive modern>`
+///   indeterminate via `ByKey::key_causes`, kills K / `holds0_cause`).
+/// - (2) `acme` opened in `dep.h` with clean `acme::x()` existing, NO clean
+///   mapped member, and 201 unnamed -> `namespace target { extern "C" void cf(); }`:
+///   `n_cause` on the C-linkage decl sets `target.holds1_cause`, propagating
+///   upward to `acme` so `legacy (the moved part of acme)` is indeterminate.
+/// - (3) `dep.h` opens 201 unnamed -> `namespace target {}` (`target.owned == false`,
+///   so `own_view_cause == None`), while `other::y()` is in `existing`:
+///   forward walk warms `w.keys` for `u1..u201`, so `target`'s own key forms
+///   cleanly EXCEPT for `i.listed_cause` at `ns_refs.rs:828` (kills M).
+/// - (4) `acme` itself IS listed in `existing` (`acme` at depth 1) with 201
+///   unnamed -> `namespace target { int g() { return 1; } }`: `p_listed` clears
+///   `direct_cause` in `listed_res`, so `acme` and `target` are NOT indeterminate.
+#[test]
+#[allow(clippy::too_many_lines, reason = "4-case 200-deep listed namespace probe-abort test")]
+fn wp144_probe_abort_deep_namespace_listed() {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use std::fmt::Write as _;
+
+    let make_deep = |inner: &str| -> String {
+        let mut s = String::new();
+        for _ in 0..201 {
+            s.push_str("namespace {\n");
+        }
+        writeln!(s, "namespace target {{ {inner} }}").unwrap();
+        for _ in 0..201 {
+            s.push_str("}\n");
+        }
+        s
+    };
+
+    let rule_acme = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let rule_modern = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"modern".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"acme".to_vec()),
+    };
+
+    let run_deep = |dep_h: Option<String>,
+                    main_cpp: String,
+                    rules: RuleTable,
+                    existing_name: &str|
+     -> BTreeSet<String> {
+        let existing_name = existing_name.to_owned();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut files: Vec<(&str, &str)> = Vec::new();
+                if let Some(ref h) = dep_h {
+                    files.push(("dep.h", h.as_str()));
+                }
+                files.push(("main.cpp", main_cpp.as_str()));
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &files,
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                slip_kiln::snippet::parse(&snippet, |p| {
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let plain =
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                            .unwrap();
+                    let key = plain
+                        .iter()
+                        .find(|r| r.name == existing_name)
+                        .unwrap_or_else(|| panic!("missing {existing_name}"))
+                        .id;
+                    let own = if dep_h.is_some() {
+                        Own::Listed(vec!["dep.h".to_owned()])
+                    } else {
+                        Own::All
+                    };
+                    with_own(&input, &own, |ro| {
+                        let out = digest_under(&input, &rules, ro, &[key], &[]);
+                        let d = common::digested(out);
+                        let (indet, _) = hard(&d);
+                        indet
+                    })
+                })
+                .expect("snippet parses")
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    // (1) Unlisted `acme` -> 201 unnamed -> `target {}`: kills dropping `listed_cause`
+    // in `stays_cause` (`acme`) and in `holds0_cause` (`r2_user::<using_directive modern>`).
+    let table_both = RuleTable::new(vec![rule_acme.clone(), rule_modern]).unwrap();
+    let src_1 = format!(
+        "namespace other {{ int y() {{ return 1; }} }}\n\
+         namespace acme {{\n{}\n}}\n\
+         namespace modern {{ int m() {{ return 4; }} }}\n\
+         namespace r2_user {{ using namespace modern; }}\n",
+        make_deep("")
+    );
+    let indet_1 = run_deep(None, src_1, table_both, "other::y()");
+    assert!(indet_1.contains("acme"), "1 (stays_cause): expected acme indeterminate: {indet_1:?}");
+    assert!(
+        indet_1.contains("r2_user::<using_directive modern>"),
+        "1 (holds0_cause): expected r2_user directive indeterminate: {indet_1:?}"
+    );
+    assert!(
+        !indet_1.contains("other")
+            && !indet_1.contains("modern")
+            && !indet_1.contains("modern::m()"),
+        "1: unrelated units must stay clean: {indet_1:?}"
+    );
+
+    // (2) C-linkage decl inside 201-deep `target` sets `holds1_cause` via `n_cause`.
+    let table_one = RuleTable::new(vec![rule_acme]).unwrap();
+    let dep_2 = "namespace acme { struct Dep {}; }\n".to_owned();
+    let src_2 = format!(
+        "#include \"dep.h\"\n\
+         namespace acme {{\n\
+           int x() {{ return 1; }}\n\
+           {}\n\
+         }}\n",
+        make_deep("extern \"C\" void cf();")
+    );
+    let indet_2 = run_deep(Some(dep_2), src_2, table_one.clone(), "acme::x()");
+    assert!(
+        indet_2.contains("legacy (the moved part of acme)"),
+        "2 (C-linkage holds1_cause): expected mapped view unit indeterminate: {indet_2:?}"
+    );
+    assert!(
+        !indet_2.contains("acme") && !indet_2.contains("acme::x()"),
+        "2: acme and acme::x() must stay clean: {indet_2:?}"
+    );
+
+    // (3) Read-only 201-deep `target` (`owned == false`, so `own_view_cause == None`):
+    // forward walk warms `u1..u201`, so `target` is indeterminate SOLELY via `i.listed_cause`
+    // in `ns_refs.rs:828`.
+    let dep_3 = make_deep("");
+    let src_3 = "#include \"dep.h\"\n\
+                 namespace other { int y() { return 1; } }\n\
+                 namespace acme { int g() { return 2; } }\n"
+        .to_owned();
+    let indet_3 = run_deep(Some(dep_3), src_3, table_one.clone(), "other::y()");
+    assert!(
+        indet_3.iter().any(|n| n.ends_with("::target")),
+        "3 (listed_cause -> probe_cause): expected ::target indeterminate: {indet_3:?}"
+    );
+    assert!(
+        !indet_3.contains("acme") && !indet_3.contains("acme::g()"),
+        "3: acme and acme::g() must stay clean: {indet_3:?}"
+    );
+
+    // (4) Listed `acme` enclosing 201 unnamed -> `target`: `p_listed` clears `direct_cause`,
+    // so `acme`, `target`, and `g` are NOT indeterminate.
+    let src_4 = format!("namespace acme {{\n{}\n}}\n", make_deep("int g() { return 1; }"));
+    let indet_4 = run_deep(None, src_4, table_one, "acme");
+    assert!(
+        indet_4.is_empty(),
+        "4 (listed ancestor clears direct_cause): expected NO indeterminate units, got: {indet_4:?}"
+    );
+}
+
+/// WP-144 3rd-review S1 & N1: on `existing/probe-abort-r1-direct-member`,
+/// `o`'s own key (via `query::Keys`) is clean in the unruled pre-image and
+/// `Indeterminate` in the post-image solely because `route()`'s direct-member
+/// arm calls `entity_view_res(x)` and merges `x`'s probe cause into
+/// `route_cause` (also exercising `query::Keys`'s eager depth-0 `ns_table`
+/// build for N1 when a non-namespace declaration is queried first).
+#[test]
+fn wp144_s1_route_direct_member_key_is_indeterminate() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::names::DeclNameView;
+
+    let dir = common::manifest().join("tests/rules/existing/probe-abort-r1-direct-member");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        let mut keys = slip_digest::query::Keys::new(input);
+        let o = input
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = input.ast.decls.get(d);
+                n.kind() == DeclKind::FunctionTemplate
+                    && matches!(input.ast.names.view(n.name()), DeclNameView::Identifier(s) if input.ast.symbols().as_str(s) == "o")
+            })
+            .expect("o in pre-image");
+        assert!(keys.key_id(o).is_ok(), "o's key in pre-image must be clean");
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let lines = lines_of(&dir).unwrap();
+    common::with_side(&dir, Side::B, |input| {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let t = table(&lines, &pre, &plain).unwrap();
+        let (existing, existing_local) = existing_of(&dir, &pre, &plain).unwrap();
+        let ro_list = readonly_of(&dir).unwrap().expect("readonly.txt");
+        with_own(input, &Own::Listed(ro_list), |ro| {
+            let mut keys =
+                slip_digest::query::Keys::with_rules(input, &t.table, ro, &existing, &existing_local);
+            let o = input
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let n = input.ast.decls.get(d);
+                    n.kind() == DeclKind::FunctionTemplate
+                        && matches!(input.ast.names.view(n.name()), DeclNameView::Identifier(s) if input.ast.symbols().as_str(s) == "o")
+                })
+                .expect("o in post-image");
+            assert!(
+                matches!(keys.key_id(o), Err(slip_digest::query::NoKey::Indeterminate(_))),
+                "S1: o's key in post-image must be indeterminate via route() direct-member cause, got: {:?}",
+                keys.key_id(o)
+            );
+        });
+    })
+    .unwrap();
 }
 
 const ENTRIES_CASES: &[&str] = &["places", "f1-rename-x"];

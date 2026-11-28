@@ -1,0 +1,4 @@
+spec: edits.md §9.5 (unreachable: a friend naming a member of a dependent specialisation whose qualifier names no single pattern — S2<T, int>::f — stays dependent in Elaborated and flags pattern subjects unreachable; WP-149)
+from: n::S2::f
+to: g
+kind: function
