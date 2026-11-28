@@ -1211,6 +1211,155 @@ fn wp144_dep_opened_listed_namespace_stays_and_existing_use() {
     assert_eq!(o.existing_use, slip_model::ExistingUse { existing: vec![0], local: Vec::new() });
 }
 
+/// WP-144 SF1: a probe abort on a using-directive (`using namespace n1::...::n205;`
+/// with `existing_local` non-empty and `existing` empty so Pass 1 does not warm
+/// `n1..n205`, making `probe_u(d)` abort at `DEPTH_LIMIT` while `d`'s real key
+/// forms cleanly):
+/// - (A) When `acme`'s classification (`stays`) depends on the directive, the
+///   directive, `acme`, and clean `acme::g()` are indeterminate (not `other`).
+/// - (B) When `acme` is cleanly decided (`existing_local` `acme::s()` and clean
+///   `acme::g()`), ONLY the directive is indeterminate — `acme`, `acme::s()`,
+///   `acme::g()`, and `ok()` are clean.
+/// - (C) When `acme` is cleanly decided and an R1 lookup `acme::sym(t)` routes
+///   through the aborted directive, `call_r1(T)` absorbs `dir_cause` via `route`
+///   while `acme`, `acme::s()`, `acme::g()`, and `ok()` remain clean.
+#[test]
+#[allow(clippy::too_many_lines, reason = "3-case using-directive probe-abort propagation test")]
+fn wp144_probe_abort_on_using_directive() {
+    use slip_model::declared::ExistingLocal;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use std::fmt::Write as _;
+
+    let mut deep_ns = String::new();
+    let mut target = String::new();
+    for i in 1..=205 {
+        writeln!(deep_ns, "namespace n{i} {{").unwrap();
+        if i > 1 {
+            target.push_str("::");
+        }
+        write!(target, "n{i}").unwrap();
+    }
+    writeln!(deep_ns, "int sym(int); int sym(double);").unwrap();
+    for _ in 1..=205 {
+        deep_ns.push_str("}\n");
+    }
+
+    let rule = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).unwrap();
+
+    let run_case = |src: &str, existing_local_name: &str| -> BTreeSet<String> {
+        let src = src.to_owned();
+        let existing_local_name = existing_local_name.to_owned();
+        let table = table.clone();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let files = [("main.cpp", src.as_str())];
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &files,
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                slip_kiln::snippet::parse(&snippet, |p| {
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let plain =
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                            .unwrap();
+                    let key = plain
+                        .iter()
+                        .find(|r| r.name == existing_local_name)
+                        .unwrap_or_else(|| panic!("missing {existing_local_name}"))
+                        .id;
+                    let local = vec![ExistingLocal { key, file: b"main.cpp".to_vec() }];
+                    let out = digest_under(&input, &table, ReadOnly::NO_FILE, &[], &local);
+                    let d = common::digested(out);
+                    let (indet, _) = hard(&d);
+                    indet
+                })
+                .expect("snippet parses")
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    // (A) `acme` has no clean existing member (`other::s()` is in `existing_local`):
+    // `acme`'s `stays` depends on the aborted directive.
+    let src_a = format!(
+        "{deep_ns}\
+         namespace other {{ static int s() {{ return 1; }} }}\n\
+         namespace acme {{\n\
+           using namespace {target};\n\
+           int g() {{ return 2; }}\n\
+         }}\n\
+         int ok() {{ return other::s(); }}\n"
+    );
+    let indet_a = run_case(&src_a, "other::s()");
+    assert!(
+        indet_a.iter().any(|n| n.starts_with("acme::<using_directive ")),
+        "A: expected directive indeterminate, got: {indet_a:?}"
+    );
+    assert!(
+        indet_a.contains("acme") && indet_a.contains("acme::g()"),
+        "A: expected acme and acme::g() indeterminate, got: {indet_a:?}"
+    );
+    assert!(
+        !indet_a.contains("other") && !indet_a.contains("other::s()") && !indet_a.contains("ok()"),
+        "A: unrelated units must not be indeterminate, got: {indet_a:?}"
+    );
+
+    // (B) `acme` is cleanly decided (`acme::s()` in `existing_local`, clean `acme::g()`),
+    // no R1 lookup through the directive: ONLY the directive is indeterminate.
+    let src_b = format!(
+        "{deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {target};\n\
+         }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_b = run_case(&src_b, "acme::s()");
+    assert_eq!(indet_b.len(), 1, "B: expected ONLY directive indeterminate, got: {indet_b:?}");
+    assert!(
+        indet_b.iter().next().unwrap().starts_with("acme::<using_directive "),
+        "B: expected directive indeterminate, got: {indet_b:?}"
+    );
+
+    // (C) `acme` is cleanly decided, WITH an R1 lookup `acme::sym(t)` routed through the
+    // aborted directive: directive AND `call_r1` are indeterminate, `acme`/`s`/`g`/`ok` are not.
+    let src_c = format!(
+        "{deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_c = run_case(&src_c, "acme::s()");
+    assert_eq!(indet_c.len(), 2, "C: expected directive + call_r1 indeterminate, got: {indet_c:?}");
+    assert!(
+        indet_c.iter().any(|n| n.starts_with("acme::<using_directive ")),
+        "C: expected directive indeterminate, got: {indet_c:?}"
+    );
+    assert!(
+        indet_c.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "C: expected call_r1 indeterminate via route dir_cause, got: {indet_c:?}"
+    );
+}
+
 const ENTRIES_CASES: &[&str] = &["places", "f1-rename-x"];
 const ENTRIES: &[&str] = &[
     "places: made fresh::C rule 0 main.cpp:5:26",

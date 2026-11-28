@@ -1,0 +1,9 @@
+# `acme::inner` and enclosing `acme` both have `owned = true`, `stays = false`,
+# so `f`'s aborted probe propagates to `inner`, `acme`, and their members (not `other`).
+indeterminate acme
+indeterminate acme::h()
+indeterminate acme::inner
+indeterminate acme::inner::g()
+indeterminate template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)
+indeterminate u()

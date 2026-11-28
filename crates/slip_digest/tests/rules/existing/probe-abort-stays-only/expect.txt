@@ -1,0 +1,8 @@
+# `acme` is opened only in owned `b.cpp` (`owned = true`), holds dependency member `dep_m`
+# (`holds[0] = true` cleanly), yet `stays = false` depends on `f`'s abort -> `acme`'s `own_view` depends on `stays_cause`.
+indeterminate acme
+indeterminate acme (the dependency's part of acme)
+indeterminate acme::g()
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate u()

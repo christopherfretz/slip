@@ -1,0 +1,14 @@
+# All files owned: `Dep` and `h` are clean mapped members, so `holds1_cause` is None.
+removed acme::Dep
+removed acme::h(double)
+removed acme::h(int)
+added acme::Dep
+added acme::h(double)
+added acme::h(int)
+removed r2_user::<using_directive legacy>
+added r2_user::<using_directive legacy (the part the rule moves)>
+removed u(acme::Dep *)
+added u(acme::Dep *)
+changed template <class> int call_r1(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

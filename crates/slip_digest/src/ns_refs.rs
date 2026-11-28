@@ -95,16 +95,21 @@ pub(crate) struct NsRefState {
 
 /// One namespace entity.
 #[derive(Clone, Copy, Debug, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent classification bits of a namespace")]
 struct NsInfo {
     /// Its own ownership (`Walk::owned`).
     owned: bool,
+    /// WP-144 amendment 4: listed whole (directly or through an enclosing
+    /// namespace).
+    listed: bool,
+    /// Probe-abort cause when `listed == false` and `listed_res` aborted.
+    listed_cause: Option<Cause>,
     /// WP-144 amendment 3: listed whole, or holds an existing member or a
     /// nested namespace that stays.
     stays: bool,
-    /// WP-144 W1: probe-abort cause from `listed` or a member's `existing`
-    /// check under this namespace, propagated upward so the namespace unit
-    /// is indeterminate if a probe aborted.
-    probe_cause: Option<Cause>,
+    /// Probe-abort cause when `stays == false` and an aborted probe could
+    /// have made `stays == true`; propagates upward to enclosing namespaces.
+    stays_cause: Option<Cause>,
     /// Some declaration of it is `inline`.
     inline: bool,
     /// Its enclosing namespace entity (`None`: the global namespace, or
@@ -114,11 +119,29 @@ struct NsInfo {
     /// or a read-only opening (`!in_owned_file`) or listed namespace for
     /// `[0]`.
     member: [bool; 2],
+    /// Cleanly has a member in the mapped view (`[1]`): a member whose
+    /// probe succeeded as non-existing (or a C-linkage decl in an owned
+    /// file under a cleanly non-listed namespace).
+    clean_member_mapped: bool,
     /// By view: it holds something (A4; WP-140 review F3): a member of
     /// that view, or a nested namespace that holds something in that view,
     /// transitively. An opening alone holds nothing (unless read-only or
     /// listed).
     holds: [bool; 2],
+    /// Cleanly holds something in the mapped view (`[1]`), transitively.
+    clean_holds_mapped: bool,
+    /// Probe-abort cause when `holds[0] == false` and an aborted probe
+    /// could have made `holds[0] == true`; propagates upward to enclosing
+    /// namespaces.
+    holds0_cause: Option<Cause>,
+    /// Probe-abort cause when `holds[1] == true` solely due to aborted
+    /// probe(s) (no clean mapped member or child); propagates upward to
+    /// enclosing namespaces.
+    holds1_cause: Option<Cause>,
+    /// WP-144 W1 / MF1: probe-abort cause for `ns`'s own key, non-`None`
+    /// only when `ns`'s own classification (`listed`, or `own_view` via
+    /// `stays` when owned) depended on an aborted probe.
+    probe_cause: Option<Cause>,
 }
 
 impl NsInfo {
@@ -168,9 +191,9 @@ struct Table {
     /// the directive, `None` for no file): the namespaces nominated there.
     named: HashMap<(Option<DeclId>, Option<FileId>), BTreeSet<DeclId>>,
     /// By enclosing namespace entity: the namespaces its using-directives
-    /// nominate, each with the directive's ownership by path (`true`:
-    /// owned).
-    dirs: HashMap<DeclId, Vec<(DeclId, bool)>>,
+    /// nominate, each with the directive's view (`true`: mapped) and any
+    /// probe-abort cause from deciding that view.
+    dirs: HashMap<DeclId, Vec<(DeclId, bool, Option<Cause>)>>,
     /// By namespace entity: its inline namespaces.
     inline_children: HashMap<DeclId, Vec<DeclId>>,
 }
@@ -212,7 +235,7 @@ impl Table {
                 if m == c {
                     return Some(true);
                 }
-                for &(x, _) in self.dirs.get(&m).into_iter().flatten() {
+                for &(x, _, _) in self.dirs.get(&m).into_iter().flatten() {
                     stack.push(x);
                 }
             }
@@ -227,6 +250,9 @@ struct ByKey {
     /// A namespace that holds something in a view whose key cannot be
     /// formed: whether it is in some `E(k)` is not known.
     cause: Option<Cause>,
+    /// Per-key probe-abort causes: a namespace whose membership in `E(k)`
+    /// depended on an aborted probe (`holds0_cause` or `holds1_cause`).
+    key_causes: HashMap<Digest, Cause>,
 }
 
 /// One reading of a whole-namespace reference that is not whole (the
@@ -355,13 +381,17 @@ impl Walk<'_> {
         }
         let table = self.ns_table();
         let set = table.inline_set(ns);
+        let holds1_cause = table.info.get(&ns).and_then(|i| i.holds1_cause);
         let mut views: Vec<bool> = Vec::new();
+        let mut route_cause: Option<Cause> = None;
         let mut every = found.is_empty();
         if every && count {
             self.ns_refs.no_referent += 1;
         }
         for &f in found {
-            match self.route(&table, &set, f) {
+            let (r, c) = self.route(&table, &set, f);
+            route_cause = route_cause.or(c);
+            match r {
                 Route::Views(v) => views.extend(v),
                 Route::Unknown => {
                     if count {
@@ -377,29 +407,41 @@ impl Walk<'_> {
             keys.iter().filter(|(v, _)| every || views.contains(v)).map(|&(_, id)| id).collect();
         ids.sort();
         ids.dedup();
-        Some((ids, keys_cause(self, ns)))
+        Some((ids, keys_cause(self, ns).or(holds1_cause).or(route_cause)))
     }
 
     /// The route of found declaration `f` through `set`, the named
-    /// namespace's inline set (addendum 2, in its order).
-    fn route(&mut self, table: &Table, set: &[DeclId], f: DeclId) -> Route {
+    /// namespace's inline set (addendum 2, in its order), together with any
+    /// probe-abort cause from a reaching using-directive whose view was not
+    /// already shadowed by clean directives in both views.
+    fn route(&mut self, table: &Table, set: &[DeclId], f: DeclId) -> (Route, Option<Cause>) {
         let ast = self.ast;
         let e = self.entity(ast.strip_shadow(f));
-        let Some(c) = self.enclosing_namespace(e) else { return Route::Unknown };
+        let Some(c) = self.enclosing_namespace(e) else { return (Route::Unknown, None) };
         if set.contains(&c) {
-            return Route::Views(vec![self.entity_view(e)]);
+            return (Route::Views(vec![self.entity_view(e)]), None);
         }
         let mut views = Vec::new();
+        let mut clean = [false; 2];
+        let mut dir_cause: Option<Cause> = None;
         for &n in set {
-            for &(t, own) in table.dirs.get(&n).into_iter().flatten() {
+            for &(t, own, cause) in table.dirs.get(&n).into_iter().flatten() {
                 match table.reaches(t, c) {
-                    Some(true) => views.push(own),
+                    Some(true) => {
+                        views.push(own);
+                        if cause.is_none() {
+                            clean[usize::from(own)] = true;
+                        } else {
+                            dir_cause = dir_cause.or(cause);
+                        }
+                    }
                     Some(false) => {}
-                    None => return Route::Unknown,
+                    None => return (Route::Unknown, None),
                 }
             }
         }
-        if views.is_empty() { Route::Unknown } else { Route::Views(views) }
+        let cause = if clean[0] && clean[1] { None } else { dir_cause };
+        if views.is_empty() { (Route::Unknown, None) } else { (Route::Views(views), cause) }
     }
 
     /// The namespace entity `d` is a member of, through transparent
@@ -484,10 +526,11 @@ impl Walk<'_> {
         };
         let named = self.named_by(&table, d, ns);
         let by_key = self.ns_by_key();
+        let by_cause = cause.or(by_key.cause).or_else(|| by_key.key_causes.get(&id).copied());
         if missing(&by_key, &id, &named).next().is_none() {
-            Reading::Unit(id, cause.or(by_key.cause))
+            Reading::Unit(id, by_cause)
         } else {
-            Reading::Part(id, ni.own_view(), cause.or(by_key.cause))
+            Reading::Part(id, ni.own_view(), by_cause)
         }
     }
 
@@ -584,7 +627,7 @@ impl Walk<'_> {
         let mut info_of: HashMap<DeclId, NsInfo> = HashMap::new();
         let mut order = Vec::new();
         let mut named: HashMap<(Option<DeclId>, Option<FileId>), BTreeSet<DeclId>> = HashMap::new();
-        let mut dirs: HashMap<DeclId, Vec<(DeclId, bool)>> = HashMap::new();
+        let mut dirs: HashMap<DeclId, Vec<(DeclId, bool, Option<Cause>)>> = HashMap::new();
         let mut seen: HashSet<DeclId> = HashSet::new();
         let ids: Vec<DeclId> = ast.decls.ids().collect();
         // Pass 1: namespaces (`owned`, `listed`, from chains alone).
@@ -614,12 +657,19 @@ impl Walk<'_> {
                 e,
                 NsInfo {
                     owned,
+                    listed,
+                    listed_cause,
                     stays: listed,
-                    probe_cause: listed_cause,
+                    stays_cause: if listed { None } else { listed_cause },
                     inline,
                     parent,
                     member: [listed, false],
+                    clean_member_mapped: false,
                     holds: [false; 2],
+                    clean_holds_mapped: false,
+                    holds0_cause: if listed { None } else { listed_cause },
+                    holds1_cause: None,
+                    probe_cause: None,
                 },
             );
             order.push(e);
@@ -654,14 +704,11 @@ impl Walk<'_> {
                         self.rebuilt_reference(d, t);
                     }
                     let (view, dir_cause) = self.mapped_res(d);
-                    if let Some(c) = dir_cause
-                        && let Some(i) = info_of.get_mut(&n)
-                    {
-                        i.probe_cause = i.probe_cause.or(Some(c));
-                    }
                     let v = dirs.entry(n).or_default();
-                    if !v.contains(&(t, view)) {
-                        v.push((t, view));
+                    if let Some(slot) = v.iter_mut().find(|(et, ev, _)| *et == t && *ev == view) {
+                        slot.2 = slot.2.or(dir_cause);
+                    } else {
+                        v.push((t, view, dir_cause));
                     }
                 }
             }
@@ -694,11 +741,19 @@ impl Walk<'_> {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {
-                    let (n_listed, n_cause) = self.listed_res(n);
-                    let b = self.in_owned_file(d) && !n_listed;
+                    let in_owned = self.in_owned_file(d);
+                    let (n_listed, n_cause) =
+                        if in_owned { self.listed_res(n) } else { (false, None) };
+                    let b = in_owned && !n_listed;
                     if let Some(i) = info_of.get_mut(&n) {
                         i.member[usize::from(b)] = true;
-                        i.probe_cause = i.probe_cause.or(n_cause);
+                        if b {
+                            if let Some(c) = n_cause {
+                                i.holds1_cause = i.holds1_cause.or(Some(c));
+                            } else {
+                                i.clean_member_mapped = true;
+                            }
+                        }
                     }
                 }
                 continue;
@@ -717,14 +772,22 @@ impl Walk<'_> {
                 i.member[usize::from(b)] = true;
                 if ex_e {
                     i.stays = true;
+                } else if b {
+                    if let Some(c) = ex_cause {
+                        i.stays_cause = i.stays_cause.or(Some(c));
+                        i.holds0_cause = i.holds0_cause.or(Some(c));
+                        i.holds1_cause = i.holds1_cause.or(Some(c));
+                    } else {
+                        i.clean_member_mapped = true;
+                    }
                 }
-                i.probe_cause = i.probe_cause.or(ex_cause);
             }
         }
         order.sort();
-        // A4 / WP-144 amendment 3: what a namespace holds and whether it
-        // stays, deepest first, so that a nested namespace's answer is
-        // known before its parent's.
+        // A4 / WP-144 amendment 3 / MF1: what a namespace holds, whether it
+        // stays, and which classification bits depended on an aborted probe,
+        // deepest first, so that a nested namespace's answer is known before
+        // its parent's.
         let depth = |n: DeclId| {
             let mut k = 0usize;
             let mut at = info_of.get(&n).and_then(|i| i.parent);
@@ -744,14 +807,36 @@ impl Walk<'_> {
             let Some(mut i) = info_of.get(&n).copied() else { continue };
             i.holds[0] |= i.member[0];
             i.holds[1] |= i.member[1];
+            i.clean_holds_mapped |= i.clean_member_mapped;
+            // Clear any uncertainty bit that clean evidence already decided.
+            if i.listed {
+                i.listed_cause = None;
+            }
+            if i.stays {
+                i.stays_cause = None;
+            }
+            if i.holds[0] {
+                i.holds0_cause = None;
+            }
+            if !i.holds[1] || i.clean_holds_mapped {
+                i.holds1_cause = None;
+            }
+            // A namespace's own key carries a probe cause iff its own
+            // classification (`listed`, or `own_view` via `stays` when owned)
+            // depended on an aborted probe.
+            let own_view_cause = if i.owned { i.stays_cause } else { None };
+            i.probe_cause = i.listed_cause.or(own_view_cause);
             info_of.insert(n, i);
             if let Some(p) = i.parent
                 && let Some(pi) = info_of.get_mut(&p)
             {
                 pi.holds[0] |= i.holds[0];
                 pi.holds[1] |= i.holds[1];
+                pi.clean_holds_mapped |= i.clean_holds_mapped;
                 pi.stays |= i.stays;
-                pi.probe_cause = pi.probe_cause.or(i.probe_cause);
+                pi.stays_cause = pi.stays_cause.or(i.stays_cause);
+                pi.holds0_cause = pi.holds0_cause.or(i.holds0_cause);
+                pi.holds1_cause = pi.holds1_cause.or(i.holds1_cause);
                 if i.inline {
                     inline_children.entry(p).or_default().push(n);
                 }
@@ -775,41 +860,52 @@ impl Walk<'_> {
         let aborts = self.aborts;
         let mut map: HashMap<Digest, Vec<DeclId>> = HashMap::new();
         let mut cause = None;
+        let mut key_causes: HashMap<Digest, Cause> = HashMap::new();
         for &n in &table.order {
             let Some(&ni) = table.info.get(&n) else { continue };
             for view in [false, true] {
-                if !ni.exists(view) {
+                let holds_cause = if view { ni.holds1_cause } else { ni.holds0_cause };
+                if !ni.exists(view) && holds_cause.is_none() {
                     continue;
                 }
                 match self.ns_view_key(n, view) {
                     KeyRes::Key { id, .. } => {
-                        let v = map.entry(id).or_default();
-                        if !v.contains(&n) {
-                            v.push(n);
+                        if ni.exists(view) {
+                            let v = map.entry(id).or_default();
+                            if !v.contains(&n) {
+                                v.push(n);
+                            }
+                        }
+                        if let Some(c) = holds_cause {
+                            key_causes.entry(id).or_insert(c);
                         }
                     }
                     KeyRes::None(c) => cause = cause.or(Some(c.unwrap_or(NO_VIEW_KEY))),
                 }
             }
         }
-        let b = Arc::new(ByKey { map, cause });
+        let b = Arc::new(ByKey { map, cause, key_causes });
         if self.aborts == aborts {
             self.ns_refs.by_key = Some(Arc::clone(&b));
         }
         b
     }
 
-    /// Whether namespace `n` holds something in `view` (`true`: owned):
-    /// an entity of that ownership keyed under it, or a nested namespace
-    /// that holds something in that view, transitively (A4; WP-140 review
-    /// F3). Made from every declaration of the AST (`ns_table`), so it
-    /// does not depend on the order the walk keys entities in. The one
-    /// predicate of a view's existence: `E(k)`, R1's and R2's view keys,
-    /// and `units::view_units`.
-    pub(crate) fn ns_holds(&mut self, n: DeclId, view: bool) -> bool {
+    /// Whether namespace `n` holds something in `view` (`true`: mapped/owned):
+    /// an entity of that view keyed under it, or a nested namespace that
+    /// holds something in that view, transitively (A4; WP-140 review F3),
+    /// together with any probe-abort cause when the existence of `view` on
+    /// `n` depended on an aborted probe. Made from every declaration of the
+    /// AST (`ns_table`), so it does not depend on the order the walk keys
+    /// entities in. The one predicate of a view's existence: `E(k)`, R1's
+    /// and R2's view keys, and `units::view_units`.
+    pub(crate) fn ns_holds_res(&mut self, n: DeclId, view: bool) -> (bool, Option<Cause>) {
         let n = self.entity(n);
         let table = self.ns_table();
-        table.info.get(&n).is_some_and(|i| i.holds[usize::from(view)])
+        table.info.get(&n).map_or((false, None), |i| {
+            let c = if view { i.holds1_cause } else { i.holds0_cause };
+            (i.holds[usize::from(view)], c)
+        })
     }
 
     /// R2's guard, by key (Addendum 3): a reference to `ns` that R2
@@ -827,6 +923,7 @@ impl Walk<'_> {
             [(_, k)] => {
                 let by_key = self.ns_by_key();
                 by_key.cause.is_none()
+                    && !by_key.key_causes.contains_key(k)
                     && by_key.map.get(k).is_none_or(|v| v.iter().all(|&n| n == ns))
             }
             _ => false,

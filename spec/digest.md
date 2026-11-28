@@ -815,11 +815,21 @@ key formed in probe writing (mapped or unmapped by its own `mapped(e)`);
 (d) probe memos (types, keys, views, content digests, constants) are kept
 separate from the walk's main memos, and probe work writes no `rule_use`
 or `bytes`; (e) when either existing list is non-empty and a probe aborts
-(depth limit, cycle, or any cause), the candidate entity's own key (and
-any enclosing namespace whose `ns_table` classification depended on the
-aborted probe) receives that cause so the unit is indeterminate (never
-`Verified`, even when the main walk's memo allows the entity's real key
-to form cleanly; WP-144 W1). The namespace table is built in two passes
+(depth limit, cycle, or any cause), the candidate entity's own key
+receives that cause so its unit is indeterminate (never `Verified`, even
+when the main walk's memo allows the entity's real key to form cleanly;
+WP-144 W1). A probe cause reaches a namespace's own key **only** when
+that namespace's own classification (`listed`, or `own_view` via `stays`
+when owned) depended on the aborted probe — i.e., no clean evidence
+(such as a read-only opening, a clean existing member, or a clean staying
+child) had already decided it; when it did depend on the abort, the cause
+stays on the namespace's key and its members inherit it. Likewise, an
+aborted probe's cause propagates to an enclosing namespace's `stays`,
+`holds[0]`, or `holds[1]` only when clean evidence did not already decide
+that bit, to a mapped view unit / R1 / R2 (`E(k)`) only when `holds[0]`
+or `holds[1]` depended on the abort, and to an R1 lookup routed through
+an aborted using-directive only when clean directives did not already
+route both views (WP-144 MF1). The namespace table is built in two passes
 that never re-enter it: pass 1 records namespaces (`owned`, `listed` for
 any named namespace owned or not, read-only openings), and pass 2
 classifies members and using-directives using probes. Nothing depends on

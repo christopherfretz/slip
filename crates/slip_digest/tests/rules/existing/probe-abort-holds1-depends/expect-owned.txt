@@ -1,0 +1,7 @@
+# All files owned: `Dep` is now a clean mapped member, so `clean_holds_mapped = true` and `holds[1]` no longer depends on `f`.
+removed acme::Dep
+added acme::Dep
+removed u(acme::Dep *)
+added u(acme::Dep *)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)

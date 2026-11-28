@@ -4724,13 +4724,21 @@ fn wp144_existing_local_two_observers_verified() {
     assert_eq!(report.verdict(), RunVerdict::Verified);
 }
 
-// WP-144 W1 (regression test; also kills R4): a probe that aborts at
-// `DEPTH_LIMIT` (because `probe_memos` starts empty while the main walk's
-// `type_memo` was warmed by `w1..w70`) must NOT answer "not existing" and
-// let a colliding `legacy::x(T70) -> acme::x(T70)` verify. Instead, `x`'s
-// key receives the probe-abort cause (`walk/depth`), making `b.cpp`
-// indeterminate (`Unverifiable`) and the run `NotVerified`.
+// WP-144 W1 + SF1 (regression test): a probe that aborts at `DEPTH_LIMIT`
+// (because `probe_memos` starts empty while the main walk's `type_memo` was
+// warmed by `w1..w70`) must NOT answer "not existing" and let a colliding
+// `legacy::x(T70) -> acme::x(T70)` verify. Instead, `x`'s key receives the
+// probe-abort cause (`walk/depth`), making `b.cpp` indeterminate and the run
+// `NotVerified`.
+// - In `b.cpp`, `acme` has no clean existing member or read-only opening, so
+//   `acme`'s own classification (`stays`) also depends on `x`'s aborted probe:
+//   `legacy`, `legacy::g()`, and `legacy::x(...)` are indeterminate while
+//   unrelated global `w1..w70` are not.
+// - In `c.cpp`, `acme` is cleanly decided by existing `acme::k()` and moved
+//   `acme::g()`: ONLY `legacy::x(...)` is indeterminate — `acme`, `acme::k()`,
+//   `legacy::g()`, and `u()` are NOT indeterminate (MF1 / SF1).
 #[test]
+#[allow(clippy::too_many_lines, reason = "3-observer end-to-end W1 + MF1 verify-job test")]
 fn wp144_probe_abort_at_depth_limit_is_not_verified() {
     use slip_cli::image::Side;
     use slip_verify::run::{Header, MapShard, Report, RunVerdict};
@@ -4749,29 +4757,41 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
     }
 
     let a_pre = format!(
-        "{common}namespace legacy {{\n{ys}}}\nnamespace acme {{\n  inline int x(T70) {{ return 1; }}\n}}\n"
+        "{common}namespace legacy {{\n{ys}}}\nnamespace acme {{\n  int k() {{ return 7; }}\n  inline int x(T70) {{ return 1; }}\n}}\n"
     );
-    let a_post =
-        format!("{common}namespace acme {{\n{ys}  inline int x(T70) {{ return 1; }}\n}}\n");
+    let a_post = format!(
+        "{common}namespace acme {{\n{ys}  int k() {{ return 7; }}\n  inline int x(T70) {{ return 1; }}\n}}\n"
+    );
     let b_pre = format!(
         "{common}namespace legacy {{\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\n"
     );
     let b_post = format!(
         "{common}namespace acme {{\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\n"
     );
+    let c_pre = format!(
+        "{common}namespace acme {{\n  int k() {{ return 7; }}\n}}\nnamespace legacy {{\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\nint u() {{ return acme::k() + legacy::g(); }}\n"
+    );
+    let c_post = format!(
+        "{common}namespace acme {{\n  int k() {{ return 7; }}\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\nint u() {{ return acme::k() + acme::g(); }}\n"
+    );
 
-    let tree = Tree::new("wp144-w1-depth", &[("a.cpp", &a_pre), ("b.cpp", &b_pre)]);
+    let tree =
+        Tree::new("wp144-w1-depth", &[("a.cpp", &a_pre), ("b.cpp", &b_pre), ("c.cpp", &c_pre)]);
     write(&tree.post.join("a.cpp"), &a_post);
     write(&tree.post.join("b.cpp"), &b_post);
+    write(&tree.post.join("c.cpp"), &c_post);
     let oa = tree.observer_of("a.cpp", &[]);
     let ob = tree.observer_of("b.cpp", &[]);
+    let oc = tree.observer_of("c.cpp", &[]);
     tree.map(&oa);
     tree.map(&ob);
+    tree.map(&oc);
     let (ma, first_map_id) = tree.stored_map(&oa);
     let (mb, second_map_id) = tree.stored_map(&ob);
+    let (mc, third_map_id) = tree.stored_map(&oc);
 
-    // Pre-image key of `acme::x(T70)` from `a.cpp`.
-    let x_key = tree
+    // Pre-image keys of `acme::x(T70)` and `acme::k()` from `a.cpp`.
+    let a_recs = tree
         .image()
         .parse(&oa, Side::Pre, Phase::Map, 0, |input| {
             slip_digest::records::records(
@@ -4785,33 +4805,74 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
         })
         .unwrap()
         .1
-        .unwrap()
-        .into_iter()
-        .find(|r| r.name.starts_with("acme::x("))
-        .expect("acme::x(T70)")
-        .id;
+        .unwrap();
+    let x_key = a_recs.iter().find(|r| r.name.starts_with("acme::x(")).expect("acme::x(T70)").id;
+    let k_key = a_recs.iter().find(|r| r.name == "acme::k()").expect("acme::k()").id;
+    let mut existing = vec![x_key, k_key];
+    existing.sort();
 
     let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
         .unwrap()
         .with_files(Some(tree.files(&[])))
-        .with_existing(vec![x_key], vec![])
+        .with_existing(existing, vec![])
         .unwrap();
     declared.validate().unwrap();
     let params = tree.params(declared.clone());
     let va = tree.verify_with(&oa, &params).unwrap();
     let vb = tree.verify_with(&ob, &params).unwrap();
+    let vc = tree.verify_with(&oc, &params).unwrap();
 
     // `a.cpp` warmed `probe_memos` via `y1..y70` in `acme`, so `a.cpp` verifies.
     assert_eq!(kind(&va), VerdictKind::Verified, "{}", reason(&va));
+
     // `b.cpp` must NOT verify: probing `acme::x(T70)` aborts at `DEPTH_LIMIT`,
-    // giving `x`'s key `walk/depth` (indeterminate -> Mismatch with Indeterminate finding).
+    // and `acme`'s own `stays` depended on it (`legacy`, `legacy::g()`, and
+    // `legacy::x(...)` are indeterminate; unrelated `w1..w70` are not).
     assert_ne!(kind(&vb), VerdictKind::Verified, "W1: b.cpp must not verify!");
     assert_eq!(kind(&vb), VerdictKind::Mismatch, "{}", reason(&vb));
+    let b_indet: Vec<&str> = vb
+        .verdict
+        .as_ref()
+        .unwrap()
+        .findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::Indeterminate)
+        .map(|f| f.name.as_str())
+        .collect();
     assert!(
-        vb.verdict.as_ref().unwrap().findings.iter().any(|f| f.kind == FindingKind::Indeterminate),
-        "expected Indeterminate finding in b.cpp, got: {:?}",
-        vb.verdict
+        b_indet.iter().any(|n| n.starts_with("legacy::x(")),
+        "expected legacy::x(...) indeterminate in b.cpp, got: {b_indet:?}"
     );
+    assert!(
+        b_indet.contains(&"legacy") && b_indet.contains(&"legacy::g()"),
+        "expected legacy and legacy::g() indeterminate in b.cpp (acme classification depended on abort), got: {b_indet:?}"
+    );
+    assert!(
+        !b_indet.iter().any(|n| n.starts_with('w')),
+        "unrelated global w* must not be indeterminate in b.cpp, got: {b_indet:?}"
+    );
+
+    // `c.cpp` must NOT verify either, and because `acme` is cleanly decided
+    // (`acme::k()` sets `stays`/`holds[0]`, `acme::g()` sets `clean_holds_mapped`),
+    // ONLY `legacy::x(...)` is indeterminate — NOT `acme`, `acme::k()`,
+    // `legacy::g()`, or `u()`.
+    assert_eq!(kind(&vc), VerdictKind::Mismatch, "{}", reason(&vc));
+    let c_findings = &vc.verdict.as_ref().unwrap().findings;
+    let c_indet: Vec<&str> = c_findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::Indeterminate)
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(
+        c_indet.len(),
+        1,
+        "expected ONLY legacy::x(...) indeterminate in c.cpp, got findings: {c_findings:?}"
+    );
+    assert!(
+        c_indet[0].starts_with("legacy::x("),
+        "expected legacy::x(...) indeterminate in c.cpp, got: {c_indet:?}"
+    );
+    assert_eq!(c_findings.len(), 1, "expected no other findings in c.cpp, got: {c_findings:?}");
 
     let header = Header {
         plan: Digest([7; 32]),
@@ -4821,7 +4882,7 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
         image: Vec::new(),
         limit: 64,
         locate: 16,
-        plan_observers: 2,
+        plan_observers: 3,
         run: Vec::new(),
     };
     let mut report = Report::new(header, &declared);
@@ -4836,6 +4897,12 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
         &ob.main.path,
         Some(&vb),
         Some(MapShard::Read { status: mb.outcome.status, id: second_map_id }),
+    );
+    report.add(
+        &oc.id,
+        &oc.main.path,
+        Some(&vc),
+        Some(MapShard::Read { status: mc.outcome.status, id: third_map_id }),
     );
     assert_eq!(report.verdict(), RunVerdict::NotVerified);
 }

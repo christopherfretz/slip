@@ -628,6 +628,9 @@ impl Walk<'_> {
         let e = self.entity(d);
         if self.ast.decls.get(e).kind() == DeclKind::Namespace {
             debug_assert_eq!(self.probe, 0, "namespace queried without explicit view in probe");
+            if self.probe > 0 {
+                return (false, None);
+            }
             self.ns_own_view_res(e)
         } else {
             self.mapped_res(e)

@@ -919,7 +919,8 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     for (i, e) in views {
         let KeyRes::Key { id: own, .. } = w.key(e) else { continue };
         let view = !w.ns_own_view(e);
-        if !w.ns_holds(e, view) {
+        let (holds, holds_cause) = w.ns_holds_res(e, view);
+        if !holds {
             continue;
         }
         let stays = w.ns_stays(e);
@@ -939,6 +940,9 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
                 // which the own unit already holds (`write`). No source
                 // makes the two differ.
                 if let Some(c) = cause {
+                    u.cause = Some(merge(u.cause, c));
+                }
+                if let Some(c) = holds_cause {
                     u.cause = Some(merge(u.cause, c));
                 }
                 if view {
