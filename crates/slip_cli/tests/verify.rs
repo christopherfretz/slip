@@ -2460,3 +2460,88 @@ fn wp173_old_kiln_pin_plan_and_map_run_are_refused() {
     );
     assert_eq!(f.verify_runs(&cur_plan_hex), before_verify_runs, "no verify run on refusal");
 }
+
+// WP-144 (PR 2b) end-to-end CLI loop: `slip declare` with `relocate` +
+// `existing` (program-wide, local across header+source, whole namespace)
+// writes a DECL v4 container and prints `existing` / `existing_local`
+// counts; `slip verify` across all observers reports `verified` with every
+// entry matched (`observers 1`), and `slip verify --only s/b.cpp` reports
+// the unmatched entries with `observers 0` while still `verified`.
+#[test]
+fn wp144_declare_existing_and_verify_end_to_end() {
+    let f = Fixture::new("wp144-declare-existing");
+    f.both(
+        "a.h",
+        "namespace acme {\n  int x(int);\n  static int helper();\n  namespace newlib { int k(); }\n}\n",
+    );
+    f.both("dep/d.h", "namespace acme { int dep_fn(int); }\n");
+    f.write(
+        "s/a.cpp",
+        "#include \"a.h\"\n#include \"dep/d.h\"\n\
+         namespace acme {\n  int x(int v) { return v + 1; }\n  static int helper() { return 10; }\n  namespace newlib { int k() { return 20; } }\n}\n\
+         namespace legacy { int g(int v) { return v + 2; } }\n\
+         int use_a() { return acme::x(1) + acme::helper() + acme::newlib::k() + legacy::g(2) + acme::dep_fn(3); }\n",
+    );
+    f.write(
+        "post/a.cpp",
+        "#include \"a.h\"\n#include \"dep/d.h\"\n\
+         namespace acme {\n  int x(int v) { return v + 1; }\n  static int helper() { return 10; }\n  namespace newlib { int k() { return 20; } }\n  int g(int v) { return v + 2; }\n}\n\
+         int use_a() { return acme::x(1) + acme::helper() + acme::newlib::k() + acme::g(2) + acme::dep_fn(3); }\n",
+    );
+    f.write(
+        "s/b.cpp",
+        "namespace legacy {\n  static int helper() { return 30; }\n  int m() { return helper(); }\n}\n",
+    );
+    f.write(
+        "post/b.cpp",
+        "namespace acme {\n  static int helper() { return 30; }\n  int m() { return helper(); }\n}\n",
+    );
+    f.db(&["a.cpp", "b.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+
+    // Errors via CLI: `Refused` on target namespace, `DependencyEntity` on dep_fn.
+    let err = line_error(&f, &plan, "relocate legacy => :: acme\nexisting acme\n", &extra);
+    assert!(err.contains(":2: refused: "), "{err}");
+    let err =
+        line_error(&f, &plan, "relocate legacy => :: acme\nexisting acme::dep_fn(int)\n", &extra);
+    assert!(err.contains(":2: dependency entity: "), "{err}");
+
+    // Valid declaration: program-wide + whole namespace + multi-file local.
+    f.write(
+        "t.txt",
+        "relocate legacy => :: acme\nexisting acme::x(int)\nexisting acme::helper()\nexisting acme::newlib\n",
+    );
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(out.stderr, "");
+    assert!(out.stdout.contains("existing 2\nexisting_local 2\n"), "{out:?}");
+
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+    let ex = report.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 4, "{ex:?}");
+    for row in ex {
+        assert_eq!(row.get("observers").unwrap().as_u64(), Some(1), "{row:?}");
+    }
+    assert!(!out.stdout.contains("observers 0"), "{out:?}");
+
+    // Selecting only `b.cpp` leaves `a.cpp`'s existing entries unmatched
+    // (`observers 0`), reported in text & JSON without changing `verified`.
+    let mut only_b = with.clone();
+    only_b.extend(["--only", "b.cpp"]);
+    let (out, report) = f.verify_report(&plan, &only_b);
+    assert_verdict(&out, &report, "verified");
+    let ex = report.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 4, "{ex:?}");
+    for row in ex {
+        assert_eq!(row.get("observers").unwrap().as_u64(), Some(0), "{row:?}");
+    }
+    assert!(out.stdout.contains("exemption existing "), "{out:?}");
+    assert!(out.stdout.contains("exemption existing_local "), "{out:?}");
+}
