@@ -1,1 +1,1 @@
-refuse(adl_captured) a.cpp:10:10 pin legacy::hash_value
+refuse(adl_captured) a.cpp:10:10 pin legacy::hash_value(const legacy::Key &)

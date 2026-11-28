@@ -7,3 +7,4 @@ Pre-image: `other::P`; `legacy::ops::operator==`; `using namespace ops;` in
 `legacy`; `legacy::Box` with member `operator==` and `check(a, b)` using `a == b`.
 Expected refusal: `refuse(operator_unknown)` at `a.cpp:14:65` with `pin none`
 (until the pin has Kiln WP-3722; verified once the directive is recorded).
+Fail-closed: the naive edit is correct here, but the walk cannot know it.

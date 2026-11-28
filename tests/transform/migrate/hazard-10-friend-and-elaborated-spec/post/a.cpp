@@ -8,4 +8,4 @@ public:
 };
 }
 static_assert(legacy::DepFriend::get(acme::Host{}) == 5);
-static_assert(acme::Host::ok(nullptr));
+static_assert(acme::Host::ok(static_cast<legacy::DepFriend *>(nullptr)));

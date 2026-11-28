@@ -4,4 +4,5 @@ lives in `home(E)`'s closure (`acme::process(C&)`), even qualifying to
 a non-const lvalue and changes 1 to 2.
 Pre-image: read-only `acme::process(C&) == 2`; owned `legacy::T` and
 `legacy::process(const lib::Vec<T>&) == 1`; global `process(v)`.
-Expected refusal: `refuse(adl_captured)` at `a.cpp:8:10` pinning `legacy::process`.
+Expected refusal: `refuse(adl_captured)` at `a.cpp:8:10` pinning
+`legacy::process(const lib::Vec<legacy::T> &)`.

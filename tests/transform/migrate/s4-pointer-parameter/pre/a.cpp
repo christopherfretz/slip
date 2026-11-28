@@ -5,7 +5,7 @@ constexpr int other() { return 1; }
 }
 constexpr int call() {
   legacy::Dep d{42};
-  return hash_value(&d);
+  return legacy::hash_value(&d);
 }
 static_assert(call() == 42);
 static_assert(legacy::other() == 1);

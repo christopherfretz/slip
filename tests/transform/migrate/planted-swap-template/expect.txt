@@ -1,1 +1,1 @@
-refuse(adl_captured) a.cpp:17:10 pin legacy::swap
+refuse(adl_captured) a.cpp:17:10 pin legacy::swap(legacy::Base &, legacy::Base &)

@@ -3,4 +3,5 @@ dependent name that needs an edit is refused `dependent` with pin set `{ctx(p)}`
 when the found set stays for a reason other than a pin.
 Pre-image: same as `dependent-found-set-stays-qualified`.
 Expected refusal: `refuse(dependent)` at `a.cpp:8:10` pinning `legacy::call`.
-Wrong edit: qualifying `legacy::helper(x)` before G-dep is unsupported by verify.
+Fail-closed: the naive edit is correct here, but the walk cannot know it
+(qualifying `legacy::helper(x)` before G-dep is unsupported by verify).

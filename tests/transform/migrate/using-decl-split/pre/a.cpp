@@ -3,8 +3,16 @@ namespace legacy {
 struct B {};
 constexpr int f(B) { return 2; }
 }
+struct C1 {
+  constexpr operator legacy::A() const { return {}; }
+};
+struct C2 {
+  constexpr operator legacy::B() const { return {}; }
+};
 namespace user {
-using legacy::f;
-constexpr int g() { return f(legacy::A{}) + f(legacy::B{}); }
+constexpr int g() {
+  using legacy::f;
+  return f(C1{}) + f(C2{});
+}
 }
 static_assert(user::g() == 3);

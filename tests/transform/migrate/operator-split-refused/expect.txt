@@ -1,1 +1,1 @@
-refuse(operator_split) a.cpp:8:50 pin legacy::operator<<
+refuse(operator_split) a.cpp:8:50 pin legacy::operator<<(other::Stream, int)

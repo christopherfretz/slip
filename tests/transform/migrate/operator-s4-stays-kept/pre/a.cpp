@@ -8,3 +8,4 @@ constexpr int caller() {
 }
 }
 static_assert(legacy::caller() == 5);
+static_assert(legacy::Dep{1} + legacy::Dep{2} == 3);

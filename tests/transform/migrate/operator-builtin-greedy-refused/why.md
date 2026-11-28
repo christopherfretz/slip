@@ -4,4 +4,4 @@ a greedy `acme::operator|` template beats built-in `|` and changes 3 to 11.
 Pre-image: read-only `acme::operator|(E, E) == 11`; owned `legacy::Bits` and
 `legacy::g()` returning `R | W` (`== 3`).
 Expected refusal: `refuse(operator_captured)` at `a.cpp:4:30` pinning
-`legacy::Bits, legacy::g`. Wrong edit: moving both fails `static_assert(g() == 3)`.
+`legacy::Bits, legacy::g()`. Wrong edit: moving both fails `static_assert(g() == 3)`.

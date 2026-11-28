@@ -3,4 +3,4 @@
 `opcapture(F)`; moving `legacy::Mode` and `sum()` into `acme` would hijack
 built-in `A + B` (3 becomes 99), so R6b (ii) refuses `operator_captured`.
 Expected refusal: `refuse(operator_captured)` at `a.cpp:4:32` pinning
-`legacy::Mode, legacy::sum`. Wrong edit: moving both fails `static_assert`.
+`legacy::Mode, legacy::sum()`. Wrong edit: moving both fails `static_assert`.

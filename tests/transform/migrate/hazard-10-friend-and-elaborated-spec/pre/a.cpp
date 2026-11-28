@@ -8,4 +8,4 @@ public:
 };
 }
 static_assert(legacy::DepFriend::get(legacy::Host{}) == 5);
-static_assert(legacy::Host::ok(nullptr));
+static_assert(legacy::Host::ok(static_cast<legacy::DepFriend *>(nullptr)));

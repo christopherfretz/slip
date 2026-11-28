@@ -11,8 +11,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `stay-s2-declared-never-defined` | §4 S2; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-s2-policy-moves` | §4 S2; §3.1 (`moves`); §5.1 M1 | `M4-C1` |
 | `stay-s3-policy-entry` | §4 S3; §3.1 (`stay`); §5.1 M3; §6.2 R4 | `M4-C1` |
-| `stay-s3-policy-names-nothing` | §3.1 (`policy: <entry> names no entity`) | `M4-C1` |
-| `migrate-policy-unknown-entry` | §3.1, §4 S5, §20 (`policy: <line>: unknown entry`; ruling 4) | `M4-C1` |
+| `stay-s3-policy-names-nothing` | §3.1 (`slip: policy: <entry> names no entity`, input error status 3) | `M4-C1` |
+| `migrate-policy-unknown-entry` | §3.1, §4 S5, §20 (`slip: policy: <line>: unknown entry`, input error status 3; ruling 4) | `M4-C1` |
 | `stay-s7-specialisation-of-pinned-template` | §4 S7; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-member-stays-with-unit` | §2 (unit of movement); §4; §5.1 M4, M5 | `M4-C1` |
 | `stay-nested-namespace-view` | §2 (view); §4; §5.1 M3 | `M4-C1` |
@@ -65,7 +65,6 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `requalify-r2c-directive` | §6.2 R2(c) | `M4-R1a` |
 | `requalify-r3-two-views` | §6.2 R3, R2(a) | `M4-R1a` |
 | `requalify-r3-leading-colons-kept` | §6.2 R3 (leading `::`) | `M4-R1a` |
-| `requalify-r3-alias-component` | §6.2 R3; §7 U3 | `M4-R1a` |
 | `requalify-r4-target-stays` | §6.2 R4 (full path from root) | `M4-R1a` |
 | `requalify-r4-context-stays` | §6.2 R4; §4 S3 | `M4-R1a` |
 | `requalify-r4-template-id-cxx17` | §6.2 R4; §6.3 (C++17 template-id) | `M4-R1a` |
@@ -77,11 +76,17 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `requalify-r5-namespace-merge-exempt` | §6.2 R5 (`merge-only` exemption) | `M4-R1b` |
 | `requalify-r5-inline-namespace` | §6.2 R5 (c1); §2 (closure) | `M4-R1b` |
 | `requalify-r5-directive-in-destination` | §6.2 R5 (c1); §2 (closure) | `M4-R1b` |
+| `requalify-r7-designator` | §6.2 R7, R2(0), R2(d) (designators) | `M4-R1a` |
 | `requalify-r10-root-shadowed` | §6.2 R10, R5 (c1)/(c5) | `M4-R1b` |
 | `requalify-r11-arrival-owned` | §6.2 R11, R5 (c3), R4 | `M4-R1b` |
 | `requalify-r11-arrival-readonly-refused` | §6.2 R11 (`not_owned`) | `M4-R1b` |
 | `requalify-r12-crossing` | §6.2 R12 (`crossing`) | `M4-R1a` |
-| `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §3.5 (`divergent`); §6.2 R2(0), R4 | `M4-R1a` |
+| `requalify-r12-macro-no-edit` | §6.2 R12 (crossing expansion needing no edit is silent) | `M4-R1a` |
+| `requalify-r12-crossing-readonly-refused` | §6.2 R12, R1 (`not_owned` in read-only file) | `M4-R1a` |
+| `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §11.3 (`contested`); §6.2 R2(0), R4; `edits.md` §5.4 | `M4-R1a` |
+| `two-view` | §2 (two views); §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
+| `dependency-keeps-old-root` | §2; §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
+| `new-root-already-used` | §2 (resident); §4 S5; §6.2 R5, R11; §17.4 pipeline | `M4-R1b` |
 | `adl-home-is-associated-kept` | §6.2 R6a (i) | `M4-R2` |
 | `adl-callee-moves-arg-stays-qualified` | §6.2 R6a (i), R4; §4 S4 | `M4-R2` |
 | `adl-hidden-friend-refused` | §6.2 R6a (ii) (`adl_only`); §11.3; §20 (ruling 2) | `M4-R2` |
@@ -98,14 +103,22 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `operator-arrival-nontemplate-kept-and-verified` | §6.2 R6b (iii) | `M4-R2` |
 | `operator-rewritten-comparison` | §6.2 R6b (i); §16 KM1 | `M4-R2` |
 | `operator-unknown-operand-refused` | §6.2 R6b (`operator_unknown`, U2 interim, `pin none`); §11.3; §20 (ruling 3) | `M4-R2` |
+| `operator-r6b-u6-unknown-refused` | §6.2 R6b (`operator_unknown`, U6 depth > 64, `pin none`); §11.3 | `M4-R2` |
+| `operator-r6b-unknown-ordinary-refused` | §6.2 R6b (`operator_unknown`, U2 + `Unqualified` failing (i) alone); §11.3 | `M4-R2` |
 | `operator-dependent-uninstantiated-not-refused` | §6.2 R6b; §12.3 G-pat (`verified_with_residue`, `pattern_unwitnessed`); §20 (ruling 3) | `M4-R2`, `M4-V2a` |
+| `operator-dependent-uninstantiated-verified` | §6.2 R6b; §20 (ruling 3: without destination operator, `verified`) | `M4-R2` |
 | `operator-udir-unknown-refused` | §6.2 R6b (`operator_unknown`, Kiln WP-3722 interim, `pin none`); §16; §20 (ruling 3) | `M4-R2` |
-| `udl-through-directive` | §6.2 R6b; §7 U1; §8 (`operator""_x`) | `M4-R4` |
+| `udl-through-directive` | §6.2 R6b; §7 U1; §8 (`operator""_x`) | `M4-R2`, `M4-R4` |
 | `range-for-adl-begin-split-refused` | §6.2 R6c (`implicit_split`) | `M4-R2` |
 | `range-for-member-kept` | §6.2 R6c | `M4-R2` |
 | `rangefor_begin` | §4 S4; §6.2 R6c; §5.1 M4 (review 2 `rangefor_begin`) | `M4-R2` |
 | `binding-get-split-refused` | §6.2 R6c (`implicit_split`) | `M4-R2` |
+| `binding-get-kept` | §4 S4 (a); §6.2 R6c (`get` kept with staying operand) | `M4-R2` |
 | `implicit-conversion-kept` | §6.2 R6c | `M4-R2` |
+| `operator-r6c-conversion-split` | §6.2 R6c (cross-side member conversion kept) | `M4-R2` |
+| `operator-r6c-new-delete` | §6.2 R6c (class member `operator new`/`delete`) | `M4-R2` |
+| `operator-r6c-coroutine` | §4 S4; §6.2 R6c (coroutine `promise_type` and `operator co_await`) | `M4-R2` |
+| `operator-r6c-defaulted-comparison` | §4 S4; §6.2 R6c (defaulted `operator==`) | `M4-R2` |
 | `s4-assoc-namespace-not-side` | §4 S4; §6.2 R6b (i); §5.1 M4 (review 1 `s10`) | `M4-R2` |
 | `s4-pointer-parameter` | §4 S4 (pointer parameter) | `M4-R2` |
 | `s4-template-argument` | §4 S4 (template argument) | `M4-R2` |
@@ -125,7 +138,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `dependent-uninstantiated-witness` | §6.2 R9; §12.3 G-dep (`verified_with_residue`) | `M4-R6` |
 | `dependent-uninstantiated-witness-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
 | `dependent-no-edit-empty-set-kept` | §6.2 R9 (review 1 `s08`; no edit needed, so no interim refusal) | `M4-R6` |
-| `dependent-operator-pattern-accepted` | §6.2 R6b (iii), R9; §12.3 G-pat (review 1 `s12` (a); no edit needed) | `M4-R6` |
+| `dependent-operator-pattern-accepted` | §6.2 R6b (iii), R9; §12.3 G-pat (review 1 `s12` (a); no edit needed) | `M4-R6`, `M4-V2a` |
 | `directive-none-moves-untouched` | §7 U1 | `M4-R4` |
 | `directive-paired` | §7 U1; §5.4 (rank 2) | `M4-R4` |
 | `directive-retargeted` | §7 U1 | `M4-R4` |
@@ -137,9 +150,11 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `using-decl-split` | §7 U2 | `M4-R4` |
 | `using-decl-captured-refused` | §7 U2 (`using_captured`, review 1 `s03`) | `M4-R4` |
 | `using-decl-class-scope` | §7 U2; §6.2 R3 | `M4-R4` |
+| `using-decl-u2-other-side` | §7 U2; §6.2 R4 (name found through other side's using-declaration) | `M4-R4` |
 | `alias-retargeted` | §7 U3 | `M4-R4` |
 | `alias-kept` | §7 U3 | `M4-R4` |
-| `alias-mixed-uses-respelled` | §7 U3; §6.2 R3 | `M4-R4` |
+| `alias-u3-none-reached-stayer-view` | §7 U3 (none reached, with a stayer's view) | `M4-R4` |
+| `alias-mixed-uses-respelled` | §7 U3; §6.2 R3 (covers `requalify-r3-alias-component`) | `M4-R4` |
 | `alias-in-moved-block-respelled-from-root` | §7 U3; §5.1 M6; §6.2 R3/R4 (review 1 `s04`) | `M4-R4` |
 | `friend-qualified` | §7 U4; §6.2 R3 | `M4-R4` |
 | `friend-unqualified-redeclares` | §7 U4 | `M4-R4` |
@@ -171,6 +186,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `hazard-04-adl-staying-callee-moved-arg` | 03 §7 #4; 09 §6.2 R6a (i), R4 | `M4-R2` |
 | `hazard-05-adl-operator-split` | 03 §7 #5; 09 §6.2 R6b (i) (`operator_split`) | `M4-R2` |
 | `hazard-06-dep-template-customisation-point` | 03 §7 #6; 09 §4 S4; §6.2 R1 | `M4-R2` |
+| `hazard-06-dep-template-customisation-point-uninstantiated` | 03 §7 #6; 09 §4 S4 (a) (isolated without ADL use) | `M4-R2` |
 | `hazard-07-dep-template-specialisation` | 03 §7 #7; 09 §4 S1; §5.1 M3; §6.2 R4 | `M4-R1a` |
 | `hazard-08-directives-aliases-usings` | 03 §7 #8; 09 §7 U1–U3 | `M4-R4` |
 | `hazard-09-destination-collision-and-capture` | 03 §7 #9; 09 §4 S5; §6.2 R5 (c1), R4 | `M4-R1b` |
@@ -180,7 +196,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `hazard-13-readonly-macro-body-refused` | 03 §7 #13; 09 §9.1 (tier 2r); §6.2 R1, R8 (`macro_body`) | `M4-R5` |
 | `hazard-14-string-literal-untouched` | 03 §7 #14; 09 §8 (strings untouched) | `M4-C1` |
 | *(03 §7 #15 — non-applicable)* | 03 §7 #15 (comments, documentation, build files, other languages): out of scope of semantic namespace migration (`09 §8`: never edited); no case. | — |
-| `hazard-16-inactive-if-uncovered` | 03 §7 #16; 09 §9.4 (uncovered `#if 0`) | `M4-R5` |
+| `hazard-16-inactive-if-uncovered` | 03 §7 #16; 09 §9.4; `edits.md` §8.4 (`verified_with_residue`, `not_compiled` at `#if 0`) | `M4-R5` |
+| `macro-pasted-refused` | §9.1 (`pasted`, tier 3 / `PasteOperand`); §6.2 R4, R8 | `M4-R5` |
 | `planted-operator-eq` | §1.3 O5; §6.2 R6b (iii) | `M4-R2` |
 | `planted-greedy-operator-template` | §1.3 O5; §6.2 R6b (ii) (`operator_captured`) | `M4-R2` |
 | `planted-swap-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
@@ -201,11 +218,11 @@ order of first declaration (`pin none` when empty).
 | `adl_captured` | the unqualified callee name |
 | `adl_only` | the unqualified callee name |
 | `conditional_split` | the stayer member whose wrap crosses a conditional boundary |
+| `contested` | the reference whose configurations vote `replace` and `keep` |
 | `crossing` | the macro expansion |
 | `dependent` | the dependent unqualified name |
 | `dependent_adl` | the dependent unqualified name |
 | `dependent_split` | the dependent unqualified name |
-| `divergent` | the reference whose observers vote differently |
 | `friend_first_declaration` | the `friend` declaration (`friend`) |
 | `implicit_split` | the implicit-lookup construct (`for` or `auto`) |
 | `include_split` | the `#include` directive |
@@ -215,13 +232,39 @@ order of first declaration (`pin none` when empty).
 | `macro_body` | the macro expansion |
 | `mixed_declaration` | the multi-declarator declaration |
 | `mixed_expansion` | the macro invocation |
-| `not_owned` | the reference or call in the read-only file |
+| `not_owned` | the reference, call, or macro invocation in the read-only file |
 | `operator_captured` | the operator token |
 | `operator_split` | the operator token |
 | `operator_unknown` | the operator token |
+| `pasted` | the outermost macro invocation |
 | `using_captured` | the `using` declaration (`using`) |
 
-## Dropped (by designer ruling)
+## Omitted
 
-- `s5-allow-overload` (09 §3.1, §4 S5, §20 — WP-178 ruling 4): `allow-overload` was withdrawn;
-  an unknown policy entry is now a run error (`migrate-policy-unknown-entry`).
+- **03 §7 #15** (comments, documentation, build files, other languages): out of
+  scope of semantic namespace migration (`09` §8: never edited).
+- **09 §6.2 R6b unknown-type rows U1, U3, U4, U5, U7** (defensive fail-closed
+  guards in `M4-R3a`'s type walk, not constructible as `clang-lint`-clean C++20
+  migration fixtures; U2 and U6 are covered by `operator-unknown-operand-refused`,
+  `operator-r6b-unknown-ordinary-refused`, and `operator-r6b-u6-unknown-refused`):
+  - **U1** (error type) and **U3** (bound member function / builtin function
+    operand): ill-formed C++, rejected by `--clang-lint`.
+  - **U4** (undeduced `auto` / CTAD placeholder outside a dependent expression):
+    unreachable as a canonical operand type of a non-dependent expression in
+    error-free C++20 (deduced placeholders canonicalise to their deduced type;
+    dependent placeholders make the operator expression type-dependent); covered
+    at unit-test level in `M4-R3a` (WP-176).
+  - **U5** (`std::meta::info` reflection/splice): C++26 only, not C++20 /
+    `clang++-19`.
+  - **U7** (future Kiln kind / AST defect): unreachable at this Kiln pin.
+- **09 §9.2–§9.4 / §10** (full macro tier-2, uncovered-range, and generated-code
+  fixtures beyond WP-178's scope): belong to `M4-H1c`.
+
+## Dropped
+
+- `s5-allow-overload` (09 §3.1, §4 S5, §20 — WP-178 ruling 4): `allow-overload`
+  was withdrawn; an unknown policy entry is now an input error
+  (`migrate-policy-unknown-entry`).
+- `requalify-r3-alias-component` (WP-178 Fix Round 1, N-2): byte-identical to
+  `alias-mixed-uses-respelled`; dropped down to `alias-mixed-uses-respelled`
+  (`M4-R4`, since deciding the mixed alias requires U3 in `M4-R4`).

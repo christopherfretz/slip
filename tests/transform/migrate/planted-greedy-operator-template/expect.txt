@@ -1,1 +1,1 @@
-refuse(operator_captured) a.cpp:4:32 pin legacy::Mode, legacy::sum
+refuse(operator_captured) a.cpp:4:32 pin legacy::Mode, legacy::sum()

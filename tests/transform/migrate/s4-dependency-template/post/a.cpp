@@ -10,6 +10,6 @@ constexpr int hash_value(const DepBox<acme::sub::Mine> &b) { return b.val.v; }
 }
 constexpr int call() {
   legacy::DepBox<acme::sub::Mine> b{{17}};
-  return hash_value(b);
+  return legacy::hash_value(b);
 }
 static_assert(call() == 17);

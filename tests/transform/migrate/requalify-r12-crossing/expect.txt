@@ -1,1 +1,1 @@
-refuse(crossing) a.cpp:5:28 pin legacy::mine
+refuse(crossing) a.cpp:6:28 pin legacy::mine

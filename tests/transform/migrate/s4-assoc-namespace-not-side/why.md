@@ -5,5 +5,5 @@ nor `acme::sub`, whereas staying in `legacy` matches `Stream`, so S4 keeps it.
 Pre-image: read-only `legacy::Stream`; owned `legacy::sub::Mine`, `operator<<`,
 and pinned `legacy::caller()` invoking `s << m`.
 Post-image: `sub::Mine` moves to `acme::sub::Mine`; `operator<<` and `caller` stay
-in `legacy` (M4) with `acme::sub::Mine` (R4). Wrong edit: moving `operator<<` to
+in `legacy` (M4) with `acme::sub::Mine` (R3). Wrong edit: moving `operator<<` to
 `acme` fails to compile (`no viable overloaded '<<'`).

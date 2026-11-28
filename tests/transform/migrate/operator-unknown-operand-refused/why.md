@@ -5,4 +5,5 @@ unknown-set rule refuses `operator_unknown` with `pin none`.
 Pre-image: `other::Out`; owned `legacy::Tag`, overloaded `legacy::manip`, and
 `legacy::operator<<(other::Out, int (*)(Tag))`; global `other::Out{1} << legacy::manip`.
 Expected refusal: `refuse(operator_unknown)` at `a.cpp:16:42` with `pin none`.
+Fail-closed: the naive edit is correct here, but the walk cannot know it.
 Hand repair: call `legacy::operator<<` explicitly or name one overload.

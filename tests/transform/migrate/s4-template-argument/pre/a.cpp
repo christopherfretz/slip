@@ -5,7 +5,7 @@ constexpr int other_fn() { return 1; }
 }
 constexpr int call() {
   other::Box<legacy::Dep> b{{13}};
-  return hash_value(b);
+  return legacy::hash_value(b);
 }
 static_assert(call() == 13);
 static_assert(legacy::other_fn() == 1);

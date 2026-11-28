@@ -1,1 +1,1 @@
-refuse(dependent) a.cpp:11:10 pin legacy::call, legacy::helper(legacy::Mine)
+refuse(dependent) a.cpp:11:10 pin legacy::helper(legacy::Mine), legacy::call

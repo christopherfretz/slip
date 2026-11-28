@@ -2,7 +2,7 @@ spec: namespace-migration §3.1
 spec: namespace-migration §4
 spec: namespace-migration §20
 run: migrate --from legacy --to acme
-state: usage
+state: input
 policy: policy.txt
-stderr: policy: allow-overload legacy::swap: unknown entry
+stderr: slip: policy: allow-overload legacy::swap: unknown entry
 xfail: needs M4-C1

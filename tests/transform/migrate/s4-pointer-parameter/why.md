@@ -1,8 +1,7 @@
-09 §4 S4: ADL associates classes through pointer parameter types; owned
-`legacy::hash_value(const Dep*)` (default `adl-hook`) therefore stays in `legacy`
-with read-only `legacy::Dep`.
+09 §4 S4 (a), §5.1 M4: ADL associates classes through pointer parameter types;
+owned `legacy::hash_value(const Dep*)` (default `adl-hook`) stays in `legacy`
+by signature alone even with no ADL call (isolating S4 (a) from S4 (b)).
 Pre-image: read-only `legacy::Dep`; owned `legacy::hash_value(const Dep*)` and
-mover `legacy::other()`; global `hash_value(&d)` found by ADL.
-Post-image: `hash_value` stays in `legacy` (M4), `other` moves to `acme`, and
-`hash_value(&d)` still compiles and equals 42. Wrong edit: moving `hash_value` to
-`acme` breaks ADL lookup `hash_value(&d)`.
+mover `legacy::other()`; qualified `legacy::hash_value(&d)` (no ADL use).
+Post-image: `hash_value` stays in `legacy` (M4), `other` moves to `acme`.
+Wrong edit: moving `hash_value` to `acme` breaks `legacy::hash_value(&d)`.

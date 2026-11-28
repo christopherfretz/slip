@@ -3,3 +3,5 @@ an edit (here with a split found set) is refused `dependent`.
 Pre-image: same as `dependent-split-refused`.
 Expected refusal: `refuse(dependent)` at `a.cpp:11:10` pinning
 `legacy::helper(legacy::Mine)`.
+Fail-closed: the interim walk cannot resolve dependent found sets before M4-R6
+(here the naive edit also breaks one of the two overloads).

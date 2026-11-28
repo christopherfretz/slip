@@ -9,3 +9,4 @@ constexpr int caller() {
 }
 }
 static_assert(acme::caller() == 5);
+static_assert(legacy::Dep{1} + legacy::Dep{2} == 3);
