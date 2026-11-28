@@ -1,3 +1,6 @@
 exact derived
-# `f`'s row is not met by `g`'s mark at the same location: written, `f(int)` against `f(char)`.
-derived-changed u()::<operands>
+added other
+added other::mk(legacy::X *)
+removed legacy::mk(legacy::X *)
+# `K<legacy::X>`'s row of `mk` (`legacy::mk`) is not met by the requirement's mark of another entity at its location: written on side A. Side B keeps no row for the failed call.
+derived-removed K::<operands>

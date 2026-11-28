@@ -1,14 +1,14 @@
 #include "side.h"
 // WP-156 fix round 5 (the fifth review's r04): a mark meets a row only with the
-// row's entity. The macro's names share its expansion's location: `g` is walked
-// by the body's stream, `f` only in a bound no stream walks, and binds
-// `f(int)` on side A and `f(char)` on side B.
-int g(int);
-int f(int);
-int f(char);
+// row's entity. The concept's call `mk(t)` is not walked; its specialisation's
+// row binds `legacy::mk` on side A and nothing on side B, and the requirement
+// leaves a mark of another entity at the row's location. Joined by location
+// only, both sides' rows would be met and the operand unit would be equal.
+namespace legacy { struct X {}; }
 #ifndef B
-#define BOTH g(0) + sizeof(char[sizeof(f(0))])
+namespace legacy { int mk(X *); }
 #else
-#define BOTH g(0) + sizeof(char[sizeof(f('a'))])
+namespace other { int mk(legacy::X *); }
 #endif
-int u() { return BOTH; }
+template <class T> concept K = requires (T *t) { mk(t); } || sizeof(T) > 0;
+static_assert(K<legacy::X>);
