@@ -921,6 +921,7 @@ mod tests {
             rebuilt_use: None,
             surplus: None,
             existing_use: None,
+            ownership: None,
         };
         Loaded {
             path: RunPath {

@@ -249,6 +249,7 @@ impl Run {
             rebuilt_use: None,
             surplus: None,
             existing_use: None,
+            ownership: None,
         }
     }
 
@@ -277,6 +278,7 @@ impl Run {
                 uses: uses.to_vec(),
                 kept: vec![],
             });
+            s.ownership = Some(vec![]);
         }
         if let Some(o) = self.overlay.as_ref().filter(|o| !o.spellings.is_empty()) {
             s.spellings = Some(section(o, &inputs, &[], &[]));

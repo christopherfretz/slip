@@ -489,6 +489,7 @@ impl Fx {
             rebuilt_use: None,
             surplus: None,
             existing_use: None,
+            ownership: None,
         }
     }
 

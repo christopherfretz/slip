@@ -470,6 +470,7 @@ fn map_shard() -> Shard {
         rebuilt_use: None,
         surplus: None,
         existing_use: None,
+        ownership: None,
     }
 }
 
@@ -579,6 +580,7 @@ fn verify_shard() -> Shard {
         rebuilt_use: None,
         surplus: None,
         existing_use: None,
+        ownership: None,
     }
 }
 
@@ -830,6 +832,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         rebuilt_use: None,
         surplus: None,
         existing_use: None,
+        ownership: None,
     }
 }
 

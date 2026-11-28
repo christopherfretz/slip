@@ -1,0 +1,4 @@
+spec: edits.md §9.3, §9.2 (explicit instantiation definition and declaration of a class template member: SpecTarget and declaration row, followers reachable; WP-149, was s9_5-unreachable-member-explicit-instantiation)
+from: n::S::f
+to: g
+kind: function

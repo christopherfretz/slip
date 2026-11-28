@@ -106,6 +106,11 @@ pub struct Shard {
     /// (`spec/verify.md` §9.1, work package WP-144); only for phase
     /// `Verify` and status `Ok`, and absent when it would be empty.
     pub existing_use: Option<ExistingUse>,
+    /// Section 35: the content ids of the observer's ownership list blobs,
+    /// strictly ascending (`spec/model.md` §8.9, work package WP-150);
+    /// only for phase `Verify` and status `Ok`, always present (empty when
+    /// the observer has no entries) in a run with rules.
+    pub ownership: Option<Vec<Digest>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

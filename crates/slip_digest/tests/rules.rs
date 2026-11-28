@@ -1408,6 +1408,207 @@ fn wp146_list_entries() {
         }
     }
     assert_eq!(got, ENTRIES, "\n{}", got.join("\n"));
+
+    // WP-150 stage 2 (additive `Fixed.through`): S9's owned header entered
+    // through a read-only includer names that includer; direct read-only
+    // declarations (S1) and dependency-macro declarations (S18) leave it empty.
+    let s9 = observer(&observers_dir("s9-u0"));
+    assert_eq!(s9.fixed.len(), 1);
+    assert!(
+        s9.fixed[0].through.ends_with(b"ro_inc.h"),
+        "expected ro_inc.h, got {:?}",
+        String::from_utf8_lossy(&s9.fixed[0].through)
+    );
+    for case in ["s1-u0", "s18-dep-macro"] {
+        let o = observer(&observers_dir(case));
+        assert!(!o.fixed.is_empty(), "{case}");
+        for f in &o.fixed {
+            assert!(
+                f.through.is_empty(),
+                "{case}: unexpected through {:?}",
+                String::from_utf8_lossy(&f.through)
+            );
+        }
+    }
+}
+
+fn fixed_through_entries(
+    files: &[(&str, &str)],
+    readonly: &[&str],
+) -> Vec<(String, String, String)> {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"fresh".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"old".to_vec()),
+    }])
+    .unwrap();
+    let snippet =
+        slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let ownership = Ownership {
+        owned: vec![b"/s".to_vec()],
+        readonly: readonly.iter().map(|r| format!("/s/{r}").into_bytes()).collect(),
+        rebuilt: Vec::new(),
+    };
+    let (out, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        let paths: Vec<Vec<u8>> = p
+            .sm
+            .file_ids()
+            .map(|f| p.path(f).map(|s: &str| format!("/s/{s}").into_bytes()).unwrap_or_default())
+            .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let out = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    let subject_path = |file: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                        paths.get(file.index()).cloned().unwrap_or_default()
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), sm, &subject_path);
+                    let input = Input { ast, sm, subject_path: &subject_path };
+                    let options = Options {
+                        rules: &rules,
+                        read_only: ReadOnly::files(&ro),
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: false,
+                        rule_use: true,
+                    };
+                    slip_digest::digest(&input, &options)
+                })
+                .expect("walk thread")
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        });
+        (out, p.errors)
+    })
+    .expect("snippet parses");
+    assert_eq!(errors, 0, "snippet had errors");
+    let strip = |b: &[u8]| {
+        let s = String::from_utf8_lossy(b);
+        s.strip_prefix("/s/").unwrap_or(&s).to_owned()
+    };
+    out.fixed.into_iter().map(|f| (f.name, strip(&f.file), strip(&f.through))).collect()
+}
+
+/// WP-150 stage 2 fix round 1 (SF1 #1-#5): `Fixed.through` include-chain rules:
+/// 1. Unguarded owned header reached through two read-only chains gives the
+///    first read-only includer, and flips when the include order is reversed.
+/// 2. A read-only file included through another read-only file gives empty `through`.
+/// 3. Nested read-only includers (`dep/outer.h -> dep/inner.h -> own/...`,
+///    including through an intermediate owned header) give the nearest
+///    read-only includer (`dep/inner.h`).
+/// 4. With `#pragma once`, the first read-only chain wins (both orders).
+/// 5. `through` is taken from the fixed entry's own declaration (`first_read_only`),
+///    not the entity's first declaration (`representative`).
+#[test]
+fn wp150_stage2_fixed_through_chains() {
+    let want = |name: &str, file: &str, through: &str| {
+        vec![(name.to_owned(), file.to_owned(), through.to_owned())]
+    };
+    let r1 = "#include \"../own/h.h\"\n";
+    let r2 = "#include \"../own/h.h\"\n";
+    let m12 = "#include \"dep/r1.h\"\n#include \"dep/r2.h\"\nint a = fresh::f(1);\n";
+    let m21 = "#include \"dep/r2.h\"\n#include \"dep/r1.h\"\nint a = fresh::f(1);\n";
+
+    // 1. Unguarded owned header reached through two read-only chains (both orders).
+    let unguarded = "namespace fresh { int f(int); }\n";
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", unguarded), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m12)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", unguarded), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m21)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r2.h"),
+    );
+
+    // 2. Read-only file included through a read-only file gives empty `through`.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("dep/inner.h", "namespace old { int h(int); }\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = old::h(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("old::h(int)", "dep/inner.h", ""),
+    );
+
+    // 3. Nested read-only includers give the nearest read-only includer
+    //    (both directly and across an intermediate owned header).
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "namespace fresh { int g(int); }\n"),
+                ("dep/inner.h", "#include \"../own/h.h\"\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = fresh::g(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::g(int)", "own/h.h", "dep/inner.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/leaf.h", "namespace fresh { int g(int); }\n"),
+                ("own/mid.h", "#include \"leaf.h\"\n"),
+                ("dep/inner.h", "#include \"../own/mid.h\"\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = fresh::g(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::g(int)", "own/leaf.h", "dep/inner.h"),
+    );
+
+    // 4. With `#pragma once`, the first chain wins (both orders).
+    let once_hdr = "#pragma once\nnamespace fresh { int f(int); }\n";
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", once_hdr), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m12)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", once_hdr), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m21)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r2.h"),
+    );
+
+    // 5. `through` is taken from the fixed entry's own declaration (`first_read_only`),
+    //    not the entity's first declaration (`representative` in owned `own/fwd.h`).
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/fwd.h", "namespace fresh { int f(int); }\n"),
+                ("own/via.h", "namespace fresh { int f(int); }\n"),
+                ("dep/ro.h", "#include \"../own/via.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/fwd.h\"\n#include \"dep/ro.h\"\nint a = fresh::f(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/via.h", "dep/ro.h"),
+    );
 }
 
 /// WP-144 (§3(b), section 34): on `existing/shared-detail`, the staying

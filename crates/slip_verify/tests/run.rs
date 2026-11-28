@@ -112,6 +112,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         rebuilt_use: None,
         surplus: None,
         existing_use: None,
+        ownership: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -143,6 +144,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         rebuilt_use: None,
         surplus: None,
         existing_use: None,
+        ownership: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1427,10 +1429,9 @@ fn s7_1_strict_names_after_add_panics() {
 
 #[test]
 fn wp144_existing_use_out_of_range_fails_shard() {
-    use slip_model::ExistingUse;
     use slip_model::declared::ExistingLocal;
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
-    use slip_model::transform::Ownership;
+    use slip_model::{ExistingUse, transform::Ownership};
 
     let ns_rule = Rule {
         parent: Parent::Root,
@@ -1460,6 +1461,7 @@ fn wp144_existing_use_out_of_range_fails_shard() {
         let mut s = ok_shard(obs, v, None);
         if has_rules {
             s.rule_use = Some(slip_model::RuleUse { rules, uses: Vec::new(), kept: Vec::new() });
+            s.ownership = Some(Vec::new());
         }
         s.existing_use = Some(eu);
         s.validate().expect("valid shard");
