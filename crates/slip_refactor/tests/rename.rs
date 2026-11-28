@@ -4353,6 +4353,8 @@ fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) 
                     &slip_digest::Options {
                         rules: &none,
                         read_only: slip_digest::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: false,
@@ -4479,6 +4481,8 @@ fn check_elaborated_friend_spelling_holds() {
                     input,
                     &table,
                     slip_digest::ReadOnly::NO_FILE,
+                    &[],
+                    &[],
                     &obs,
                 )
             })
