@@ -34,6 +34,7 @@
 #define __slip_lib_meta_edits 202611L     // replace, groups, reports, declared changes
 #define __slip_lib_meta_scope_lookup 202611L  // lookup(info scope, identifier)
 #define __slip_lib_meta_identifier 202611L    // identifier(name), a piece of code
+#define __slip_lib_meta_fragments 202611L     // fragments: fixed_text and compile-time checks
 
 namespace slip {
 inline namespace v0 {
@@ -248,6 +249,43 @@ template <class... _Pieces>
 consteval code cat(const _Pieces&... __pieces);
 
 // ---------------------------------------------------------------------------
+// Fragments (spec/api.md §7.8). PROVISIONAL names: __slip_lib_meta_fragments.
+
+// Structural wrapper carrying a fragment's string literal as a non-type
+// template parameter.
+template <decltype(sizeof(0)) _N>
+struct fixed_text {
+  static_assert(_N > 0, "fixed_text requires a null-terminated string literal");
+  char __data[_N]{};
+
+  constexpr fixed_text(const char (&__s)[_N]) noexcept {
+    for (decltype(sizeof(0)) __i = 0; __i < _N; ++__i) __data[__i] = __s[__i];
+  }
+
+  constexpr const char* data() const noexcept { return __data; }
+  constexpr decltype(sizeof(0)) size() const noexcept { return _N - 1; }
+  constexpr std::string_view view() const noexcept { return {__data, _N - 1}; }
+};
+
+template <decltype(sizeof(0)) _N>
+fixed_text(const char (&)[_N]) -> fixed_text<_N>;
+
+template <fixed_text _Text, class... _Fills>
+consteval code expression(const _Fills&... __fills);
+template <fixed_text _Text, class... _Fills>
+consteval code statement(const _Fills&... __fills);
+template <fixed_text _Text, class... _Fills>
+consteval code declaration(const _Fills&... __fills);
+template <fixed_text _Text, class... _Fills>
+consteval code type(const _Fills&... __fills);
+template <fixed_text _Text, class... _Fills>
+consteval code declarator(const _Fills&... __fills);
+template <fixed_text _Text, class... _Fills>
+consteval code specifier(const _Fills&... __fills);
+template <fixed_text _Text, class... _Fills>
+consteval code attribute(const _Fills&... __fills);
+
+// ---------------------------------------------------------------------------
 // Effects (spec/api.md §7.2 to §7.5). An effect records a request. Nothing a
 // transform can query changes.
 
@@ -395,6 +433,1025 @@ consteval code __piece(code __c) { return __c; }
 consteval code __piece(range __r) { return copy(__r); }
 consteval code __piece(std::string_view __s) { return text(__s); }
 
+// ---------------------------------------------------------------------------
+// Fragments: compile-time lexer and checks (spec/api.md §7.8).
+
+using __sz = decltype(sizeof(0));
+
+template <class _T>
+struct __strip_cvref {
+  using __type = _T;
+};
+template <class _T>
+struct __strip_cvref<const _T> {
+  using __type = typename __strip_cvref<_T>::__type;
+};
+template <class _T>
+struct __strip_cvref<volatile _T> {
+  using __type = typename __strip_cvref<_T>::__type;
+};
+template <class _T>
+struct __strip_cvref<_T&> {
+  using __type = typename __strip_cvref<_T>::__type;
+};
+template <class _T>
+struct __strip_cvref<_T&&> {
+  using __type = typename __strip_cvref<_T>::__type;
+};
+template <class _T>
+using __strip_cvref_t = typename __strip_cvref<_T>::__type;
+
+template <class _A, class _B>
+inline constexpr bool __is_same_v = false;
+template <class _A>
+inline constexpr bool __is_same_v<_A, _A> = true;
+
+template <class _T>
+inline constexpr bool __is_code_v = __is_same_v<__strip_cvref_t<_T>, code>;
+
+template <class _T>
+concept __code_member_range = requires(const _T& __r) {
+  __r.begin();
+  __r.end();
+  requires __is_code_v<decltype(*__r.begin())>;
+};
+
+template <class _T>
+inline constexpr bool __is_code_array_v = false;
+template <__sz _N>
+inline constexpr bool __is_code_array_v<code[_N]> = true;
+template <__sz _N>
+inline constexpr bool __is_code_array_v<const code[_N]> = true;
+
+template <class _T>
+inline constexpr bool __is_code_list_v =
+    !__is_code_v<_T> &&
+    (__code_member_range<__strip_cvref_t<_T>> || __is_code_array_v<__strip_cvref_t<_T>>);
+
+enum class __frag_kind : unsigned {
+  __k_expression = 0,
+  __k_statement = 1,
+  __k_declaration = 2,
+  __k_type = 3,
+  __k_declarator = 4,
+  __k_specifier = 5,
+  __k_attribute = 6,
+};
+
+enum class __hole_kind : unsigned char {
+  __expression = 0,
+  __type,
+  __namespace,
+  __template,
+  __template_arguments,
+  __member,
+  __name,
+  __statement,
+  __statements,
+  __declaration,
+  __declarations,
+  __arguments,
+  __invalid,
+};
+
+struct __hole_kind_entry {
+  std::string_view __name;
+  __hole_kind __kind;
+  bool __is_list;
+};
+
+// Sorted by ASCII byte order for binary search.
+inline constexpr __hole_kind_entry __hole_kinds[12] = {
+    {"arguments", __hole_kind::__arguments, true},
+    {"declaration", __hole_kind::__declaration, false},
+    {"declarations", __hole_kind::__declarations, true},
+    {"expression", __hole_kind::__expression, false},
+    {"member", __hole_kind::__member, false},
+    {"name", __hole_kind::__name, false},
+    {"namespace", __hole_kind::__namespace, false},
+    {"statement", __hole_kind::__statement, false},
+    {"statements", __hole_kind::__statements, true},
+    {"template", __hole_kind::__template, false},
+    {"template_arguments", __hole_kind::__template_arguments, true},
+    {"type", __hole_kind::__type, false},
+};
+
+// C++26 keywords and alternative tokens, sorted by ASCII byte order.
+inline constexpr std::string_view __cpp26_keywords[93] = {
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char16_t",
+    "char32_t",
+    "char8_t",
+    "class",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "compl",
+    "concept",
+    "const",
+    "const_cast",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "continue",
+    "contract_assert",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+};
+
+constexpr int __cmp_sv(std::string_view __a, std::string_view __b) noexcept {
+  const __sz __n = __a.size() < __b.size() ? __a.size() : __b.size();
+  for (__sz __i = 0; __i < __n; ++__i) {
+    unsigned char __ca = static_cast<unsigned char>(__a[__i]);
+    unsigned char __cb = static_cast<unsigned char>(__b[__i]);
+    if (__ca < __cb) return -1;
+    if (__ca > __cb) return 1;
+  }
+  if (__a.size() < __b.size()) return -1;
+  if (__a.size() > __b.size()) return 1;
+  return 0;
+}
+
+template <__sz _N>
+constexpr bool __sv_table_sorted(const std::string_view (&__t)[_N]) noexcept {
+  for (__sz __i = 1; __i < _N; ++__i)
+    if (__cmp_sv(__t[__i - 1], __t[__i]) >= 0) return false;
+  return true;
+}
+
+static_assert(__sv_table_sorted(__cpp26_keywords),
+              "slip internal error: __cpp26_keywords must be sorted");
+
+constexpr bool __is_cpp26_keyword(std::string_view __w) noexcept {
+  __sz __lo = 0;
+  __sz __hi = sizeof(__cpp26_keywords) / sizeof(__cpp26_keywords[0]);
+  while (__lo < __hi) {
+    __sz __mid = __lo + (__hi - __lo) / 2;
+    int __c = __cmp_sv(__cpp26_keywords[__mid], __w);
+    if (__c == 0) return true;
+    if (__c < 0)
+      __lo = __mid + 1;
+    else
+      __hi = __mid;
+  }
+  return false;
+}
+
+constexpr bool __is_contextual_keyword(std::string_view __w) noexcept {
+  return __w == "final" || __w == "import" || __w == "module" || __w == "override";
+}
+
+constexpr __hole_kind_entry __lookup_hole_kind(std::string_view __w) noexcept {
+  __sz __lo = 0;
+  __sz __hi = sizeof(__hole_kinds) / sizeof(__hole_kinds[0]);
+  while (__lo < __hi) {
+    __sz __mid = __lo + (__hi - __lo) / 2;
+    int __c = __cmp_sv(__hole_kinds[__mid].__name, __w);
+    if (__c == 0) return __hole_kinds[__mid];
+    if (__c < 0)
+      __lo = __mid + 1;
+    else
+      __hi = __mid;
+  }
+  return {{}, __hole_kind::__invalid, false};
+}
+
+constexpr bool __is_digit(char __c) noexcept { return __c >= '0' && __c <= '9'; }
+constexpr bool __is_hex(char __c) noexcept {
+  return __is_digit(__c) || (__c >= 'a' && __c <= 'f') || (__c >= 'A' && __c <= 'F');
+}
+constexpr bool __is_ascii_ident_start(char __c) noexcept {
+  return (__c >= 'a' && __c <= 'z') || (__c >= 'A' && __c <= 'Z') || __c == '_';
+}
+constexpr bool __is_ascii_ident_cont(char __c) noexcept {
+  return __is_ascii_ident_start(__c) || __is_digit(__c);
+}
+constexpr bool __is_ident_start(char __c) noexcept {
+  return __is_ascii_ident_start(__c) || static_cast<unsigned char>(__c) >= 0x80;
+}
+constexpr bool __is_ident_cont(char __c) noexcept {
+  return __is_ascii_ident_cont(__c) || static_cast<unsigned char>(__c) >= 0x80;
+}
+constexpr bool __is_space(char __c) noexcept {
+  return __c == ' ' || __c == '\t' || __c == '\n' || __c == '\r' || __c == '\v' || __c == '\f';
+}
+
+constexpr bool __is_valid_int_suffix(std::string_view __s) noexcept {
+  if (__s.size() == 1) {
+    char __c = __s[0];
+    return __c == 'u' || __c == 'U' || __c == 'l' || __c == 'L' || __c == 'z' || __c == 'Z';
+  }
+  if (__s.size() == 2) {
+    char __a = __s[0], __b = __s[1];
+    if ((__a == 'l' && __b == 'l') || (__a == 'L' && __b == 'L')) return true;
+    bool __au = __a == 'u' || __a == 'U';
+    bool __bu = __b == 'u' || __b == 'U';
+    bool __al = __a == 'l' || __a == 'L' || __a == 'z' || __a == 'Z';
+    bool __bl = __b == 'l' || __b == 'L' || __b == 'z' || __b == 'Z';
+    return (__au && __bl) || (__al && __bu);
+  }
+  if (__s.size() == 3) {
+    char __a = __s[0], __b = __s[1], __c = __s[2];
+    if ((__a == 'u' || __a == 'U') &&
+        ((__b == 'l' && __c == 'l') || (__b == 'L' && __c == 'L'))) {
+      return true;
+    }
+    if (((__a == 'l' && __b == 'l') || (__a == 'L' && __b == 'L')) &&
+        (__c == 'u' || __c == 'U')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+constexpr bool __is_valid_float_suffix(std::string_view __s) noexcept {
+  return __s == "f" || __s == "F" || __s == "l" || __s == "L" || __s == "f16" || __s == "F16" ||
+         __s == "f32" || __s == "F32" || __s == "f64" || __s == "F64" || __s == "f128" ||
+         __s == "F128" || __s == "bf16" || __s == "BF16";
+}
+
+constexpr __sz __skip_ws_comments(std::string_view __s, __sz __i) noexcept {
+  const __sz __n = __s.size();
+  while (__i < __n) {
+    if (__is_space(__s[__i])) {
+      ++__i;
+    } else if (__i + 1 < __n && __s[__i] == '/' && __s[__i + 1] == '/') {
+      __i += 2;
+      while (__i < __n && __s[__i] != '\n') ++__i;
+    } else if (__i + 1 < __n && __s[__i] == '/' && __s[__i + 1] == '*') {
+      __i += 2;
+      while (__i + 1 < __n && !(__s[__i] == '*' && __s[__i + 1] == '/')) ++__i;
+      if (__i + 1 < __n)
+        __i += 2;
+      else
+        return __n;
+    } else {
+      break;
+    }
+  }
+  return __i;
+}
+
+struct __frag_err {
+  bool __ok = true;
+  std::string_view __key = {};
+  std::string_view __detail = {};
+  __sz __offset = 0;
+  __sz __expected = 0;
+  __sz __got = 0;
+  bool __has_counts = false;
+};
+
+struct __frag_hole {
+  __sz __name_off = 0;
+  __sz __name_len = 0;
+  __sz __off = 0;
+  __hole_kind __kind = __hole_kind::__expression;
+  bool __is_list = false;
+};
+
+struct __bracket_frame {
+  char __ch = 0;  // '(', '[', '{', or 'A' for '[['
+  __sz __off = 0;
+};
+
+enum class __dot_state : unsigned char { __none = 0, __dot, __arrow };
+enum class __prev_tok : unsigned char { __none = 0, __lbrace_or_comma, __scope, __other };
+
+constexpr __frag_err __fail(std::string_view __key, __sz __off,
+                            std::string_view __detail) noexcept {
+  __frag_err __e;
+  __e.__ok = false;
+  __e.__key = __key;
+  __e.__detail = __detail;
+  __e.__offset = __off;
+  return __e;
+}
+
+constexpr __frag_err __lex_and_check(__frag_kind __fk, std::string_view __s,
+                                     const bool* __fill_is_code, const bool* __fill_is_list,
+                                     __sz __n_fills) noexcept {
+  constexpr __sz __max_holes = 256;
+  constexpr __sz __max_depth = 256;
+  __frag_hole __holes[__max_holes]{};
+  __sz __n_holes = 0;
+  __bracket_frame __stack[__max_depth]{};
+  __sz __depth = 0;
+
+  __dot_state __after_dot = __dot_state::__none;
+  bool __dot_designator_ctx = false;
+  __prev_tok __prev = __prev_tok::__none;
+
+  const __sz __n = __s.size();
+  __sz __i = 0;
+
+  while (__i < __n) {
+    char __c = __s[__i];
+
+    // 1. Whitespace.
+    if (__is_space(__c)) {
+      ++__i;
+      continue;
+    }
+
+    // 2. Comments (not lexed).
+    if (__c == '/' && __i + 1 < __n && __s[__i + 1] == '/') {
+      __i += 2;
+      while (__i < __n && __s[__i] != '\n') ++__i;
+      continue;
+    }
+    if (__c == '/' && __i + 1 < __n && __s[__i + 1] == '*') {
+      const __sz __start = __i;
+      __i += 2;
+      bool __closed = false;
+      while (__i + 1 < __n) {
+        if (__s[__i] == '*' && __s[__i + 1] == '/') {
+          __i += 2;
+          __closed = true;
+          break;
+        }
+        ++__i;
+      }
+      if (!__closed) return __fail("unterminated", __start, "unterminated block comment");
+      continue;
+    }
+
+    // 3. Raw string literals: [u8|u|U|L]R"delim(...)delim" (contents not lexed).
+    __sz __raw_prefix = 0;
+    if (__i + 3 < __n && __s[__i] == 'u' && __s[__i + 1] == '8' && __s[__i + 2] == 'R' &&
+        __s[__i + 3] == '"') {
+      __raw_prefix = 4;
+    } else if (__i + 2 < __n && (__s[__i] == 'u' || __s[__i] == 'U' || __s[__i] == 'L') &&
+               __s[__i + 1] == 'R' && __s[__i + 2] == '"') {
+      __raw_prefix = 3;
+    } else if (__i + 1 < __n && __s[__i] == 'R' && __s[__i + 1] == '"') {
+      __raw_prefix = 2;
+    }
+    if (__raw_prefix != 0) {
+      const __sz __start = __i;
+      __i += __raw_prefix;
+      const __sz __delim_start = __i;
+      while (__i < __n && __s[__i] != '(') {
+        char __dc = __s[__i];
+        if (__is_space(__dc) || __dc == ')' || __dc == '\\' || (__i - __delim_start) >= 16) {
+          return __fail("unterminated", __start, "malformed raw string literal delimiter");
+        }
+        ++__i;
+      }
+      if (__i >= __n) return __fail("unterminated", __start, "unterminated raw string literal");
+      const __sz __delim_len = __i - __delim_start;
+      const std::string_view __delim = __s.substr(__delim_start, __delim_len);
+      ++__i;  // skip '('
+      bool __closed = false;
+      while (__i < __n) {
+        if (__s[__i] == ')' && __i + 1 + __delim_len < __n &&
+            __s[__i + 1 + __delim_len] == '"' &&
+            __s.substr(__i + 1, __delim_len) == __delim) {
+          __i += 2 + __delim_len;
+          __closed = true;
+          break;
+        }
+        ++__i;
+      }
+      if (!__closed) return __fail("unterminated", __start, "unterminated raw string literal");
+      if (__i < __n && __is_ident_start(__s[__i])) {
+        return __fail("udl-suffix", __i, "user-defined literal suffix on raw string literal");
+      }
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+
+    // 4. Ordinary string and character literals: [u8|u|U|L]"..." or '...' (not lexed).
+    __sz __str_prefix = 0;
+    char __quote = 0;
+    if (__i + 2 < __n && __s[__i] == 'u' && __s[__i + 1] == '8' &&
+        (__s[__i + 2] == '"' || __s[__i + 2] == '\'')) {
+      __str_prefix = 3;
+      __quote = __s[__i + 2];
+    } else if (__i + 1 < __n && (__s[__i] == 'u' || __s[__i] == 'U' || __s[__i] == 'L') &&
+               (__s[__i + 1] == '"' || __s[__i + 1] == '\'')) {
+      __str_prefix = 2;
+      __quote = __s[__i + 1];
+    } else if (__c == '"' || __c == '\'') {
+      __str_prefix = 1;
+      __quote = __c;
+    }
+    if (__str_prefix != 0) {
+      const __sz __start = __i;
+      __i += __str_prefix;
+      bool __closed = false;
+      while (__i < __n) {
+        char __sc = __s[__i];
+        if (__sc == '\\') {
+          if (__i + 1 >= __n) break;
+          __i += 2;
+          continue;
+        }
+        if (__sc == '\n' || __sc == '\r') break;
+        if (__sc == __quote) {
+          ++__i;
+          __closed = true;
+          break;
+        }
+        ++__i;
+      }
+      if (!__closed) {
+        return __fail("unterminated", __start,
+                      __quote == '"' ? "unterminated string literal"
+                                     : "unterminated character literal");
+      }
+      if (__i < __n && __is_ident_start(__s[__i])) {
+        return __fail("udl-suffix", __i,
+                      __quote == '"' ? "user-defined literal suffix on string literal"
+                                     : "user-defined literal suffix on character literal");
+      }
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+
+    // 5. Numeric literals (with standard integer/float suffixes; reject UDL suffixes).
+    if (__is_digit(__c) || (__c == '.' && __i + 1 < __n && __is_digit(__s[__i + 1]))) {
+      bool __is_float = false;
+      if (__c == '0' && __i + 1 < __n && (__s[__i + 1] == 'x' || __s[__i + 1] == 'X')) {
+        __i += 2;
+        while (__i < __n) {
+          if (__is_hex(__s[__i])) {
+            ++__i;
+          } else if (__s[__i] == '\'' && __i + 1 < __n && __is_hex(__s[__i + 1])) {
+            __i += 2;
+          } else {
+            break;
+          }
+        }
+        if (__i < __n && __s[__i] == '.') {
+          __is_float = true;
+          ++__i;
+          while (__i < __n) {
+            if (__is_hex(__s[__i])) {
+              ++__i;
+            } else if (__s[__i] == '\'' && __i + 1 < __n && __is_hex(__s[__i + 1])) {
+              __i += 2;
+            } else {
+              break;
+            }
+          }
+        }
+        if (__i < __n && (__s[__i] == 'p' || __s[__i] == 'P')) {
+          __is_float = true;
+          ++__i;
+          if (__i < __n && (__s[__i] == '+' || __s[__i] == '-')) ++__i;
+          while (__i < __n) {
+            if (__is_digit(__s[__i])) {
+              ++__i;
+            } else if (__s[__i] == '\'' && __i + 1 < __n && __is_digit(__s[__i + 1])) {
+              __i += 2;
+            } else {
+              break;
+            }
+          }
+        }
+      } else if (__c == '0' && __i + 1 < __n && (__s[__i + 1] == 'b' || __s[__i + 1] == 'B')) {
+        __i += 2;
+        while (__i < __n) {
+          if (__s[__i] == '0' || __s[__i] == '1') {
+            ++__i;
+          } else if (__s[__i] == '\'' && __i + 1 < __n &&
+                     (__s[__i + 1] == '0' || __s[__i + 1] == '1')) {
+            __i += 2;
+          } else {
+            break;
+          }
+        }
+      } else {
+        if (__c == '.') {
+          __is_float = true;
+          ++__i;
+        }
+        while (__i < __n) {
+          if (__is_digit(__s[__i])) {
+            ++__i;
+          } else if (__s[__i] == '\'' && __i + 1 < __n && __is_digit(__s[__i + 1])) {
+            __i += 2;
+          } else {
+            break;
+          }
+        }
+        if (!__is_float && __i < __n && __s[__i] == '.') {
+          __is_float = true;
+          ++__i;
+          while (__i < __n) {
+            if (__is_digit(__s[__i])) {
+              ++__i;
+            } else if (__s[__i] == '\'' && __i + 1 < __n && __is_digit(__s[__i + 1])) {
+              __i += 2;
+            } else {
+              break;
+            }
+          }
+        }
+        if (__i < __n && (__s[__i] == 'e' || __s[__i] == 'E')) {
+          __is_float = true;
+          ++__i;
+          if (__i < __n && (__s[__i] == '+' || __s[__i] == '-')) ++__i;
+          while (__i < __n) {
+            if (__is_digit(__s[__i])) {
+              ++__i;
+            } else if (__s[__i] == '\'' && __i + 1 < __n && __is_digit(__s[__i + 1])) {
+              __i += 2;
+            } else {
+              break;
+            }
+          }
+        }
+      }
+      const __sz __suf_start = __i;
+      while (__i < __n && __is_ident_cont(__s[__i])) ++__i;
+      if (__i > __suf_start) {
+        const std::string_view __suf = __s.substr(__suf_start, __i - __suf_start);
+        const bool __valid =
+            __is_float ? __is_valid_float_suffix(__suf) : __is_valid_int_suffix(__suf);
+        if (!__valid) {
+          return __fail("udl-suffix", __suf_start,
+                        "user-defined literal suffix is not allowed in a fragment");
+        }
+      }
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+
+    // 6. Holes: ${name} or ${name:kind}.
+    if (__c == '$') {
+      const __sz __hole_off = __i;
+      if (__i + 1 >= __n || __s[__i + 1] != '{') {
+        return __fail("bad-hole", __hole_off, "expected '{' after '$' to start a hole");
+      }
+      __i += 2;
+      const __sz __name_start = __i;
+      if (__i >= __n || !__is_ascii_ident_start(__s[__i])) {
+        return __fail("bad-hole", __hole_off, "expected identifier for hole name");
+      }
+      while (__i < __n && __is_ascii_ident_cont(__s[__i])) ++__i;
+      const __sz __name_len = __i - __name_start;
+      const std::string_view __hname = __s.substr(__name_start, __name_len);
+
+      __hole_kind __hk = __hole_kind::__expression;
+      bool __hlist = false;
+      bool __explicit_kind = false;
+      __sz __kind_off = __i;
+      if (__i < __n && __s[__i] == ':') {
+        __explicit_kind = true;
+        ++__i;
+        __kind_off = __i;
+        while (__i < __n && __is_ascii_ident_cont(__s[__i])) ++__i;
+        const std::string_view __kstr = __s.substr(__kind_off, __i - __kind_off);
+        const __hole_kind_entry __ke = __lookup_hole_kind(__kstr);
+        if (__ke.__kind == __hole_kind::__invalid) {
+          return __fail("bad-kind", __kind_off, "unknown hole kind");
+        }
+        __hk = __ke.__kind;
+        __hlist = __ke.__is_list;
+      }
+      if (__i >= __n || __s[__i] != '}') {
+        return __fail("bad-hole", __hole_off, "unterminated or malformed hole; expected '}'");
+      }
+      ++__i;
+
+      // Record distinct hole or check kind consistency on repeat.
+      bool __found = false;
+      for (__sz __h = 0; __h < __n_holes; ++__h) {
+        if (__s.substr(__holes[__h].__name_off, __holes[__h].__name_len) == __hname) {
+          if (__explicit_kind && __holes[__h].__kind != __hk) {
+            return __fail("bad-kind", __kind_off,
+                          "repeated hole name specifies a different kind");
+          }
+          __hk = __holes[__h].__kind;
+          __hlist = __holes[__h].__is_list;
+          __found = true;
+          break;
+        }
+      }
+      if (!__found) {
+        if (__n_holes >= __max_holes) {
+          return __fail("bad-hole", __hole_off, "too many distinct holes in fragment");
+        }
+        __holes[__n_holes++] = {__name_start, __name_len, __hole_off, __hk, __hlist};
+      }
+
+      // Check hole after '.' or '->'.
+      if (__after_dot != __dot_state::__none) {
+        bool __ok_after_dot = (__hk == __hole_kind::__member);
+        if (!__ok_after_dot &&
+            (__hk == __hole_kind::__type || __hk == __hole_kind::__template ||
+             __hk == __hole_kind::__namespace)) {
+          const __sz __next = __skip_ws_comments(__s, __i);
+          if ((__next + 1 < __n && __s[__next] == ':' && __s[__next + 1] == ':') ||
+              (__next < __n && __s[__next] == '<')) {
+            __ok_after_dot = true;
+          }
+        }
+        if (!__ok_after_dot) {
+          if (__dot_designator_ctx) {
+            return __fail("designator", __hole_off,
+                          "designator hole must have kind 'member'");
+          }
+          return __fail("member-after-dot", __hole_off,
+                        "hole after '.' or '->' must have kind 'member'");
+        }
+      }
+
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+
+    // 7. Identifiers, keywords, contextual keywords, attribute names.
+    if (__is_ident_start(__c)) {
+      const __sz __id_off = __i;
+      while (__i < __n && __is_ident_cont(__s[__i])) ++__i;
+      const std::string_view __id = __s.substr(__id_off, __i - __id_off);
+
+      if (__after_dot != __dot_state::__none) {
+        if (__id == "template") {
+          // Keep __after_dot active for the member name following 'template'.
+          __prev = __prev_tok::__other;
+          continue;
+        }
+        if (__id == "operator") {
+          __after_dot = __dot_state::__none;
+          __prev = __prev_tok::__other;
+          continue;
+        }
+        if (__after_dot == __dot_state::__dot) {
+          const __sz __next = __skip_ws_comments(__s, __i);
+          const bool __next_assign =
+              __next < __n &&
+              ((__s[__next] == '=' && (__next + 1 >= __n || __s[__next + 1] != '=')) ||
+               __s[__next] == '{');
+          if (__dot_designator_ctx || (__prev == __prev_tok::__none && __next_assign)) {
+            return __fail("designator", __id_off,
+                          "designator identifier is not allowed; use a ':member' hole");
+          }
+        }
+        return __fail("member-after-dot", __id_off,
+                      "identifier after '.' or '->' is not allowed; use a ':member' hole");
+      }
+
+      const bool __in_attr_name =
+          (__depth > 0 && __stack[__depth - 1].__ch == 'A') ||
+          (__depth == 0 && __fk == __frag_kind::__k_attribute);
+
+      if (__in_attr_name) {
+        __prev = __prev_tok::__other;
+        continue;
+      }
+
+      if (__is_cpp26_keyword(__id)) {
+        __prev = __prev_tok::__other;
+        continue;
+      }
+
+      if (__prev != __prev_tok::__scope && __is_contextual_keyword(__id)) {
+        __prev = __prev_tok::__other;
+        continue;
+      }
+
+      return __fail("free-identifier", __id_off,
+                    "free identifier is not allowed in a fragment; pass names through a hole");
+    }
+
+    // 8. Attribute specifier brackets '[[' and ']]', and regular brackets '()', '[]', '{}'.
+    if (__c == '[' && __i + 1 < __n && __s[__i + 1] == '[' &&
+        !(__depth > 0 && __stack[__depth - 1].__ch == 'A')) {
+      if (__depth >= __max_depth) {
+        return __fail("unbalanced", __i, "bracket nesting exceeds maximum depth");
+      }
+      __stack[__depth++] = {'A', __i};
+      __i += 2;
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+    if (__c == ']' && __depth > 0 && __stack[__depth - 1].__ch == 'A') {
+      if (__i + 1 < __n && __s[__i + 1] == ']') {
+        --__depth;
+        __i += 2;
+        __after_dot = __dot_state::__none;
+        __prev = __prev_tok::__other;
+        continue;
+      }
+      return __fail("unbalanced", __i, "expected ']]' to close attribute specifier");
+    }
+    if (__c == '(' || __c == '[' || __c == '{') {
+      if (__depth >= __max_depth) {
+        return __fail("unbalanced", __i, "bracket nesting exceeds maximum depth");
+      }
+      __stack[__depth++] = {__c, __i};
+      ++__i;
+      __after_dot = __dot_state::__none;
+      __prev = (__c == '{') ? __prev_tok::__lbrace_or_comma : __prev_tok::__other;
+      continue;
+    }
+    if (__c == ')' || __c == ']' || __c == '}') {
+      const char __want = (__c == ')') ? '(' : (__c == ']') ? '[' : '{';
+      if (__depth == 0 || __stack[__depth - 1].__ch != __want) {
+        return __fail("unbalanced", __i, "unmatched closing bracket");
+      }
+      --__depth;
+      ++__i;
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+
+    // 9. Punctuators (maximal munch for '...', '.*', '->*', '->', '::', '~', etc.).
+    if (__c == '.') {
+      if (__i + 2 < __n && __s[__i + 1] == '.' && __s[__i + 2] == '.') {
+        __i += 3;
+        __after_dot = __dot_state::__none;
+        __prev = __prev_tok::__other;
+        continue;
+      }
+      if (__i + 1 < __n && __s[__i + 1] == '*') {
+        __i += 2;
+        __after_dot = __dot_state::__none;
+        __prev = __prev_tok::__other;
+        continue;
+      }
+      __dot_designator_ctx = (__prev == __prev_tok::__lbrace_or_comma);
+      __after_dot = __dot_state::__dot;
+      // Preserve __prev == __none so standalone ".x = 1" is recognised as a designator.
+      if (__prev != __prev_tok::__none) __prev = __prev_tok::__other;
+      ++__i;
+      continue;
+    }
+    if (__c == '-' && __i + 1 < __n && __s[__i + 1] == '>') {
+      if (__i + 2 < __n && __s[__i + 2] == '*') {
+        __i += 3;
+        __after_dot = __dot_state::__none;
+        __prev = __prev_tok::__other;
+        continue;
+      }
+      __dot_designator_ctx = false;
+      __after_dot = __dot_state::__arrow;
+      __prev = __prev_tok::__other;
+      __i += 2;
+      continue;
+    }
+    if (__c == ':' && __i + 1 < __n && __s[__i + 1] == ':') {
+      __i += 2;
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__scope;
+      continue;
+    }
+    if (__c == '~') {
+      // Destructor '~${T:type}' (standalone or after '.'/'->') or bitwise NOT.
+      ++__i;
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+    if (__c == ',') {
+      ++__i;
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__lbrace_or_comma;
+      continue;
+    }
+
+    // Remaining valid single/multi-character C++ punctuators.
+    if (__c == ';' || __c == ':' || __c == '?' || __c == '+' || __c == '-' || __c == '*' ||
+        __c == '/' || __c == '%' || __c == '^' || __c == '&' || __c == '|' || __c == '!' ||
+        __c == '=' || __c == '<' || __c == '>') {
+      ++__i;
+      __after_dot = __dot_state::__none;
+      __prev = __prev_tok::__other;
+      continue;
+    }
+
+    return __fail("bad-token", __i, "unexpected character in fragment");
+  }
+
+  // 10. Check for unclosed brackets.
+  if (__depth != 0) {
+    return __fail("unbalanced", __stack[__depth - 1].__off, "unclosed opening bracket");
+  }
+
+  // 11. Check hole count equals fill count.
+  if (__n_holes != __n_fills) {
+    __frag_err __e = __fail("hole-count",
+                            __n_holes > __n_fills ? __holes[__n_fills].__off : __n,
+                            "number of distinct holes does not match number of fills");
+    __e.__expected = __n_holes;
+    __e.__got = __n_fills;
+    __e.__has_counts = true;
+    return __e;
+  }
+
+  // 12. Check each fill's type and list-vs-single matching.
+  for (__sz __h = 0; __h < __n_holes; ++__h) {
+    if (!__fill_is_code[__h] && !__fill_is_list[__h]) {
+      return __fail("fill-type", __holes[__h].__off,
+                    "fill must be slip::code or a sequence of slip::code");
+    }
+    if (__holes[__h].__is_list && !__fill_is_list[__h]) {
+      return __fail("list-fill", __holes[__h].__off,
+                    "list hole requires a sequence of slip::code");
+    }
+    if (!__holes[__h].__is_list && __fill_is_list[__h]) {
+      return __fail("list-fill", __holes[__h].__off,
+                    "non-list hole cannot be filled by a sequence of slip::code");
+    }
+  }
+
+  return {};
+}
+
+template <__frag_kind _Kind, class... _Fills>
+constexpr __frag_err __validate_fragment(std::string_view __s) noexcept {
+  constexpr bool __is_c[sizeof...(_Fills) + 1] = {__is_code_v<_Fills>..., false};
+  constexpr bool __is_l[sizeof...(_Fills) + 1] = {__is_code_list_v<_Fills>..., false};
+  return __lex_and_check(_Kind, __s, __is_c, __is_l, sizeof...(_Fills));
+}
+
+struct __diag_buf {
+  char __buf[512]{};
+  __sz __len = 0;
+
+  constexpr void __push(char __c) noexcept {
+    if (__len < sizeof(__buf)) __buf[__len++] = __c;
+  }
+  constexpr void __append(std::string_view __sv) noexcept {
+    for (__sz __i = 0; __i < __sv.size(); ++__i) __push(__sv[__i]);
+  }
+  constexpr void __append_num(__sz __v) noexcept {
+    char __tmp[24]{};
+    __sz __n = 0;
+    if (__v == 0) {
+      __push('0');
+      return;
+    }
+    while (__v > 0 && __n < sizeof(__tmp)) {
+      __tmp[__n++] = static_cast<char>('0' + (__v % 10));
+      __v /= 10;
+    }
+    while (__n > 0) __push(__tmp[--__n]);
+  }
+  constexpr void __append_quoted(std::string_view __sv) noexcept {
+    constexpr __sz __limit = 64;
+    const __sz __take = __sv.size() < __limit ? __sv.size() : __limit;
+    __push('"');
+    for (__sz __i = 0; __i < __take; ++__i) {
+      char __c = __sv[__i];
+      if (__c == '"' || __c == '\\') {
+        __push('\\');
+        __push(__c);
+      } else if (__c == '\n') {
+        __append("\\n");
+      } else if (__c == '\r') {
+        __append("\\r");
+      } else if (__c == '\t') {
+        __append("\\t");
+      } else if (static_cast<unsigned char>(__c) >= 0x20 &&
+                 static_cast<unsigned char>(__c) <= 0x7e) {
+        __push(__c);
+      } else {
+        __push('?');
+      }
+    }
+    if (__sv.size() > __limit) __append("...");
+    __push('"');
+  }
+
+  constexpr const char* data() const noexcept { return __buf; }
+  constexpr __sz size() const noexcept { return __len; }
+};
+
+template <__frag_kind _Kind, fixed_text _Text, class... _Fills>
+constexpr __diag_buf __format_frag_diag() noexcept {
+  constexpr __frag_err __e = __validate_fragment<_Kind, _Fills...>(_Text.view());
+  __diag_buf __d;
+  __d.__append("slip-fragment[");
+  __d.__append(__e.__key);
+  __d.__append("] at byte ");
+  __d.__append_num(__e.__offset);
+  __d.__append(" in ");
+  __d.__append_quoted(_Text.view());
+  __d.__append(": ");
+  __d.__append(__e.__detail);
+  if (__e.__has_counts) {
+    __d.__append(" (expected ");
+    __d.__append_num(__e.__expected);
+    __d.__append(", got ");
+    __d.__append_num(__e.__got);
+    __d.__append(")");
+  }
+  return __d;
+}
+
+template <class _T>
+consteval void __append_fill(std::vector<__u64>& __in, const _T& __fill) {
+  if constexpr (__is_code_v<_T>) {
+    __in.push_back(__access::__raw(__fill));
+  } else if constexpr (__is_code_list_v<_T>) {
+    const __sz __pos = __in.size();
+    __in.push_back(0);
+    __u64 __count = 0;
+    for (const code& __elem : __fill) {
+      __in.push_back(__access::__raw(__elem));
+      ++__count;
+    }
+    __in[__pos] = __count;
+  }
+}
+
+template <__frag_kind _Kind, fixed_text _Text, class... _Fills>
+consteval code __make_fragment(const _Fills&... __fills) {
+  constexpr __frag_err __chk = __validate_fragment<_Kind, _Fills...>(_Text.view());
+  static_assert(__chk.__ok, __format_frag_diag<_Kind, _Text, _Fills...>());
+  std::vector<__u64> __in;
+  __in.push_back(static_cast<__u64>(_Kind));
+  (__append_fill(__in, __fills), ...);
+  return __access::__code(
+      __v(__l0::__op_code_fragment, __in.data(), static_cast<unsigned>(__in.size()),
+          _Text.view()));
+}
+
 }  // namespace __impl
 
 consteval std::string error::message() const {
@@ -531,6 +1588,41 @@ consteval code cat(const _Pieces&... __pieces) {
   // One more element than pieces, so that the array is never empty.
   __l0::__u64 __in[sizeof...(_Pieces) + 1] = {__access::__raw(__impl::__piece(__pieces))...};
   return __access::__code(__impl::__v(__l0::__op_code_cat, __in, sizeof...(_Pieces)));
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code expression(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_expression, _Text>(__fills...);
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code statement(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_statement, _Text>(__fills...);
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code declaration(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_declaration, _Text>(__fills...);
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code type(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_type, _Text>(__fills...);
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code declarator(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_declarator, _Text>(__fills...);
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code specifier(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_specifier, _Text>(__fills...);
+}
+
+template <fixed_text _Text, class... _Fills>
+consteval code attribute(const _Fills&... __fills) {
+  return __impl::__make_fragment<__impl::__frag_kind::__k_attribute, _Text>(__fills...);
 }
 
 consteval group new_group() {

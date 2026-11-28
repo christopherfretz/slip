@@ -412,6 +412,7 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 66 | `code_copy` | `r` | | V: code |
 | 67 | `code_cat` | codes, any number | | V: code |
 | 68 | `code_identifier` | | identifier | V: code |
+| 69 | `code_fragment` | kind, fills (at least 1) | fragment text | V: code |
 | 80 | `replace` | `r`, code, group | note | V: 0 |
 | 81 | `new_group` | | | V: group |
 | 82 | `report` | where-kind, a, b, severity | message | V: 0 |
@@ -1604,6 +1605,90 @@ once per file whatever number of places name it; paths are not counted.
 The limits
 are part of the API level and are the same on every machine.
 
+### 7.8 Fragments: compile-time checks
+
+```cpp
+template <decltype(sizeof(0)) N> struct fixed_text;
+
+template <fixed_text Text, class... Fills> consteval code expression(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code statement(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code declaration(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code type(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code declarator(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code specifier(const Fills&...);
+template <fixed_text Text, class... Fills> consteval code attribute(const Fills&...);
+```
+
+Announced by `__slip_lib_meta_fragments`. A fragment carries its text as a
+compile-time template argument (`fixed_text`, a structural type constructed
+from a string literal) with typed holes `${name}` and `${name:kind}`.
+
+The checks in `<slip/meta.h>` are a **conservative subset** of the load-time
+checks performed when the host parses a fragment as a pattern (API-C3): they
+run during compilation of the transform unit and reject malformed fragments as
+compile errors (`transform-compile`), naming the fragment and the byte offset
+of the error. They may accept a fragment that load-time parsing later rejects,
+and must never reject one that the fragment grammar allows.
+
+1. **Holes and hole kinds** (`bad-hole`, `bad-kind`). Outside string literals,
+   character literals and comments, `$` must introduce a hole `${name}` or
+   `${name:kind}`, where `name` is a plain ASCII identifier
+   (`[A-Za-z_][A-Za-z0-9_]*`). The default kind when `:kind` is omitted is
+   `expression`. Allowed kinds are: `expression`, `type`, `namespace`,
+   `template`, `template_arguments`, `member`, `name`, `statement`,
+   `statements`, `declaration`, `declarations`, `arguments`. A hole name may
+   occur more than once; repeated occurrences with an explicit `:kind` must
+   agree with the first occurrence's kind.
+2. **Hole count** (`hole-count`). The number of distinct hole names in `Text`
+   must equal `sizeof...(Fills)`. Fills correspond to distinct holes in the
+   order of each name's first occurrence.
+3. **Fill types and list fills** (`fill-type`, `list-fill`). Every fill must be
+   a `code` or a sequence of `code` (a range whose element type is `code`).
+   List hole kinds (`template_arguments`, `statements`, `declarations`,
+   `arguments`) require a sequence of `code`; non-list hole kinds require a
+   single `code`.
+4. **Balanced brackets and terminated literals** (`unbalanced`,
+   `unterminated`). Outside string literals (including raw string literals
+   `[u8|u|U|L]R"delim(...)delim"`), character literals and line/block comments,
+   `()`, `[]`, `{}` and attribute specifiers `[[ ]]` must balance, and every
+   literal and block comment must terminate before the end of `Text`. The
+   contents of string literals, character literals and comments are not lexed.
+5. **No free identifier** (`free-identifier`). Outside holes, literals,
+   comments and attribute names, every identifier token must be a C++26 keyword
+   or alternative token, or one of the contextual keywords `override`, `final`,
+   `import`, `module` (when not immediately preceded by `::`).
+6. **Rejected by construction**:
+   - a user-defined literal suffix on a numeric, character or string literal
+     (`1_km`, `"s"s`, `R"(x)"_r`), leaving only standard C++26 integer and
+     floating-point suffixes (`udl-suffix`);
+   - an identifier after `.` or `->` other than `template` or `operator`, or a
+     hole after `.` or `->` that is not a `member` hole (nor a `type`,
+     `template` or `namespace` qualifier before `::`) (`member-after-dot`);
+   - a designator `.x =` or `.x{` whose name is an identifier rather than a
+     `member` hole (`designator`);
+   - characters outside the C++ token grammar such as `#` (`bad-token`).
+7. **Accepted**:
+   - destructor holes `~${T:type}`, standalone and after `.` or `->`;
+   - attribute names (and optional attribute namespaces `ns::attr` and
+     `using ns : ...`) inside `[[ ]]` or at top level of an `attribute<>`
+     fragment; inside attribute argument parentheses `(...)`, rules 4 to 6
+     apply again;
+   - contextual keywords `override`, `final`, `import`, `module` outside `.`,
+     `->` and `::`.
+8. **Left to the load-time parse (API-C3)**. The compile-time lexer does not
+   parse C++ and therefore does not check: whether `Text` conforms to its
+   template's grammar (`expression`, `statement`, `declaration`, `type`,
+   `declarator`, `specifier`, `attribute`), including whether a `statement`
+   fragment holds exactly one statement or an `attribute` fragment omits
+   `[[ ]]`; whether a contextual keyword (`override`, `final`, `import`,
+   `module`) actually stands in a grammatical contextual-keyword position;
+   whether a fragment's parse looks up any name outside holes (including a
+   subject macro name); hole precedence and associativity; or runtime fill
+   categories.
+9. **Run-time behaviour before API-C3**. Only after all compile-time checks
+   pass does a fragment call invoke host operation 69 (`code_fragment`). Until
+   API-C3 implements that operation, the host refuses it with `unsupported`.
+
 ## 8. Stability
 
 ### 8.1 The versioned namespace
@@ -1641,6 +1726,7 @@ namespace slip { inline namespace v0 { /* every name of this specification */ } 
 | `__slip_lib_meta_edits` | `202611L` | §7.3 to §7.5 |
 | `__slip_lib_meta_scope_lookup` | `202611L` | §6.1 rule 8 |
 | `__slip_lib_meta_identifier` | `202611L` | §7.1 rule 7 |
+| `__slip_lib_meta_fragments` | `202611L` | §7.8 |
 
 1. A macro is defined by `<slip/meta.h>` exactly when the feature is
    present. Its value is the year and month in which the feature's
@@ -1672,6 +1758,7 @@ feature-test macro of its own or is listed here.
 |---|---|
 | `calls_to`, `callee_of`, `callee_reference_of`, `arguments_as_written`, `is_call` | the split between a call as written and as resolved is expected to gain an "operands" view, and member calls an object view |
 | `text`, `spell`, `copy`, `cat`, `class code` | expected to be joined, and perhaps renamed, by a token-sequence literal once the C++ code-generation proposals settle |
+| `fixed_text`, `expression`, `statement`, `declaration`, `type`, `declarator`, `specifier`, `attribute` | provisional fragment templates (§7.8); may gain a token-sequence literal spelling |
 | `parameters_of` applied to an entity | which declaration's parameters an entity has is unsettled in the reflection papers too |
 | `extent_of`, `name_range_of`, `source_text_of` | the names may follow whatever the standard adopts for source ranges |
 | `declarations_of` | no counterpart in standard reflection yet |
@@ -1768,6 +1855,7 @@ unit and one transform. It is a directory:
    | `// owned: no` | no file of the subject is editable (`no` is the only value) |
    | `// xfail: reason` | as `spec/harness.md` §6 |
    | `// counters: a, b` | the counters rendered (rule 3) |
+   | `// compile-error: key` | expects `transform-compile` whose diagnostics contain `key` (rule 3) |
 
 3. `expect.txt` is the rendering of the result: for a completed run, the
    run output of §7.6, one item per line, places as
@@ -1775,7 +1863,9 @@ unit and one transform. It is a directory:
    as the names `spec/verify.md` §6 gives them, counters omitted except
    those the test lists with `// counters: a, b`; for a failed
    run, the failure kind and the diagnostic's first line; for a transform
-   that does not compile, the error name. The exact grammar is fixed by
+   that does not compile, the error name (and, when `// compile-error: key`
+   is set, the matched `key` quoted as text, or the diagnostic mismatch if
+   `key` is absent). The exact grammar is fixed by
    the work package that builds it and recorded under `spec/landed/api/`
    (`WP-090.md`). The rendering is compared with `expect.txt` byte for
    byte: no normalisation of line ends, trailing blanks or a final

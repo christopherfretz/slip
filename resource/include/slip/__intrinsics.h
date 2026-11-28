@@ -83,6 +83,7 @@ enum : unsigned {
   __op_code_copy = 66,
   __op_code_cat = 67,
   __op_code_identifier = 68,
+  __op_code_fragment = 69,
 
   __op_replace = 80,
   __op_new_group = 81,

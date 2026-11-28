@@ -296,46 +296,94 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
         println!("transform: --only {} matches no test", opts.only.join(" --only "));
         return false;
     }
-    let slip = match (&opts.slip, selected.is_empty()) {
-        (Some(s), _) => s.clone(),
-        (None, true) => PathBuf::new(),
-        (None, false) => match build_slip(root) {
-            Ok(s) => s,
+    let transform_root = root.join("tests").join("transform");
+    let api_root = transform_root.join("api");
+    let (api_selected, pipeline_selected): (Vec<PathBuf>, Vec<PathBuf>) =
+        selected.into_iter().partition(|t| t.parent().is_some_and(|p| p == api_root));
+
+    let mut gate = true;
+    if !pipeline_selected.is_empty() {
+        let slip = match &opts.slip {
+            Some(s) => s.clone(),
+            None => match build_slip(root) {
+                Ok(s) => s,
+                Err(e) => {
+                    println!("transform: {e}");
+                    return false;
+                }
+            },
+        };
+        let clang = if opts.no_clang { None } else { find_clang(&|n| std::env::var_os(n)) };
+        let base = match work_base(root, std::env::var_os("SLIP_TEST_ROOT").as_deref()) {
+            Ok(b) => b,
             Err(e) => {
                 println!("transform: {e}");
                 return false;
             }
-        },
-    };
-    let clang = if opts.no_clang { None } else { find_clang(&|n| std::env::var_os(n)) };
-    let base = match work_base(root, std::env::var_os("SLIP_TEST_ROOT").as_deref()) {
-        Ok(b) => b,
-        Err(e) => {
-            println!("transform: {e}");
-            return false;
-        }
-    };
+        };
 
-    let pool = Pool::from_env();
-    let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
-    let next = AtomicUsize::new(0);
-    let reports: Mutex<Vec<Option<Ran>>> = Mutex::new(vec![None; selected.len()]);
-    std::thread::scope(|s| {
-        for _ in 0..jobs {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(dir) = selected.get(i) else { break };
-                    let token = pool.acquire();
-                    let r = one(dir, &slip, &base, clang.as_deref(), opts.bless);
-                    drop(token);
-                    reports.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(r);
-                }
-            });
+        let pool = Pool::from_env();
+        let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(pipeline_selected.len()).max(1);
+        let next = AtomicUsize::new(0);
+        let reports: Mutex<Vec<Option<Ran>>> = Mutex::new(vec![None; pipeline_selected.len()]);
+        std::thread::scope(|s| {
+            for _ in 0..jobs {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(dir) = pipeline_selected.get(i) else { break };
+                        let token = pool.acquire();
+                        let r = one(dir, &slip, &base, clang.as_deref(), opts.bless);
+                        drop(token);
+                        reports.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] =
+                            Some(r);
+                    }
+                });
+            }
+        });
+        let reports = reports.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+        gate &= print_outcomes(root, opts, &pipeline_selected, reports);
+    } else if api_selected.is_empty() {
+        gate &= print_outcomes(root, opts, &pipeline_selected, Vec::new());
+    }
+
+    if !api_selected.is_empty() {
+        gate &= run_api_tests(root, &api_root, &api_selected, opts);
+    }
+    gate
+}
+
+/// Runs WP-090 script tests discovered under `tests/transform/api/<name>/` by
+/// invoking `cargo test -p slip_script --test api -- --root <api_root> --exact
+/// <names…>`. Keeps `xtask` Kiln-free (`kiln-boundary`).
+fn run_api_tests(root: &Path, api_root: &Path, selected: &[PathBuf], opts: &Options) -> bool {
+    let cargo = crate::ci::cargo();
+    let mut cmd = std::process::Command::new(&cargo);
+    cmd.args(["test", "-p", "slip_script", "--test", "api", "--", "--root"])
+        .arg(api_root)
+        .arg("--exact")
+        .current_dir(root);
+    if let Some(j) = opts.jobs {
+        cmd.args(["--test-threads", &j.to_string()]);
+    }
+    for dir in selected {
+        if let Some(name) = dir.file_name() {
+            cmd.arg(name);
         }
-    });
-    let reports = reports.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    print_outcomes(root, opts, &selected, reports)
+    }
+    if opts.bless {
+        cmd.env("SLIP_BLESS", "1");
+    }
+    match cmd.status() {
+        Ok(status) => status.success(),
+        Err(e) => {
+            println!(
+                "transform: cannot run `{} test -p slip_script --test api`: {e}",
+                cargo.to_string_lossy()
+            );
+            false
+        }
+    }
 }
 
 /// A test's report and the work directory it made, if any.

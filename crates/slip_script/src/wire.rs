@@ -36,6 +36,7 @@ pub const OP_CODE_SPELL: u32 = 65;
 pub const OP_CODE_COPY: u32 = 66;
 pub const OP_CODE_CAT: u32 = 67;
 pub const OP_CODE_IDENTIFIER: u32 = 68;
+pub const OP_CODE_FRAGMENT: u32 = 69;
 
 pub const OP_REPLACE: u32 = 80;
 pub const OP_NEW_GROUP: u32 = 81;
@@ -201,6 +202,8 @@ pub const KINDS: &[(&str, u64)] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arity {
     Exactly(usize),
+    /// At least `n` integers (`code_fragment`: kind plus any number of fill words).
+    AtLeast(usize),
     /// `code_cat`: any number.
     Any,
 }
@@ -232,6 +235,7 @@ impl Operation {
     pub fn fits(&self, ints_given: usize, bytes_given: usize) -> bool {
         let ints = match self.ints {
             Arity::Exactly(n) => ints_given == n,
+            Arity::AtLeast(n) => ints_given >= n,
             Arity::Any => true,
         };
         ints && (self.text || bytes_given == 0)
@@ -284,6 +288,14 @@ pub const OPERATIONS: &[Operation] = &[
         effect: true,
     },
     row(OP_CODE_IDENTIFIER, "code_identifier", 0, true, V),
+    Operation {
+        op: OP_CODE_FRAGMENT,
+        name: "code_fragment",
+        ints: Arity::AtLeast(1),
+        text: true,
+        convention: V,
+        effect: true,
+    },
     row(OP_REPLACE, "replace", 4, true, V),
     row(OP_NEW_GROUP, "new_group", 0, false, V),
     row(OP_REPORT, "report", 4, true, V),

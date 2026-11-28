@@ -40,6 +40,7 @@ fn s11_rule2_each_header_line() {
     let h = transform_header(
         "// spec: §5.1 rule 2\n// args: -DA=1  -I/x\n// steps: 12\n// bytes: 34\n// depth: 5\n\
          // owned: no\n// xfail: a reason: with a colon\n// counters: api.edits, api.op.lookup\n\
+         // compile-error: slip-fragment[hole-count]\n\
          #include <slip/meta.h>\n",
     )
     .unwrap();
@@ -49,9 +50,16 @@ fn s11_rule2_each_header_line() {
     assert!(!h.owned);
     assert_eq!(h.xfail.as_deref(), Some("a reason: with a colon"));
     assert_eq!(h.counters, ["api.edits", "api.op.lookup"]);
+    assert_eq!(h.compile_error.as_deref(), Some("slip-fragment[hole-count]"));
     let d = transform_header("// spec: §11\nint x;\n").unwrap();
     assert_eq!(d.budgets, Budgets::default());
-    assert!(d.owned && d.xfail.is_none() && d.args.is_empty() && d.counters.is_empty());
+    assert!(
+        d.owned
+            && d.xfail.is_none()
+            && d.args.is_empty()
+            && d.counters.is_empty()
+            && d.compile_error.is_none()
+    );
 }
 
 #[test]
@@ -372,6 +380,7 @@ fn script(dir: &str) -> Script {
         owned: true,
         xfail: None,
         counters: vec![],
+        compile_error: None,
     }
 }
 
@@ -563,6 +572,15 @@ fn wp090_a_host_failure_is_never_rendered() {
         script_test::load_failed(&compile),
         Ran::Rendered("error transform-compile\n".into())
     );
+    let mut with_key = script("d");
+    with_key.compile_error = Some("error: x".into());
+    assert_eq!(
+        script_test::load_failed_for(&with_key, &compile),
+        Ran::Rendered("error transform-compile \"error: x\"\n".into())
+    );
+    with_key.compile_error = Some("missing-key".into());
+    let Ran::NoResult(why) = script_test::load_failed_for(&with_key, &compile) else { panic!() };
+    assert!(why.contains("did not contain expected key `missing-key`"), "{why}");
     assert_eq!(
         script_test::load_failed(&LoadError::Entry("entry-missing")),
         Ran::Rendered("error entry-missing\n".into())

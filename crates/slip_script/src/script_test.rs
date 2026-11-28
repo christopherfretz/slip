@@ -56,6 +56,9 @@ pub struct Script {
     pub xfail: Option<String>,
     /// `// counters: a, b`: the counters the rendering keeps.
     pub counters: Vec<String>,
+    /// `// compile-error: <key>`: expects `transform-compile` whose rendered
+    /// diagnostics contain `<key>` (`spec/api.md` §11 rule 2).
+    pub compile_error: Option<String>,
 }
 
 /// The header lines of a transform (`spec/api.md` §11 rule 2), without
@@ -69,6 +72,7 @@ pub struct TransformHeader {
     pub owned: bool,
     pub xfail: Option<String>,
     pub counters: Vec<String>,
+    pub compile_error: Option<String>,
 }
 
 /// The header lines of a subject's main file (§11 rule 1, as
@@ -84,8 +88,8 @@ pub struct SubjectHeader {
 }
 
 /// The keys of a transform's header lines.
-pub const TRANSFORM_KEYS: [&str; 8] =
-    ["spec", "args", "steps", "bytes", "depth", "owned", "xfail", "counters"];
+pub const TRANSFORM_KEYS: [&str; 9] =
+    ["spec", "args", "steps", "bytes", "depth", "owned", "xfail", "counters", "compile-error"];
 
 /// The keys of a subject's header lines.
 pub const SUBJECT_KEYS: [&str; 3] = ["std", "target", "args"];
@@ -197,6 +201,7 @@ pub fn transform_header(text: &str) -> Result<TransformHeader, String> {
         owned: true,
         xfail: None,
         counters: Vec::new(),
+        compile_error: None,
     };
     let mut spec = false;
     for (line, key, value) in header_block(text, &TRANSFORM_KEYS)? {
@@ -219,6 +224,7 @@ pub fn transform_header(text: &str) -> Result<TransformHeader, String> {
             "owned" if value == "no" => h.owned = false,
             "owned" => return Err(format!("line {line}: `// owned:` takes only `no`")),
             "xfail" => h.xfail = Some(value.to_owned()),
+            "compile-error" => h.compile_error = Some(value.to_owned()),
             "counters" => {
                 for name in value.split(',').map(str::trim) {
                     if !counter_name(name) {
@@ -278,6 +284,7 @@ pub fn load_script(dir: &Path) -> Result<Script, String> {
         owned: h.owned,
         xfail: h.xfail,
         counters: h.counters,
+        compile_error: h.compile_error,
     })
 }
 
@@ -323,7 +330,7 @@ pub fn run_group(scripts: &[&Script], resource: &Path) -> Vec<Ran> {
                 driver::with_transform(resource, &first.args, &file, driver::STACK, |loaded| {
                     match loaded {
                         Ok(mut l) => run_loaded(&mut l, scripts),
-                        Err(e) => scripts.iter().map(|_| load_failed(&e)).collect(),
+                        Err(e) => scripts.iter().map(|s| load_failed_for(s, &e)).collect(),
                     }
                 })
             })
@@ -361,6 +368,28 @@ pub fn load_failed(e: &LoadError) -> Ran {
             Ran::NoResult(format!("the host failed loading the transform: {e}"))
         }
         _ => Ran::Rendered(format!("error {}\n", e.name())),
+    }
+}
+
+/// [`load_failed`] for a specific `script`: when `script.compile_error` is
+/// set and the error is `LoadError::Compile`, verifies that the rendered
+/// compiler diagnostics contain the expected key and renders
+/// `error transform-compile "<key>"`. If the key is absent, returns
+/// [`Ran::NoResult`] with the diagnostics so the test fails and is never
+/// blessed.
+pub fn load_failed_for(script: &Script, e: &LoadError) -> Ran {
+    match (e, script.compile_error.as_deref()) {
+        (LoadError::Compile { rendered }, Some(key)) => {
+            if rendered.contains(key) {
+                Ran::Rendered(format!("error transform-compile {}\n", quote_text(key)))
+            } else {
+                Ran::NoResult(format!(
+                    "transform-compile diagnostics did not contain expected key `{key}`:\n\
+                     {rendered}"
+                ))
+            }
+        }
+        _ => load_failed(e),
     }
 }
 
@@ -639,12 +668,11 @@ pub fn line_col(bytes: &[u8], at: u32) -> (usize, usize) {
     (line, col)
 }
 
-/// The rendering of a failed run (§11 rule 3): `failed <kind> "<first
-/// line of the message>"`, quoted as [`RunOutput::render`] quotes text.
-pub fn render_failed(kind: FailureKind, message: &str) -> String {
-    let first = message.lines().next().unwrap_or("");
-    let mut text = format!("failed {} \"", kind.name());
-    for &b in first.as_bytes() {
+/// Quotes text as [`RunOutput::render`] quotes it.
+fn quote_text(s: &str) -> String {
+    let mut text = String::with_capacity(s.len() + 2);
+    text.push('"');
+    for &b in s.as_bytes() {
         match b {
             b'\\' => text.push_str("\\\\"),
             b'"' => text.push_str("\\\""),
@@ -655,8 +683,15 @@ pub fn render_failed(kind: FailureKind, message: &str) -> String {
             }
         }
     }
-    text.push_str("\"\n");
+    text.push('"');
     text
+}
+
+/// The rendering of a failed run (§11 rule 3): `failed <kind> "<first
+/// line of the message>"`, quoted as [`RunOutput::render`] quotes text.
+pub fn render_failed(kind: FailureKind, message: &str) -> String {
+    let first = message.lines().next().unwrap_or("");
+    format!("failed {} {}\n", kind.name(), quote_text(first))
 }
 
 // ---------------------------------------------------------------------------

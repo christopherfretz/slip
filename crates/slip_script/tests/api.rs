@@ -24,7 +24,7 @@ use std::process::ExitCode;
 
 use slip_script::script_test::{self, Case, SuiteOptions, Verdict};
 
-const USAGE: &str = "usage: api [<filter>…] [--exact] [--list] [--test-threads <n>] \
+const USAGE: &str = "usage: api [<filter>…] [--exact] [--list] [--root <dir>] [--test-threads <n>] \
                      (libtest's --nocapture, --show-output, --quiet, --color, --format and \
                      --include-ignored are accepted and change nothing; --ignored runs nothing)";
 
@@ -35,6 +35,7 @@ struct Args {
     exact: bool,
     list: bool,
     ignored: bool,
+    root: Option<PathBuf>,
     threads: Option<usize>,
 }
 
@@ -53,6 +54,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--list" => a.list = true,
             "--ignored" => a.ignored = true,
             "--nocapture" | "--show-output" | "--quiet" | "-q" | "--include-ignored" => {}
+            "--root" => {
+                let v = it.next().ok_or("--root needs a directory")?;
+                a.root = Some(PathBuf::from(v));
+            }
             "--test-threads" => {
                 let v = it.next().ok_or("--test-threads needs a number")?;
                 a.threads = Some(count(v)?);
@@ -61,7 +66,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 it.next().ok_or_else(|| format!("{arg} needs a value"))?;
             }
             other => {
-                if let Some(v) = other.strip_prefix("--test-threads=") {
+                if let Some(v) = other.strip_prefix("--root=") {
+                    a.root = Some(PathBuf::from(v));
+                } else if let Some(v) = other.strip_prefix("--test-threads=") {
                     a.threads = Some(count(v)?);
                 } else if other.starts_with("--color=") || other.starts_with("--format=") {
                 } else if other.starts_with('-') {
@@ -158,7 +165,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(&args, &crate_dir().join("tests/api")) {
+    let root = args.root.clone().unwrap_or_else(|| crate_dir().join("tests/api"));
+    match run(&args, &root) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(e) => {

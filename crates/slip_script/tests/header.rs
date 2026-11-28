@@ -97,6 +97,7 @@ fn s8_2_api_level_is_slip_lib_meta() {
         "__slip_lib_meta_edits",
         "__slip_lib_meta_scope_lookup",
         "__slip_lib_meta_identifier",
+        "__slip_lib_meta_fragments",
     ] {
         assert_eq!(value(name), Some("202611L".to_owned()), "{name}");
     }
