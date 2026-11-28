@@ -48,6 +48,7 @@ fn digested(p: &Parsed<'_>) -> Digested {
                     detail: slip_digest::Detail::All,
                     names: true,
                     rule_use: false,
+                    owned_lists: false,
                 };
                 let out = slip_digest::digest(&input, &options);
                 let mut units = BTreeMap::new();

@@ -168,7 +168,7 @@ pub(crate) fn entity_name(ast: &Ast, e: DeclId, kind: KeyKind) -> String {
 
 /// What naming needs besides the AST: the walk (how unnamed classes and
 /// friends are keyed) and the holding variables of tuple-like bindings.
-struct Names<'n, 'w> {
+pub(crate) struct Names<'n, 'w> {
     w: &'n Walk<'w>,
     ast: &'n Ast,
     kiln: AstNames<'n>,
@@ -177,14 +177,14 @@ struct Names<'n, 'w> {
 }
 
 impl<'n, 'w> Names<'n, 'w> {
-    fn new(w: &'n Walk<'w>) -> Self {
+    pub(crate) fn new(w: &'n Walk<'w>) -> Self {
         let ast = w.ast;
         let holding = ast.decls.cold.binding_var.iter().map(|(b, &h)| (h, b)).collect();
         Names { w, ast, kiln: scoped_names(ast), holding }
     }
 
     /// The name of the unit of entity `e`, read from declaration `d`.
-    fn unit(&self, d: DeclId, e: DeclId, kind: KeyKind) -> String {
+    pub(crate) fn unit(&self, d: DeclId, e: DeclId, kind: KeyKind) -> String {
         let ast = self.ast;
         let mut out = String::new();
         let n = ast.decls.get(d);

@@ -66,6 +66,7 @@ fn main() -> ExitCode {
         detail: Detail::All,
         names: true,
         rule_use: false,
+        owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();
     let result = parse_observer_with(observer, Phase::Map, 0, ParseOptions::default(), |unit| {

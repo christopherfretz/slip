@@ -38,6 +38,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
+            owned_lists: false,
         },
     );
     let mut digests = BTreeMap::new();

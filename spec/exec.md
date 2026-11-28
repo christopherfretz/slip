@@ -625,9 +625,9 @@ captured to the attempt's log file.
 
 | Direction | Message | Fields |
 |---|---|---|
-| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>` |
+| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>` |
 | to worker | `Exit = 2` | — |
-| to coordinator | `Ready = 1` | `protocol: uv` (2), `tool: str` |
+| to coordinator | `Ready = 1` | `protocol: uv` (3), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
 
@@ -642,10 +642,10 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
 RootMap   := subject: path, post: path
 ```
 
-**Protocol 2.** The protocol number is 2 since M2, which added the two
-last fields of `Job`; there was one change, and protocol 1 (M0, M1 before
-the verify command) is `Job` without them and nothing else. The fields
-carry what a job needs beyond its observer:
+**Protocol 3.** The protocol number is 3 since WP-172, which added `files`
+after `post` on `Job`; protocol 2 (M2) had `transform` and `post` only,
+and protocol 1 (M0, M1 before the verify command) had none of the three.
+The three optional fields carry what a job needs beyond its observer:
 
 - `transform`, for a map job that runs a transform after the parse and
   the digest (`spec/edits.md` §8.1): the content id of a `TRFM` container
@@ -655,8 +655,13 @@ carry what a job needs beyond its observer:
   workers can then serve any round, a worker started for one run is not
   tied to it, and a verify shard records what it was made with
   (`spec/verify.md` §9, `binding`).
+- `files`, for a map job that writes owned lists (`spec/model.md` §8.10,
+  WP-172): the content id of a blob in the job's store holding an encoded
+  `Ownership` record (`spec/edits.md` §2.1, always in version 3 form with
+  `owned`, `readonly`, `rebuilt`).
 
-A map job with a `post`, a verify job with a `transform` and a verify job
+A map job with a `post`, a map job with both `files` and a `transform`, a
+verify job with a `transform`, a verify job with `files`, and a verify job
 without a `post` are refused by the task: the worker answers `Failed`,
 naming which (§8.4). A coordinator refuses a worker whose `Ready` names
 another protocol than its own (a protocol violation, §5.6). Nothing is
@@ -889,10 +894,10 @@ record, with its attempt number.
 `slip_exec::worker`:
 
 ```rust
-pub const PROTOCOL: u64 = 2;
+pub const PROTOCOL: u64 = 3;
 pub const FRAME_MAX: usize = 64 << 20;
 pub struct Job { pub store: Vec<u8>, pub plan: Digest, pub phase: Phase, pub round: u64, pub observer: Observer,
-                 pub transform: Option<Digest>, pub post: Option<Post> }
+                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
 pub struct Post { pub pre: u64, pub declared: Digest, pub image: PostImage }
 pub enum PostImage { Tree(Vec<(Vec<u8>, Vec<u8>)>), Overlay(Digest) }   // (subject, post), ascending
 impl Job { pub fn store_path(&self) -> &Path; }
@@ -924,17 +929,18 @@ pub enum PoolError { Store(StoreError), Io(io::Error), Refused(&'static str), Ca
 pub fn run(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64,
            worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
            -> Result<Summary, PoolError>;
-/// `run` with the two fields of protocol 2, the same for every job of the run. `run` is this with neither.
-pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post> }
+/// `run` with the optional fields of protocol 3, the same for every job of the run. `run` is this with none.
+pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
 pub fn run_with(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64, extra: &JobExtra,
                 worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
                 -> Result<Summary, PoolError>;
 pub fn cleanup_on_signal(store: &Store) -> impl FnOnce() + Send + 'static;   // §7.1
 ```
 
-`run_with` refuses, before anything is read or started, the three
-combinations the task refuses (§5.2: a map phase with a `post`, a verify
-phase with a `transform`, a verify phase without a `post`):
+`run_with` refuses, before anything is read or started, the five
+combinations the task refuses (§5.2: a map phase with a `post`, a map
+phase with both `files` and a `transform`, a verify phase with a
+`transform`, a verify phase with `files`, a verify phase without a `post`):
 `PoolError::Refused`, whose `Display` is the text naming the combination.
 It is a mistake of the caller, not bad input: a command maps it to the
 internal-error status (§8.5, 70), not to the `Input` status of `Store`
@@ -1150,6 +1156,7 @@ pub fn exit_interrupted() -> !;
 ```
 slip plan  --db [<name>=]<compile_commands.json>…  [--store <dir>] [-j <n>]
 slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
+           [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
            [--store <dir>] [-j <n>] [--only <substring>]… [--limit <n>]
            [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
            [--estimate-base <size>] [--estimate-per-byte <n>]
@@ -1289,6 +1296,16 @@ observers of a plan: each `ok` shard carries the observer's `digests`.
   and the phase runs over nothing:
   `slip: warning: the selection keeps none of the plan's <n> observer(s); the phase runs over nothing`.
 
+- `--owned <path>…`, `--readonly <path>…`, `--rebuilt <path>…` (WP-172):
+  parsed, canonicalised to real paths, sorted and checked by the same
+  function as `slip declare` (§8.8; `--readonly` or `--rebuilt` without
+  `--owned` is a usage error). When `--owned` is given, `parse` encodes the
+  `Ownership` record in version 3 form, publishes it as a blob via
+  `Store::publish_blob`, and passes its id in `Job.files` to every map job
+  so each `ok` shard carries section 43 (`owned_lists`, `spec/model.md`
+  §8.10). Without `--owned`, nothing changes: no blob is published and no
+  section 43 or `map.owned.*` counter is written.
+
 The store is opened exclusively (§2) before any database or plan is read,
 and the signal handling is installed at once
 (`signals::install(pool::cleanup_on_signal(store))`, §7.1), so an
@@ -1384,8 +1401,18 @@ output.
   checks its content id, then that each entry of its ownership exists
   and is spelled as on disk (`spec/edits.md` §2.1); an entry that is not
   is `Err`, naming it, before any parse.
-- **A job that does not fit its phase** (a map job with a `post`, a
-  verify job with a `transform`) is `Err`, naming the field.
+- **The map task with `files`** (WP-172) reads `blobs/<id>`, verifies its
+  content digest, decodes the `Ownership` record (v3 form), and verifies
+  each entry exists and is spelled as on disk (`spec/edits.md` §2.1); any
+  failure is `Err` (`Failed`) before parsing. On an `ok` unit it publishes
+  each per-file `OwnedList` blob (skipping ids already published by this
+  worker to the open store, clearing that cache on store switch), writes
+  section 43 (`spec/model.md` §8.10) and emits the six `map.owned.*`
+  counters. A map job with a `script` transform forms section 43 under the
+  request's ownership the same way; a native `rename` transform does not.
+- **A job that does not fit its phase** (a map job with a `post`, a map
+  job with both `files` and a `transform`, a verify job with a
+  `transform`, a verify job with `files`) is `Err`, naming the field.
 - The front end runs under Kiln's stack guard (`spec/model.md` §8.4):
   nesting deeper than the stack ends in Kiln's fatal diagnostic, a
   `diagnosed` shard, instead of aborting the worker.

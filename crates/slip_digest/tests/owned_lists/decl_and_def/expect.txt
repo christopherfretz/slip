@@ -1,0 +1,5 @@
+file /case/a.h
+  space ns opened
+    wide ns::f(int) 2:6
+file /case/main.cpp
+  space ns opened

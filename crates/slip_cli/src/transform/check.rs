@@ -259,6 +259,7 @@ fn verify(
             declared: declared.0,
             image: PostImage::Overlay(overlay.0),
         }),
+        files: None,
     };
     let run = pool::run_with(
         store,

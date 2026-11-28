@@ -14,8 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, names, negatives, open, ownership, read_container, rebuilt_use, render_container, seal,
-    spellings, verdict,
+    found, names, negatives, open, owned_lists, ownership, read_container, rebuilt_use,
+    render_container, seal, spellings, verdict,
 };
 
 const HEADER: u64 = 1;
@@ -35,6 +35,7 @@ const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
 const OWNERSHIP: u64 = ownership::ID;
+const OWNED_LISTS: u64 = owned_lists::ID;
 
 use super::MESSAGE_MAX;
 
@@ -61,6 +62,7 @@ enum Loc {
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
     Ownership(ownership::Loc),
+    OwnedLists(owned_lists::Loc),
 }
 
 impl Loc {
@@ -83,6 +85,7 @@ impl Loc {
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
             Loc::Ownership(l) => l.path(),
+            Loc::OwnedLists(l) => l.path(),
         }
     }
 }
@@ -207,11 +210,17 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Edits(l), what));
     }
-    // `ownership`, id 35 (WP-150): last.
+    // `ownership`, id 35 (WP-150).
     if let Some(o) = &s.ownership
         && let Some((l, what)) = ownership::violation(o, phase, status)
     {
         return Some((Loc::Ownership(l), what));
+    }
+    // `owned_lists`, id 43 (WP-172): last.
+    if let Some(o) = &s.owned_lists
+        && let Some((l, what)) = owned_lists::violation(o, phase, status)
+    {
+        return Some((Loc::OwnedLists(l), what));
     }
     None
 }
@@ -276,6 +285,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
         (OWNERSHIP, section(s.ownership.as_ref(), |e, x| ownership::encode(e, x))),
+        (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -319,6 +329,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             REBUILT_USE,
             EXISTING_USE,
             OWNERSHIP,
+            OWNED_LISTS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -343,6 +354,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         rebuilt_use,
         existing_use,
         ownership,
+        owned_lists,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -482,6 +494,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (owned_lists, owned_lists_at) = match owned_lists {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = owned_lists::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -503,6 +523,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         surplus,
         existing_use,
         ownership,
+        owned_lists,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -559,6 +580,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an ownership violation without ownership"),
                 |o| o.of(l),
             ),
+            Loc::OwnedLists(l) => owned_lists_at.as_ref().map_or_else(
+                || unreachable!("an owned_lists violation without owned_lists"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -568,7 +593,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 17] = [
+const SECTION_NAMES: [SectionName; 18] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -586,6 +611,7 @@ const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
     SectionName { id: OWNERSHIP, name: "ownership", required: false },
+    SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -656,10 +682,14 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership {
         sections.push(("ownership", ownership::render(x)));
     }
+    if let Some(x) = &s.owned_lists {
+        sections.push(("owned_lists", owned_lists::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.
+#[allow(clippy::too_many_lines, reason = "dispatches all shard sections from JSON")]
 pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let s = read_container(v, Shard::KIND, Shard::VERSION, &SECTION_NAMES)?;
     if s.version < FIRST_READ {
@@ -683,6 +713,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use,
         existing_use,
         ownership,
+        owned_lists,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -737,6 +768,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
     let ownership =
         ownership.map(|v| ownership::read(v, &sections.key("ownership"))).transpose()?;
+    let owned_lists =
+        owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -758,6 +791,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         surplus,
         existing_use,
         ownership,
+        owned_lists,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

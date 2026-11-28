@@ -90,6 +90,7 @@ fn walk(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        owned_lists: false,
     };
     let (shard, walked) = parse_observer_with(o, Phase::Map, 0, ParseOptions::default(), |unit| {
         map_unit(unit, &options, subject)
@@ -111,6 +112,7 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         detail: Detail::None,
         names: false,
         rule_use: false,
+        owned_lists: false,
     };
     let identity = |p: &[u8]| p.to_vec();
     let (mut shard, walked) =
@@ -320,6 +322,8 @@ fn s8_5_cause_counters() {
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();
@@ -698,6 +702,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             detail: Detail::None,
             names: false,
             rule_use: true,
+            owned_lists: false,
         };
         let off = Options { rule_use: false, ..on };
         (map_unit(unit, &on, &identity), map_unit(unit, &off, &identity))

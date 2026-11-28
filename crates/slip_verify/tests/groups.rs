@@ -344,6 +344,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         surplus: None,
         existing_use: None,
         ownership: None,
+        owned_lists: None,
     };
     shard.validate()?;
     cov.used += u64::from(!full.used.is_empty());

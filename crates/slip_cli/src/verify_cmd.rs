@@ -96,6 +96,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     let extra = JobExtra {
         transform: None,
         post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
+        files: None,
     };
 
     let run = pool::run_with(
@@ -410,6 +411,7 @@ mod tests {
             surplus: None,
             existing_use: None,
             ownership: None,
+            owned_lists: None,
         }
         .to_bytes()
     }

@@ -250,6 +250,7 @@ impl Run {
             surplus: None,
             existing_use: None,
             ownership: None,
+            owned_lists: None,
         }
     }
 

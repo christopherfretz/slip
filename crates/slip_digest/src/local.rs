@@ -1709,6 +1709,7 @@ mod tests {
                             detail: Detail::None,
                             names: true,
                             rule_use: false,
+                            owned_lists: false,
                         };
                         Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
                     })
@@ -2106,6 +2107,7 @@ mod tests {
                             detail: Detail::None,
                             names: false,
                             rule_use: false,
+                            owned_lists: false,
                         };
                         let normal =
                             crate::walk::run_with(&input, &options, |_, u, _| keys_and_digests(u));
@@ -2190,6 +2192,7 @@ mod tests {
                             detail: Detail::None,
                             names: false,
                             rule_use: false,
+                            owned_lists: false,
                         };
                         let normal =
                             crate::walk::run_with(&input, &options, |_, u, _| keys_and_digests(u));

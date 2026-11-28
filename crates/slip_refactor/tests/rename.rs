@@ -1485,6 +1485,7 @@ fn digest_units(
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: !rules.is_empty(),
+                        owned_lists: false,
                     },
                 );
                 let names: std::collections::BTreeMap<Digest, String> =
@@ -4358,6 +4359,7 @@ fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) 
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: false,
+                        owned_lists: false,
                     },
                 );
                 out.causes

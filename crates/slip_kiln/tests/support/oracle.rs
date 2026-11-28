@@ -105,6 +105,7 @@ pub fn old_shard(
         surplus: None,
         existing_use: None,
         ownership: None,
+        owned_lists: None,
     })
 }
 

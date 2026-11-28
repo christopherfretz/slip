@@ -7,6 +7,7 @@ use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
+use crate::owned_lists::OwnedLists;
 use crate::spellings::Spellings;
 use crate::verdict::Verdict;
 use crate::{Digest, FileRef};
@@ -111,6 +112,12 @@ pub struct Shard {
     /// only for phase `Verify` and status `Ok`, always present (empty when
     /// the observer has no entries) in a run with rules.
     pub ownership: Option<Vec<Digest>>,
+    /// Section 43: the content id of the run's `Ownership` blob and the
+    /// content ids of the observer's `OwnedList` blobs, strictly ascending
+    /// (`spec/model.md` §8.10, work package WP-172); only for phase `Map` and
+    /// status `Ok`, present iff the map job carried the run's files (empty
+    /// `lists` is valid).
+    pub owned_lists: Option<OwnedLists>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

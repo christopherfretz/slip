@@ -29,6 +29,7 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
                 detail,
                 names: true,
                 rule_use: false,
+                owned_lists: false,
             },
         )
     })
@@ -588,6 +589,7 @@ fn a_key_keeps_its_parents_cause() {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                owned_lists: false,
             },
         )
     })
@@ -732,6 +734,7 @@ fn view_units_of(
             detail: Detail::None,
             names: false,
             rule_use: true,
+            owned_lists: false,
         };
         crate::walk::run_with(&input, &options, |_, written, out| {
             let views = written

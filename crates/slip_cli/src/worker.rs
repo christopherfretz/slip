@@ -11,10 +11,11 @@
 //! messages only: nothing here prints there.
 
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 use std::io::Write;
 use std::process::ExitCode;
 
-use slip_digest::map::{counters, map_unit, with_input};
+use slip_digest::map::{counters, map_unit, map_unit_owned, with_input};
 use slip_digest::{Detail, Options};
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, Post, PostImage, ServeOptions, Task, serve};
@@ -22,7 +23,10 @@ use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::declared::Declared;
 use slip_model::edits::Edits;
 use slip_model::formats::content_id;
+use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
+use slip_model::owned_lists::{OwnedList, OwnedLists, encode as encode_owned_list};
+use slip_model::transform::{Ownership, TransformKind};
 use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
 
 use crate::args::WorkerArgs;
@@ -59,12 +63,107 @@ fn open_store<'s>(slot: &'s mut Option<Store>, job: &Job) -> Result<&'s Store, S
 #[derive(Debug, Default)]
 pub struct MapTask {
     store: Option<Store>,
+    /// Content ids of `OwnedList` blobs already published to `store` by this
+    /// worker (`spec/model.md` §8.10, WP-172). Cleared when switching stores.
+    published: HashSet<Digest>,
+    /// The last job's `Ownership` blob, kept while `job.files` is the same.
+    kept_files: Option<(Digest, Ownership)>,
 }
 
 impl MapTask {
     pub fn new() -> Self {
         Self::default()
     }
+}
+
+/// Reads, checks, and decodes the `Ownership` blob `id` (`Job.files`, WP-172),
+/// reusing `kept` while `id` matches.
+fn read_files(
+    store: &Store,
+    id: Digest,
+    kept: &mut Option<(Digest, Ownership)>,
+) -> Result<Ownership, String> {
+    if let Some((kept_id, o)) = kept
+        && *kept_id == id
+    {
+        return Ok(o.clone());
+    }
+    let path = store.blob_path(&id);
+    let bytes = store
+        .read_blob(&id)
+        .map_err(|e| format!("cannot read the files blob {id}: {e}"))?
+        .ok_or_else(|| format!("the files blob {id} is not in the store ({})", path.display()))?;
+    let ownership = Ownership::from_bytes(&bytes)
+        .map_err(|e| format!("{} is not a valid ownership blob: {e}", path.display()))?;
+    crate::commands::entries_on_disk(&ownership).map_err(|e| format!("{}: {e}", path.display()))?;
+    *kept = Some((id, ownership.clone()));
+    Ok(ownership)
+}
+
+/// Which `(files_id, ownership)` a map job forms section 43 under (WP-172):
+/// `job.files` when present, else a `script` transform's `ownership` (encoded
+/// in v3 form); never a native `rename` transform.
+fn owned_for_map<'a>(
+    files: Option<(Digest, &'a Ownership)>,
+    transform: Option<&'a Transform>,
+) -> Option<(Digest, &'a Ownership)> {
+    if let Some(f) = files {
+        return Some(f);
+    }
+    let t = transform?;
+    match t.kind {
+        TransformKind::Script => Some((content_digest(&t.ownership.to_bytes()), &t.ownership)),
+        TransformKind::Rename => None,
+    }
+}
+
+/// Encodes each `OwnedList`, publishes it via [`Store::publish_blob`] unless
+/// its content id is already in `published`, and returns section 43 with its
+/// six `map.owned.*` counters (`spec/model.md` §8.10, WP-172).
+fn publish_owned_lists<S: BuildHasher>(
+    store: &Store,
+    files_id: Digest,
+    lists: &[OwnedList],
+    unkeyed: u64,
+    published: &mut HashSet<Digest, S>,
+) -> Result<(OwnedLists, Vec<Counter>), String> {
+    let mut ids: Vec<Digest> = Vec::with_capacity(lists.len());
+    let mut spaces_total: u64 = 0;
+    let mut wide_total: u64 = 0;
+    let mut local_total: u64 = 0;
+    let mut bytes_total: u64 = 0;
+    for list in lists {
+        let bytes = encode_owned_list(list);
+        let id = content_digest(&bytes);
+        if !published.contains(&id) {
+            let stored = store
+                .publish_blob(&bytes)
+                .map_err(|e| format!("cannot publish owned list {id}: {e}"))?;
+            debug_assert_eq!(stored, id);
+            published.insert(id);
+        }
+        spaces_total += list.spaces.len() as u64;
+        for space in &list.spaces {
+            wide_total += space.wide.len() as u64;
+            local_total += space.local.len() as u64;
+        }
+        bytes_total += bytes.len() as u64;
+        ids.push(id);
+    }
+    ids.sort();
+    ids.dedup();
+    let counters = [
+        ("map.owned.bytes", bytes_total),
+        ("map.owned.lists", ids.len() as u64),
+        ("map.owned.local", local_total),
+        ("map.owned.spaces", spaces_total),
+        ("map.owned.unkeyed", unkeyed),
+        ("map.owned.wide", wide_total),
+    ]
+    .iter()
+    .map(|&(name, value)| Counter { name: name.to_owned(), value })
+    .collect();
+    Ok((OwnedLists { files: files_id, lists: ids }, counters))
 }
 
 impl Task for MapTask {
@@ -80,6 +179,13 @@ impl Task for MapTask {
         if job.post.is_some() {
             return Err("a map job with a post".to_owned());
         }
+        if job.files.is_some() && job.transform.is_some() {
+            return Err("a map job with both files and a transform".to_owned());
+        }
+        if self.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
+            self.published.clear();
+            self.kept_files = None;
+        }
         let store = open_store(&mut self.store, job)?;
         // spec/edits.md §8.1 (WP-074): with a transform, the request is
         // read and checked, and a kind this worker does not run refused,
@@ -88,13 +194,27 @@ impl Task for MapTask {
             None => None,
             Some(id) => {
                 let t = transform::read_transform(store, id)?;
-                if t.kind == slip_model::transform::TransformKind::Script {
+                if t.kind == TransformKind::Script {
                     return Err(transform::NO_SCRIPT.to_owned());
                 }
                 Some((t, *id))
             }
         };
-        map_shard(&job.observer, job.round, true, transform.as_ref().map(|(t, id)| (t, *id)))
+        let files = match job.files {
+            None => None,
+            Some(id) => Some((id, read_files(store, id, &mut self.kept_files)?)),
+        };
+        let owned = owned_for_map(
+            files.as_ref().map(|(id, o)| (*id, o)),
+            transform.as_ref().map(|(t, _)| t),
+        );
+        map_shard(
+            &job.observer,
+            job.round,
+            true,
+            transform.as_ref().map(|(t, id)| (t, *id)),
+            owned.map(|(id, o)| (id, o, store, &mut self.published)),
+        )
     }
 }
 
@@ -150,7 +270,7 @@ fn phase_name(phase: Phase) -> &'static str {
 /// The parse task's, the walk's (above), and `negatives::record`'s (the
 /// tree changed during the parse).
 pub fn map_observer(observer: &Observer, round: u64, negatives: bool) -> Result<Shard, String> {
-    map_shard(observer, round, negatives, None)
+    map_shard(observer, round, negatives, None, None)
 }
 
 /// [`map_observer`], and with `transform` (the request and its id) the map
@@ -160,19 +280,23 @@ pub fn map_observer(observer: &Observer, round: u64, negatives: bool) -> Result<
 /// then, in the same closure and on a walk that succeeded,
 /// [`transform::run_transform`] over the same input. An `ok` shard gets
 /// `edits` and the `edits.*` counters beside the walk's; a shard that is
-/// not `ok` has no `edits`. Without `transform` this is M1's map task,
-/// byte for byte (the options and the closure's work are those of before).
+/// not `ok` has no `edits`. With `owned` (WP-172), the walk also forms
+/// per-file owned lists under the run's files, publishes each list as a
+/// blob, writes section 43 (`owned_lists`), and emits `map.owned.*` counters
+/// on an `ok` shard. Without `transform` or `owned` this is M1's map task,
+/// byte for byte.
 ///
 /// # Errors
 ///
 /// [`map_observer`]'s; the transform's (an `Err` of the native rename fails
 /// the job, §4.6); an `edits` section whose `transform` is not the job's
-/// request id.
+/// request id; publishing an `OwnedList` blob fails.
 fn map_shard(
     observer: &Observer,
     round: u64,
     negatives: bool,
     transform: Option<(&Transform, Digest)>,
+    owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -183,6 +307,7 @@ fn map_shard(
         detail: Detail::None,
         names: false,
         rule_use: false,
+        owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();
     let mut parse = ParseOptions::default();
@@ -191,12 +316,16 @@ fn map_shard(
         parse.written = true;
         parse.pp_record = true;
     }
+    let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
         });
-        let walked = map_unit(unit, &options, &identity);
+        let walked = match ownership {
+            Some(o) => map_unit_owned(unit, o, &identity),
+            None => map_unit(unit, &options, &identity),
+        };
         // §8.1: the transform is entered once the walk's output is
         // complete, and only after a walk that succeeded.
         let edits = match (transform, &walked) {
@@ -228,6 +357,17 @@ fn map_shard(
             let (section, edit_counters) = checked_edits(edits, id)?;
             shard.counters.extend(edit_counters);
             shard.edits = Some(section);
+        }
+        if let Some((files_id, _, store, published)) = owned {
+            let (section, owned_counters) = publish_owned_lists(
+                store,
+                files_id,
+                &output.owned_lists,
+                output.owned_unkeyed,
+                published,
+            )?;
+            shard.counters.extend(owned_counters);
+            shard.owned_lists = Some(section);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
@@ -338,6 +478,9 @@ impl Task for VerifyTask {
         // spec/exec.md §5.2, §8.4: a job that does not fit its phase.
         if job.transform.is_some() {
             return Err("a verify job with a transform".to_owned());
+        }
+        if job.files.is_some() {
+            return Err("a verify job with files".to_owned());
         }
         let Some(post) = &job.post else {
             return Err("a verify job without a post".to_owned());
@@ -523,6 +666,7 @@ mod tests {
             },
             transform: None,
             post: None,
+            files: None,
         };
         let run = |job: &Job| super::MapTask::new().run(job).unwrap_err();
         let verify = Job { phase: slip_model::Phase::Verify, ..job.clone() };
@@ -536,13 +680,32 @@ mod tests {
             ..job.clone()
         };
         assert_eq!(run(&post), "a map job with a post");
+        let both =
+            Job { transform: Some(Digest([4; 32])), files: Some(Digest([5; 32])), ..job.clone() };
+        assert_eq!(run(&both), "a map job with both files and a transform");
+        let verify_files = Job {
+            phase: slip_model::Phase::Verify,
+            files: Some(Digest([5; 32])),
+            post: Some(Post {
+                pre: 0,
+                declared: Digest([2; 32]),
+                image: PostImage::Tree(Vec::new()),
+            }),
+            ..job.clone()
+        };
+        assert_eq!(
+            super::VerifyTask::new(64, 16).run(&verify_files).unwrap_err(),
+            "a verify job with files"
+        );
         // The store is opened only after these checks: with neither field,
         // the job gets as far as opening it, and fails there. A map job
-        // with a transform (WP-074) reads its request from the store, so it
-        // too gets as far.
+        // with a transform (WP-074) or files (WP-172) reads from the store,
+        // so it too gets as far.
         assert!(run(&job).starts_with("cannot open the store"), "{}", run(&job));
         let transform = Job { transform: Some(Digest([4; 32])), ..job.clone() };
         assert!(run(&transform).starts_with("cannot open the store"), "{}", run(&transform));
+        let files = Job { files: Some(Digest([5; 32])), ..job.clone() };
+        assert!(run(&files).starts_with("cannot open the store"), "{}", run(&files));
     }
 
     /// WP-074 review (R10): the section of an `ok` unit must name the job's
@@ -569,5 +732,109 @@ mod tests {
         assert_eq!(e, format!("the edits name the request {other}, not the job's {job}"));
         let e = checked_edits(None, job).unwrap_err();
         assert_eq!(e, "the unit is ok and the transform did not run");
+    }
+
+    /// WP-172 item 3: a script transform forms owned lists under the request's
+    /// ownership (encoded in v3 form); a native rename does not.
+    #[test]
+    fn wp172_owned_for_map_selects_script_not_rename() {
+        use slip_model::hash::content_digest;
+        use slip_model::transform::{Ownership, Rename, TargetKind, Transform, TransformKind};
+        let ownership = Ownership {
+            owned: vec![b"/src".to_vec()],
+            readonly: vec![b"/src/dep".to_vec()],
+            rebuilt: Vec::new(),
+        };
+        let want_id = content_digest(&ownership.to_bytes());
+        let rename = Transform {
+            kind: TransformKind::Rename,
+            ownership: ownership.clone(),
+            indivisible: true,
+            rename: Some(Rename {
+                target: vec![b"ns".to_vec(), b"f".to_vec()],
+                kind: TargetKind::Any,
+                new_name: b"g".to_vec(),
+                dependent: slip_model::transform::Dependent::Offer,
+            }),
+            script: None,
+        };
+        let script = Transform {
+            kind: TransformKind::Script,
+            ownership: ownership.clone(),
+            indivisible: false,
+            rename: None,
+            script: None,
+        };
+        assert_eq!(super::owned_for_map(None, Some(&rename)), None);
+        assert_eq!(super::owned_for_map(None, Some(&script)), Some((want_id, &ownership)));
+        let explicit = Digest([9; 32]);
+        assert_eq!(
+            super::owned_for_map(Some((explicit, &ownership)), None),
+            Some((explicit, &ownership))
+        );
+    }
+
+    /// WP-172 item 3: a failed `publish_blob` must NOT insert the blob id into
+    /// the worker's `published` cache.
+    #[test]
+    fn wp172_failed_publish_owned_lists_does_not_cache() {
+        use slip_exec::store::{Access, Store};
+        use slip_model::keys::{Key, KeyKind, Name, Parent};
+        use slip_model::owned_lists::{OwnedList, Space};
+
+        let root = std::env::var_os("SLIP_TEST_ROOT")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::open(&root, Access::Exclusive).unwrap();
+        // Replace `<store>/blobs` with a regular file so `publish_blob` fails
+        // reliably even when running as root.
+        let blobs_dir = root.join("blobs");
+        let _ = std::fs::remove_dir_all(&blobs_dir);
+        std::fs::write(&blobs_dir, b"not a directory").unwrap();
+
+        let list = OwnedList {
+            scheme: slip_model::digests::SCHEME,
+            file: b"/src/a.cpp".to_vec(),
+            spaces: vec![Space {
+                space: Key {
+                    kind: KeyKind::Namespace,
+                    parent: Parent::Root,
+                    name: Name::Identifier(b"ns".to_vec()),
+                    disc: None,
+                },
+                opened: true,
+                wide: vec![],
+                local: vec![],
+            }],
+        };
+        let mut published = std::collections::HashSet::new();
+        let err = super::publish_owned_lists(
+            &store,
+            Digest([7; 32]),
+            std::slice::from_ref(&list),
+            0,
+            &mut published,
+        )
+        .unwrap_err();
+        assert!(err.contains("cannot publish owned list"), "{err}");
+        assert!(published.is_empty(), "failed publish_blob must not poison cache");
+
+        // Restore directory and retry: must publish and populate cache.
+        std::fs::remove_file(&blobs_dir).unwrap();
+        let (sec, counters) = super::publish_owned_lists(
+            &store,
+            Digest([7; 32]),
+            std::slice::from_ref(&list),
+            2,
+            &mut published,
+        )
+        .unwrap();
+        assert_eq!(sec.lists.len(), 1);
+        assert!(published.contains(&sec.lists[0]));
+        assert!(store.read_blob(&sec.lists[0]).unwrap().is_some());
+        assert_eq!(counters.len(), 6);
+        assert_eq!(counters.iter().find(|c| c.name == "map.owned.unkeyed").unwrap().value, 2);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -103,6 +103,7 @@ fn shard(observer: Digest, phase: Phase, round: u64) -> Shard {
         surplus: None,
         existing_use: None,
         ownership: None,
+        owned_lists: None,
     }
 }
 

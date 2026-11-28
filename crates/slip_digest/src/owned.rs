@@ -370,6 +370,16 @@ impl Walk<'_> {
         !self.existing.is_empty() || !self.existing_local.is_empty()
     }
 
+    /// The subject path of declaration `d`'s expansion location (`file(d)` of
+    /// WP-144 and WP-172): `None` when the expansion location lies in no file
+    /// ([`Walk::buffer_of`]) or its subject path is empty.
+    pub(crate) fn decl_file(&self, d: DeclId) -> Option<Vec<u8>> {
+        let loc = self.sm.expansion_loc(self.ast.decls.get(d).loc());
+        let fid = self.buffer_of(loc)?;
+        let path = (self.subject_path)(fid);
+        (!path.is_empty()).then_some(path)
+    }
+
     /// Whether non-namespace entity `e` of key kind `kind` is program-wide
     /// (WP-144 amendment 1, shared with `own_lists.rs` `candidate` less
     /// its deduction-guide clause): not a namespace, not repeatable, not a
@@ -585,12 +595,10 @@ impl Walk<'_> {
                         let mut idxs = Vec::with_capacity(chain.len());
                         let mut all = true;
                         for decl in chain {
-                            let loc = self.sm.expansion_loc(self.ast.decls.get(decl).loc());
-                            let Some(fid) = self.buffer_of(loc) else {
+                            let Some(path) = self.decl_file(decl) else {
                                 all = false;
                                 break;
                             };
-                            let path = (self.subject_path)(fid);
                             if let Ok(idx) = self.existing_local.binary_search_by(|x| {
                                 (&x.key, x.file.as_slice()).cmp(&(&u, path.as_slice()))
                             }) {

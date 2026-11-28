@@ -973,6 +973,9 @@ pub(crate) fn run_kept<R>(
         slip_model::ExistingUse::default()
     };
     let (rule_use, kept) = crate::rule_use::finish(counting);
+    // Last: owned lists under the empty table (`owned_lists.rs`, inert).
+    let (owned_lists, owned_unkeyed) =
+        if options.owned_lists { crate::owned_lists::lists(&mut w) } else { (Vec::new(), 0) };
     let output = Output {
         digests,
         counters,
@@ -988,6 +991,8 @@ pub(crate) fn run_kept<R>(
         fixed,
         rebuilt,
         existing_use,
+        owned_lists,
+        owned_unkeyed,
     };
     f(&mut w, &written, output)
 }
