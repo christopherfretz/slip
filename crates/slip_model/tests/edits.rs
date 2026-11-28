@@ -244,6 +244,9 @@ fn raw_edits(x: &Edits) -> Raw {
                         Some(k) => r.e.u8(1).digest(k),
                     };
                 }
+                Piece::Dependent { text, was } => {
+                    r.e.uv(4).bytes(text).bytes(was);
+                }
             }
         }
         r.mark(format!("{at}.subjects"));
@@ -583,6 +586,8 @@ fn map_shard(edits: Edits) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
@@ -644,6 +649,8 @@ fn small() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
@@ -869,20 +876,138 @@ fn identifier_piece_is_plain() {
     }
 }
 
-// §4.2 (WP-132): a reader refuses a piece tag it does not list as
-// Malformed at the tag, whatever follows. This is how a reader of before
-// WP-132, which lists tags 0 to 2, refuses an identifier piece: the format
-// versions stay, and an old reader fails at the first identifier piece
-// rather than misreading it. Shown here with tag 4, the first unlisted.
+// §4.2 (WP-132, WP-154): a reader refuses a piece tag it does not list as
+// Malformed at the tag, whatever follows. Tags 0..=4 are listed (3 is
+// identifier, 4 is dependent); 5 is the first unlisted.
 #[test]
 fn identifier_piece_unlisted_tag_is_refused() {
     for key in [None, Some(d(0x10))] {
         let s = map_shard(with_identifier(key));
         let bytes = s.to_bytes();
         let p = at(&s, "sections.edits.claims[1].pieces[0]");
-        let e = Shard::from_bytes(&patch(&bytes, p, 3, 4)).expect_err("tag 4 is unlisted");
+        let e = Shard::from_bytes(&patch(&bytes, p, 3, 5)).expect_err("tag 5 is unlisted");
         assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, p, "unlisted Piece value"));
     }
+}
+
+// WP-154 §5.2: `Piece::Dependent` (tag 4) round-trips in binary and JSON,
+// orders after `Identifier`, and enforces plain-identifier and `text != was`.
+#[test]
+fn dependent_piece_round_trip_and_invariants() {
+    let dep = |text: &[u8], was: &[u8]| Piece::Dependent {
+        text: text.to_vec(),
+        was: was.to_vec(),
+    };
+    let mut x = sample();
+    x.claims[1].pieces = vec![dep(b"h", b"f")];
+    let s = map_shard(x);
+    round_trip(&s);
+    let v = s.to_json();
+    let piece_json = &v
+        .get("sections")
+        .unwrap()
+        .get("edits")
+        .unwrap()
+        .get("claims")
+        .unwrap()
+        .as_array()
+        .unwrap()[1]
+        .get("pieces")
+        .unwrap()
+        .as_array()
+        .unwrap()[0];
+    assert_eq!(piece_json, &parse(r#"{"dependent": {"text": "h", "was": "f"}}"#));
+    // Unlisted tag 5 on a dependent piece is refused at the tag.
+    let bytes = s.to_bytes();
+    let p = at(&s, "sections.edits.claims[1].pieces[0]");
+    let e = Shard::from_bytes(&patch(&bytes, p, 4, 5)).expect_err("tag 5 is unlisted");
+    assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, p, "unlisted Piece value"));
+
+    // Invariants: text plain, was plain, text != was.
+    for (bad, want) in [
+        (dep(b"", b"f"), "a dependent piece's text is not one plain identifier"),
+        (dep(b"class", b"f"), "a dependent piece's text is not one plain identifier"),
+        (dep(b"1a", b"f"), "a dependent piece's text is not one plain identifier"),
+        (dep(b"h", b""), "a dependent piece's was is not one plain identifier"),
+        (dep(b"h", b"return"), "a dependent piece's was is not one plain identifier"),
+        (dep(b"f", b"f"), "a dependent piece's text equals was"),
+    ] {
+        let mut x = sample();
+        x.claims[1].pieces = vec![bad];
+        let s = map_shard(x);
+        let err = s.validate().expect_err(want);
+        assert!(err.contains("sections.edits.claims[1].pieces[0]") && err.contains(want), "{err}");
+        let raw_bytes = raw(&s);
+        let e = Shard::from_bytes(&raw_bytes).expect_err(want);
+        assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, at(&s, "sections.edits.claims[1].pieces[0]"), want));
+        let je = Shard::from_json(&s.to_json()).expect_err(want);
+        assert_eq!((je.path.as_str(), je.message.as_str()), ("sections.edits.claims[1].pieces[0]", want));
+    }
+}
+
+// WP-154 §5.2: `Reason::OutcomeOnly` (value 16, `"outcome_only"`) is allowed
+// on `Stance::Unresolved` and refused on every other stance.
+#[test]
+fn reason_outcome_only_round_trip_and_invariants() {
+    assert_eq!(Reason::OutcomeOnly as u64, 16);
+    let s = map_shard(Edits {
+        files: vec![file(b"/s/a.cc", 100, 1)],
+        claims: vec![Claim {
+            reason: Reason::OutcomeOnly,
+            ..claim(0, 1, 2, Stance::Unresolved)
+        }],
+        ..empty_edits()
+    });
+    round_trip(&s);
+    let v = s.to_json();
+    let got_reason = v
+        .get("sections")
+        .unwrap()
+        .get("edits")
+        .unwrap()
+        .get("claims")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]
+        .get("reason")
+        .unwrap();
+    assert_eq!(got_reason, &Value::Str("outcome_only".to_owned()));
+    // Refused on Refuse, Replace, Keep.
+    for stance in [Stance::Refuse, Stance::Replace, Stance::Keep] {
+        let s = map_shard(Edits {
+            files: vec![file(b"/s/a.cc", 100, 1)],
+            claims: vec![Claim {
+                pieces: if stance == Stance::Replace { vec![literal(b"x")] } else { vec![] },
+                reason: Reason::OutcomeOnly,
+                ..claim(0, 1, 2, stance)
+            }],
+            ..empty_edits()
+        });
+        let want = "reason outcome_only is only for an unresolved claim";
+        let err = s.validate().expect_err(want);
+        assert!(err.contains("sections.edits.claims[0].reason") && err.contains(want), "{err}");
+        let e = Shard::from_bytes(&raw(&s)).expect_err(want);
+        assert_eq!(
+            (e.kind, e.offset, e.what),
+            (ErrorKind::Malformed, at(&s, "sections.edits.claims[0].reason"), want)
+        );
+        let je = Shard::from_json(&s.to_json()).expect_err(want);
+        assert_eq!(
+            (je.path.as_str(), je.message.as_str()),
+            ("sections.edits.claims[0].reason", want)
+        );
+    }
+    // Other refusal reasons remain rejected on Unresolved.
+    let s = map_shard(Edits {
+        files: vec![file(b"/s/a.cc", 100, 1)],
+        claims: vec![Claim {
+            reason: Reason::MacroBody,
+            ..claim(0, 1, 2, Stance::Unresolved)
+        }],
+        ..empty_edits()
+    });
+    assert!(Shard::from_bytes(&raw(&s)).is_err());
+    assert!(Shard::from_json(&s.to_json()).is_err());
 }
 
 // spec/model.md §10, spec/landed/edits/WP-060.md §2: members named and
@@ -1010,9 +1135,10 @@ fn edits_unlisted_values() {
     for (at, from, to) in [
         (97, 0, 2),   // failure opt tag
         (141, 0, 4),  // stance
-        (143, 0, 4),  // piece tag (3 is an identifier piece, WP-132)
+        (143, 0, 5),  // piece tag (3 is identifier, 4 is dependent)
         (187, 0, 12), // reason (12 unlisted; 13 is `rebuilt`, 14 is `captured_at_instance`)
-        (187, 0, 15), // reason, the first after `captured_at_instance`
+        (187, 0, 15), // reason (15 reserved for WP-149, unlisted; 16 is `outcome_only`)
+        (187, 0, 17), // reason, the first after `outcome_only`
         (189, 0, 2),  // macro opt tag
         (196, 0, 2),  // report place opt tag
         (197, 0, 3),  // severity

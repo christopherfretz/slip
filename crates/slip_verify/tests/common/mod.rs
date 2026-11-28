@@ -247,6 +247,8 @@ impl Run {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            token_use: None,
+            watched_rows: None,
         }
     }
 
@@ -412,6 +414,7 @@ pub fn set(f: SetFacts) -> EditSet {
         unparsed: (0..f.unparsed).map(|i| d(0xb0 + i)).collect(),
         counters: vec![],
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
     };
     let refusal = |cause, file, subject| Refusal {
         cause,
@@ -495,11 +498,20 @@ pub fn result_of(
         spellings: c.spellings.clone(),
         residue: residue.to_vec(),
         exempt: vec![],
+        tokens: slip_model::result::Tokens::default(),
     }
 }
 
 pub fn residue(category: Category, lo: u64) -> Residue {
-    Residue { category, file: b"/s/z.h".to_vec(), lo, hi: lo + 1, line: 1, column: lo + 1 }
+    Residue {
+        category,
+        file: b"/s/z.h".to_vec(),
+        lo,
+        hi: lo + 1,
+        line: 1,
+        column: lo + 1,
+        reasons: 0,
+    }
 }
 
 /// A small deterministic generator (xorshift64*), seeded from

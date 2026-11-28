@@ -37,6 +37,13 @@ Declared := rules:   list<Rule>      digest.md §3.4; sorted by (parent, kind, n
             removed: list<KeyId>     units that may exist only in the pre-image
             kept:    list<KeyId>     version 2: owned entities that are, on purpose, members of a namespace a rule maps onto (§9.2)
             files:   opt<Ownership>  version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
+            tokens:  list<Token>     version 4 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+
+Token    := file: path               post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
+            lo:   uv                 byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
+            hi:   uv
+            was:  bytes              plain identifier (`spec/edits.md` §4.2): spelling before the edit
+            now:  bytes              plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
 ```
 
 `kept` and `files` are version 2 of the container (WP-110); a version 1
@@ -49,26 +56,35 @@ Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes); a key may be in more than one of
 the exemption lists and in `kept`. Every `KeyId` is in the key space
 of the pre-image: for an entity a rule renames, the key it had before. The
-container form is kind `DECL`, version 2 (a reader also reads version 1),
-one required section `declared` (id 1) holding this record; its JSON
-rendering follows `spec/model.md` §10, with members `rules`, `changed`,
-`created`, `removed`, and in version 2 `kept` and `files` (`null`, or
-`{"owned": [...], "readonly": [...]}`, each path in the form of
-`spec/model.md` §10 for bytes). `files` is encoded as `opt` of the
-record `owned: list<bytes>, readonly: list<bytes>`. A writer writes
-version 2; `dump` and `undump` keep a file's version, so a version 1
-file's rendering has version 1 and the four members.
+container form is kind `DECL`, versions 2 to 4 (a reader also reads
+version 1), one required section `declared` (id 1) holding this record;
+its JSON rendering follows `spec/model.md` §10, with members `rules`,
+`changed`, `created`, `removed`, in version 2 `kept` and `files` (`null`,
+or `{"owned": [...], "readonly": [...]}`, each path in the form of
+`spec/model.md` §10 for bytes), in version 3 `"rebuilt"` in `files`, and
+in version 4 `"tokens"` (`[{"file", "lo", "hi", "was", "now"}, ...]`).
+`files` is encoded as `opt` of the record `owned: list<bytes>, readonly:
+list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 and 4). A writer
+writes version 4 iff `tokens` is not empty, else version 3 iff
+`files.rebuilt` is not empty (WP-118), else version 2; `dump` and
+`undump` keep a file's version, so a version 1 file's rendering has
+version 1 and the four members, and any `DECL` with no tokens has the
+bytes and ids it had before version 4. A reader reads versions 1 to 3 as
+`tokens` empty, and versions 1 and 2 as `rebuilt` empty.
+
 `files` is part of the rule table's identity. `rules_id` is
 `H("slip.rules.v1", rules)` when `files` is absent,
 `H("slip.rules.v2", rules, owned, readonly)` when it is present and
 its `rebuilt` list is empty, and `H("slip.rules.v3", rules, owned,
 readonly, rebuilt)` when that list is not empty (rules as
-`list<Rule>`, each list of paths as `list<bytes>`). The container is
-version 3 exactly when `files.rebuilt` is not empty (WP-118): version
-2 with `rebuilt: list<bytes>` after `readonly`, and in JSON the member
-`"rebuilt"` of `files`. A writer writes version 2 otherwise, so a
-`DECL` that declares nothing rebuilt has the bytes and the ids it had;
-a reader reads version 2 as `rebuilt` empty.
+`list<Rule>`, each list of paths as `list<bytes>`). `tokens` is not part
+of `rules_id` (it is not a rule); a verify shard names the `DECL`
+container it was made with (`Binding.declared`, §9.1), whose content id
+covers `tokens`. **A container with tokens is bound to one post-image**:
+each token names a byte range of a post-image file, so the container
+cannot be reused across a different post-image (on another image a
+range that does not match a dependent entry's name token is inert, never
+wrong). `tokens` does not require `rules` or `files` to be present.
 
 **The reader's checks**, in this order, each with its message; a binary
 reader reports `Malformed` at the offset named, a JSON reader at the path
@@ -88,13 +104,13 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    `owned is empty` (at `owned`); `not a canonical absolute path`,
    `owned is not strictly ascending` (at the entry); the same two for
    `readonly`; `a readonly entry is also in owned` (at the `readonly`
-   entry); then for `rebuilt` (version 3): the same two rows, `a rebuilt
+   entry); then for `rebuilt` (versions 3 and 4): the same two rows, `a rebuilt
    entry is /`, `a rebuilt entry is also in owned`, `a rebuilt entry is
    also in readonly` (at the `rebuilt` entry); and `a version 3
    container has no rebuilt entry`, at the list, or **at the `files`
-   tag** when a version 3 container has no `files` at all (there is
-   then no list to point at); `a version 2 container has a rebuilt
-   entry` for a value in memory written as version 2.
+   tag** when a version 3 container has no `files` at all (version 4 may
+   have no `rebuilt` entry and no `files`); `a version 2 container has a
+   rebuilt entry` for a value in memory written as version 2.
 5. `a version 1 container has a rule`, at the first rule.
 6. `rules without files`, and `files without a rule`, at `files` (its
    tag byte). `files`
@@ -102,6 +118,19 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    is mapped and the files are not read (§2.1), so a second encoding of
    the empty table, with another `rules_id`, is refused rather than
    given a meaning.
+7. Each token of `tokens` in turn (version 4, WP-154 §5.1), at the
+   token (`sections.declared.tokens[i]`): `not a canonical absolute path`
+   (including `/` which is not a file); `lo is not below hi`; `was is not
+   a plain identifier`; `now is not a plain identifier`; `now is not hi -
+   lo bytes long`; `was is now`.
+8. `tokens` order and disjointness, at the later token
+   (`sections.declared.tokens[i]`): `tokens are not strictly ascending`
+   by `(file, lo)`, then `two tokens share a byte` (`prev.file == cur.file
+   && prev.hi > cur.lo`).
+9. `a version 4 container without a token`, at the `tokens` count
+   (`sections.declared.tokens`); and for a value in memory written before
+   version 4, `a container before version 4 has a token` at
+   `tokens[0]`.
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -2509,6 +2538,17 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Dependent tokens not witnessed in a matched unit** (WP-154). A
+  declared `Token` (§2) excuses only the spelling of the dependent name
+  at that post-image byte range, and is vouched in an observer only when
+  every specialisation the front end records for its entry is witnessed
+  by a matched unit, no pre-image specialisation vanished, and no unit
+  writes an unexplained binding at the entry's location. An entry that is
+  not instantiated (and not covered by another observer) or is
+  outcome-only stays unverified and is reported as residue (`incomplete`
+  in the tree form), never silently `verified`. Specialisations made
+  only outside the run remain outside verification, like any template
+  instantiation.
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
@@ -2736,8 +2776,46 @@ release because no shard outlives the build that wrote it
 (`digest.md` §11).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **24,
-`binding`** and **29, `rule_use`**. (Ids 22 and 23 are not assigned; 26
-is `spellings`, §10.4; 25 is retired, below.)
+`binding`**, **29, `rule_use`**, **33, `rebuilt_use`**, and **36,
+`token_use`**. (Ids 22 and 23 are not assigned here; 26 is `spellings`,
+§10.4; 25 is retired, below.)
+
+```
+TokenUse   := tokens: list<TokenSeen>       strictly ascending by `token`
+TokenSeen  := token:   uv                   index into `Declared.tokens`
+              entries: list<EntrySeen>      in the table's order; at least one
+EntrySeen  := rows:      uv                 rows of the entry that have an entity
+              known:     bool               whether the entry's before-set was found
+              vanished:  list<Gone>         sorted by (spec, name), no two equal; empty if not `known`
+              witnessed: uv                 at most `rows`
+              unrowed:   uv                 writes at the entry's name location no row explains
+              missing:   opt<Missing>       present iff the entry is outcome-only (priority order below)
+              context:   str                advisory context name, or empty
+              homes:     list<Home>         strictly ascending by (key, ordinal)
+              failed:    list<FailedRow>    in the rows' order; at most `rows`
+Gone       := spec: KeyId, name: str
+Missing    := spec: opt<KeyId>, spec_name: str, why: MissingWhy, unit: opt<KeyId>, unit_name: str
+MissingWhy := no_unit = 1 | unit_not_matched = 2 | ambiguous = 3
+            | row_vanished = 4 | no_row = 5 | unseated = 6
+Home       := key: KeyId, digest: Digest, ordinal: uv
+FailedRow  := spec: opt<KeyId>, spec_name: str, found: opt<KeyId>, name: str
+```
+
+Section **36, `token_use`** (WP-154 §5.5), in an `ok` shard of phase
+`verify` when `Declared.tokens` is not empty. Format invariants (checked
+after `edits` in shard section order, `spec/model.md` §8): phase is
+`verify`, status is `ok`; `tokens` strictly ascending by `token`; each
+`entries` non-empty; for each entry: `vanished` empty when `known` is
+false, `vanished` strictly ascending by `(spec, name)`, `witnessed <=
+rows`, `missing` present iff the entry is outcome-only with the `why` and
+optional fields dictated by the priority order (`!vanished.is_empty()` ⇒
+`row_vanished` with `spec` present and `unit`/`unit_name` absent/empty;
+else `unrowed != 0` ⇒ `no_row` with `spec`/`spec_name` absent/empty and
+`unit` present; else `witnessed < rows` ⇒ `no_unit`/`ambiguous` with
+`unit`/`unit_name` absent/empty or `unit_not_matched` with `unit`
+present; else `!known` ⇒ `unseated` with `spec`/`spec_name`/`unit`/`unit_name`
+absent/empty; else `missing` absent), `homes` strictly ascending by
+`(key, ordinal)`, and `failed.len() <= rows`.
 
 - `binding` is present in every shard a verify job writes, whatever the
   parse's outcome and whatever the rules, and is taken from `Job.post`:

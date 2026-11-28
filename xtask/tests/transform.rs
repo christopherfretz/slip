@@ -211,6 +211,7 @@ fn empty_set() -> EditSet {
         unparsed: Vec::new(),
         counters: Vec::new(),
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
     }
 }
 
@@ -314,11 +315,12 @@ fn result_of(
         spellings: result::Spellings { obligations, passed: obligations, failed: Vec::new() },
         residue: Vec::new(),
         exempt: Vec::new(),
+        tokens: slip_model::result::Tokens::default(),
     }
 }
 
 fn residue_at(path: Vec<u8>, category: Category, lo: u64, hi: u64) -> Residue {
-    Residue { category, file: path, lo, hi, line: 1, column: lo + 1 }
+    Residue { category, file: path, lo, hi, line: 1, column: lo + 1, reasons: 0 }
 }
 
 /// The records of a run, written outside the test, and the fake's actions
@@ -2359,6 +2361,7 @@ fn s6_4_back() {
                 hi: 1,
                 line: 1,
                 column: 1,
+                reasons: 0,
             });
         },
         &overlay_with(&c, &set, &[("a.cpp", PRE, POST)]),

@@ -14,7 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, found, names,
-    negatives, open, read_container, rebuilt_use, render_container, seal, spellings, verdict,
+    negatives, open, read_container, rebuilt_use, render_container, seal, spellings, token_use,
+    verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -31,6 +32,8 @@ const NAMES: u64 = names::ID;
 const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
+const TOKEN_USE: u64 = token_use::ID;
+const WATCHED_ROWS: u64 = watched::ID;
 
 use super::MESSAGE_MAX;
 
@@ -55,6 +58,8 @@ enum Loc {
     Negatives(negatives::Loc),
     Found(found::Loc),
     RebuiltUse(rebuilt_use::Loc),
+    TokenUse(token_use::Loc),
+    WatchedRows(watched::Loc),
 }
 
 impl Loc {
@@ -75,6 +80,8 @@ impl Loc {
             Loc::Negatives(l) => l.path(),
             Loc::Found(l) => l.path(),
             Loc::RebuiltUse(l) => l.path(),
+            Loc::TokenUse(l) => l.path(),
+            Loc::WatchedRows(l) => l.path(),
         }
     }
 }
@@ -181,11 +188,21 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Found(l), what));
     }
-    // `edits`, id 32 since WP-139: last.
+    // `edits`, id 32 since WP-139.
     if let Some(e) = &s.edits
         && let Some((l, what)) = edits::violation(e, edits::Context { phase, status })
     {
         return Some((Loc::Edits(l), what));
+    }
+    if let Some(t) = &s.token_use
+        && let Some((l, what)) = token_use::violation(t, phase, status)
+    {
+        return Some((Loc::TokenUse(l), what));
+    }
+    if let Some(w) = &s.watched_rows
+        && let Some((l, what)) = watched::violation(w, phase, status)
+    {
+        return Some((Loc::WatchedRows(l), what));
     }
     None
 }
@@ -246,6 +263,8 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (FOUND, section(s.found.as_ref(), found::encode)),
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
+        (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
+        (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -286,6 +305,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             FOUND,
             EDITS,
             REBUILT_USE,
+            TOKEN_USE,
+            WATCHED_ROWS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -307,6 +328,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         found,
         edits,
         rebuilt_use,
+        token_use,
+        watched_rows,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -422,6 +445,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (token_use, token_use_at) = match token_use {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = token_use::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (watched_rows, watched_rows_at) = match watched_rows {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = watched::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -440,6 +479,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         negatives,
         found,
         rebuilt_use,
+        token_use,
+        watched_rows,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -482,6 +523,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a rebuilt_use violation without rebuilt_use"),
                 |o| o.of(l),
             ),
+            Loc::TokenUse(l) => token_use_at.as_ref().map_or_else(
+                || unreachable!("a token_use violation without token_use"),
+                |o| o.of(l),
+            ),
+            Loc::WatchedRows(l) => watched_rows_at.as_ref().map_or_else(
+                || unreachable!("a watched_rows violation without watched_rows"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -491,7 +540,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 14] = [
+const SECTION_NAMES: [SectionName; 16] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -506,6 +555,8 @@ const SECTION_NAMES: [SectionName; 14] = [
     SectionName { id: FOUND, name: "found", required: false },
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
+    SectionName { id: TOKEN_USE, name: "token_use", required: false },
+    SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -567,6 +618,12 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.rebuilt_use {
         sections.push(("rebuilt_use", rebuilt_use::render(x)));
     }
+    if let Some(x) = &s.token_use {
+        sections.push(("token_use", token_use::render(x)));
+    }
+    if let Some(x) = &s.watched_rows {
+        sections.push(("watched_rows", watched::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
@@ -591,6 +648,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         found,
         edits,
         rebuilt_use,
+        token_use,
+        watched_rows,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -639,6 +698,10 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let found = found.map(|v| found::read(v, &sections.key("found"))).transpose()?;
     let rebuilt_use =
         rebuilt_use.map(|v| rebuilt_use::read(v, &sections.key("rebuilt_use"))).transpose()?;
+    let token_use =
+        token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
+    let watched_rows =
+        watched_rows.map(|v| watched::read(v, &sections.key("watched_rows"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -657,6 +720,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         negatives,
         found,
         rebuilt_use,
+        token_use,
+        watched_rows,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

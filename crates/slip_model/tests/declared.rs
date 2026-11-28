@@ -790,12 +790,12 @@ fn rejects_wrong_kind() {
     assert_eq!(Declared::from_json(&v).unwrap_err().path, "kind");
 }
 
-// model §5.3: a wrong version is UnsupportedVersion at byte 12. Version 3
-// is read since WP-118 (`declared_v3_*`); 4 is the first unknown one.
+// model §5.3: a wrong version is UnsupportedVersion at byte 12. Version 4
+// is read since WP-154 (`declared_v4_*`); 5 is the first unknown one.
 #[test]
 fn rejects_wrong_version() {
     let payload = raw_payload(&[], [&[], &[], &[]]);
-    for version in [0u32, 4] {
+    for version in [0u32, 5] {
         let mut bytes = file(*b"DECL", 1, &[(1, &payload)]);
         bytes[12..16].copy_from_slice(&version.to_le_bytes());
         let e = Declared::from_bytes(&bytes).unwrap_err();
@@ -999,4 +999,218 @@ fn rules_id_v3() {
     assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2], "{ids:?}");
     // The v2 id is the one it was.
     assert_eq!(golden_declared().rules_id(), with(&["/src"], &["/src/dep"], &[]));
+}
+
+// ---------------------------------------------------------------------------
+// WP-154 §5.1: version 4 (`tokens`)
+
+fn tok(file: &[u8], lo: u64, hi: u64, was: &[u8], now: &[u8]) -> slip_model::declared::Token {
+    slip_model::declared::Token {
+        file: file.to_vec(),
+        lo,
+        hi,
+        was: was.to_vec(),
+        now: now.to_vec(),
+    }
+}
+
+fn decl4(payload: &[u8]) -> Vec<u8> {
+    file(*b"DECL", 4, &[(1, payload)])
+}
+
+/// Independent encoder of a version 4 `declared` payload, returning the bytes,
+/// the offset of `tokens` count, and the start offset of each token.
+fn raw_payload_v4(
+    rules: &[Rule],
+    lists: [&[Digest]; 3],
+    kept: &[Digest],
+    files: Option<&Ownership>,
+    tokens: &[slip_model::declared::Token],
+) -> (Vec<u8>, usize, Vec<usize>) {
+    let mut e = Encoder::new();
+    e.count(rules.len());
+    for r in rules {
+        r.encode(&mut e);
+    }
+    for list in lists {
+        e.count(list.len());
+        for k in list {
+            e.digest(k);
+        }
+    }
+    e.count(kept.len());
+    for k in kept {
+        e.digest(k);
+    }
+    match files {
+        None => {
+            e.u8(0);
+        }
+        Some(o) => {
+            e.u8(1);
+            for list in [&o.owned, &o.readonly, &o.rebuilt] {
+                e.count(list.len());
+                for p in list {
+                    e.bytes(p);
+                }
+            }
+        }
+    }
+    let tokens_at = e.as_bytes().len();
+    e.count(tokens.len());
+    let mut token_at = Vec::with_capacity(tokens.len());
+    for t in tokens {
+        token_at.push(e.as_bytes().len());
+        e.bytes(&t.file).uv(t.lo).uv(t.hi).bytes(&t.was).bytes(&t.now);
+    }
+    (e.into_bytes(), tokens_at, token_at)
+}
+
+fn token_json(t: &slip_model::declared::Token) -> Value {
+    let bytes = |b: &[u8]| match std::str::from_utf8(b) {
+        Ok(s) => Value::Str(s.to_owned()),
+        Err(_) => {
+            let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            Value::Object(vec![("hex".to_owned(), Value::Str(hex))])
+        }
+    };
+    Value::Object(vec![
+        ("file".to_owned(), bytes(&t.file)),
+        ("lo".to_owned(), Value::Int(i128::from(t.lo))),
+        ("hi".to_owned(), Value::Int(i128::from(t.hi))),
+        ("was".to_owned(), bytes(&t.was)),
+        ("now".to_owned(), bytes(&t.now)),
+    ])
+}
+
+// WP-154 §5.1: version rule, exact binary encoding, JSON round-trip, dump/undump,
+// `rules_id` independence, and v4 with empty `rebuilt` or no `files`.
+#[test]
+fn declared_v4_tokens_round_trip_and_version_rule() {
+    let tokens = vec![
+        tok(b"/src/a.h", 10, 11, b"f", b"h"),
+        tok(b"/src/a.h", 11, 14, b"old", b"bar"),
+        tok(b"/src/b.h", 0, 2, b"ab", b"cd"),
+    ];
+    // 1. With rules and v2 ownership (empty `rebuilt`): writes v4!
+    let d_v2_files = golden_declared().with_tokens(tokens.clone());
+    d_v2_files.validate().unwrap();
+    let bytes = d_v2_files.to_bytes();
+    assert_eq!(&bytes[12..16], &4u32.to_le_bytes());
+    let (raw_p, _, _) = raw_payload_v4(
+        d_v2_files.rules().rules(),
+        [d_v2_files.changed(), d_v2_files.created(), d_v2_files.removed()],
+        d_v2_files.kept(),
+        d_v2_files.files(),
+        &tokens,
+    );
+    assert_eq!(bytes, decl4(&raw_p));
+    assert_eq!(Declared::from_bytes(&bytes).unwrap(), d_v2_files);
+    let text = dump(&bytes).unwrap();
+    let parsed = parse(&text);
+    assert_eq!(Declared::from_json(&parsed).unwrap(), d_v2_files);
+    assert_eq!(undump(&parsed).unwrap(), bytes);
+    // `tokens` is NOT in `rules_id`.
+    assert_eq!(d_v2_files.rules_id(), golden_declared().rules_id());
+
+    // 2. With rules and v3 ownership (non-empty `rebuilt`): writes v4!
+    let d_v3_files = golden_declared().with_files(Some(files3())).with_tokens(tokens.clone());
+    d_v3_files.validate().unwrap();
+    let bytes3 = d_v3_files.to_bytes();
+    assert_eq!(&bytes3[12..16], &4u32.to_le_bytes());
+    assert_eq!(Declared::from_bytes(&bytes3).unwrap(), d_v3_files);
+    assert_eq!(undump(&parse(&dump(&bytes3).unwrap())).unwrap(), bytes3);
+    assert_eq!(d_v3_files.rules_id(), golden_declared().with_files(Some(files3())).rules_id());
+
+    // 3. With no rules and `files: None`, only `tokens`: valid v4!
+    let d_only_tokens = Declared::none().with_tokens(tokens.clone());
+    d_only_tokens.validate().unwrap();
+    let bytes_only = d_only_tokens.to_bytes();
+    assert_eq!(&bytes_only[12..16], &4u32.to_le_bytes());
+    assert_eq!(Declared::from_bytes(&bytes_only).unwrap(), d_only_tokens);
+    assert_eq!(undump(&parse(&dump(&bytes_only).unwrap())).unwrap(), bytes_only);
+    assert_eq!(d_only_tokens.rules_id(), Declared::none().rules_id());
+
+    // 4. Without tokens: v2 and v3 containers keep their exact version, bytes and id.
+    let v2_bytes = golden_declared().to_bytes();
+    assert_eq!(&v2_bytes[12..16], &2u32.to_le_bytes());
+    let v3_bytes = golden_declared().with_files(Some(files3())).to_bytes();
+    assert_eq!(&v3_bytes[12..16], &3u32.to_le_bytes());
+}
+
+// WP-154 §5.1 rows 7, 8, 9: every check at its exact byte offset and JSON path.
+#[test]
+fn declared_v4_rejects_each_token_check() {
+    let check_bad = |tokens: Vec<slip_model::declared::Token>, at_idx: usize, want_what: &str| {
+        let (payload, _, token_at) = raw_payload_v4(&[], [&[], &[], &[]], &[], None, &tokens);
+        let bytes = decl4(&payload);
+        let mut json = Declared::none().with_tokens(vec![tok(b"/a", 0, 1, b"f", b"h")]).to_json();
+        set(
+            &mut json,
+            &["sections", "declared", "tokens"],
+            Value::Array(tokens.iter().map(token_json).collect()),
+        );
+        let path = format!("sections.declared.tokens[{at_idx}]");
+        rejected(&bytes, base(&payload) + token_at[at_idx], &json, &path);
+        assert_eq!(Declared::from_bytes(&bytes).unwrap_err().what, want_what);
+        assert_eq!(Declared::from_json(&json).unwrap_err().message, want_what);
+        let val = Declared::none().with_tokens(tokens);
+        let err = val.validate().expect_err(want_what);
+        assert!(err.contains(&path) && err.contains(want_what), "{err}");
+    };
+
+    // Row 7: per-token checks.
+    check_bad(vec![tok(b"a.h", 0, 1, b"f", b"h")], 0, "not a canonical absolute path");
+    check_bad(vec![tok(b"/a/", 0, 1, b"f", b"h")], 0, "not a canonical absolute path");
+    check_bad(vec![tok(b"/", 0, 1, b"f", b"h")], 0, "not a canonical absolute path");
+    check_bad(vec![tok(b"/a", 5, 5, b"f", b"h")], 0, "lo is not below hi");
+    check_bad(vec![tok(b"/a", 6, 5, b"f", b"h")], 0, "lo is not below hi");
+    check_bad(vec![tok(b"/a", 0, 1, b"", b"h")], 0, "was is not a plain identifier");
+    check_bad(vec![tok(b"/a", 0, 1, b"class", b"h")], 0, "was is not a plain identifier");
+    check_bad(vec![tok(b"/a", 0, 1, b"1a", b"h")], 0, "was is not a plain identifier");
+    check_bad(vec![tok(b"/a", 0, 1, b"f", b"")], 0, "now is not a plain identifier");
+    check_bad(vec![tok(b"/a", 0, 6, b"f", b"return")], 0, "now is not a plain identifier");
+    check_bad(vec![tok(b"/a", 0, 3, b"f", b"a-b")], 0, "now is not a plain identifier");
+    check_bad(vec![tok(b"/a", 0, 2, b"f", b"h")], 0, "now is not hi - lo bytes long");
+    check_bad(vec![tok(b"/a", 0, 1, b"f", b"hh")], 0, "now is not hi - lo bytes long");
+    check_bad(vec![tok(b"/a", 0, 1, b"f", b"f")], 0, "was is now");
+
+    // Row 8: order and non-overlap (at later token).
+    check_bad(
+        vec![tok(b"/b", 0, 1, b"f", b"h"), tok(b"/a", 0, 1, b"f", b"h")],
+        1,
+        "tokens are not strictly ascending",
+    );
+    check_bad(
+        vec![tok(b"/a", 10, 11, b"f", b"h"), tok(b"/a", 5, 6, b"f", b"h")],
+        1,
+        "tokens are not strictly ascending",
+    );
+    check_bad(
+        vec![tok(b"/a", 5, 6, b"f", b"h"), tok(b"/a", 5, 7, b"f", b"hh")],
+        1,
+        "tokens are not strictly ascending",
+    );
+    check_bad(
+        vec![tok(b"/a", 2, 6, b"old1", b"bar1"), tok(b"/a", 5, 8, b"old", b"bar")],
+        1,
+        "two tokens share a byte",
+    );
+
+    // Row 9: version 4 without a token.
+    let (payload, tokens_at, _) = raw_payload_v4(&[], [&[], &[], &[]], &[], None, &[]);
+    let bytes = decl4(&payload);
+    let mut json = Declared::none().with_tokens(vec![tok(b"/a", 0, 1, b"f", b"h")]).to_json();
+    set(&mut json, &["sections", "declared", "tokens"], Value::Array(vec![]));
+    rejected(&bytes, base(&payload) + tokens_at, &json, "sections.declared.tokens");
+    assert_eq!(Declared::from_bytes(&bytes).unwrap_err().what, "a version 4 container without a token");
+    assert_eq!(
+        Declared::from_json(&json).unwrap_err().message,
+        "a version 4 container without a token"
+    );
+
+    // A version 3 JSON with a `tokens` member is rejected.
+    let mut json3 = Declared::none().with_tokens(vec![tok(b"/a", 0, 1, b"f", b"h")]).to_json();
+    set(&mut json3, &["version"], Value::Int(3));
+    assert!(Declared::from_json(&json3).is_err());
 }

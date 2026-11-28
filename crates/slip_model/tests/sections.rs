@@ -410,6 +410,8 @@ fn map_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
@@ -516,6 +518,8 @@ fn verify_shard() -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
@@ -749,6 +753,8 @@ fn sample_map_shard(digests: Digests) -> Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 

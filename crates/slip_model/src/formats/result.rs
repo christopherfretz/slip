@@ -5,8 +5,8 @@
 use crate::Digest;
 use crate::json::Value;
 use crate::result::{
-    Category, FailedSpelling, Residue, RunVerdict, SCHEME, Spellings, Stale, State, Tally,
-    TransformResult, Why,
+    Category, FailedSpelling, FailedTokenRow, Residue, RunVerdict, SCHEME, Spellings, Stale, State,
+    Tally, TokenSummary, Tokens, TransformResult, Why, residue_reasons,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -139,7 +139,13 @@ enum Loc {
     ResidueLo(usize),
     ResidueLine(usize),
     ResidueColumn(usize),
+    ResidueReasons(usize),
     Exempt(usize),
+    Tokens,
+    Token(usize),
+    TokenReason(usize),
+    TokenFailed(usize),
+    TokenFailedObservers(usize),
 }
 
 const TALLY: [&str; 11] = [
@@ -197,16 +203,30 @@ impl Loc {
             Loc::ResidueLo(i) => format!("{S}.residue[{i}].lo"),
             Loc::ResidueLine(i) => format!("{S}.residue[{i}].line"),
             Loc::ResidueColumn(i) => format!("{S}.residue[{i}].column"),
+            Loc::ResidueReasons(i) => format!("{S}.residue[{i}].reasons"),
             Loc::Exempt(i) => format!("{S}.exempt[{i}]"),
+            Loc::Tokens => format!("{S}.tokens"),
+            Loc::Token(i) => format!("{S}.tokens.tokens[{i}]"),
+            Loc::TokenReason(i) => format!("{S}.tokens.tokens[{i}].reason"),
+            Loc::TokenFailed(i) => format!("{S}.tokens.failed[{i}]"),
+            Loc::TokenFailedObservers(i) => format!("{S}.tokens.failed[{i}].observers"),
         }
     }
 }
 
+fn needs_v3(x: &TransformResult) -> bool {
+    !x.tokens.is_empty() || x.residue.iter().any(|r| r.reasons != 0)
+}
+
+fn version_of(x: &TransformResult) -> u32 {
+    if needs_v3(x) { TransformResult::VERSION } else { 2 }
+}
+
 /// The first violation: `scheme`, then the invariants of §8.5 in its order
 /// (`spec/landed/edits/WP-061.md` §4, rows 6a, 8a, 13 and 14 from
-/// `spec/landed/verify/WP-070.md` §1).
+/// `spec/landed/verify/WP-070.md` §1, and tokens/residue reasons from WP-154).
 #[allow(clippy::too_many_lines, reason = "one statement per invariant of spec/edits.md §8.5")]
-fn violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
+fn violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
     if x.scheme != SCHEME {
         return Some((Loc::Scheme, "unknown result scheme"));
     }
@@ -277,6 +297,15 @@ fn violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
         if e.column == 0 {
             return Some((Loc::ResidueColumn(i), "a residue's column is 0: columns are 1-based"));
         }
+        if e.reasons & !residue_reasons::ALL != 0 {
+            return Some((Loc::ResidueReasons(i), "residue reasons has a bit above 1 set"));
+        }
+        if e.reasons != 0 && e.category != Category::Dependent {
+            return Some((
+                Loc::ResidueReasons(i),
+                "residue reasons is non-zero for a category other than dependent",
+            ));
+        }
     }
     let refused = x.state == State::Refused;
     if x.overlay.is_none() != refused {
@@ -321,7 +350,56 @@ fn violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
             "a result without a verdict has a count of observers verified",
         ));
     }
-    verdict_violation(x)
+    verdict_violation(x).or_else(|| tokens_violation(x, version))
+}
+
+fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
+    let ts = &x.tokens.tokens;
+    for (i, t) in ts.iter().enumerate() {
+        if i > 0 && ts[i - 1].token >= t.token {
+            return Some((Loc::Token(i), "tokens are not strictly ascending by token"));
+        }
+        let Some(good) = t.vouched.checked_add(t.covered).filter(|&s| s <= t.read) else {
+            return Some((Loc::Token(i), "vouched and covered exceed read"));
+        };
+        let unvouched = t.read - good;
+        if t.not_instantiated > unvouched
+            || t.outcome_only > unvouched
+            || t.not_instantiated.saturating_add(t.outcome_only) < unvouched
+        {
+            return Some((
+                Loc::Token(i),
+                "not_instantiated and outcome_only do not match unvouched observers",
+            ));
+        }
+        if (t.outcome_only == 0) != t.reason.is_empty() {
+            return Some((
+                Loc::TokenReason(i),
+                "reason is present without outcome_only or absent with it",
+            ));
+        }
+    }
+    let fr = &x.tokens.failed;
+    for (i, f) in fr.iter().enumerate() {
+        if i > 0 {
+            let p = &fr[i - 1];
+            if (p.token, p.spec, &p.spec_name, p.found, &p.name)
+                >= (f.token, f.spec, &f.spec_name, f.found, &f.name)
+            {
+                return Some((Loc::TokenFailed(i), "failed token rows are not strictly ascending"));
+            }
+        }
+        if f.observers == 0 {
+            return Some((Loc::TokenFailedObservers(i), "failed token row observers is 0"));
+        }
+    }
+    if version >= 3 && !needs_v3(x) {
+        return Some((Loc::Tokens, "a version 3 result has no token and no residue reason"));
+    }
+    if version < 3 && needs_v3(x) {
+        return Some((Loc::Tokens, "a version 2 result has a token or residue reason"));
+    }
+    None
 }
 
 /// Rows 15 to 17 (`spec/landed/verify/WP-070.md` §1): what the file alone
@@ -332,14 +410,17 @@ fn verdict_violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
     if let Some(i) = x.agreement.iter().position(|s| s.direct == 0 && s.kept_via == 0) {
         return Some((Loc::Agreement(i), "a stale pair has direct and kept_via both 0"));
     }
-    // Row 16: the verdict `verified` has no stale pair and no failed
-    // obligation (verify.md §9.3).
+    // Row 16: the verdict `verified` has no stale pair, no failed
+    // obligation and no failed token row (verify.md §9.3, WP-154 §5.5).
     if x.verdict == Some(RunVerdict::Verified) {
         if !x.agreement.is_empty() {
             return Some((Loc::Agreement(0), "a verified verdict has a stale pair"));
         }
         if !x.spellings.failed.is_empty() {
             return Some((Loc::Failed(0), "a verified verdict has a failed spelling"));
+        }
+        if !x.tokens.failed.is_empty() {
+            return Some((Loc::TokenFailed(0), "a verified verdict has a failed token row"));
         }
     }
     // Row 17: the state against the verdict (rows 2 to 5 of §8.5).
@@ -365,13 +446,14 @@ fn verdict_violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
 }
 
 pub(super) fn check(x: &TransformResult) -> std::result::Result<(), (String, &'static str)> {
-    violation(x).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
+    violation(x, version_of(x)).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
 }
 
 // ---------------------------------------------------------------------------
 // Binary
 
 pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
+    let version = version_of(x);
     let mut e = Encoder::new();
     e.uv(x.scheme).digest(&x.plan).uv(x.round).digest(&x.transform).digest(&x.edits);
     enc_opt(&mut e, x.declared.as_ref(), |e, d| {
@@ -412,12 +494,39 @@ pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
     for r in &x.residue {
         enc_enum(&mut e, r.category);
         e.bytes(&r.file).uv(r.lo).uv(r.hi).uv(r.line).uv(r.column);
+        if version >= 3 {
+            e.uv(r.reasons);
+        }
     }
     e.count(x.exempt.len());
     for k in &x.exempt {
         e.digest(k);
     }
-    seal(TransformResult::KIND, TransformResult::VERSION, &[(RESULT, e.as_bytes())], extras)
+    if version >= 3 {
+        e.count(x.tokens.tokens.len());
+        for t in &x.tokens.tokens {
+            e.uv(t.token)
+                .uv(t.read)
+                .uv(t.vouched)
+                .uv(t.covered)
+                .uv(t.not_instantiated)
+                .uv(t.outcome_only)
+                .str(&t.reason);
+        }
+        e.count(x.tokens.failed.len());
+        for f in &x.tokens.failed {
+            e.uv(f.token);
+            enc_opt(&mut e, f.spec.as_ref(), |e, d| {
+                e.digest(d);
+            });
+            e.str(&f.spec_name);
+            enc_opt(&mut e, f.found.as_ref(), |e, d| {
+                e.digest(d);
+            });
+            e.str(&f.name).uv(f.observers).digest(&f.first);
+        }
+    }
+    seal(TransformResult::KIND, version, &[(RESULT, e.as_bytes())], extras)
 }
 
 #[derive(Default)]
@@ -434,9 +543,12 @@ struct Offsets {
     failed: Vec<usize>,
     /// Per failed spelling: `observers`, `first`, `found`.
     failed_fields: Vec<[usize; 3]>,
-    /// Per residue entry: its start, `file`, `lo`, `line`, `column`.
-    residue: Vec<[usize; 5]>,
+    /// Per residue entry: its start, `file`, `lo`, `line`, `column`, `reasons`.
+    residue: Vec<[usize; 6]>,
     exempt: Vec<usize>,
+    tokens: usize,
+    token: Vec<[usize; 2]>,
+    token_failed: Vec<[usize; 2]>,
 }
 
 impl Offsets {
@@ -460,7 +572,13 @@ impl Offsets {
             Loc::ResidueLo(i) => self.residue[i][2],
             Loc::ResidueLine(i) => self.residue[i][3],
             Loc::ResidueColumn(i) => self.residue[i][4],
+            Loc::ResidueReasons(i) => self.residue[i][5],
             Loc::Exempt(i) => self.exempt[i],
+            Loc::Tokens => self.tokens,
+            Loc::Token(i) => self.token[i][0],
+            Loc::TokenReason(i) => self.token[i][1],
+            Loc::TokenFailed(i) => self.token_failed[i][0],
+            Loc::TokenFailedObservers(i) => self.token_failed[i][1],
         }
     }
 }
@@ -567,10 +685,44 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
         let line = d.uv()?;
         let column_at = d.offset();
         let column = d.uv()?;
-        o.residue.push([start, file_at, lo_at, line_at, column_at]);
-        Ok(Residue { category, file, lo, hi, line, column })
+        let reasons_at = d.offset();
+        let reasons = if opened.version >= 3 { d.uv()? } else { 0 };
+        o.residue.push([start, file_at, lo_at, line_at, column_at, reasons_at]);
+        Ok(Residue { category, file, lo, hi, line, column, reasons })
     })?;
     let exempt = dec_list(d, Some(&mut o.exempt), Decoder::digest)?;
+    o.tokens = d.offset();
+    let tokens = if opened.version >= 3 {
+        let tokens = dec_list(d, None, |d| {
+            let start = d.offset();
+            let token = d.uv()?;
+            let read = d.uv()?;
+            let vouched = d.uv()?;
+            let covered = d.uv()?;
+            let not_instantiated = d.uv()?;
+            let outcome_only = d.uv()?;
+            let reason_at = d.offset();
+            let reason = d.str()?.to_owned();
+            o.token.push([start, reason_at]);
+            Ok(TokenSummary { token, read, vouched, covered, not_instantiated, outcome_only, reason })
+        })?;
+        let failed = dec_list(d, None, |d| {
+            let start = d.offset();
+            let token = d.uv()?;
+            let spec = dec_opt_digest(d)?;
+            let spec_name = d.str()?.to_owned();
+            let found = dec_opt_digest(d)?;
+            let name = d.str()?.to_owned();
+            let obs_at = d.offset();
+            let observers = d.uv()?;
+            let first = d.digest()?;
+            o.token_failed.push([start, obs_at]);
+            Ok(FailedTokenRow { token, spec, spec_name, found, name, observers, first })
+        })?;
+        Tokens { tokens, failed }
+    } else {
+        Tokens::default()
+    };
     section.finish()?;
     let x = TransformResult {
         scheme,
@@ -590,8 +742,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
         spellings: Spellings { obligations, passed, failed },
         residue,
         exempt,
+        tokens,
     };
-    if let Some((l, what)) = violation(&x) {
+    if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
     }
     Ok((x, opened.extras, opened.content_id))
@@ -621,12 +774,46 @@ const FIELDS: [&str; 17] = [
     "residue",
     "exempt",
 ];
+const FIELDS_V3: [&str; 18] = [
+    "scheme",
+    "plan",
+    "round",
+    "transform",
+    "edits",
+    "declared",
+    "overlay",
+    "state",
+    "partial",
+    "allow_unparsed",
+    "verdict",
+    "tally",
+    "agreement",
+    "unused",
+    "spellings",
+    "residue",
+    "exempt",
+    "tokens",
+];
 const STALE: [&str; 4] = ["rule", "observer", "direct", "kept_via"];
 const SPELLINGS: [&str; 3] = ["obligations", "passed", "failed"];
 const FAILED: [&str; 6] = ["obligation", "why", "observers", "first", "found", "name"];
 const RESIDUE: [&str; 6] = ["category", "file", "lo", "hi", "line", "column"];
+const RESIDUE_V3: [&str; 7] = ["category", "file", "lo", "hi", "line", "column", "reasons"];
+const TOKENS_FIELDS: [&str; 2] = ["tokens", "failed"];
+const TOKEN_SUMMARY: [&str; 7] = [
+    "token",
+    "read",
+    "vouched",
+    "covered",
+    "not_instantiated",
+    "outcome_only",
+    "reason",
+];
+const FAILED_TOKEN_ROW: [&str; 7] =
+    ["token", "spec", "spec_name", "found", "name", "observers", "first"];
 
 pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
+    let version = version_of(x);
     let s = &x.spellings;
     let failed = s
         .failed
@@ -645,9 +832,28 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
             )
         })
         .collect();
-    let result = record(
-        FIELDS,
-        [
+    let residue = Value::Array(
+        x.residue
+            .iter()
+            .map(|r| {
+                let mut fields = vec![
+                    ("category", json_enum(r.category)),
+                    ("file", json_bytes(&r.file)),
+                    ("lo", json_uv(r.lo)),
+                    ("hi", json_uv(r.hi)),
+                    ("line", json_uv(r.line)),
+                    ("column", json_uv(r.column)),
+                ];
+                if version >= 3 {
+                    fields.push(("reasons", json_uv(r.reasons)));
+                }
+                super::common::object(fields)
+            })
+            .collect(),
+    );
+    let mut members: Vec<(&str, Value)> = FIELDS
+        .into_iter()
+        .zip([
             json_uv(x.scheme),
             json_digest(&x.plan),
             json_uv(x.round),
@@ -678,33 +884,56 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
             ),
             Value::Array(x.unused.iter().map(|&u| json_uv(u)).collect()),
             record(SPELLINGS, [json_uv(s.obligations), json_uv(s.passed), Value::Array(failed)]),
-            Value::Array(
-                x.residue
-                    .iter()
-                    .map(|r| {
-                        record(
-                            RESIDUE,
-                            [
-                                json_enum(r.category),
-                                json_bytes(&r.file),
-                                json_uv(r.lo),
-                                json_uv(r.hi),
-                                json_uv(r.line),
-                                json_uv(r.column),
-                            ],
-                        )
-                    })
-                    .collect(),
-            ),
+            residue,
             Value::Array(x.exempt.iter().map(json_digest).collect()),
-        ],
-    );
-    render_container(
-        TransformResult::KIND,
-        TransformResult::VERSION,
-        vec![("result", result)],
-        extras,
-    )
+        ])
+        .collect();
+    if version >= 3 {
+        let token_summaries = x
+            .tokens
+            .tokens
+            .iter()
+            .map(|t| {
+                record(
+                    TOKEN_SUMMARY,
+                    [
+                        json_uv(t.token),
+                        json_uv(t.read),
+                        json_uv(t.vouched),
+                        json_uv(t.covered),
+                        json_uv(t.not_instantiated),
+                        json_uv(t.outcome_only),
+                        Value::Str(t.reason.clone()),
+                    ],
+                )
+            })
+            .collect();
+        let failed_rows = x
+            .tokens
+            .failed
+            .iter()
+            .map(|f| {
+                record(
+                    FAILED_TOKEN_ROW,
+                    [
+                        json_uv(f.token),
+                        json_opt(f.spec.as_ref(), json_digest),
+                        Value::Str(f.spec_name.clone()),
+                        json_opt(f.found.as_ref(), json_digest),
+                        Value::Str(f.name.clone()),
+                        json_uv(f.observers),
+                        json_digest(&f.first),
+                    ],
+                )
+            })
+            .collect();
+        members.push((
+            "tokens",
+            record(TOKENS_FIELDS, [Value::Array(token_summaries), Value::Array(failed_rows)]),
+        ));
+    }
+    let result = super::common::object(members);
+    render_container(TransformResult::KIND, version, vec![("result", result)], extras)
 }
 
 /// The result and the unknown ignorable sections of a JSON rendering.
@@ -724,25 +953,73 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("result");
-    let [
-        scheme,
-        plan,
-        round,
-        transform,
-        edits,
-        declared,
-        overlay,
-        state,
-        partial,
-        allow_unparsed,
-        verdict,
-        tally,
-        agreement,
-        unused,
-        spellings,
-        residue,
-        exempt,
-    ] = read_record(section, &at, FIELDS)?;
+    let (
+        [
+            scheme,
+            plan,
+            round,
+            transform,
+            edits,
+            declared,
+            overlay,
+            state,
+            partial,
+            allow_unparsed,
+            verdict,
+            tally,
+            agreement,
+            unused,
+            spellings,
+            residue,
+            exempt,
+        ],
+        tokens_v,
+    ) = if s.version >= 3 {
+        let [
+            scheme,
+            plan,
+            round,
+            transform,
+            edits,
+            declared,
+            overlay,
+            state,
+            partial,
+            allow_unparsed,
+            verdict,
+            tally,
+            agreement,
+            unused,
+            spellings,
+            residue,
+            exempt,
+            tokens,
+        ] = read_record(section, &at, FIELDS_V3)?;
+        (
+            [
+                scheme,
+                plan,
+                round,
+                transform,
+                edits,
+                declared,
+                overlay,
+                state,
+                partial,
+                allow_unparsed,
+                verdict,
+                tally,
+                agreement,
+                unused,
+                spellings,
+                residue,
+                exempt,
+            ],
+            Some(tokens),
+        )
+    } else {
+        (read_record(section, &at, FIELDS)?, None)
+    };
     let tally_at = at.key("tally");
     let members = read_record(tally, &tally_at, TALLY)?;
     let mut t = [0u64; 11];
@@ -815,7 +1092,13 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             })?,
         },
         residue: read_list(residue, &at.key("residue"), |v, at| {
-            let [category, file, lo, hi, line, column] = read_record(v, at, RESIDUE)?;
+            let ([category, file, lo, hi, line, column], reasons) = if s.version >= 3 {
+                let [category, file, lo, hi, line, column, reasons] =
+                    read_record(v, at, RESIDUE_V3)?;
+                ([category, file, lo, hi, line, column], Some(reasons))
+            } else {
+                (read_record(v, at, RESIDUE)?, None)
+            };
             Ok(Residue {
                 category: read_enum(category, &at.key("category"))?,
                 file: read_bytes(file, &at.key("file"))?,
@@ -823,11 +1106,53 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
                 hi: read_uv(hi, &at.key("hi"))?,
                 line: read_uv(line, &at.key("line"))?,
                 column: read_uv(column, &at.key("column"))?,
+                reasons: match reasons {
+                    Some(r) => read_uv(r, &at.key("reasons"))?,
+                    None => 0,
+                },
             })
         })?,
         exempt: read_list(exempt, &at.key("exempt"), read_digest)?,
+        tokens: match tokens_v {
+            None => Tokens::default(),
+            Some(tv) => {
+                let tok_at = at.key("tokens");
+                let [tokens, failed] = read_record(tv, &tok_at, TOKENS_FIELDS)?;
+                Tokens {
+                    tokens: read_list(tokens, &tok_at.key("tokens"), |v, at| {
+                        let [token, read, vouched, covered, not_instantiated, outcome_only, reason] =
+                            read_record(v, at, TOKEN_SUMMARY)?;
+                        Ok(TokenSummary {
+                            token: read_uv(token, &at.key("token"))?,
+                            read: read_uv(read, &at.key("read"))?,
+                            vouched: read_uv(vouched, &at.key("vouched"))?,
+                            covered: read_uv(covered, &at.key("covered"))?,
+                            not_instantiated: read_uv(
+                                not_instantiated,
+                                &at.key("not_instantiated"),
+                            )?,
+                            outcome_only: read_uv(outcome_only, &at.key("outcome_only"))?,
+                            reason: read_str(reason, &at.key("reason"))?.to_owned(),
+                        })
+                    })?,
+                    failed: read_list(failed, &tok_at.key("failed"), |v, at| {
+                        let [token, spec, spec_name, found, name, observers, first] =
+                            read_record(v, at, FAILED_TOKEN_ROW)?;
+                        Ok(FailedTokenRow {
+                            token: read_uv(token, &at.key("token"))?,
+                            spec: read_opt(spec, &at.key("spec"), read_digest)?,
+                            spec_name: read_str(spec_name, &at.key("spec_name"))?.to_owned(),
+                            found: read_opt(found, &at.key("found"), read_digest)?,
+                            name: read_str(name, &at.key("name"))?.to_owned(),
+                            observers: read_uv(observers, &at.key("observers"))?,
+                            first: read_digest(first, &at.key("first"))?,
+                        })
+                    })?,
+                }
+            }
+        },
     };
-    if let Some((l, what)) = violation(&x) {
+    if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
     Ok((x, s.extras))

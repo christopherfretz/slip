@@ -33,6 +33,8 @@ fn map_shard(found: Option<Found>) -> Shard {
         negatives: None,
         found,
         rebuilt_use: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 

@@ -336,8 +336,9 @@ whole file. The order of checks is:
    each observer of the plan is decoded.
 4. The format's invariants, the first violation in section and element
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
-   (§8.2), then those of `verdict` (§8.3), then those of `edits`,
-   `binding`, `rule_use`, `spellings`, `negatives` and `found` (§8). Within `digests` and
+   (§8.2), then those of `verdict` (§8.3), then those of `binding`,
+   `spellings`, `names`, `rule_use`, `rebuilt_use`, `negatives`, `found`,
+   `edits`, `token_use` and `watched_rows` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -417,11 +418,15 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   (`slip_model::digests`), `verdict: Option<Verdict>`
   (`slip_model::verdict`), `edits: Option<Edits>` (`slip_model::edits`),
   `binding: Option<Binding>` and `rule_use: Option<RuleUse>`
-  (`slip_model::agreement`), `spellings: Option<Spellings>`
-  (`slip_model::spellings`), `negatives: Option<Vec<Vec<u8>>>` (§8.6)
-  and `found: Option<Found>` (§8.8; `Found { places: Vec<FoundPlace>,
-  classes: Vec<Vec<u64>> }`, `FoundPlace { path: Vec<u8>, input: u64 }`),
-  in that order; an absent section is `None`.
+  (`slip_model::agreement`), `rebuilt_use: Option<RebuiltUse>`
+  (`slip_model::rebuilt_use`), `spellings: Option<Spellings>`
+  (`slip_model::spellings`), `names: Option<Names>` (`slip_model::names`),
+  `negatives: Option<Vec<Vec<u8>>>` (§8.6), `found: Option<Found>`
+  (§8.8; `Found { places: Vec<FoundPlace>, classes: Vec<Vec<u64>> }`,
+  `FoundPlace { path: Vec<u8>, input: u64 }`), `token_use:
+  Option<TokenUse>` (`slip_model::token_use`, `verify.md` §9.1) and
+  `watched_rows: Option<WatchedRows>` (`slip_model::watched`, §8.9); an
+  absent section is `None`.
 - `Transform` (`slip_model::transform`, kind `TRFM`, `edits.md` §3),
   `EditSet` (`slip_model::editset`, `EDTS`, §6), `Overlay`
   (`slip_model::overlay`, `OVLY`, §7.1), `TransformResult`
@@ -574,6 +579,8 @@ the same bytes.
 | 31 | found | no | `Found` (§8.8): each place where the map parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map` |
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
+| 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
+| 37 | watched_rows | no | `WatchedRows` (§8.9): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -603,9 +610,11 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 22, 23 and 30 are
-not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
-package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139 and 33 by WP-118, without a change of the
+reader knows: a file with one is `UnknownSection`. Ids 22, 23, 30, 34
+and 35 are not assigned on this branch (22/23, 34 and 35 are assigned to
+in-flight packages). Sections 17, 24, 25 and 26 were added by M2, 28 by work
+package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
+and 36 and 37 by WP-154, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -614,18 +623,19 @@ by `slip parse`). A
 section whose payload changes takes a new id and the old one is retired,
 so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
-`instances`, `edits.md` §4.5). An `edits` section
-in a shard of phase `verify`, or a `binding`, `rule_use`, `spellings`
-or `rebuilt_use` section in a shard of phase `map`, is `Malformed` at
-the first byte of the section's payload, JSON path `sections.<name>`.
-So are `edits`, `rule_use`, `spellings` and `rebuilt_use` in a shard
-whose status is not `ok`, and
+`instances`, `edits.md` §4.5). An `edits` or `watched_rows` section
+in a shard of phase `verify`, or a `binding`, `rule_use`, `spellings`,
+`rebuilt_use` or `token_use` section in a shard of phase `map`, is
+`Malformed` at the first byte of the section's payload, JSON path
+`sections.<name>`.
+So are `edits`, `rule_use`, `spellings`, `rebuilt_use`, `token_use` and
+`watched_rows` in a shard whose status is not `ok`, and
 `binding` in one whose status is `failed` (only). The phase is checked
-before the status. Their own invariants are `edits.md` §4.7 and
-`verify.md` §9.1 and §10.4, checked after those of §8.1 to §8.3 in the
-order of the section ids, each section's phase and status first.
-`negatives`'s own are §8.6's, then `found`'s, §8.8's, then `edits`'s
-(32), last.
+before the status. Their own invariants are `edits.md` §4.7,
+`verify.md` §9.1 and §10.4, and §8.9, checked after those of §8.1 to
+§8.3: `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
+`negatives` (§8.6), `found` (§8.8), `edits` (32), `token_use` (36), and
+`watched_rows` (37), each section's phase and status first.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
@@ -1256,6 +1266,43 @@ encoding's own rules are `negatives`'s, at the place's `shared` field.
 `negatives`'s; the inputs they lead to and the classes are a function of
 the tree, as `inputs` is.
 
+### 8.9 The `watched_rows` section
+
+Section **37, `watched_rows`** (WP-154 §5.5): the trusted map walk's
+record of every watched dependent entry's pre-image seats and rows with
+an entity, in an `ok` shard of phase `map`. Strings are interned once per
+shard, and entries with equal `(file, lo, hi, name, seats)` are merged
+with the sorted union of their `specs` so the order is total.
+
+```
+WatchedRows := strings: list<bytes>         strictly ascending; every path, name and display once; every entry referenced
+               entries: list<Watched>       strictly ascending by (file, lo, hi, name, seats)
+Watched     := file: uv, lo: uv, hi: uv     `file` index into `strings`: canonical absolute file path (not `/`); `lo < hi`
+               name: uv                     index into `strings`: plain identifier (`edits.md` §4.2)
+               seats: list<Seat>            strictly ascending by (class, key, digest, off); may be empty
+               specs: list<WatchedSpec>     strictly ascending by (spec, display); may be empty
+Seat        := class: GroupClass, key: KeyId, digest: Digest, off: uv
+WatchedSpec := spec: opt<KeyId>, display: uv   `display` index into `strings`: valid UTF-8
+```
+
+JSON: `{"strings": [<bytes>...], "entries": [{"file": <n>, "lo": <n>,
+"hi": <n>, "name": <n>, "seats": [{"class", "key", "digest", "off"}...],
+"specs": [{"spec", "display"}...]}]}`.
+
+**Invariants**, checked after `token_use`: phase is `map`, status is `ok`
+(at payload start, `sections.watched_rows`); `strings` strictly ascending
+(`sections.watched_rows.strings[i]`); for each entry in turn: `file`
+index in range and canonical non-`/` path (`…entries[i].file`), `lo < hi`
+(`…entries[i]`), `name` index in range and plain identifier
+(`…entries[i].name`), `seats` strictly ascending (`…entries[i].seats[k]`),
+for each spec: `display` index in range and valid UTF-8
+(`…entries[i].specs[k].display`), `specs` strictly ascending by
+`(spec, display)` (`…entries[i].specs[k]`), and `entries` strictly
+ascending by `(file, lo, hi, name, seats)` (`…entries[i]`, rejecting
+duplicates with equal `(file, lo, hi, name, seats)` even if `specs`
+differ); finally, every string in `strings` is referenced by some entry's
+`file`, `name` or `specs[k].display` (`sections.watched_rows.strings[i]`).
+
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
@@ -1340,14 +1387,19 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - An optional section that is absent (the shard's `inputs`, `digests`,
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
-- `kind` is the four-letter kind; `version` the number 1.
+- `kind` is the four-letter kind; `version` the container's version
+  (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  1 to 4; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
-- The shard's `"digests"` and `"verdict"` come after `"counters"`. Their
-  members are named as the fields of `digest.md` §11 and `verify.md` §6
-  (`Finding.where` is `"where"`), in field order, all required. A group's
-  members are `"class"`, `"file"`, `"count"`, `"indeterminate"`,
-  `"digest"`, `"units"`.
+- The shard's optional sections appear in ascending id order after
+  `"counters"`: `"digests"`, `"verdict"`, `"binding"`, `"spellings"`,
+  `"names"`, `"negatives"`, `"rule_use"`, `"found"`, `"edits"`,
+  `"rebuilt_use"`, `"token_use"`, `"watched_rows"`. Their members are
+  named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
+  `edits.md` §4, and §8.6–§8.9 (`Finding.where` is `"where"`), in field
+  order, all required. A group's members are `"class"`, `"file"`,
+  `"count"`, `"indeterminate"`, `"digest"`, `"units"`.
 
 ### 10.2 Reading
 

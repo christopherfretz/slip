@@ -1276,3 +1276,138 @@ fn mixed_set_across_observers() {
     assert_eq!(r.observers, 2);
     assert_eq!(edits(&set), vec![e(A, 50, 51)]);
 }
+
+/// WP-154 §5.2, §8.2: `declared` derives `tokens` from the edit set's dependent
+/// piece landings (shifted by earlier edits and carried by copies), leaves a set
+/// without dependent pieces byte-identical to version 2, and never reads
+/// `set.instances` to derive or alter tokens.
+#[test]
+fn declared_derives_tokens_from_dependent_pieces_and_ignores_instances() {
+    use slip_model::declared::Token;
+    use slip_model::edits::{Instance, Piece, Place};
+    use slip_model::editset::Seen;
+    use slip_model::transform::Ownership;
+
+    let own = Ownership {
+        owned: vec![b"/s".to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+
+    // 1. A set without dependent pieces: `tokens` is empty and bytes are v2.
+    let plain_set = ok(
+        &script(),
+        vec![ShardB::new(0)
+            .seed(d(1))
+            .rule(d(1), function_rule("f", "g"))
+            .claim(the_edit(A, 0, 1, "g").subjects(&[d(1)]))],
+        "decl-no-dep",
+    );
+    let decl_plain = declared(&plain_set, &own).unwrap().unwrap();
+    assert!(decl_plain.tokens().is_empty());
+    let plain_bytes = decl_plain.to_bytes();
+    assert_eq!(&plain_bytes[12..16], &2u32.to_le_bytes());
+
+    // 2. A set with an earlier edit of different length, a dependent piece, and
+    //    a copy carrying that dependent piece: derives both shifted landings.
+    let mut dep_set = plain_set.clone();
+    // Pre-image file 0 is "/s/a.cc" (size 100).
+    // Edit 0: [2, 5) -> "abcdefg" (+4 bytes)
+    // Edit 1: [10, 11) -> dependent "hh" (was "f", +1 byte) -> lands at [14, 16)
+    // Edit 2: [30, 32) -> copy([8, 15)) (carries edit 1 at offset 30 + 4 + 1 + (10 - 8) = 37..39)
+    dep_set.edits = vec![
+        slip_model::editset::Edit {
+            file: 0,
+            lo: 2,
+            hi: 5,
+            pieces: vec![Piece::Literal(b"abcdefg".to_vec())],
+            subjects: vec![d(1)],
+            tiers: 1,
+            macro_site: None,
+            notes: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![observer(0)],
+        },
+        slip_model::editset::Edit {
+            file: 0,
+            lo: 10,
+            hi: 11,
+            pieces: vec![Piece::Dependent { text: b"hh".to_vec(), was: b"f".to_vec() }],
+            subjects: vec![d(1)],
+            tiers: 1,
+            macro_site: None,
+            notes: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![observer(0)],
+        },
+        slip_model::editset::Edit {
+            file: 0,
+            lo: 30,
+            hi: 32,
+            pieces: vec![Piece::Copy(Place { file: 0, lo: 8, hi: 15 })],
+            subjects: vec![d(1)],
+            tiers: 1,
+            macro_site: None,
+            notes: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![observer(0)],
+        },
+    ];
+    let decl_dep = declared(&dep_set, &own).unwrap().unwrap();
+    let expected_tokens = vec![
+        Token {
+            file: dep_set.files[0].path.clone(),
+            lo: 14,
+            hi: 16,
+            was: b"f".to_vec(),
+            now: b"hh".to_vec(),
+        },
+        Token {
+            file: dep_set.files[0].path.clone(),
+            lo: 37,
+            hi: 39,
+            was: b"f".to_vec(),
+            now: b"hh".to_vec(),
+        },
+    ];
+    assert_eq!(decl_dep.tokens(), expected_tokens.as_slice());
+    let dep_bytes = decl_dep.to_bytes();
+    assert_eq!(&dep_bytes[12..16], &4u32.to_le_bytes());
+    decl_dep.validate().unwrap();
+
+    // 3. Adding instances to a set without dependent pieces derives NO token;
+    //    adding/removing/changing instances on a set with dependent pieces does
+    //    NOT change a single token or byte of `Declared`.
+    let mut plain_with_inst = plain_set.clone();
+    plain_with_inst.instances.push(Seen {
+        instance: Instance {
+            place: Place { file: 0, lo: 0, hi: 1 },
+            spec: Some(d(0x90)),
+            display: "call<S>".to_owned(),
+            subjects: vec![d(1)],
+        },
+        observers: 1,
+        first: vec![observer(0)],
+    });
+    let decl_plain_inst = declared(&plain_with_inst, &own).unwrap().unwrap();
+    assert_eq!(decl_plain_inst, decl_plain);
+    assert_eq!(decl_plain_inst.to_bytes(), plain_bytes);
+
+    let mut dep_with_inst = dep_set.clone();
+    dep_with_inst.instances.push(Seen {
+        instance: Instance {
+            place: Place { file: 0, lo: 10, hi: 11 },
+            spec: Some(d(0x91)),
+            display: "call<X>".to_owned(),
+            subjects: vec![d(1)],
+        },
+        observers: 1,
+        first: vec![observer(0)],
+    });
+    let decl_dep_inst = declared(&dep_with_inst, &own).unwrap().unwrap();
+    assert_eq!(decl_dep_inst, decl_dep);
+    assert_eq!(decl_dep_inst.to_bytes(), dep_bytes);
+}

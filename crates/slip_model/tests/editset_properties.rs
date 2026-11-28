@@ -277,6 +277,7 @@ fn gen_set(r: &mut Lcg) -> EditSet {
             Vec::new()
         },
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
     }
 }
 
@@ -496,6 +497,7 @@ fn crossing_checks_agree_with_every_pair() {
             unparsed: Vec::new(),
             counters: Vec::new(),
             instances: Vec::new(),
+            unresolved_reasons: Vec::new(),
         };
         let want = brute_geometry(&x);
         found[match want {

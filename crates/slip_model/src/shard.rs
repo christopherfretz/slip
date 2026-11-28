@@ -8,7 +8,9 @@ use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
 use crate::spellings::Spellings;
+use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
+use crate::watched::WatchedRows;
 use crate::{Digest, FileRef};
 
 /// A parallel phase.
@@ -96,6 +98,13 @@ pub struct Shard {
     /// package WP-118); only for phase `Verify` and status `Ok`, and
     /// absent when it would be empty.
     pub rebuilt_use: Option<RebuiltUse>,
+    /// Section 36: what the verify walk saw of the run's declared dependent
+    /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
+    /// and status `Ok`.
+    pub token_use: Option<TokenUse>,
+    /// Section 37: what the map walk saw of watched dependent entries
+    /// (`spec/model.md` §8, WP-154 §5.5); only for phase `Map` and status `Ok`.
+    pub watched_rows: Option<WatchedRows>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

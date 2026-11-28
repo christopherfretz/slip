@@ -1158,6 +1158,8 @@ impl Coordinator<'_> {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            token_use: None,
+            watched_rows: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,
