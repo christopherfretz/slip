@@ -1,8 +1,8 @@
-# M4 trusted base: the gaps G-dep, G-pat and G-str (WP-179, M4-VD), revision 1
+# M4 trusted base: the gaps G-dep, G-pat and G-str (WP-179, M4-VD), revision 2
 
 The design `docs/wp/WP-179.md` asks for: three changes to what `slip verify` accepts, exact enough to cut packages from. Context: `docs/design/09-namespace-migration.md` §12.3 and `docs/design/08-transform-api-v1.md` §9 (whose `requalify`, `spell` and `identifier` edits "get no hole" and so need all three). Written on Slip `b82553a8`, Kiln read at the pin `040bc36bf`.
 
-**Revision 1** takes the independent review in full (MF1 to MF4, S1 to S7, N1, N4) and the coordinator's rulings on O1 to O8 (§10). What changed: sites are marked per candidate and carry a payload digest each (§1.1); an admitted G-dep node is a site that keeps its set (§2.2); G-pat's gate is a namespace rule *used in this observer* and a condition on the elements that differ (§3.3); the witness is per changed site, over the run, and its absence is residue, with no new flag (§3.3); a G-str span is claimed on both sides (§4.2); four packages (§7).
+**Revision 1** takes the independent review in full (MF1 to MF4, S1 to S7, N1, N4) and the coordinator's rulings on O1 to O8 (§10). What changed: sites are marked per candidate and carry a payload digest each (§1.1); an admitted G-dep node is a site that keeps its set (§2.2); G-pat's gate is a namespace rule *used in this observer* and a condition on the elements that differ (§3.3); the witness is per changed site, over the run, and its absence is residue, with no new flag (§3.3); a G-str span is claimed on both sides (§4.2); four packages (§7). **Revision 2** is one change, by ruling on P2: an element of a namespace that only encloses a rule's namespaces is accepted in the hiding case alone (§3.1, §3.3).
 
 **What was read and run.** Read: the files the package lists, Kiln `spec/ast.md` §18.9, §18.12, §18.13 and `spec/pp.md` "Origin" and "Made tokens". **Nothing of Slip or Kiln was run**; every statement about what Kiln records is from its specification and is a stage 0 probe of the package that builds on it (§7). Run with `clang++-19 -std=c++2c`, by the designer and the reviewer: the language facts of §2.4, §3.4 and §4.1.
 
@@ -44,7 +44,7 @@ RelaxedUnit := class, key, digest       the unit, by its strict digest
                sites: list<Site>        in the order of stream', then list'
 Site := kind: uv                        1 set, 2 string
         payload: digest                 H("slip.relaxed.payload.v1", the strict payload bytes the byte replaced)
-        keep: bool, rows: uv, elems: list<(ref: bytes, scoped: bool)>     kind 1: §2.2, §3.2, §3.3; elems ascending by ref
+        keep: bool, rows: uv, hider: bool, elems: list<(ref: bytes, scoped: uv)>     kind 1: §2.2, §3.1 to §3.3; elems ascending by ref
         marks: list<uv>                 kind 2: the claims of its markers, in order
 ```
 
@@ -79,7 +79,7 @@ Strictly ascending by `(class, key)`. The fold takes a shard as this run's only 
 
 ### 1.4 Cost (N4)
 
-Where the sums are equal: nothing. Where they differ the job already parses the pre-image (step 4), and today most observers of a migration do, while indeterminate units open every group. What is new: recording in the step-4 parse (written references, rows, the preprocessing record), a second hash over the units that have a candidate in both walks, one row lookup per set candidate and one origin lookup per literal. The comparison is per pair of units, never per pair of instantiations. **To measure at rung 1**: verify's worker-seconds against 09 §13.4's 20 (it fits only if Demo 2's 14.7 s already holds two parses) and the peak resident memory against the 11 GB `peak_rss_sum`. If it does not fit, the answer for sets is a relaxed sum per group in the map shard (a design of its own, with a `scheme` move); G-str cannot have one.
+Where the sums are equal: nothing. Where they differ the job already parses the pre-image (step 4), and today most observers of a migration do, while indeterminate units open every group. What is new: recording in the step-4 parse (written references, rows, the preprocessing record), a second hash over the units that have a candidate in both walks, one row lookup per set candidate and one origin lookup per literal. The comparison is per pair of units, never per pair of instantiations. **To measure at rung 1**: verify's worker-seconds against 09 §13.4's 20 (it fits only if Demo 2's 14.7 s already holds two parses) and the peak resident memory against the 11 GB `peak_rss_sum`; and a **census of the findings §3.3's condition 2 costs**: pairs refused by it, by `scoped` value and by whether `hider` was read. If it does not fit, the answer for sets is a relaxed sum per group in the map shard (a design of its own, with a `scheme` move); G-str cannot have one.
 
 ### 1.5 Amendment of 154 §6.6: matched, and seats, under relaxation
 
@@ -158,7 +158,7 @@ A set candidate (§1.1) is a **set site** when all hold:
 
 Outside the payload every byte of the node is strict: its tag, the ADL bit, the name or the operator, that no qualifier is there, the explicit arguments, the operands, the presence bit of an operator's set. A closed set (`N::f(t)`, `(f)(t)`) that no token declares, a member lookup, a node Kiln did not join, a set inside a key, a type digest, a candidate stream or a constant are never sites.
 
-`elems` of a site: its elements' references as the walk writes them, each with `scoped`: the entity is a member (through classes and inline namespaces) of a namespace `N` such that, for some rule of `Relax.rules` **used in this observer** (the step-1 walk decides when it ends, by its own use counts; the step-4 walk is given the used rules), `N` is the namespace the rule matches or produces, is nested in one, or encloses one.
+`elems` of a site: its elements' references as the walk writes them, each with `scoped`, from the namespace `N` the entity is a member of (through classes and inline namespaces) and the rules of `Relax.rules` **used in this observer** (the step-1 walk decides when it ends, by its own use counts; the step-4 walk is given the used rules): `2` when `N` is a namespace a used rule matches or produces, or is nested in one; else `1` when `N` encloses one (the global namespace always does); else `0`. `hider` of a site: at the end of this image's translation unit, a namespace a used rule matches or produces, or one nested in it, has a member with the site's name (the identifier, or the operator's name).
 
 ### 3.2 The selections: `sel`
 
@@ -178,7 +178,7 @@ row := ref(spec)                            as `write_ref` writes a reference fr
 A set site whose payloads differ (never a `keep` site) is accepted by step 2r when:
 
 1. **a namespace rule is used in this observer**: its count in this job's `rule_use` is above 0 (MF2; an unused rule still "cannot make a comparison equal", `spec/verify.md` §9.2);
-2. **every element that is in one image's `elems` and not in the other's is `scoped` and its key is not in `created`**. A mover is `scoped` (it is in a matched namespace). So is a function of the destination or of a namespace enclosing either, the global one included: the new chain can hide or show those. A new entity (`created`) and an entity of an unrelated namespace are not: the pair is `changed`.
+2. **every element that is in one image's `elems` and not in the other's has a key that is not in `created`, and `scoped` 2, or `scoped` 1 with `hider` true in the image that lacks it** (the hiding case: the name is also declared in a matched or produced namespace, so the chain stopped there). A mover has `scoped` 2, and so has a function of the destination. An element of a namespace that only encloses them, the global one included, passes in the hiding case alone: one that an edited include newly shows is a real change of the definition-context set for every instantiation, and the pair is `changed`. So is a new entity (`created`) and an entity of an unrelated namespace (`scoped` 0).
 
 The witness is **per changed site and over the run** (MF3, S1). `slip_verify::run` groups the accepted entries by `pattern` (the non-site bytes and both images' set payloads; no rows in it, so every observer of one header pattern has the same); for each `(pattern, index)` in `changed`: **witnessed** if some observer has `rows >= 1` there, else **unwitnessed**. An unwitnessed site is a residue entry of category `dependent`, reason `pattern_unwitnessed` (key, file, name, index): the run is `verified_with_residue`, and 154's `--allow-residue` applies (MF4). In one observer a changed site with no row is 154's "not instantiated here"; another observer's row at the same `(pattern, index)` covers it.
 
@@ -198,7 +198,7 @@ pattern differences accepted <n> in <n> observers, sites <n>, unwitnessed <n>
 - **A selection in an instantiation no observer has** is not shown; with no row at all the site is residue.
 - **Rows keyed by a template** (a concept, an alias template: one row per distinct resolution): `sel` compares the set of resolutions; the outcome each use got is in the unit that asked.
 - **Assumed of Kiln**, as 154's A0 to A2: a row's entity is what the instantiation selected; rows are a function of the program, not of instantiation order (§18.9.1); a row exists exactly when the instantiation reached the token (§18.13.6). Where the last is known not to hold, the place is not a site (§3.1).
-- **Limit of condition 2**: an existing global or destination function that an edited include newly shows, selected by no observed instantiation, is accepted with a witness for the others. It is the limit "no observer makes it".
+- **An enclosing namespace's function that an edited include newly shows**: `scoped` 1, and the image that lacks it declares no such name in a rule's namespace: `changed`. A global `swap` that the destination's `swap` hides after the move: `hider` is true in the post-image, accepted, and `sel` compares every observed selection. **Limit of condition 2**: an existing function *of the destination* newly shown has `scoped` 2 and is accepted with a witness for the others; `hider` reads the whole translation unit, not the chain at the site, so it can pass a non-hiding case when the name is declared in a rule's namespace anyway.
 
 ## 4. G-str: an edited argument that is also stringised
 
@@ -329,12 +329,14 @@ Mutations to kill: 2 (b) dropped; 2 (c) accepting a type level; 2 (d) accepting 
 | `three-sites-middle-discarded` (only site 2 changed, in a discarded branch; 1 and 3 have rows) | residue for site 2 |
 | `dummy-rule-created-helper` (unused rule, new `N::helper(Base)` in `created`) | finding `changed` |
 | `used-rule-created-helper`; `used-rule-unrelated-namespace` | finding `changed` (condition 2) |
+| `edited-include-shows-global` (a used rule; an added include shows an existing `::helper(Base)`; no `helper` in a rule's namespace), and the same in an enclosing `outer::` | finding `changed` |
+| `global-hidden-by-destination` (`::swap` in the set before; `acme::swap` hides it after) | accepted (`hider`) |
 | `closed-set-differs` (`N::f(t)`), `name-becomes-variable`, `other-byte-differs` | finding `changed` |
 | `two-units-one-key`; `no-namespace-rule` | finding |
 | `lambda-requires` and `generic-lambda-unevaluated` (S6) | not a site: finding `changed`; pinned so a Kiln row turns it |
 | `count-is-not-a-site-byte` (a strict set of one element against a site) | `relaxed` differ |
 
-Mutations: a closed set taken as a site; the entry's-set check dropped; `sel` without `kind`, `flags` or `spec`, or with the first specialisation only; `how` written (kills `s12-a`); the `list'` trigger left strict; condition 1 read from the declaration and not from `rule_use`; condition 2 without `created`, or with `scoped` true for every namespace; the witness per unit, or per observer; `pattern` holding `sel`; the site byte dropped; a part not length-prefixed; multiplicity two accepted; S6's exclusion dropped; `Relax` moving a strict digest.
+Mutations: a closed set taken as a site; the entry's-set check dropped; `sel` without `kind`, `flags` or `spec`, or with the first specialisation only; `how` written (kills `s12-a`); the `list'` trigger left strict; condition 1 read from the declaration and not from `rule_use`; condition 2 without `created`, or with `scoped` 0 read as passing; the reading of revision 1 (`scoped` 1 passing without `hider`), killed by `edited-include-shows-global`; `hider` read from the image that has the element; the witness per unit, or per observer; `pattern` holding `sel`; the site byte dropped; a part not length-prefixed; multiplicity two accepted; S6's exclusion dropped; `Relax` moving a strict digest.
 
 ### 6.3 G-str
 
@@ -420,15 +422,14 @@ None blocks: each interim costs findings or residue, never a verdict.
 |---|---|---|
 | O1 stayers | kept, with the condition on the elements that differ | §3.3 |
 | O2 strict flag or residue | residue; no flag | §3.3 |
-| O3 two parses per job | measure at rung 1 (time, and memory against 11 GB) | §1.4 |
+| O3 two parses per job | measure at rung 1 (time, memory against 11 GB, and the census of condition 2's findings) | §1.4 |
+| P1 the `resolved` form | refused until V2b's count | §2.4 |
+| P2 enclosing namespaces | the narrow reading, for every namespace that only encloses: the hiding case alone | §3.1, §3.3 |
+| P3 equal strict digests, a lost ADL callee in a signature | residue | §2.3 |
 | O4 cover across observers | residue until 154 §6.7 uses `pattern` | §1.5 |
 | O5 G-str in the tree form | later; fails closed | §4.2 |
 | O6 the gate | may be lifted for G-str only | §5.1 |
 | O7 insertions in a stringised argument | refused | §4.4 |
 | O8 `partial` | dissolved: the witness is per changed site | §3.3 |
 
-Still open, each failing closed meanwhile:
-
-- **P1. The `resolved` form** (§2.4): how many sites LLVM has decides whether V2b gets the second mapped form. Until then the migration refuses them.
-- **P2. `scoped` and the global namespace** (§3.3 condition 2, §3.4 last point): a global function that an edited include newly shows passes condition 2. Narrower would be "the global namespace only when the name is declared in a matched or produced namespace too" (the hiding case); it costs findings where a directive is involved. Not taken without a census.
-- **P3. Equal strict digests and a lost ADL callee in a signature** (§2.3): residue by 154, not a finding, because nothing is parsed twice. Forcing step 4 for every observer with an admitted token would make it a finding at the cost of §1.4.
+Nothing is open for the coordinator. One limit is stated for the implementer and the reviewer of M4-V2a: `hider` is a test over the translation unit, not over the lookup chain at the site (§3.4).
