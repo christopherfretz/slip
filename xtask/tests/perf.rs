@@ -116,6 +116,7 @@ fn shard(observer: Digest, round: u64, status: Status, counters: &[(&str, u64)])
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        relaxed: None,
     }
 }
 

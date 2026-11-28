@@ -7,6 +7,7 @@ use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
+use crate::relaxed::Accepted;
 use crate::spellings::Spellings;
 use crate::verdict::Verdict;
 use crate::{Digest, FileRef};
@@ -106,6 +107,10 @@ pub struct Shard {
     /// only for phase `Verify` and status `Ok`, always present (empty when
     /// the observer has no entries) in a run with rules.
     pub ownership: Option<Vec<Digest>>,
+    /// Section 42: accepted relaxed-pair differences (`spec/model.md` §8,
+    /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
+    /// `Verified` or `Mismatch`, and non-empty.
+    pub relaxed: Option<Vec<Accepted>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

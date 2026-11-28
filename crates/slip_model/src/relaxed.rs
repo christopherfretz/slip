@@ -1,0 +1,164 @@
+//! The `relaxed` section of a verify shard (section 42, `spec/model.md` §8;
+//! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
+//!
+//! Plain data for accepted relaxed-pair differences and the four tagged
+//! hashes that define a unit's relaxed digest, frame digest, site payload
+//! digest and pattern digest. The binary and JSON forms are implemented in
+//! `formats::relaxed`.
+
+use crate::Digest;
+use crate::digests::GroupClass;
+use crate::hash::tagged_digest;
+use crate::wire::Encoder;
+
+/// Tag of a unit's relaxed digest:
+/// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`.
+pub const RELAXED_TAG: &str = "slip.relaxed.v1";
+
+/// Tag of a unit's frame digest:
+/// `H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))`.
+pub const RELAXED_FRAME_TAG: &str = "slip.relaxed.frame.v1";
+
+/// Tag of a site's strict payload digest:
+/// `H("slip.relaxed.payload.v1", strict_payload)`.
+pub const RELAXED_PAYLOAD_TAG: &str = "slip.relaxed.payload.v1";
+
+/// Tag of an accepted pair's pattern digest:
+/// `H("slip.relaxed.pattern.v1", class, key, frame, count, per set site: pre payload, post payload)`.
+pub const RELAXED_PATTERN_TAG: &str = "slip.relaxed.pattern.v1";
+
+/// Kind of a relaxed site (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SiteKind {
+    /// Set site (byte `1` in `stream'` or `list'`; nothing follows).
+    Set = 1,
+    /// String site (byte `2` in `stream'`; marked content follows).
+    String = 2,
+}
+
+/// One element of a set site's found set (`spec/digest.md` §8,
+/// `m4-trusted-base-gaps.md` §1.1, §3.1).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SetElem {
+    /// The element's reference bytes as `write_ref` writes it.
+    pub ref_bytes: Vec<u8>,
+    /// Mapped key of the entity when the reference is a unit reference
+    /// (checked against `Declared.created` in step 2r, §3.3).
+    pub key: Option<Digest>,
+    /// 2: member of a namespace a used rule matches or produces (or nested in one);
+    /// 1: member of a namespace that encloses one (global namespace included);
+    /// 0: unrelated.
+    pub scoped: u64,
+}
+
+/// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelaxedSite {
+    pub kind: SiteKind,
+    /// `H("slip.relaxed.payload.v1", strict_payload_bytes)`.
+    pub payload: Digest,
+    /// Kind 1 (set): `true` for a G-dep admitted node (§2.2); never accepted with
+    /// differing payloads.
+    pub keep: bool,
+    /// Kind 1 (set): count of selection rows of kind 1 or 2 (§3.2).
+    pub rows: u64,
+    /// Kind 1 (set): whether a used rule's namespace on the lexical chain declares
+    /// a hider before the site (§3.1).
+    pub hider: bool,
+    /// Kind 1 (set): elements ascending by `ref_bytes` (§1.1, §3.1).
+    pub elems: Vec<SetElem>,
+    /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
+    pub marks: Vec<u64>,
+}
+
+/// The relaxed digest record of a determinate unit with at least one site
+/// (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelaxedUnit {
+    pub class: GroupClass,
+    pub key: Digest,
+    /// Strict unit digest.
+    pub digest: Digest,
+    /// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`.
+    pub relaxed: Digest,
+    /// `H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))`.
+    pub frame: Digest,
+    /// Sites in the order of `stream'`, then `list'`.
+    pub sites: Vec<RelaxedSite>,
+}
+
+/// One set site whose strict payload differed in an accepted relaxed pair
+/// (`spec/model.md` §8, `spec/verify.md` §4 step 2r).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChangedSite {
+    /// 0-based index into the unit's sites (in `stream'`, then `list'` order).
+    pub index: u64,
+    /// Number of selection rows of kind 1 or 2 in the post-image at this site.
+    pub rows: u64,
+}
+
+/// One pair of units accepted by step 2r (`spec/model.md` §8,
+/// `spec/verify.md` §4 step 2r).
+///
+/// Ordered in a shard's `relaxed` section strictly ascending by `(class, key)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accepted {
+    /// The group class of the unit (`declared`, `derived`, or `tu`).
+    pub class: GroupClass,
+    /// The unit's mapped `KeyId`.
+    pub key: Digest,
+    /// The unit's relaxed digest (equal on both sides).
+    pub relaxed: Digest,
+    /// `pattern_digest(class, key, frame, set_payloads)`: identifies the
+    /// pattern across observers without its per-observer selection rows.
+    pub pattern: Digest,
+    /// Set sites whose strict payloads differed, strictly ascending by `index`.
+    pub changed: Vec<ChangedSite>,
+    /// Number of string sites whose strict payloads differed.
+    pub strings: u64,
+    /// The file of the unit's differing group, as a finding's `file`
+    /// (`spec/verify.md` §6.1).
+    pub file: Vec<u8>,
+    /// Display name of the unit, at most 4096 bytes (`spec/verify.md` §6.1).
+    pub name: String,
+}
+
+/// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`
+/// (`spec/digest.md` §8). Each of the three parts is length-prefixed with
+/// `uv` (`Encoder::bytes`), so equal digests mean equal parts.
+pub fn relaxed_digest(stream_prime: &[u8], list_prime: &[u8], sel: &[u8]) -> Digest {
+    let mut e = Encoder::new();
+    e.bytes(stream_prime).bytes(list_prime).bytes(sel);
+    tagged_digest(RELAXED_TAG, e.as_bytes())
+}
+
+/// `H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))`
+/// (`spec/digest.md` §8).
+pub fn frame_digest(stream_prime: &[u8], list_prime: &[u8]) -> Digest {
+    let mut e = Encoder::new();
+    e.bytes(stream_prime).bytes(list_prime);
+    tagged_digest(RELAXED_FRAME_TAG, e.as_bytes())
+}
+
+/// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).
+pub fn payload_digest(strict_payload: &[u8]) -> Digest {
+    tagged_digest(RELAXED_PAYLOAD_TAG, strict_payload)
+}
+
+/// `H("slip.relaxed.pattern.v1", class, key, frame, count, (pre, post)*)`
+/// (`spec/model.md` §8, `spec/verify.md` §4 step 2r): groups accepted pairs
+/// across observers by their non-site bytes and both sides' set payloads,
+/// excluding per-observer selection rows (`sel`).
+pub fn pattern_digest(
+    class: GroupClass,
+    key: &Digest,
+    frame: &Digest,
+    set_payloads: &[(Digest, Digest)],
+) -> Digest {
+    let mut e = Encoder::new();
+    e.uv(class as u64).digest(key).digest(frame).count(set_payloads.len());
+    for (pre, post) in set_payloads {
+        e.digest(pre).digest(post);
+    }
+    tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
+}

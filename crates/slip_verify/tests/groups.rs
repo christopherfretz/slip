@@ -337,6 +337,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        relaxed: None,
     };
     shard.validate()?;
     cov.used += u64::from(!full.used.is_empty());
@@ -377,6 +378,8 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     only_post: 0,
                     used: vec![],
                     notes: vec![],
+                    accepted: vec![],
+                    relaxed_stats: slip_verify::RelaxedStats::default(),
                 })
             {
                 return Err(format!("at_sums: Equal, but the full comparison is {full:?}"));
@@ -563,6 +566,8 @@ fn s4_4_through_groups() {
             only_post: 0,
             used: vec![],
             notes: vec![],
+            accepted: vec![],
+            relaxed_stats: slip_verify::RelaxedStats::default(),
         };
         assert_eq!(cmp, found);
         assert_eq!(through_groups(pre, post, &not_changed).0, found);

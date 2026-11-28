@@ -145,17 +145,18 @@ fn the_set_is_written_sorted_and_without_duplicates() {
             super::write_unit_list(w, &mut s);
             s.as_bytes().to_vec()
         };
-        let one = bytes(w, Fact::Found(vec![fs[0], fs[1]]));
-        let other = bytes(w, Fact::Found(vec![fs[1], fs[0], fs[1]]));
+        let dummy = ExprId::new(1);
+        let one = bytes(w, Fact::Found(dummy, vec![fs[0], fs[1]]));
+        let other = bytes(w, Fact::Found(dummy, vec![fs[1], fs[0], fs[1]]));
         assert_eq!(one, other);
-        let fewer = bytes(w, Fact::Found(vec![fs[1]]));
+        let fewer = bytes(w, Fact::Found(dummy, vec![fs[1]]));
         assert_ne!(one, fewer);
         // The kind tag is in the bytes: a found set and an operator set
         // of the same declarations differ.
-        assert_ne!(one, bytes(w, Fact::Oper(vec![fs[0], fs[1]])));
+        assert_ne!(one, bytes(w, Fact::Oper(dummy, vec![fs[0], fs[1]])));
         // A list that is not due writes nothing.
         let mut s = Stream::new();
-        w.unit.facts = vec![Fact::Found(Vec::new())];
+        w.unit.facts = vec![Fact::Found(dummy, Vec::new())];
         w.unit.facts_due = false;
         super::write_unit_list(w, &mut s);
         assert!(s.as_bytes().is_empty());
@@ -417,7 +418,7 @@ fn a_fold_in_an_alias_holds_its_oper_set_and_is_determinate() {
         super::left_out_of_type(w, &mut s, under, None);
         assert_eq!(s.cause(), None);
         assert!(
-            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(ds) if !ds.is_empty())),
+            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(_, ds) if !ds.is_empty())),
             "{:?}",
             w.unit.facts
         );
@@ -735,6 +736,6 @@ fn a_use_through_an_alias_lists_the_alias() {
         let under = w.ast.decls.typedef(member).expect("M").underlying;
         w.unit = crate::walk::UnitState::default();
         super::left_out_of_type(w, &mut Stream::new(), under, None);
-        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(ds)] if ds.len() == 1));
+        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(_, ds)] if ds.len() == 1));
     });
 }

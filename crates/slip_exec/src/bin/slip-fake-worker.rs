@@ -106,6 +106,7 @@ fn ok_shard(job: &Job) -> Shard {
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        relaxed: None,
     }
 }
 

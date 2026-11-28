@@ -118,6 +118,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        relaxed: None,
     }
 }
 

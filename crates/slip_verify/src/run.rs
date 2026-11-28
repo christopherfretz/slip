@@ -492,12 +492,25 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
+/// Fold check configuration for section 42 (`relaxed`, `spec/verify.md` §9.3,
+/// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
+#[derive(Clone, Debug)]
+struct RelaxedFold {
+    /// Per rule index: whether the rule is a namespace rule (`KeyKind::Namespace`).
+    namespace_rules: Vec<bool>,
+    /// Whether `Declared.rules` contains at least one namespace rule.
+    has_namespace_rule: bool,
+    /// Whether the image is an overlay with spans (`OVLY` v2; false on v1).
+    overlay_has_spans: bool,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
     header: Header,
     /// The number of rules of `Declared.rules`.
     rules: usize,
+    relaxed_fold: RelaxedFold,
     /// Per rule: whether some folded shard of this run used it (§9.2).
     used_rules: Vec<bool>,
     /// How many observers' `rule_use` was folded: those `verified` or
@@ -578,12 +591,24 @@ impl Report {
             .map(|&k| (k, 0))
             .collect();
         let rules = declared.rules().rules().len();
+        let namespace_rules: Vec<bool> = declared
+            .rules()
+            .rules()
+            .iter()
+            .map(|r| r.kind == slip_model::keys::KeyKind::Namespace)
+            .collect();
+        let has_namespace_rule = namespace_rules.iter().any(|&b| b);
         let entries = declared.files().map(|f| f.rebuilt.clone()).unwrap_or_default();
         let rebuilt =
             RebuiltFold { relied: vec![0; entries.len()], entries, ..RebuiltFold::default() };
         Report {
             header,
             rules,
+            relaxed_fold: RelaxedFold {
+                namespace_rules,
+                has_namespace_rule,
+                overlay_has_spans: false,
+            },
             used_rules: vec![false; rules],
             rule_use_folded: 0,
             kept: declared.kept().to_vec(),
@@ -857,6 +882,58 @@ impl Report {
                 }
                 _ => {}
             }
+            // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
+            // section 42 (`relaxed`) fold checks.
+            if let Some(relaxed) = &s.relaxed {
+                self.check_relaxed(s, relaxed)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_relaxed(
+        &self,
+        s: &Shard,
+        relaxed: &[slip_model::relaxed::Accepted],
+    ) -> Result<(), String> {
+        if relaxed.iter().any(|a| a.changed.is_empty() && a.strings == 0) {
+            return Err("the shard's relaxed section has an entry with no changed set site and \
+                 strings is 0"
+                .to_owned());
+        }
+        let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
+        let any_strings = relaxed.iter().any(|a| a.strings > 0);
+        if !self.relaxed_fold.has_namespace_rule {
+            if any_strings {
+                return Err("the shard's relaxed section has strings > 0 and the declaration has \
+                     no namespace rule"
+                    .to_owned());
+            }
+            return Err(
+                "the shard has a relaxed section and the declaration has no namespace rule"
+                    .to_owned(),
+            );
+        }
+        if any_changed {
+            let ns_used = s.rule_use.as_ref().is_some_and(|ru| {
+                ru.uses.iter().any(|u| {
+                    usize::try_from(u.rule)
+                        .ok()
+                        .and_then(|i| self.relaxed_fold.namespace_rules.get(i).copied())
+                        .unwrap_or(false)
+                        && (u.via > 0 || u.direct > 0 || u.kept_via > 0)
+                })
+            });
+            if !ns_used {
+                return Err("the shard's relaxed section has changed set sites without a used \
+                     namespace rule"
+                    .to_owned());
+            }
+        }
+        if any_strings && !self.relaxed_fold.overlay_has_spans {
+            return Err("the shard's relaxed section has strings > 0 and the image is not an \
+                 overlay with spans"
+                .to_owned());
         }
         Ok(())
     }

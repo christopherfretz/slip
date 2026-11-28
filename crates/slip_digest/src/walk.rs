@@ -80,6 +80,9 @@ pub(crate) struct UnitState {
     /// The stream's holder and the local types it declared
     /// (`local::UnitLocals`).
     pub local: crate::local::UnitLocals,
+    /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
+    /// `Walk::relax` is active and a unit's own stream is being written.
+    pub relax: Option<crate::relax::UnitRelax>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -372,6 +375,10 @@ pub(crate) struct Walk<'a> {
     /// [`Walk::const_memo`] (computed with [`Walk::by_value`] at 0); a
     /// constant with no entry has none (`value::const_names`).
     pub const_names: HashMap<u32, Digest>,
+    /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
+    pub relax: Option<crate::relax::RelaxState<'a>>,
+    /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
+    pub content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -403,6 +410,7 @@ pub(crate) struct ProbeMemos {
     content: HashMap<DeclId, Hashed>,
     content_in_progress: HashSet<DeclId>,
     content_emits: HashMap<DeclId, Vec<DeclId>>,
+    content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
     const_memo: HashMap<u32, Hashed>,
     const_memo_by_value: HashMap<u32, Hashed>,
 }
@@ -479,6 +487,8 @@ impl<'a> Walk<'a> {
             rule_use: None,
             names: None,
             const_names: HashMap::new(),
+            relax: None,
+            content_relaxed: HashMap::new(),
         }
     }
 
@@ -539,6 +549,7 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.content, &mut self.probe_memos.content);
         std::mem::swap(&mut self.content_in_progress, &mut self.probe_memos.content_in_progress);
         std::mem::swap(&mut self.content_emits, &mut self.probe_memos.content_emits);
+        std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
         std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
     }
@@ -864,10 +875,25 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
+    run_relaxed(input, options, kept, None, f)
+}
+
+/// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
+/// work package WP-187).
+pub(crate) fn run_relaxed<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
     let mut w = Walk::new(input, options.rules);
     w.read_only = options.read_only;
     w.existing = options.existing;
     w.existing_local = options.existing_local;
+    if let Some(cfg) = relax {
+        w.relax = Some(crate::relax::RelaxState::new(cfg));
+    }
     if options.rule_use && !options.rules.is_empty() {
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
         w.owned_state.record_parents = true;
@@ -934,25 +960,8 @@ pub(crate) fn run_kept<R>(
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let causes = causes(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
-    // Rule 3 of the second fix round of WP-155: what neither way of the
-    // mark placed, always counted (`emitted::unplaced`).
-    let unplaced = crate::emitted::unplaced(&mut w);
-    counters
-        .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
-    // What Kiln instantiated that no unit holds (`demand::unheld`,
-    // WP-158), always counted.
-    counters.push(slip_model::Counter {
-        name: "digest.instantiated.unheld".to_owned(),
-        value: crate::demand::unheld(&w),
-    });
-    // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
-    // invalid declarations without Kiln's `subst_failed` mark. Must be 0
-    // in an observer with no error diagnostic.
-    counters.push(slip_model::Counter {
-        name: "digest.invalid.unmarked".to_owned(),
-        value: crate::units::unmarked_invalid(w.ast),
-    });
-    crate::ns_refs::counters(&w, &mut counters);
+    extra_counters(&mut w, &mut counters);
+    let (relaxed, relax_missing) = collect_relaxed(&w, &written, &digests, &mut counters);
     let counting = w.rule_use.take();
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
@@ -981,8 +990,72 @@ pub(crate) fn run_kept<R>(
         fixed,
         rebuilt,
         existing_use,
+        relaxed,
+        relax_missing,
     };
     f(&mut w, &written, output)
+}
+
+fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+    // Rule 3 of the second fix round of WP-155: what neither way of the
+    // mark placed, always counted (`emitted::unplaced`).
+    let unplaced = crate::emitted::unplaced(w);
+    counters
+        .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
+    // What Kiln instantiated that no unit holds (`demand::unheld`,
+    // WP-158), always counted.
+    counters.push(slip_model::Counter {
+        name: "digest.instantiated.unheld".to_owned(),
+        value: crate::demand::unheld(w),
+    });
+    // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
+    // invalid declarations without Kiln's `subst_failed` mark. Must be 0
+    // in an observer with no error diagnostic.
+    counters.push(slip_model::Counter {
+        name: "digest.invalid.unmarked".to_owned(),
+        value: crate::units::unmarked_invalid(w.ast),
+    });
+    crate::ns_refs::counters(w, counters);
+}
+
+fn collect_relaxed(
+    w: &Walk<'_>,
+    written: &[Written],
+    digests: &slip_model::digests::Digests,
+    counters: &mut Vec<slip_model::Counter>,
+) -> (Vec<crate::relax::RelaxedUnit>, Vec<crate::relax::RelaxMissing>) {
+    let Some(state) = &w.relax else {
+        return (Vec::new(), Vec::new());
+    };
+    state.counters(counters);
+    counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut units: Vec<crate::relax::RelaxedUnit> = written
+        .iter()
+        .filter_map(|u| {
+            // Only determinate units with at least one site in groups this
+            // walk gives detail for (`spec/digest.md` §8).
+            if u.cause.is_some() {
+                return None;
+            }
+            let draft = u.relaxed.as_ref()?;
+            let detailed = digests
+                .groups
+                .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
+                .ok()
+                .is_some_and(|i| digests.groups[i].units.is_some());
+            detailed.then(|| crate::relax::RelaxedUnit {
+                class: u.class,
+                key: u.key,
+                digest: u.digest,
+                relaxed: draft.relaxed,
+                frame: draft.frame,
+                sites: draft.sites.clone(),
+            })
+        })
+        .collect();
+    units.sort_by_key(|u| (u.class, u.key, u.digest));
+    let missing: Vec<crate::relax::RelaxMissing> = state.missing.iter().copied().collect();
+    (units, missing)
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in

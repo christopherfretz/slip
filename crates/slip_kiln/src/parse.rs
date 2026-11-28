@@ -564,6 +564,7 @@ fn new_shard(
         rebuilt_use: None,
         existing_use: None,
         ownership: None,
+        relaxed: None,
     }
 }
 

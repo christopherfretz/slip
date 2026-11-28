@@ -1335,6 +1335,153 @@ object is unspecified by the language and is not digested.
   fact is found in every specialisation the translation unit
   instantiates, and in no other.
 
+### 8.1 Relaxed pair digest (`stream'`, `list'`, `RelaxedUnit`)
+
+When a walk is given `Relax` (only in the verify job's step-1 post-image walk
+and step-4 pre-image walk when the declaration contains a namespace rule, and
+in tests; never in the map phase, `slip parse`, `records`, or `query`), it
+computes a second, relaxed digest alongside the strict unit digest without
+changing a single byte of any strict digest, key, names digest, memo, counter
+(other than non-zero `digest.relax.*`), or cause (WP-187).
+
+**Recording inputs and fail-closed causes.** With `Relax`, both step-1 and
+step-4 parses enable Kiln's written-reference table (with pattern nodes and
+per-specialisation rows) and preprocessing record (`PpRecord`). Each missing
+input fails closed with a named cause and increments `digest.relax.no_tables`:
+
+| Cause | Absent input | Effect |
+|---|---|---|
+| `relax/no-written-refs` | written-reference table off or has `unrecorded` sources | no set site admitted (every set candidate gets byte `0`) |
+| `relax/no-pattern-nodes` | pattern-node table absent | no set site admitted |
+| `relax/no-spec-rows` | per-specialisation row table absent | no set site admitted |
+| `relax/no-pp-record` | preprocessing record absent | no string site admitted (every string candidate gets byte `0`) |
+
+**Candidates.** A **candidate** is a position in a unit's stream or fact list
+fixed by node kind alone:
+
+- **(S) Set candidates**:
+  1. `UnresolvedLookupExpr.b` (the found-set `ref*sorted` payload);
+  2. `TemplateTables.oper_lookups` (`by_expr` `ref*sorted` payload immediately
+     after its `opt` presence byte);
+  3. `Fact::Found` and `Fact::Oper` entries in the unit's own fact list
+     (`digest-kinds.md` §4.4 rule 6).
+- **(L) String candidates**:
+  4. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
+     and `string` value; §9).
+
+A candidate counts **only** when its bytes go directly into the unit's own
+stream hashed by `finish(UNIT_TAG)` (full walk, `in_key == 0`,
+`type_nesting == 0`, `spelling_off == 0`, no active profile frame, not
+numbering, `dropped == 0`, not detached, not probing, matching stream identity)
+or it is a `Found` or `Oper` entry of the unit's own fact list. Nested streams
+(type digests, keys, discriminators, constant digests, profile frames,
+candidate streams, sorted sub-streams) never emit site bytes.
+
+**`stream'`, `list'`, and `RelaxedUnit`.** `stream'` is the unit's strict
+stream before the fact list, and `list'` is the unit's fact list, with **one
+site byte immediately before every candidate's payload**:
+
+- `0`: not a site; the strict payload follows unchanged;
+- `1`: a set site (valid only at `(S)` candidates); nothing follows;
+- `2`: a string site (valid only at `(L)` candidates); the marked content
+  follows (`tag StringKind`, element `type` digest without array bound,
+  `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
+  `uv 1, bytes` for a marked run).
+
+`list'` is written when the strict fact list is due **or** at least one
+`Found`/`Oper` entry is a site; otherwise `list'` is empty.
+
+```
+lp(x)      = uv(len(x)), x
+relaxed(U) = H("slip.relaxed.v1",       lp(stream') ‖ lp(list') ‖ lp(sel))
+frame(U)   = H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))
+payload    = H("slip.relaxed.payload.v1", strict_payload_bytes)
+```
+
+`sel` encodes the per-set-site selection rows: `uv set_site_count`, then per
+set site in order `uv row_count` followed by `row_count` sorted, deduplicated
+length-prefixed rows. A determinate unit (`cause == None`, after collisions
+and taints) with at least one site produces a `RelaxedUnit { class, key,
+digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
+order), returned for the groups the walk gives detail for. In WP-187's
+production configuration the site predicate is `false` for every node, so no
+`RelaxedUnit` is emitted and no verdict changes.
+
+**Proof that the relaxed encoding is one-to-one (node kind by node kind).**
+We show that equal `relaxed(U)` digests imply (up to BLAKE3 collision
+resistance) identical digested trees outside the sites, with sites at the exact
+same candidates and of the exact same kinds, and equal `sel`:
+
+1. **Top-level framing (`relaxed` and `frame`).** Every part of `relaxed(U)`
+   (`stream'`, `list'`, `sel`) and `frame(U)` (`stream'`, `list'`) is
+   individually length-prefixed with `uv(len)`. Moving bytes across a boundary
+   between `stream'`, `list'`, and `sel` changes the encoded lengths, so equal
+   `relaxed(U)` implies byte-equal `stream'`, byte-equal `list'`, and
+   byte-equal `sel`.
+2. **Strict prefix-free base.** Every wire primitive (`uv`, `sv`, `bool`,
+   `bytes`, `digest`, `count`, `opt`, `tag`, `flags`, `name`, `ref`) is
+   self-delimiting (`model.md` §2, `digest-kinds.md` §1.3). Every declaration
+   (`DeclKind`), statement (`StmtKind`), expression (`ExprKind`), attribute,
+   and table row is emitted in fixed table order. Back-references emit
+   `tag BACKREF, uv count` (`walk_row::BACKREF`, disjoint from every `ExprKind`
+   and `StmtKind` tag) and stop immediately, so a back-referenced node never
+   introduces a candidate.
+3. **Every non-candidate node kind.** For every `DeclKind`, every `StmtKind`,
+   and every `ExprKind` other than `UnresolvedLookupExpr` and `StringLiteral`
+   (including `PredefinedExpr`, `DeclRefExpr`, `MemberExpr`, casts, operators,
+   literals, calls, dependent names, and lambdas), the node's own rows in
+   `stream'` are byte-for-byte identical to the strict stream and are uniquely
+   decoded in fixed table order. Every child expression or statement is
+   recursively decoded in the same deterministic order.
+4. **`UnresolvedLookupExpr` (candidate S1).** After `tag UnresolvedLookupExpr`,
+   the strict common rows (`value_category`, `object_kind`, `deps`, `ty`),
+   `aux` (`bool` ADL), and `a` (`name`), the decoder deterministically reads
+   one site byte `b`:
+   - `b == 0`: decodes strict `ref*sorted` (`uv count`, then `count`
+     self-delimiting `ref` values);
+   - `b == 1`: decodes zero payload bytes.
+   No other byte is emitted. Because the site byte is **always** present, a
+   strict set's leading `count` (`0` or `1`) can never be read as a site byte.
+   `ColdExprData` and `templ::expr_maps` follow deterministically.
+5. **Expression `TemplateTables.oper_lookups` (candidate S2).** At the end of
+   every non-back-referenced expression, `templ::expr_maps` writes `expr_targs`
+   (`opt` + args), `expr_nns` (`opt` + nns), then `oper_lookups` presence bit
+   `p: bool`:
+   - `p == false`: no candidate follows; `size_of_pack_origin` begins at once.
+   - `p == true`: the decoder deterministically reads one site byte `b`: `0`
+     followed by strict `ref*sorted`, or `1` followed by zero payload bytes;
+     then `size_of_pack_origin` and remaining `expr_maps` rows follow.
+6. **`StringLiteral` (candidate L1).** After `tag StringLiteral` and the prefix
+   common rows (`value_category`, `object_kind`, `deps`), the decoder
+   deterministically reads one site byte `b`:
+   - `b == 0`: decodes the strict literal payload: `ty` (32-byte type digest),
+     `aux` (`tag StringKind`), `a` (`string` = length-prefixed `bytes` +
+     `tag StringEncoding`);
+   - `b == 2`: decodes the self-delimiting marked content: `tag StringKind`,
+     element `type` (32-byte digest), `uv count`, then `count` parts each
+     `uv 0, bytes` or `uv 1, bytes`.
+   Then `ColdExprData` and `templ::expr_maps` follow deterministically.
+7. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
+   unit has no relaxed fact list. Otherwise `list'` begins with `uv count`
+   (`count >= 1`), and each entry begins with its `uv` kind tag:
+   - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
+     site byte `b` (`0` + strict `ref*sorted`, or `1` + zero payload bytes);
+   - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`:
+     followed by their exact self-delimiting strict payloads unchanged.
+8. **Nested streams excluded.** Any type digest, key, constant digest, profile
+   frame, candidate stream, or sorted sub-stream uses a distinct stream id (or
+   raises `in_key`, `type_nesting`, `spelling_off`, `profile`, `dropped`, or
+   `probe`), so it emits no site byte; the outer `stream'` sees only its
+   fixed-size digest or strict bytes.
+9. **Conclusion and strict-equality corollary.** By structural induction over
+   the prefix-free decode above, two determinate units with equal `stream'` and
+   `list'` have identical trees, types, references, and values at every
+   non-site position, with sites at the exact same candidates and of the same
+   kinds. If in addition every site has equal strict `payload` digests, the
+   strict streams and fact lists are byte-identical (up to BLAKE3 collision
+   resistance), so the strict unit digests cannot differ (`verify.md` §4 step
+   2r treats that contradiction as a `CompareError`).
+
 ## 9. Values that come from names and positions
 
 `__func__`, `__PRETTY_FUNCTION__` and the fields of `std::source_location`
@@ -1575,6 +1722,13 @@ them in its units' order. Its file and name are its first such unit's.
 The names digest is never part of a unit's digest, a group's or `tu`:
 no unit digest changes by it. Its mutations and the cases that pin each
 decision are in `spec/landed/verify/WP-112.md`.
+
+**Stringised literal candidate (`Relax`).** Under `Relax` (§8.1), every
+`StringLiteral` written into a unit's own stream is an `(L)` candidate spanning
+its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte `0`
+keeps the strict payload; byte `2` replaces it with marked content carrying the
+literal's `StringKind`, element type without array bound, part count, and
+length-prefixed unmarked stretches (`uv 0`) and marked runs (`uv 1`).
 
 ## 10. Indeterminate units
 
@@ -1945,6 +2099,7 @@ comparison of unit sets (`verify.md`).
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
+| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables` | relaxed-pair walk counts (§8.1, WP-187): set sites admitted, string sites admitted, candidates refused by the site predicate, and candidates kept strict because a required recording input was absent; each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the

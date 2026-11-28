@@ -14,8 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, names, negatives, open, ownership, read_container, rebuilt_use, render_container, seal,
-    spellings, verdict,
+    found, names, negatives, open, ownership, read_container, rebuilt_use, relaxed,
+    render_container, seal, spellings, verdict,
 };
 
 const HEADER: u64 = 1;
@@ -34,6 +34,7 @@ const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
 const OWNERSHIP: u64 = ownership::ID;
+const RELAXED: u64 = relaxed::ID;
 
 use super::MESSAGE_MAX;
 
@@ -60,6 +61,7 @@ enum Loc {
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
     Ownership(ownership::Loc),
+    Relaxed(relaxed::Loc),
 }
 
 impl Loc {
@@ -82,6 +84,7 @@ impl Loc {
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
             Loc::Ownership(l) => l.path(),
+            Loc::Relaxed(l) => l.path(),
         }
     }
 }
@@ -201,11 +204,19 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Edits(l), what));
     }
-    // `ownership`, id 35 (WP-150): last.
+    // `ownership`, id 35 (WP-150).
     if let Some(o) = &s.ownership
         && let Some((l, what)) = ownership::violation(o, phase, status)
     {
         return Some((Loc::Ownership(l), what));
+    }
+    // `relaxed`, id 42 (WP-187): last.
+    if let Some(r) = &s.relaxed {
+        let cx =
+            relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
+        if let Some((l, what)) = relaxed::violation(r, cx) {
+            return Some((Loc::Relaxed(l), what));
+        }
     }
     None
 }
@@ -268,6 +279,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
         (OWNERSHIP, section(s.ownership.as_ref(), |e, x| ownership::encode(e, x))),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -310,6 +322,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             REBUILT_USE,
             EXISTING_USE,
             OWNERSHIP,
+            RELAXED,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -333,6 +346,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         rebuilt_use,
         existing_use,
         ownership,
+        relaxed,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -464,6 +478,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (relaxed, relaxed_at) = match relaxed {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = relaxed::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -484,6 +506,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         rebuilt_use,
         existing_use,
         ownership,
+        relaxed,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -534,6 +557,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an ownership violation without ownership"),
                 |o| o.of(l),
             ),
+            Loc::Relaxed(l) => relaxed_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a relaxed violation without relaxed"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -543,7 +569,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 16] = [
+const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -560,6 +586,7 @@ const SECTION_NAMES: [SectionName; 16] = [
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
     SectionName { id: OWNERSHIP, name: "ownership", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -627,6 +654,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership {
         sections.push(("ownership", ownership::render(x)));
     }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
@@ -653,6 +683,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use,
         existing_use,
         ownership,
+        relaxed,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -705,6 +736,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
     let ownership =
         ownership.map(|v| ownership::read(v, &sections.key("ownership"))).transpose()?;
+    let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -725,6 +757,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use,
         existing_use,
         ownership,
+        relaxed,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
