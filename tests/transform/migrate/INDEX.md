@@ -12,6 +12,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `stay-s2-policy-moves` | §4 S2; §3.1 (`moves`); §5.1 M1 | `M4-C1` |
 | `stay-s3-policy-entry` | §4 S3; §3.1 (`stay`); §5.1 M3; §6.2 R4 | `M4-C1` |
 | `stay-s3-policy-names-nothing` | §3.1 (`policy: <entry> names no entity`) | `M4-S0` |
+| `migrate-policy-unknown-entry` | §3.1, §4 S5, §20 (`policy: <line>: unknown entry`; ruling 4) | `M4-C1` |
 | `stay-s7-specialisation-of-pinned-template` | §4 S7; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-member-stays-with-unit` | §2 (unit of movement); §4; §5.1 M4, M5 | `M4-C1` |
 | `stay-nested-namespace-view` | §2 (view); §4; §5.1 M3 | `M4-C1` |
@@ -55,6 +56,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `shape-udir_qualified` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 | `shape-udir_in_namespace` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 | `requalify-r1-readonly-user-refused` | §6.2 R1 (`not_owned`) | `M4-R1a` |
+| `requalify-r1-readonly-template-adl-split-refused` | §6.2 R1 (`not_owned`); §11.3; §20 (ruling 1) | `M4-R2` |
 | `requalify-r2-local-scope-kept` | §6.2 R2(0); §19 MF1 (review 1 `s11`, both halves) | `M4-R1a` |
 | `requalify-r2a-kept` | §6.2 R2(a) | `M4-R1a` |
 | `requalify-r2b-both-move` | §6.2 R2(b) | `M4-R1a` |
@@ -80,6 +82,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §3.5 (`divergent`); §6.2 R2(0), R4 | `M4-R1a` |
 | `adl-home-is-associated-kept` | §6.2 R6a (i) | `M4-R2` |
 | `adl-callee-moves-arg-stays-qualified` | §6.2 R6a (i), R4; §4 S4 | `M4-R2` |
+| `adl-hidden-friend-refused` | §6.2 R6a (ii) (`adl_only`); §11.3; §20 (ruling 2) | `M4-R2` |
 | `adl-hidden-friend-greedy-kept` | §6.2 R6a (iii) (review 1 `s02`) | `M4-R2` |
 | `adl-both-kept-by-context` | §6.2 R6a (i), R2(b); §4 S4 | `M4-R2` |
 | `adl-suppressed-by-object` | §6.2 R6a (ii), R4 (review 2 `r6a_adl_suppressed`) | `M4-R2` |
@@ -92,6 +95,9 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `operator-builtin-greedy-refused` | §6.2 R6b (ii) (`operator_captured`) (review 2 `r6b_builtin_enum`) | `M4-R2` |
 | `operator-arrival-nontemplate-kept-and-verified` | §6.2 R6b (iii) | `M4-R2` |
 | `operator-rewritten-comparison` | §6.2 R6b (i); §16 KM1 | `M4-R2` |
+| `operator-unknown-operand-refused` | §6.2 R6b (`operator_unknown`, U2 interim, `pin none`); §11.3; §20 (ruling 3) | `M4-R2` |
+| `operator-dependent-uninstantiated-not-refused` | §6.2 R6b; §12.3 G-pat (`verified_with_residue`, `pattern_unwitnessed`); §20 (ruling 3) | `M4-R2`, `M4-V2a` |
+| `operator-udir-unknown-refused` | §6.2 R6b (`operator_unknown`, Kiln WP-3722 interim, `pin none`); §16; §20 (ruling 3) | `M4-R2` |
 | `udl-through-directive` | §6.2 R6b; §7 U1; §8 (`operator""_x`) | `M4-R4` |
 | `range-for-adl-begin-split-refused` | §6.2 R6c (`implicit_split`) | `M4-R2` |
 | `range-for-member-kept` | §6.2 R6c | `M4-R2` |
@@ -103,10 +109,15 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `s4-template-argument` | §4 S4 (template argument) | `M4-R2` |
 | `s4-dependency-template` | §4 S4 (dependency template) | `M4-R2` |
 | `s4-no-root-parameter-moves` | §4 S4 (no root-namespace parameter) | `M4-R2` |
+| `s4-use-holds-callee` | §4 S4 (b); §5.1 M4; §20 (ruling 1) | `M4-R2` |
+| `s4-use-holds-function-template` | §4 S4 (b); §5.1 M4; §20 (ruling 1) | `M4-R2` |
+| `readonly-template-adl-split-refused` | §4 S4 (b); §6.2 R1 (`not_owned`); §11.3; §20 (ruling 1) | `M4-R2` |
 | `dependent-found-set-stays-qualified` | §6.2 R9; §12.3 G-dep | `M4-R6` |
 | `dependent-found-set-stays-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
 | `dependent-split-refused` | §6.2 R9 (`dependent_split`) | `M4-R6` |
 | `dependent-split-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
+| `dependent-split-context-moves-refused` | §6.2 R9 (`dependent_split`); §11.3; §20 (ruling 6) | `M4-R6` |
+| `dependent-split-context-moves-interim-refused` | §6.2 R9 (`dependent`, interim); §11.3; §20 (ruling 6) | `M4-R1a` |
 | `dependent-adl-at-instantiation-refused` | §6.2 R9 (`dependent_adl`) | `M4-R6` |
 | `dependent-adl-at-instantiation-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
 | `dependent-uninstantiated-witness` | §6.2 R9; §12.3 G-dep (`verified_with_residue`) | `M4-R6` |
@@ -135,6 +146,10 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `s5-function-other-overload-not-collision` | §4 S5 (functions by key) | `M4-R1b` |
 | `s5-same-signature-pinned` | §4 S5; §5.1 M4 | `M4-R1b` |
 | `s5-class-by-name` | §4 S5; §5.1 M4 | `M4-R1b` |
+| `s5-function-template-same-key-pinned` | §4 S5; §5.1 M4; §20 (ruling 4) | `M4-R1b` |
+| `s5-function-template-other-constraint-not-collision` | §4 S5; §20 (ruling 4) | `M4-R1b` |
+| `s5-function-against-object-pinned` | §4 S5; §5.1 M4; §20 (ruling 4) | `M4-R1b` |
+| `s5-hidden-friend-against-object-pins-class` | §4 S5; §5.1 M4; §20 (ruling 4) | `M4-R1b` |
 | `shape-s01-vector-targ-arrival` | §6.2 R6a (iii) (`adl_captured`); §6.4 (review 1 `s01`) | `M4-R2` |
 | `shape-s02-hidden-friend-capture` | §6.2 R6a (iii); §19 MF5 (review 1 `s02`) | `M4-R2` |
 | `shape-s03-using-split` | §7 U2 (`using_captured`); §19 (review 1 `s03`) | `M4-R4` |
@@ -143,6 +158,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `shape-s06-partial-spec` | §4 S1; §5.1 M3; §6.2 R4 (review 1 `s06`) | `M4-R1a` |
 | `shape-s07-default-arg` | §6.2 R4, R6a; §5.1 M4 (review 1 `s07`) | `M4-R2` |
 | `shape-s08-concept-requires` | §6.2 R9 (review 1 `s08`) | `M4-R6` |
+| `shape-s09-macro-both` | §6.2 R12 (`crossing`); §9.2 item 5; §9.3; §20 (review 1 `s09`; ruling 5) | `M4-R5` |
 | `shape-s10-s4-assoc-ns` | §4 S4; §6.2 R6b (i); §19 (review 1 `s10`) | `M4-R2` |
 | `shape-s11-scope-exempt` | §6.2 R2(0); §19 MF1 (review 1 `s11`) | `M4-R1a` |
 | `shape-s12-dep-operator-pattern` | §6.2 R6b (i) (`operator_split`); §19 MF3 (review 1 `s12` (b)) | `M4-R2` |
@@ -176,13 +192,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
   two readings of M4 + `conditional_split` disagree on whether a skipped conditional group
   between a sole visible stayer and the root opening's brace yields a wrap or
   `refuse(conditional_split)`. Left out per WP-177 STOP.
-- `requalify-r1-readonly-template-adl-split-refused` / `readonly-template-adl-split-refused` (09 §6.2 R1, §4 S4, §11.3):
-  when a dependency template instantiated with a moving owned type calls a staying callee, R1's literal pin set `{callee}` is a no-op whereas §11.3 pins the moving associated entity; conversely, for an owned non-template callee with a staying argument, S4 already keeps the callee (and for an owned function template it is undetermined whether S4 uses `signatures` or `adl-uses`). Left out per WP-178 STOP.
-- `adl-hidden-friend-refused` (09 §6.2 R6a, §11.3):
-  R6a (i) cannot fail for a hidden friend (it stays or moves with its associated class) and R6a (iii) keeps hidden friends, so `refuse(adl_only)` only fires via R6a (ii) (non-function on `ctx(p)`'s new chain), where literal R6a (`{E} ∪ associated entities`) fails to pin `ctx(p)` while §11.3 pins `{ctx(p)}`. Left out per WP-178 STOP.
-- `operator-unknown-operand-refused` (09 §6.2 R6b, R9, §12.3 G-pat):
-  R6b's interim rule ("dependent, or a construct the walk does not know" -> `refuse(operator_unknown)`) conflicts with R6b's template-pattern clause and `m4-trusted-base-gaps.md` §3.3 (per-instantiation / `unwitnessed` residue), and 09 does not specify which non-dependent type is unknown to M4-R3a's walk. Left out per WP-178 STOP.
-- `s5-allow-overload` (09 §3.1, §4 S5, 03 §2):
-  after MF4 ("functions are matched by key"), two function templates with the same entity key cannot coexist in `clang++-19` (redefinition) or across TUs (ODR + WP-144), while distinct C++20 overloads (different `requires` clauses or template heads) already have distinct entity keys under 03 §2 so S5 does not treat them as a collision. Left out per WP-178 STOP.
-- `shape-s09-macro-both` (09 §6.2 R12, §9.2 item 5 vs §9.3 row 3, §17.5 `M4-R5`):
-  `#define QUAL(x) legacy::x` has its qualifier in the macro body (tier 2) and identifier in an argument (tier 1); §6.2 R12 and §9.2 item 5 mandate `refuse(crossing)` while §9.3 row 3 and `s09`'s comment treat it as divergent tier 2 (`refuse(macro_body)`). Left out per WP-178 STOP.
+
+## Dropped (by designer ruling)
+
+- `s5-allow-overload` (09 §3.1, §4 S5, §20 — WP-178 ruling 4): `allow-overload` was withdrawn;
+  an unknown policy entry is now a run error (`migrate-policy-unknown-entry`).
