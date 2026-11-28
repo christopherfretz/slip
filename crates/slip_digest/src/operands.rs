@@ -1527,8 +1527,6 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     marks.sort_unstable();
     marks.dedup();
     let count = counting(w);
-    let holder = |r: &ledger::Row| r.holder.map(|h| ast.decls.get(h).kind());
-    let held = |r: &ledger::Row| r.holder.or_else(|| r.spec.map(|x| refs.spec(x).spec));
     let mut out = Vec::new();
     let mut roots: Option<HashMap<(Loc, DeclId), ledger::PartOf>> = None;
     let mut defined: Option<bool> = None;
@@ -1560,11 +1558,7 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                 if !row.joined {
                     row.claim = Claim::Claimed;
                     if let Some(why) = triggers.covers(ranges, refs, row) {
-                        if count {
-                            w.op_counts.name(why, refs.get(row.entry).role, holder(row));
-                            w.op_counts.spec_row(row);
-                        }
-                        out.push(Op::of_row(ast, row, held(row)));
+                        write_row(w, count.then_some(why), row, &mut out);
                     }
                     continue;
                 }
@@ -1589,11 +1583,7 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     continue;
                 }
                 row.claim = Claim::Claimed;
-                if count {
-                    w.op_counts.name("unmet", refs.get(row.entry).role, holder(row));
-                    w.op_counts.spec_row(row);
-                }
-                out.push(Op::of_row(ast, row, held(row)));
+                write_row(w, count.then_some("unmet"), row, &mut out);
             }
             Some(p) => {
                 match row.claim {
@@ -1605,11 +1595,7 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                 let met = met();
                 row.claim = Claim::ByPart(p);
                 if !met {
-                    if count {
-                        w.op_counts.name("unmet", refs.get(row.entry).role, holder(row));
-                        w.op_counts.spec_row(row);
-                    }
-                    out.push(Op::of_row(ast, row, held(row)));
+                    write_row(w, count.then_some("unmet"), row, &mut out);
                 }
             }
         }
@@ -1617,6 +1603,19 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     w.ledger = Some(book);
     w.unit.operands.marks = marks;
     out
+}
+
+/// [`decide`]'s write of `row`, counted under `why` when it is given.
+fn write_row(w: &mut Walk<'_>, why: Option<&'static str>, row: &ledger::Row, out: &mut Vec<Op>) {
+    let ast = w.ast;
+    let refs = &ast.written_refs;
+    if let Some(why) = why {
+        let holder = row.holder.map(|h| ast.decls.get(h).kind());
+        w.op_counts.name(why, refs.get(row.entry).role, holder);
+        w.op_counts.spec_row(row);
+    }
+    let held = row.holder.or_else(|| row.spec.map(|x| refs.spec(x).spec));
+    out.push(Op::of_row(ast, row, held));
 }
 
 /// The order of a group of site-9 entries, which [`decide`] and

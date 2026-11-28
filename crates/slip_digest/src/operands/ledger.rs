@@ -139,6 +139,10 @@ pub(crate) enum Bare {
 /// no namespace and no namespace alias; `Some(None)` for a row that names
 /// nothing ([`Bare`]: a built-in operator, or unresolved there, WP-156
 /// fix round 5); `None` for a row of a namespace or namespace alias.
+#[allow(
+    clippy::option_option,
+    reason = "whether the row takes part, then its entity: none names nothing"
+)]
 pub(crate) fn spec_takes_part(ast: &Ast, r: &SpecRef) -> Option<Option<DeclId>> {
     let Some(e) = r.entity.filter(|_| r.flags & REF_UNRESOLVED == 0) else {
         return Some(None);

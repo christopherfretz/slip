@@ -882,7 +882,7 @@ pub(crate) fn run_with<R>(
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
 /// (`demand::unheld`; `spec/digest.md` §2.2).
-pub(crate) const UNHELD: crate::Cause = crate::Cause::Unaccounted("digest/instantiation-unheld");
+pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
 pub(crate) enum Hold {
