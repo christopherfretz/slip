@@ -54,6 +54,121 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `shape-rangefor_begin` | §15.1 (`stays()`); §4 S4; §5.1 M4; §6.2 R6c | `M4-R2` |
 | `shape-udir_qualified` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
 | `shape-udir_in_namespace` | §15.1 MF8; §7 U1 (`unpaired`); §6.2 R4 | `M4-R4` |
+| `requalify-r1-readonly-user-refused` | §6.2 R1 (`not_owned`) | `M4-R1a` |
+| `requalify-r2-local-scope-kept` | §6.2 R2(0); §19 MF1 (review 1 `s11`, both halves) | `M4-R1a` |
+| `requalify-r2a-kept` | §6.2 R2(a) | `M4-R1a` |
+| `requalify-r2b-both-move` | §6.2 R2(b) | `M4-R1a` |
+| `requalify-r2c-directive` | §6.2 R2(c) | `M4-R1a` |
+| `requalify-r3-two-views` | §6.2 R3, R2(a) | `M4-R1a` |
+| `requalify-r3-leading-colons-kept` | §6.2 R3 (leading `::`) | `M4-R1a` |
+| `requalify-r3-alias-component` | §6.2 R3; §7 U3 | `M4-R1a` |
+| `requalify-r4-target-stays` | §6.2 R4 (full path from root) | `M4-R1a` |
+| `requalify-r4-context-stays` | §6.2 R4; §4 S3 | `M4-R1a` |
+| `requalify-r4-template-id-cxx17` | §6.2 R4; §6.3 (C++17 template-id) | `M4-R1a` |
+| `requalify-r4-unnamed-namespace-omitted` | §6.2 R4 (unnamed namespace omitted) | `M4-R1a` |
+| `requalify-r4-inline-namespace-omitted` | §6.2 R4 (inline namespace omitted) | `M4-R1a` |
+| `requalify-r5-captured` | §6.2 R5 (c1), R4 | `M4-R1b` |
+| `requalify-r5-captured-in-other-observer-of-file` | §6.2 R5; §3.3 item 3 | `M4-R1b` |
+| `requalify-r5-not-captured-by-unrelated-observer` | §6.2 R5; §1.2 X4 | `M4-R1b` |
+| `requalify-r5-namespace-merge-exempt` | §6.2 R5 (`merge-only` exemption) | `M4-R1b` |
+| `requalify-r5-inline-namespace` | §6.2 R5 (c1); §2 (closure) | `M4-R1b` |
+| `requalify-r5-directive-in-destination` | §6.2 R5 (c1); §2 (closure) | `M4-R1b` |
+| `requalify-r10-root-shadowed` | §6.2 R10, R5 (c1)/(c5) | `M4-R1b` |
+| `requalify-r11-arrival-owned` | §6.2 R11, R5 (c3), R4 | `M4-R1b` |
+| `requalify-r11-arrival-readonly-refused` | §6.2 R11 (`not_owned`) | `M4-R1b` |
+| `requalify-r12-crossing` | §6.2 R12 (`crossing`) | `M4-R1a` |
+| `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §3.5 (`divergent`); §6.2 R2(0), R4 | `M4-R1a` |
+| `adl-home-is-associated-kept` | §6.2 R6a (i) | `M4-R2` |
+| `adl-callee-moves-arg-stays-qualified` | §6.2 R6a (i), R4; §4 S4 | `M4-R2` |
+| `adl-hidden-friend-greedy-kept` | §6.2 R6a (iii) (review 1 `s02`) | `M4-R2` |
+| `adl-both-kept-by-context` | §6.2 R6a (i), R2(b); §4 S4 | `M4-R2` |
+| `adl-suppressed-by-object` | §6.2 R6a (ii), R4 (review 2 `r6a_adl_suppressed`) | `M4-R2` |
+| `adl-greedy-in-home-refused` | §6.2 R6a (iii) (`adl_captured`); §6.4 (review 1 `s01`) | `M4-R2` |
+| `adl-greedy-elsewhere-qualified` | §6.2 R6a (iii), R4 | `M4-R2` |
+| `operator-member-kept` | §6.2 R6b | `M4-R2` |
+| `operator-s4-stays-kept` | §4 S4; §6.2 R6b (i); §5.1 M4 | `M4-R2` |
+| `operator-split-refused` | §4 S4; §6.2 R6b (i) (`operator_split`) | `M4-R2` |
+| `operator-hidden-by-nearer-namespace-refused` | §6.2 R6b (i) (`operator_split`); §11.3 (review 1 `s12` (b)) | `M4-R2` |
+| `operator-builtin-greedy-refused` | §6.2 R6b (ii) (`operator_captured`) (review 2 `r6b_builtin_enum`) | `M4-R2` |
+| `operator-arrival-nontemplate-kept-and-verified` | §6.2 R6b (iii) | `M4-R2` |
+| `operator-rewritten-comparison` | §6.2 R6b (i); §16 KM1 | `M4-R2` |
+| `udl-through-directive` | §6.2 R6b; §7 U1; §8 (`operator""_x`) | `M4-R4` |
+| `range-for-adl-begin-split-refused` | §6.2 R6c (`implicit_split`) | `M4-R2` |
+| `range-for-member-kept` | §6.2 R6c | `M4-R2` |
+| `rangefor_begin` | §4 S4; §6.2 R6c; §5.1 M4 (review 2 `rangefor_begin`) | `M4-R2` |
+| `binding-get-split-refused` | §6.2 R6c (`implicit_split`) | `M4-R2` |
+| `implicit-conversion-kept` | §6.2 R6c | `M4-R2` |
+| `s4-assoc-namespace-not-side` | §4 S4; §6.2 R6b (i); §5.1 M4 (review 1 `s10`) | `M4-R2` |
+| `s4-pointer-parameter` | §4 S4 (pointer parameter) | `M4-R2` |
+| `s4-template-argument` | §4 S4 (template argument) | `M4-R2` |
+| `s4-dependency-template` | §4 S4 (dependency template) | `M4-R2` |
+| `s4-no-root-parameter-moves` | §4 S4 (no root-namespace parameter) | `M4-R2` |
+| `dependent-found-set-stays-qualified` | §6.2 R9; §12.3 G-dep | `M4-R6` |
+| `dependent-found-set-stays-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
+| `dependent-split-refused` | §6.2 R9 (`dependent_split`) | `M4-R6` |
+| `dependent-split-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
+| `dependent-adl-at-instantiation-refused` | §6.2 R9 (`dependent_adl`) | `M4-R6` |
+| `dependent-adl-at-instantiation-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
+| `dependent-uninstantiated-witness` | §6.2 R9; §12.3 G-dep (`verified_with_residue`) | `M4-R6` |
+| `dependent-uninstantiated-witness-interim-refused` | §6.2 R9 (`dependent`, interim) | `M4-R1a` |
+| `dependent-no-edit-empty-set-kept` | §6.2 R9 (review 1 `s08`; no edit needed, so no interim refusal) | `M4-R6` |
+| `dependent-operator-pattern-accepted` | §6.2 R6b (iii), R9; §12.3 G-pat (review 1 `s12` (a); no edit needed) | `M4-R6` |
+| `directive-none-moves-untouched` | §7 U1 | `M4-R4` |
+| `directive-paired` | §7 U1; §5.4 (rank 2) | `M4-R4` |
+| `directive-retargeted` | §7 U1 | `M4-R4` |
+| `directive-destination-undeclared-qualifies` | §7 U1 (i) (`unpaired`); §6.2 R4 | `M4-R4` |
+| `directive-captured-in-own-file-respelled` | §7 U1 (ii); §6.2 R5 (c4), R4 | `M4-R4` |
+| `directive-captured-declaring-name-ignored` | §7 U1 (ii) | `M4-R4` |
+| `directive-block-scope-reach` | §7 U1 (ii) (block scope) | `M4-R4` |
+| `using-decl-respelled` | §7 U2; §6.2 R3 | `M4-R4` |
+| `using-decl-split` | §7 U2 | `M4-R4` |
+| `using-decl-captured-refused` | §7 U2 (`using_captured`, review 1 `s03`) | `M4-R4` |
+| `using-decl-class-scope` | §7 U2; §6.2 R3 | `M4-R4` |
+| `alias-retargeted` | §7 U3 | `M4-R4` |
+| `alias-kept` | §7 U3 | `M4-R4` |
+| `alias-mixed-uses-respelled` | §7 U3; §6.2 R3 | `M4-R4` |
+| `alias-in-moved-block-respelled-from-root` | §7 U3; §5.1 M6; §6.2 R3/R4 (review 1 `s04`) | `M4-R4` |
+| `friend-qualified` | §7 U4; §6.2 R3 | `M4-R4` |
+| `friend-unqualified-redeclares` | §7 U4 | `M4-R4` |
+| `friend-first-declaration-refused` | §7 U4 (`friend_first_declaration`) | `M4-R4` |
+| `friend-hidden-moves-with-class` | §7 U4; §4 S4 | `M4-R4` |
+| `s5-function-other-overload-not-collision` | §4 S5 (functions by key) | `M4-R1b` |
+| `s5-same-signature-pinned` | §4 S5; §5.1 M4 | `M4-R1b` |
+| `s5-class-by-name` | §4 S5; §5.1 M4 | `M4-R1b` |
+| `shape-s01-vector-targ-arrival` | §6.2 R6a (iii) (`adl_captured`); §6.4 (review 1 `s01`) | `M4-R2` |
+| `shape-s02-hidden-friend-capture` | §6.2 R6a (iii); §19 MF5 (review 1 `s02`) | `M4-R2` |
+| `shape-s03-using-split` | §7 U2 (`using_captured`); §19 (review 1 `s03`) | `M4-R4` |
+| `shape-s04-alias-in-moved-block` | §7 U3; §6.2 R3/R4; §19 (review 1 `s04`) | `M4-R4` |
+| `shape-s05-externc-udl` | §8; §5.1 M3; §7 U1; §6.2 R6b (review 1 `s05`) | `M4-R4` |
+| `shape-s06-partial-spec` | §4 S1; §5.1 M3; §6.2 R4 (review 1 `s06`) | `M4-R1a` |
+| `shape-s07-default-arg` | §6.2 R4, R6a; §5.1 M4 (review 1 `s07`) | `M4-R2` |
+| `shape-s08-concept-requires` | §6.2 R9 (review 1 `s08`) | `M4-R6` |
+| `shape-s10-s4-assoc-ns` | §4 S4; §6.2 R6b (i); §19 (review 1 `s10`) | `M4-R2` |
+| `shape-s11-scope-exempt` | §6.2 R2(0); §19 MF1 (review 1 `s11`) | `M4-R1a` |
+| `shape-s12-dep-operator-pattern` | §6.2 R6b (i) (`operator_split`); §19 MF3 (review 1 `s12` (b)) | `M4-R2` |
+| `shape-s13-begin-ns-wrap` | §9.3; §19 MF6 (review 1 `s13`) | `M4-R5` |
+| `hazard-01-unqualified-dep-in-moved` | 03 §7 #1; 09 §6.2 R4 | `M4-R1a` |
+| `hazard-02-qualified-moved-entity` | 03 §7 #2; 09 §6.2 R3 | `M4-R1a` |
+| `hazard-03-adl-moved-callee-staying-arg` | 03 §7 #3; 09 §6.2 R6a (i), R4; §4 S4 | `M4-R2` |
+| `hazard-04-adl-staying-callee-moved-arg` | 03 §7 #4; 09 §6.2 R6a (i), R4 | `M4-R2` |
+| `hazard-05-adl-operator-split` | 03 §7 #5; 09 §6.2 R6b (i) (`operator_split`) | `M4-R2` |
+| `hazard-06-dep-template-customisation-point` | 03 §7 #6; 09 §4 S4; §6.2 R1 | `M4-R2` |
+| `hazard-07-dep-template-specialisation` | 03 §7 #7; 09 §4 S1; §5.1 M3; §6.2 R4 | `M4-R1a` |
+| `hazard-08-directives-aliases-usings` | 03 §7 #8; 09 §7 U1–U3 | `M4-R4` |
+| `hazard-09-destination-collision-and-capture` | 03 §7 #9; 09 §4 S5; §6.2 R5 (c1), R4 | `M4-R1b` |
+| `hazard-10-friend-and-elaborated-spec` | 03 §7 #10; 09 §6.2 R7; §7 U4 | `M4-R4` |
+| `hazard-11-inline-anon-extern-c` | 03 §7 #11; 09 §8; §5.1 M1, M3 | `M4-M1b` |
+| `hazard-12-owned-macro-body` | 03 §7 #12; 09 §9.2 | `M4-R5` |
+| `hazard-13-readonly-macro-body-refused` | 03 §7 #13; 09 §9.1 (tier 2r); §6.2 R1, R8 (`macro_body`) | `M4-R5` |
+| `hazard-14-string-literal-untouched` | 03 §7 #14; 09 §8 (strings untouched) | `M4-C1` |
+| *(03 §7 #15 — non-applicable)* | 03 §7 #15 (comments, documentation, build files, other languages): out of scope of semantic namespace migration (`09 §8`: never edited); no case. | — |
+| `hazard-16-inactive-if-uncovered` | 03 §7 #16; 09 §9.4 (uncovered `#if 0`) | `M4-R5` |
+| `planted-operator-eq` | §1.3 O5; §6.2 R6b (iii) | `M4-R2` |
+| `planted-greedy-operator-template` | §1.3 O5; §6.2 R6b (ii) (`operator_captured`) | `M4-R2` |
+| `planted-swap-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
+| `planted-to-string-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
+| `planted-hash-value-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
+| `planted-cpo` | §1.3 O5; §6.2 R6a (ii), R4 | `M4-R2` |
 
 ## Omitted (for the designer)
 
@@ -61,3 +176,13 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
   two readings of M4 + `conditional_split` disagree on whether a skipped conditional group
   between a sole visible stayer and the root opening's brace yields a wrap or
   `refuse(conditional_split)`. Left out per WP-177 STOP.
+- `requalify-r1-readonly-template-adl-split-refused` / `readonly-template-adl-split-refused` (09 §6.2 R1, §4 S4, §11.3):
+  when a dependency template instantiated with a moving owned type calls a staying callee, R1's literal pin set `{callee}` is a no-op whereas §11.3 pins the moving associated entity; conversely, for an owned non-template callee with a staying argument, S4 already keeps the callee (and for an owned function template it is undetermined whether S4 uses `signatures` or `adl-uses`). Left out per WP-178 STOP.
+- `adl-hidden-friend-refused` (09 §6.2 R6a, §11.3):
+  R6a (i) cannot fail for a hidden friend (it stays or moves with its associated class) and R6a (iii) keeps hidden friends, so `refuse(adl_only)` only fires via R6a (ii) (non-function on `ctx(p)`'s new chain), where literal R6a (`{E} ∪ associated entities`) fails to pin `ctx(p)` while §11.3 pins `{ctx(p)}`. Left out per WP-178 STOP.
+- `operator-unknown-operand-refused` (09 §6.2 R6b, R9, §12.3 G-pat):
+  R6b's interim rule ("dependent, or a construct the walk does not know" -> `refuse(operator_unknown)`) conflicts with R6b's template-pattern clause and `m4-trusted-base-gaps.md` §3.3 (per-instantiation / `unwitnessed` residue), and 09 does not specify which non-dependent type is unknown to M4-R3a's walk. Left out per WP-178 STOP.
+- `s5-allow-overload` (09 §3.1, §4 S5, 03 §2):
+  after MF4 ("functions are matched by key"), two function templates with the same entity key cannot coexist in `clang++-19` (redefinition) or across TUs (ODR + WP-144), while distinct C++20 overloads (different `requires` clauses or template heads) already have distinct entity keys under 03 §2 so S5 does not treat them as a collision. Left out per WP-178 STOP.
+- `shape-s09-macro-both` (09 §6.2 R12, §9.2 item 5 vs §9.3 row 3, §17.5 `M4-R5`):
+  `#define QUAL(x) legacy::x` has its qualifier in the macro body (tier 2) and identifier in an argument (tier 1); §6.2 R12 and §9.2 item 5 mandate `refuse(crossing)` while §9.3 row 3 and `s09`'s comment treat it as divergent tier 2 (`refuse(macro_body)`). Left out per WP-178 STOP.

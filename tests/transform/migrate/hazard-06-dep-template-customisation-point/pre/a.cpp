@@ -1,0 +1,7 @@
+#include "dep/dep.h"
+namespace legacy {
+constexpr int hash_value(const Dep &d) { return d.v * 2; }
+constexpr int mover() { return 1; }
+}
+static_assert(dep::hash_it(legacy::Dep{5}) == 10);
+static_assert(legacy::mover() == 1);

@@ -1,0 +1,1 @@
+refuse(macro_body) dep/macro.h:2:20 pin legacy::mine

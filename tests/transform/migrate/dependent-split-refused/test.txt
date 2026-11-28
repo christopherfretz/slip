@@ -1,0 +1,5 @@
+spec: namespace-migration §6.2
+run: migrate --from legacy --to acme
+state: refused
+policy: policy.txt
+xfail: needs M4-R6

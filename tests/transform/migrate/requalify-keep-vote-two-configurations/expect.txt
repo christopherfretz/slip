@@ -1,0 +1,1 @@
+refuse(divergent) a.cpp:7:10 pin legacy::g
