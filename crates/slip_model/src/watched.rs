@@ -67,6 +67,8 @@ pub struct WatchedRows {
     pub entries: Vec<Watched>,
 }
 
+type EntryKey = (u64, u64, u64, u64, Vec<Seat>);
+
 impl WatchedRows {
     /// Builds a canonical `WatchedRows` from raw records: interns every path,
     /// name and display string in sorted order, sorts and deduplicates each
@@ -90,8 +92,7 @@ impl WatchedRows {
                 .binary_search_by(|s| s.as_slice().cmp(bytes))
                 .expect("every string was inserted into pool") as u64
         };
-        let mut merged: BTreeMap<(u64, u64, u64, u64, Vec<Seat>), BTreeSet<WatchedSpec>> =
-            BTreeMap::new();
+        let mut merged: BTreeMap<EntryKey, BTreeSet<WatchedSpec>> = BTreeMap::new();
         for r in raw {
             let key = (intern(&r.file), r.lo, r.hi, intern(&r.name), r.seats);
             let specs = merged.entry(key).or_default();

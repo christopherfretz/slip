@@ -896,16 +896,13 @@ fn identifier_piece_unlisted_tag_is_refused() {
 // orders after `Identifier`, and enforces plain-identifier and `text != was`.
 #[test]
 fn dependent_piece_round_trip_and_invariants() {
-    let dep = |text: &[u8], was: &[u8]| Piece::Dependent {
-        text: text.to_vec(),
-        was: was.to_vec(),
-    };
-    let mut x = sample();
-    x.claims[1].pieces = vec![dep(b"h", b"f")];
-    let s = map_shard(x);
-    round_trip(&s);
-    let v = s.to_json();
-    let piece_json = &v
+    let dep = |text: &[u8], was: &[u8]| Piece::Dependent { text: text.to_vec(), was: was.to_vec() };
+    let mut edits = sample();
+    edits.claims[1].pieces = vec![dep(b"h", b"f")];
+    let shard = map_shard(edits);
+    round_trip(&shard);
+    let val = shard.to_json();
+    let piece_json = &val
         .get("sections")
         .unwrap()
         .get("edits")
@@ -920,10 +917,13 @@ fn dependent_piece_round_trip_and_invariants() {
         .unwrap()[0];
     assert_eq!(piece_json, &parse(r#"{"dependent": {"text": "h", "was": "f"}}"#));
     // Unlisted tag 5 on a dependent piece is refused at the tag.
-    let bytes = s.to_bytes();
-    let p = at(&s, "sections.edits.claims[1].pieces[0]");
-    let e = Shard::from_bytes(&patch(&bytes, p, 4, 5)).expect_err("tag 5 is unlisted");
-    assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, p, "unlisted Piece value"));
+    let bytes = shard.to_bytes();
+    let pos = at(&shard, "sections.edits.claims[1].pieces[0]");
+    let err = Shard::from_bytes(&patch(&bytes, pos, 4, 5)).expect_err("tag 5 is unlisted");
+    assert_eq!(
+        (err.kind, err.offset, err.what),
+        (ErrorKind::Malformed, pos, "unlisted Piece value")
+    );
 
     // Invariants: text plain, was plain, text != was.
     for (bad, want) in [
@@ -934,16 +934,22 @@ fn dependent_piece_round_trip_and_invariants() {
         (dep(b"h", b"return"), "a dependent piece's was is not one plain identifier"),
         (dep(b"f", b"f"), "a dependent piece's text equals was"),
     ] {
-        let mut x = sample();
-        x.claims[1].pieces = vec![bad];
-        let s = map_shard(x);
-        let err = s.validate().expect_err(want);
-        assert!(err.contains("sections.edits.claims[1].pieces[0]") && err.contains(want), "{err}");
-        let raw_bytes = raw(&s);
-        let e = Shard::from_bytes(&raw_bytes).expect_err(want);
-        assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, at(&s, "sections.edits.claims[1].pieces[0]"), want));
-        let je = Shard::from_json(&s.to_json()).expect_err(want);
-        assert_eq!((je.path.as_str(), je.message.as_str()), ("sections.edits.claims[1].pieces[0]", want));
+        let mut bad_edits = sample();
+        bad_edits.claims[1].pieces = vec![bad];
+        let bad_shard = map_shard(bad_edits);
+        let msg = bad_shard.validate().expect_err(want);
+        assert!(msg.contains("sections.edits.claims[1].pieces[0]") && msg.contains(want), "{msg}");
+        let raw_bytes = raw(&bad_shard);
+        let wire_err = Shard::from_bytes(&raw_bytes).expect_err(want);
+        assert_eq!(
+            (wire_err.kind, wire_err.offset, wire_err.what),
+            (ErrorKind::Malformed, at(&bad_shard, "sections.edits.claims[1].pieces[0]"), want)
+        );
+        let je = Shard::from_json(&bad_shard.to_json()).expect_err(want);
+        assert_eq!(
+            (je.path.as_str(), je.message.as_str()),
+            ("sections.edits.claims[1].pieces[0]", want)
+        );
     }
 }
 
@@ -954,23 +960,14 @@ fn reason_outcome_only_round_trip_and_invariants() {
     assert_eq!(Reason::OutcomeOnly as u64, 16);
     let s = map_shard(Edits {
         files: vec![file(b"/s/a.cc", 100, 1)],
-        claims: vec![Claim {
-            reason: Reason::OutcomeOnly,
-            ..claim(0, 1, 2, Stance::Unresolved)
-        }],
+        claims: vec![Claim { reason: Reason::OutcomeOnly, ..claim(0, 1, 2, Stance::Unresolved) }],
         ..empty_edits()
     });
     round_trip(&s);
     let v = s.to_json();
-    let got_reason = v
-        .get("sections")
-        .unwrap()
-        .get("edits")
-        .unwrap()
-        .get("claims")
-        .unwrap()
-        .as_array()
-        .unwrap()[0]
+    let got_reason =
+        v.get("sections").unwrap().get("edits").unwrap().get("claims").unwrap().as_array().unwrap()
+            [0]
         .get("reason")
         .unwrap();
     assert_eq!(got_reason, &Value::Str("outcome_only".to_owned()));
@@ -1002,10 +999,7 @@ fn reason_outcome_only_round_trip_and_invariants() {
     // Other refusal reasons remain rejected on Unresolved.
     let s = map_shard(Edits {
         files: vec![file(b"/s/a.cc", 100, 1)],
-        claims: vec![Claim {
-            reason: Reason::MacroBody,
-            ..claim(0, 1, 2, Stance::Unresolved)
-        }],
+        claims: vec![Claim { reason: Reason::MacroBody, ..claim(0, 1, 2, Stance::Unresolved) }],
         ..empty_edits()
     });
     assert!(Shard::from_bytes(&raw(&s)).is_err());

@@ -429,7 +429,7 @@ impl Model<'_> {
                     out.extend_from_slice(text);
                 }
                 Piece::Identifier { key: None, text } | Piece::Dependent { text, .. } => {
-                    out.extend_from_slice(text)
+                    out.extend_from_slice(text);
                 }
                 Piece::Copy(r) => {
                     let (t, ts) = self.text(r.file, r.lo, r.hi);

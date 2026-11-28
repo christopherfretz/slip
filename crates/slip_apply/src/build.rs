@@ -93,7 +93,7 @@ pub fn build_into(
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
     let mut overlay_index = vec![None; set.files.len()];
-    for f in 0..set.files.len() {
+    for (f, slot) in overlay_index.iter_mut().enumerate() {
         let Some(size) = lay.post_sizes[f] else { continue };
         let post = work.post_image(f, files)?;
         assert_eq!(post.len() as u64, size, "a post-image has the length plan computed");
@@ -104,7 +104,7 @@ pub fn build_into(
             post: Content { size, content: content_digest(&post) },
         };
         sink(&entry, &post).map_err(|e| ApplyError::Io(file.path.clone(), e.to_string()))?;
-        overlay_index[f] = Some(out_files.len() as u64);
+        *slot = Some(out_files.len() as u64);
         out_files.push(entry);
     }
     let landings = lay.landings();

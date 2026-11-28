@@ -80,11 +80,7 @@ impl<'a, 'b> Work<'a, 'b> {
         needed.sort_unstable_by_key(|&e| self.position[e]);
         for &e in &needed {
             let x = self.expand(e, &bytes);
-            debug_assert_eq!(
-                x.len() as u64,
-                lay.lengths[e],
-                "an expansion has its planned length"
-            );
+            debug_assert_eq!(x.len() as u64, lay.lengths[e], "an expansion has its planned length");
             self.expansions[e] = Some(x);
         }
         let size = lay.set.files[f].size;

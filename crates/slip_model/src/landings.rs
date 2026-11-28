@@ -146,9 +146,10 @@ impl Layout<'_> {
     /// Computes every spelled and dependent landing across all files that have
     /// an edit, without reading any file bytes.
     pub fn landings(&self) -> Landings {
+        type ExpDep = (u64, u64, Vec<u8>, Vec<u8>, usize);
         let n = self.edits();
         let mut exp_spelled: Vec<Vec<(u64, u64, KeyId)>> = vec![Vec::new(); n];
-        let mut exp_dep: Vec<Vec<(u64, u64, Vec<u8>, Vec<u8>, usize)>> = vec![Vec::new(); n];
+        let mut exp_dep: Vec<Vec<ExpDep>> = vec![Vec::new(); n];
 
         for &e in &self.order {
             let mut pos = 0u64;
@@ -197,7 +198,10 @@ impl Layout<'_> {
                     }
                 }
             }
-            debug_assert_eq!(pos, self.lengths[e], "expansion landing length matches planned length");
+            debug_assert_eq!(
+                pos, self.lengths[e],
+                "expansion landing length matches planned length"
+            );
             exp_spelled[e] = sp;
             exp_dep[e] = dp;
         }

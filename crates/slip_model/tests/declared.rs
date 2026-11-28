@@ -1349,22 +1349,27 @@ fn raw_payload_v5(
 ) -> (Vec<u8>, usize, Vec<usize>) {
     let (mut bytes, _) = raw_payload_v4(rules, lists, kept, files, existing, existing_local);
     let mut e = Encoder::new();
-    let tokens_at = bytes.len();
+    let list_at = bytes.len();
     e.count(tokens.len());
-    let mut token_at = Vec::with_capacity(tokens.len());
+    let mut item_offsets = Vec::with_capacity(tokens.len());
     for t in tokens {
-        token_at.push(bytes.len() + e.as_bytes().len());
+        item_offsets.push(bytes.len() + e.as_bytes().len());
         e.bytes(&t.file).uv(t.lo).uv(t.hi).bytes(&t.was).bytes(&t.now);
     }
     bytes.extend_from_slice(e.as_bytes());
-    (bytes, tokens_at, token_at)
+    (bytes, list_at, item_offsets)
 }
 
 fn token_json(t: &slip_model::declared::Token) -> Value {
-    let bytes = |b: &[u8]| match std::str::from_utf8(b) {
-        Ok(s) => Value::Str(s.to_owned()),
-        Err(_) => {
-            let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    use std::fmt::Write as _;
+    let bytes = |b: &[u8]| {
+        if let Ok(s) = std::str::from_utf8(b) {
+            Value::Str(s.to_owned())
+        } else {
+            let mut hex = String::with_capacity(b.len() * 2);
+            for byte in b {
+                let _ = write!(hex, "{byte:02x}");
+            }
             Value::Object(vec![("hex".to_owned(), Value::Str(hex))])
         }
     };
@@ -1506,7 +1511,10 @@ fn declared_v5_rejects_each_token_check() {
     let mut json = Declared::none().with_tokens(vec![tok(b"/a", 0, 1, b"f", b"h")]).to_json();
     set(&mut json, &["sections", "declared", "tokens"], Value::Array(vec![]));
     rejected(&bytes, base(&payload) + tokens_at, &json, "sections.declared.tokens");
-    assert_eq!(Declared::from_bytes(&bytes).unwrap_err().what, "a version 5 container without a token");
+    assert_eq!(
+        Declared::from_bytes(&bytes).unwrap_err().what,
+        "a version 5 container without a token"
+    );
     assert_eq!(
         Declared::from_json(&json).unwrap_err().message,
         "a version 5 container without a token"

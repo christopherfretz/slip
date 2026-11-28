@@ -98,6 +98,7 @@ pub(super) fn is_counter_name(name: &str) -> bool {
 }
 
 /// The first violation of the shard's invariants, in section order.
+#[allow(clippy::too_many_lines, reason = "one check per section of spec/model.md §8")]
 fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     let failed = s.outcome.status == Status::Failed;
     if s.outcome.status == Status::Ok && !s.outcome.message.is_empty() {

@@ -178,19 +178,15 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(WatchedRows, Offsets)> {
     let mut o = Offsets { section: d.offset(), ..Offsets::default() };
     let strings = dec_list(d, Some(&mut o.strings), |d| Ok(d.bytes()?.to_vec()))?;
     let entries = dec_list(d, None, |d| {
-        let mut eo = EntryOffsets { start: d.offset(), file: d.offset(), ..EntryOffsets::default() };
+        let mut eo =
+            EntryOffsets { start: d.offset(), file: d.offset(), ..EntryOffsets::default() };
         let file = d.uv()?;
         let lo = d.uv()?;
         let hi = d.uv()?;
         eo.name = d.offset();
         let name = d.uv()?;
         let seats = dec_list(d, Some(&mut eo.seats), |d| {
-            Ok(Seat {
-                class: dec_enum(d)?,
-                key: d.digest()?,
-                digest: d.digest()?,
-                off: d.uv()?,
-            })
+            Ok(Seat { class: dec_enum(d)?, key: d.digest()?, digest: d.digest()?, off: d.uv()? })
         })?;
         let specs = dec_list(d, None, |d| {
             let start = d.offset();

@@ -124,7 +124,10 @@ fn entry_violation(i: usize, j: usize, e: &EntrySeen) -> Option<(Loc, &'static s
     }
     for k in 1..e.homes.len() {
         if (e.homes[k - 1].key, e.homes[k - 1].ordinal) >= (e.homes[k].key, e.homes[k].ordinal) {
-            return Some((Loc::Home(i, j, k), "homes are not strictly ascending by (key, ordinal)"));
+            return Some((
+                Loc::Home(i, j, k),
+                "homes are not strictly ascending by (key, ordinal)",
+            ));
         }
     }
     if e.failed.len() as u64 > e.rows {
@@ -134,6 +137,7 @@ fn entry_violation(i: usize, j: usize, e: &EntrySeen) -> Option<(Loc, &'static s
 }
 
 /// Checks `missing` against the reason priority of WP-154 §5.5.
+#[allow(clippy::too_many_lines, reason = "one branch per MissingWhy priority level of WP-154 §5.5")]
 fn missing_violation(i: usize, j: usize, e: &EntrySeen) -> Option<(Loc, &'static str)> {
     if !e.vanished.is_empty() {
         let Some(m) = &e.missing else {
@@ -230,7 +234,10 @@ fn missing_violation(i: usize, j: usize, e: &EntrySeen) -> Option<(Loc, &'static
             ));
         }
     } else if e.missing.is_some() {
-        return Some((Loc::Missing(i, j), "missing is present for an entry that is not outcome-only"));
+        return Some((
+            Loc::Missing(i, j),
+            "missing is present for an entry that is not outcome-only",
+        ));
     }
     None
 }
@@ -393,17 +400,8 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(TokenUse, Offsets)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const ENTRY_FIELDS: [&str; 9] = [
-    "rows",
-    "known",
-    "vanished",
-    "witnessed",
-    "unrowed",
-    "missing",
-    "context",
-    "homes",
-    "failed",
-];
+const ENTRY_FIELDS: [&str; 9] =
+    ["rows", "known", "vanished", "witnessed", "unrowed", "missing", "context", "homes", "failed"];
 const GONE_FIELDS: [&str; 2] = ["spec", "name"];
 const MISSING_FIELDS: [&str; 5] = ["spec", "spec_name", "why", "unit", "unit_name"];
 const HOME_FIELDS: [&str; 3] = ["key", "digest", "ordinal"];

@@ -3510,7 +3510,9 @@ fn editset_v4_unresolved_reasons_round_trip_and_invariants() {
         first: vec![d(0xa0)],
     });
     bad_ref.refusals.sort_by(Refusal::cmp_key);
-    assert!(bad_ref.validate().unwrap_err().contains("reason outcome_only is not a refusal reason"));
+    assert!(
+        bad_ref.validate().unwrap_err().contains("reason outcome_only is not a refusal reason")
+    );
 
     // v4 with empty `unresolved_reasons` is refused (binary & JSON).
     let mut j_empty = x.to_json();
@@ -3578,6 +3580,10 @@ fn editset_v4_unresolved_reasons_round_trip_and_invariants() {
 // in binary and JSON, leaves version 2 unchanged when empty, and checks every
 // invariant.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers RSLT v3 round-trip and every token and residue-reason invariant"
+)]
 fn result_v3_tokens_and_residue_reasons_round_trip_and_invariants() {
     use slip_model::result::{FailedTokenRow, TokenSummary, Tokens, residue_reasons};
     // Without tokens and with zero residue reasons: stays version 2!

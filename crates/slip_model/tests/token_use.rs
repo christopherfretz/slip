@@ -54,104 +54,104 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
 
 /// Independent encoder of `token_use` (section 36), returning the sealed shard
 /// bytes and a map of JSON path -> byte offset inside the shard.
-fn raw_shard_with_offsets(s: &Shard) -> (Vec<u8>, HashMap<String, usize>) {
+fn raw_shard_with_offsets(shard: &Shard) -> (Vec<u8>, HashMap<String, usize>) {
     let mut header = Encoder::new();
-    header.digest(&s.observer).uv(s.phase as u64).uv(s.round);
+    header.digest(&shard.observer).uv(shard.phase as u64).uv(shard.round);
     let mut outcome = Encoder::new();
     outcome
-        .uv(s.outcome.status as u64)
-        .uv(s.outcome.errors)
-        .uv(s.outcome.warnings)
-        .str(&s.outcome.message);
+        .uv(shard.outcome.status as u64)
+        .uv(shard.outcome.errors)
+        .uv(shard.outcome.warnings)
+        .str(&shard.outcome.message);
     let mut counters = Encoder::new();
-    counters.count(s.counters.len());
-    for c in &s.counters {
-        counters.str(&c.name).uv(c.value);
+    counters.count(shard.counters.len());
+    for counter in &shard.counters {
+        counters.str(&counter.name).uv(counter.value);
     }
-    let mut w = Writer::new(*b"SHRD", Shard::VERSION);
-    w.section(1, &header.into_bytes());
-    w.section(2, &outcome.into_bytes());
-    w.section(4, &counters.into_bytes());
+    let mut writer = Writer::new(*b"SHRD", Shard::VERSION);
+    writer.section(1, &header.into_bytes());
+    writer.section(2, &outcome.into_bytes());
+    writer.section(4, &counters.into_bytes());
 
     let mut marks = HashMap::new();
-    if let Some(tu) = &s.token_use {
-        let mut e = Encoder::new();
+    if let Some(tu) = &shard.token_use {
+        let mut enc = Encoder::new();
         let mut local = HashMap::new();
         local.insert("sections.token_use".to_owned(), 0usize);
-        e.count(tu.tokens.len());
-        for (i, tok) in tu.tokens.iter().enumerate() {
-            local.insert(format!("sections.token_use.tokens[{i}]"), e.as_bytes().len());
-            e.uv(tok.token);
-            local.insert(format!("sections.token_use.tokens[{i}].entries"), e.as_bytes().len());
-            e.count(tok.entries.len());
-            for (j, entry) in tok.entries.iter().enumerate() {
-                let p = format!("sections.token_use.tokens[{i}].entries[{j}]");
-                e.uv(entry.rows).bool(entry.known);
-                local.insert(format!("{p}.vanished"), e.as_bytes().len());
-                e.count(entry.vanished.len());
-                for (k, g) in entry.vanished.iter().enumerate() {
-                    local.insert(format!("{p}.vanished[{k}]"), e.as_bytes().len());
-                    e.digest(&g.spec).str(&g.name);
+        enc.count(tu.tokens.len());
+        for (ti, tok) in tu.tokens.iter().enumerate() {
+            local.insert(format!("sections.token_use.tokens[{ti}]"), enc.as_bytes().len());
+            enc.uv(tok.token);
+            local.insert(format!("sections.token_use.tokens[{ti}].entries"), enc.as_bytes().len());
+            enc.count(tok.entries.len());
+            for (ei, entry) in tok.entries.iter().enumerate() {
+                let prefix = format!("sections.token_use.tokens[{ti}].entries[{ei}]");
+                enc.uv(entry.rows).bool(entry.known);
+                local.insert(format!("{prefix}.vanished"), enc.as_bytes().len());
+                enc.count(entry.vanished.len());
+                for (vi, gone) in entry.vanished.iter().enumerate() {
+                    local.insert(format!("{prefix}.vanished[{vi}]"), enc.as_bytes().len());
+                    enc.digest(&gone.spec).str(&gone.name);
                 }
-                local.insert(format!("{p}.witnessed"), e.as_bytes().len());
-                e.uv(entry.witnessed).uv(entry.unrowed);
-                local.insert(format!("{p}.missing"), e.as_bytes().len());
+                local.insert(format!("{prefix}.witnessed"), enc.as_bytes().len());
+                enc.uv(entry.witnessed).uv(entry.unrowed);
+                local.insert(format!("{prefix}.missing"), enc.as_bytes().len());
                 match &entry.missing {
                     None => {
-                        e.u8(0);
+                        enc.u8(0);
                     }
-                    Some(m) => {
-                        e.u8(1);
-                        local.insert(format!("{p}.missing.spec"), e.as_bytes().len());
-                        match &m.spec {
-                            None => e.u8(0),
-                            Some(k) => e.u8(1).digest(k),
+                    Some(missing) => {
+                        enc.u8(1);
+                        local.insert(format!("{prefix}.missing.spec"), enc.as_bytes().len());
+                        match &missing.spec {
+                            None => enc.u8(0),
+                            Some(key) => enc.u8(1).digest(key),
                         };
-                        local.insert(format!("{p}.missing.spec_name"), e.as_bytes().len());
-                        e.str(&m.spec_name);
-                        local.insert(format!("{p}.missing.why"), e.as_bytes().len());
-                        e.uv(m.why as u64);
-                        local.insert(format!("{p}.missing.unit"), e.as_bytes().len());
-                        match &m.unit {
-                            None => e.u8(0),
-                            Some(k) => e.u8(1).digest(k),
+                        local.insert(format!("{prefix}.missing.spec_name"), enc.as_bytes().len());
+                        enc.str(&missing.spec_name);
+                        local.insert(format!("{prefix}.missing.why"), enc.as_bytes().len());
+                        enc.uv(missing.why as u64);
+                        local.insert(format!("{prefix}.missing.unit"), enc.as_bytes().len());
+                        match &missing.unit {
+                            None => enc.u8(0),
+                            Some(key) => enc.u8(1).digest(key),
                         };
-                        local.insert(format!("{p}.missing.unit_name"), e.as_bytes().len());
-                        e.str(&m.unit_name);
+                        local.insert(format!("{prefix}.missing.unit_name"), enc.as_bytes().len());
+                        enc.str(&missing.unit_name);
                     }
                 }
-                e.str(&entry.context).count(entry.homes.len());
-                for (k, h) in entry.homes.iter().enumerate() {
-                    local.insert(format!("{p}.homes[{k}]"), e.as_bytes().len());
-                    e.digest(&h.key).digest(&h.digest).uv(h.ordinal);
+                enc.str(&entry.context).count(entry.homes.len());
+                for (hi, home) in entry.homes.iter().enumerate() {
+                    local.insert(format!("{prefix}.homes[{hi}]"), enc.as_bytes().len());
+                    enc.digest(&home.key).digest(&home.digest).uv(home.ordinal);
                 }
-                local.insert(format!("{p}.failed"), e.as_bytes().len());
-                e.count(entry.failed.len());
-                for f in &entry.failed {
-                    match &f.spec {
-                        None => e.u8(0),
-                        Some(k) => e.u8(1).digest(k),
+                local.insert(format!("{prefix}.failed"), enc.as_bytes().len());
+                enc.count(entry.failed.len());
+                for failed in &entry.failed {
+                    match &failed.spec {
+                        None => enc.u8(0),
+                        Some(key) => enc.u8(1).digest(key),
                     };
-                    e.str(&f.spec_name);
-                    match &f.found {
-                        None => e.u8(0),
-                        Some(k) => e.u8(1).digest(k),
+                    enc.str(&failed.spec_name);
+                    match &failed.found {
+                        None => enc.u8(0),
+                        Some(key) => enc.u8(1).digest(key),
                     };
-                    e.str(&f.name);
+                    enc.str(&failed.name);
                 }
             }
         }
-        let payload = e.into_bytes();
-        w.section(36, &payload);
-        let bytes = w.finish();
+        let payload = enc.into_bytes();
+        writer.section(36, &payload);
+        let bytes = writer.finish();
         // Find where section 36 payload starts: right before `end` + trailer.
         let base = bytes.len() - TRAILER_LEN - 1 - payload.len();
-        for (k, off) in local {
-            marks.insert(k, base + off);
+        for (path, off) in local {
+            marks.insert(path, base + off);
         }
         return (bytes, marks);
     }
-    (w.finish(), marks)
+    (writer.finish(), marks)
 }
 
 fn reseal(mut bytes: Vec<u8>) -> Vec<u8> {
@@ -217,6 +217,10 @@ fn assert_rejected(s: &Shard, path: &str, want: &str) {
 // Round-trip of empty `token_use`, vouched, not-instantiated, and all six
 // `MissingWhy` reasons with `known`, `vanished`, `unrowed`, `homes`, `failed`.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "builds all eight EntrySeen states and six MissingWhy variants"
+)]
 fn token_use_round_trip_all_states_and_six_reasons() {
     // Empty `TokenUse` is valid.
     round_trip(&shard_with(Phase::Verify, Status::Ok, Some(TokenUse { tokens: vec![] })));
@@ -360,6 +364,7 @@ fn token_use_round_trip_all_states_and_six_reasons() {
 // Every invariant check of `token_use` (WP-154 §5.5), verified in binary (exact
 // offset), JSON (exact path) and `validate()`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one assertion per invariant row of token_use")]
 fn token_use_rejects_every_violation() {
     let base_tu = |entries: Vec<EntrySeen>| {
         shard_with(
@@ -403,7 +408,10 @@ fn token_use_rejects_every_violation() {
     let why_off = marks["sections.token_use.tokens[0].entries[0].missing.why"];
     for bad in [0u8, 7] {
         let e = Shard::from_bytes(&patch(&bytes, why_off, 1, bad)).unwrap_err();
-        assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, why_off, "unlisted MissingWhy value"));
+        assert_eq!(
+            (e.kind, e.offset, e.what),
+            (ErrorKind::Malformed, why_off, "unlisted MissingWhy value")
+        );
     }
 
     // Tokens not strictly ascending (unsorted and duplicate).
@@ -525,7 +533,11 @@ fn token_use_rejects_every_violation() {
     );
 
     // Missing.why mismatch for each priority level + sub-field checks.
-    let m = |spec: Option<Digest>, spec_name: &str, why: MissingWhy, unit: Option<Digest>, unit_name: &str| {
+    let m = |spec: Option<Digest>,
+             spec_name: &str,
+             why: MissingWhy,
+             unit: Option<Digest>,
+             unit_name: &str| {
         Some(Missing {
             spec,
             spec_name: spec_name.to_owned(),

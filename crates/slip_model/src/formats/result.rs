@@ -704,7 +704,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
             let reason_at = d.offset();
             let reason = d.str()?.to_owned();
             o.token.push([start, reason_at]);
-            Ok(TokenSummary { token, read, vouched, covered, not_instantiated, outcome_only, reason })
+            Ok(TokenSummary {
+                token,
+                read,
+                vouched,
+                covered,
+                not_instantiated,
+                outcome_only,
+                reason,
+            })
         })?;
         let failed = dec_list(d, None, |d| {
             let start = d.offset();
@@ -800,18 +808,12 @@ const FAILED: [&str; 6] = ["obligation", "why", "observers", "first", "found", "
 const RESIDUE: [&str; 6] = ["category", "file", "lo", "hi", "line", "column"];
 const RESIDUE_V3: [&str; 7] = ["category", "file", "lo", "hi", "line", "column", "reasons"];
 const TOKENS_FIELDS: [&str; 2] = ["tokens", "failed"];
-const TOKEN_SUMMARY: [&str; 7] = [
-    "token",
-    "read",
-    "vouched",
-    "covered",
-    "not_instantiated",
-    "outcome_only",
-    "reason",
-];
+const TOKEN_SUMMARY: [&str; 7] =
+    ["token", "read", "vouched", "covered", "not_instantiated", "outcome_only", "reason"];
 const FAILED_TOKEN_ROW: [&str; 7] =
     ["token", "spec", "spec_name", "found", "name", "observers", "first"];
 
+#[allow(clippy::too_many_lines, reason = "one block per field of spec/edits.md §8.5")]
 pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
     let version = version_of(x);
     let s = &x.spellings;

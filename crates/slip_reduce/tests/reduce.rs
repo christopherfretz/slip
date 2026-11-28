@@ -1282,25 +1282,27 @@ fn mixed_set_across_observers() {
 /// without dependent pieces byte-identical to version 2, and never reads
 /// `set.instances` to derive or alter tokens.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers plain, dependent, shifted, copied, and instances-ignored cases together"
+)]
 fn declared_derives_tokens_from_dependent_pieces_and_ignores_instances() {
     use slip_model::declared::Token;
     use slip_model::edits::{Instance, Piece, Place};
     use slip_model::editset::Seen;
     use slip_model::transform::Ownership;
 
-    let own = Ownership {
-        owned: vec![b"/s".to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let own = Ownership { owned: vec![b"/s".to_vec()], readonly: Vec::new(), rebuilt: Vec::new() };
 
     // 1. A set without dependent pieces: `tokens` is empty and bytes are v2.
     let plain_set = ok(
         &script(),
-        vec![ShardB::new(0)
-            .seed(d(1))
-            .rule(d(1), function_rule("f", "g"))
-            .claim(the_edit(A, 0, 1, "g").subjects(&[d(1)]))],
+        vec![
+            ShardB::new(0)
+                .seed(d(1))
+                .rule(d(1), function_rule("f", "g"))
+                .claim(the_edit(A, 0, 1, "g").subjects(&[d(1)])),
+        ],
         "decl-no-dep",
     );
     let decl_plain = declared(&plain_set, &own).unwrap().unwrap();

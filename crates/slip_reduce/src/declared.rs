@@ -90,10 +90,8 @@ pub fn declared(set: &EditSet, ownership: &Ownership) -> Result<Option<Declared>
     let table = RuleTable::new(rules.into_iter().collect()).map_err(|e| e.to_string())?;
     let changed: BTreeSet<_> = set.changed.iter().filter(|c| c.in_force).map(|c| c.key).collect();
     let files = (!table.is_empty()).then(|| ownership.clone());
-    let has_dependent = set
-        .edits
-        .iter()
-        .any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })));
+    let has_dependent =
+        set.edits.iter().any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })));
     let tokens = if has_dependent {
         let found = landings::landings(set).map_err(|e| e.to_string())?;
         found

@@ -72,7 +72,12 @@ fn token_shifts_after_earlier_edit_of_different_length() {
         vec![file(b"/s/a.h", 40, 1)],
         vec![
             edit(0, 2, 5, vec![Piece::Literal(b"abcdefg".to_vec())]),
-            edit(0, 10, 12, vec![Piece::Dependent { text: b"longer".to_vec(), was: b"ab".to_vec() }]),
+            edit(
+                0,
+                10,
+                12,
+                vec![Piece::Dependent { text: b"longer".to_vec(), was: b"ab".to_vec() }],
+            ),
             edit(0, 25, 30, vec![Piece::Literal(b"x".to_vec())]),
             edit(0, 35, 36, vec![Piece::Dependent { text: b"q".to_vec(), was: b"p".to_vec() }]),
         ],

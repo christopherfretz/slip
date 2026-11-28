@@ -230,6 +230,7 @@ fn watched_rows_round_trip_and_from_records_merge() {
 // Every invariant check of `watched_rows` (WP-154 §5.5), verified in binary
 // (exact offset), JSON (exact path) and `validate()`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one assertion per invariant row of watched_rows")]
 fn watched_rows_rejects_every_violation() {
     // Strings sorted: 0 = "/a", 1 = "S<int>", 2 = "f".
     let sample = || WatchedRows {
@@ -263,7 +264,10 @@ fn watched_rows_rejects_every_violation() {
     let (bytes, marks) = raw_shard_with_offsets(&s);
     let seat_off = marks["sections.watched_rows.entries[0].seats[0]"];
     let e = Shard::from_bytes(&patch(&bytes, seat_off, 0, 3)).unwrap_err();
-    assert_eq!((e.kind, e.offset, e.what), (ErrorKind::Malformed, seat_off, "unlisted GroupClass value"));
+    assert_eq!(
+        (e.kind, e.offset, e.what),
+        (ErrorKind::Malformed, seat_off, "unlisted GroupClass value")
+    );
 
     // Strings not strictly ascending (unsorted and duplicate).
     assert_rejected(
@@ -371,10 +375,18 @@ fn watched_rows_rejects_every_violation() {
     let seat2 = Seat { class: GroupClass::Declared, key: d(1), digest: d(2), off: 10 };
     let mut w = sample();
     w.entries[0].seats = vec![seat2, seat1];
-    assert_rejected(&map(w), "sections.watched_rows.entries[0].seats[1]", "seats are not strictly ascending");
+    assert_rejected(
+        &map(w),
+        "sections.watched_rows.entries[0].seats[1]",
+        "seats are not strictly ascending",
+    );
     let mut w = sample();
     w.entries[0].seats = vec![seat1, seat1];
-    assert_rejected(&map(w), "sections.watched_rows.entries[0].seats[1]", "seats are not strictly ascending");
+    assert_rejected(
+        &map(w),
+        "sections.watched_rows.entries[0].seats[1]",
+        "seats are not strictly ascending",
+    );
 
     // Specs not strictly ascending (unsorted and duplicate).
     let mut w = sample();
@@ -382,13 +394,21 @@ fn watched_rows_rejects_every_violation() {
         WatchedSpec { spec: Some(d(4)), display: 1 },
         WatchedSpec { spec: Some(d(3)), display: 1 },
     ];
-    assert_rejected(&map(w), "sections.watched_rows.entries[0].specs[1]", "specs are not strictly ascending");
+    assert_rejected(
+        &map(w),
+        "sections.watched_rows.entries[0].specs[1]",
+        "specs are not strictly ascending",
+    );
     let mut w = sample();
     w.entries[0].specs = vec![
         WatchedSpec { spec: Some(d(3)), display: 1 },
         WatchedSpec { spec: Some(d(3)), display: 1 },
     ];
-    assert_rejected(&map(w), "sections.watched_rows.entries[0].specs[1]", "specs are not strictly ascending");
+    assert_rejected(
+        &map(w),
+        "sections.watched_rows.entries[0].specs[1]",
+        "specs are not strictly ascending",
+    );
 
     // Entries not strictly ascending (out of order AND equal `(file, lo, hi, name, seats)`
     // even when their `specs` differ!).

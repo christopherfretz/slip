@@ -743,6 +743,7 @@ pub(super) fn read(v: &Value) -> JResult<(Declared, OwnedExtras)> {
 }
 
 /// [`read`], with the rendering's version.
+#[allow(clippy::too_many_lines, reason = "one block per versioned field of spec/verify.md §2")]
 pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)> {
     let s = read_container(v, Declared::KIND, Declared::VERSION, &NAMES)?;
     let [Some(section)] = s.known else {
