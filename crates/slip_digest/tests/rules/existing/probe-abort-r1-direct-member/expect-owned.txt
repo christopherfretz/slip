@@ -1,0 +1,10 @@
+# All files owned: `acme` still has two view keys (`acme::k()` existing, `acme::g()` mapped),
+# so `o`'s key is still indeterminate via `route()`'s direct-member arm while `Dep` and `u` move cleanly.
+removed acme::Dep
+added acme::Dep
+removed u(acme::Dep *)
+added u(acme::Dep *)
+indeterminate template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)
+indeterminate template <class> decltype(acme::x(t)) o(type-parameter-0-0)
+indeterminate template <class> decltype(legacy::x(t)) o(type-parameter-0-0)
