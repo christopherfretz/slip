@@ -5401,4 +5401,178 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             }
         });
     }
+
+    // FR4 SF3 helper: every unreached `UnresolvedLookupExpr` of `input` as
+    // `(line:col, p1, sema)`: `p1` is the site-9 arm's precondition (an
+    // orphan with no dependence, unowned, with an unowned non-dependent
+    // `DeclRefExpr` after it at its location), `sema` is
+    // `is_sema_resolved_lookup` under the unit state the audit gives it, or
+    // under `state` when given.
+    fn sema_resolved_ules(
+        input: &Input<'_>,
+        state: Option<UnitStatus>,
+    ) -> Vec<(String, bool, bool)> {
+        let rules = RuleTable::empty();
+        let o = opts(&rules, false);
+        crate::walk::run_with_reach(input, &o, |w, written, _| {
+            let mut reach = w.reach.take().expect("the reach record is on");
+            reach.seal();
+            let w: &Walk<'_> = w;
+            let ast = w.ast;
+            let expr_parents = index_expr_parents(ast);
+            let expr_owners = ExprOwnerMap::build(ast);
+            let (reached_at_loc, _) = index_reached(w, &reach);
+            let nondep = index_nondep_declrefs(ast, &expr_parents);
+            let locator = UnitLocator::build(w, written);
+            let ctx = SemaLookupCtx {
+                w,
+                reach: &reach,
+                expr_parents: &expr_parents,
+                expr_owners: &expr_owners,
+                reached_at_loc: &reached_at_loc,
+                nondep_declrefs_at_loc: &nondep,
+                locator: &locator,
+            };
+            let mut v = Vec::new();
+            for raw in 1..=ast.exprs.len() as u32 {
+                let e = ExprId::new(raw);
+                let n = ast.exprs.get(e);
+                if n.kind() != ExprKind::UnresolvedLookupExpr || reach.contains(e) {
+                    continue;
+                }
+                let loc = n.loc();
+                let owner = locator.unit_at(w, loc);
+                let unit_state = state.unwrap_or(match owner {
+                    None => UnitStatus::NoOwner,
+                    Some((_, i)) if written[i].cause.is_some() => UnitStatus::Indeterminate,
+                    Some((_, i)) if written[i].templated_stream => UnitStatus::Templated,
+                    Some(_) => UnitStatus::NonTemplated,
+                });
+                let p1 = expr_parent_chain(e, &expr_parents).is_empty()
+                    && n.deps().is_none()
+                    && expr_owners.is_unowned(e)
+                    && nondep.get(&loc).is_some_and(|rs| {
+                        rs.iter().any(|&r| r.index() > e.index() && expr_owners.is_unowned(r))
+                    });
+                let same = reached_at_loc.get(&loc).map_or(&[][..], Vec::as_slice);
+                let sema = is_sema_resolved_lookup(
+                    &ctx,
+                    e,
+                    n.kind(),
+                    n.deps(),
+                    loc,
+                    same,
+                    owner,
+                    unit_state,
+                );
+                let lc = w.sm.line_col(loc).map(|p| format!("{}:{}", p.line, p.col));
+                v.push((lc.unwrap_or_default(), p1, sema));
+            }
+            v
+        })
+    }
+
+    // FR4 helper: the `(class, construct)` the audit gives each unreached
+    // audited node at `line:col` of `main.cpp`.
+    fn classes_at(input: &Input<'_>, lc: &str) -> Vec<(Class, Construct)> {
+        let rules = RuleTable::empty();
+        let rep = audit(input, &opts(&rules, false));
+        rep.unreached
+            .iter()
+            .filter(|u| u.place() == format!("main.cpp:{lc}"))
+            .map(|u| (u.class, u.construct))
+            .collect()
+    }
+
+    const SF3_LIB: &str = "namespace lib { struct X {};\n#ifndef B\nint make(X);\n#endif\n}\n\
+template <class T> int make(T);\nlib::X x;\n";
+
+    // FR4 SF3 (kills O2, the same-owner arm of the third disjunct accepted
+    // in any unit state; re-check d): the arm that reads an orphan lookup
+    // through an unreached non-dependent `DeclRefExpr` of the same owner is
+    // for a non-templated unit alone (an evaluated constant expression the
+    // walk reads whole). In a templated unit's lambda inside a dependent
+    // `decltype` (gate pair `indeterminate/_/operands-dependent-lambda`) the
+    // replacement is not read, and only the unit's own cause accounts the
+    // node (`unit_already_indeterminate`). The arm is not dead: under
+    // `NonTemplated` the same nodes are accepted.
+    #[test]
+    fn fr4_sf3_same_owner_arm_is_for_non_templated_units_only() {
+        let body = "template <int N> struct W2 { int f() { return N; } };\n\
+template <class T> int fl(T t) {\n  decltype(t, [] { return W2<sizeof(make(x))>(); }(), 0) l = 0;\n  return l;\n}\n\
+template <class T> struct SL { decltype(T(), [] { return W2<sizeof(make(x))>(); }(), 0) m; };\n";
+        for side in ["\n", "#define B 1\n"] {
+            let src = format!("{side}{SF3_LIB}{body}");
+            parse_and_tables(&src, |input| {
+                let real = sema_resolved_ules(input, None);
+                let tmpl = sema_resolved_ules(input, Some(UnitStatus::Templated));
+                let plain = sema_resolved_ules(input, Some(UnitStatus::NonTemplated));
+                for lc in ["11:37", "14:68"] {
+                    let at = |v: &[(String, bool, bool)]| {
+                        v.iter().filter(|(l, _, _)| l == lc).map(|&(_, _, s)| s).collect::<Vec<_>>()
+                    };
+                    assert_eq!(at(&real), vec![false], "{lc}: {real:?}");
+                    assert_eq!(at(&tmpl), vec![false], "{lc}: templated: {tmpl:?}");
+                    assert_eq!(at(&plain), vec![true], "{lc}: non-templated: {plain:?}");
+                    assert_eq!(
+                        classes_at(input, lc),
+                        vec![(Class::ReadElsewhere, Construct::UnitAlreadyIndeterminate)],
+                        "{lc}"
+                    );
+                }
+            });
+        }
+    }
+
+    // FR4 SF3 (kills MF2-nosite9, MF2-site9-anyunit and Y1, the site-9 proof
+    // dropped, true for any entry, or true for any unit's entry at the
+    // location; re-check d): an unowned orphan with an unowned replacement
+    // (the site-9 arm's precondition) is accepted only through a site-9
+    // entry written into its owner's unit or an enclosing one. In a class
+    // template's `vector_size` and a function template's `_BitInt` width in
+    // a macro (gate pairs `differ/_/operands-spec-vector-size`,
+    // `indeterminate/_/operands-spec-a3-bitint-macro`) the entry at the
+    // lookup's location is the specialisation's own row (`VD<lib::X>::v`,
+    // `c37<lib::X>`), not the pattern's: the site-9 arm refuses, and the
+    // node is accounted otherwise (the reached pattern lookup at its
+    // location; the pattern unit's own cause). Control: a non-templated
+    // `_BitInt` width (`differ/_/operands-bit-int`) is accepted through the
+    // site-9 arm.
+    #[test]
+    fn fr4_sf3_site9_proof_is_the_owners_chain_only() {
+        let vd = "template <int N> struct W2 { int f() { return N; } };\n\
+template <class T> struct VD { typedef int v __attribute__((vector_size(sizeof(make(T())) * 4))); v m; };\n\
+VD<lib::X> vd;\n";
+        let bitint = "#define CAST(w, v) ((_BitInt(w))(v))\n\
+template <class T> int c37(T t) { return (int)CAST(sizeof(make(t)) * 8, 1); }\nint u37 = c37(x);\n";
+        let control = "_BitInt(sizeof(make(x)) * 8) bi = 0;\n";
+        let cases = [
+            (vd, "10:80", (Class::InstantiationCopy, Construct::PatternCopySameLoc)),
+            (bitint, "10:47", (Class::ReadElsewhere, Construct::UnitAlreadyIndeterminate)),
+        ];
+        for side in ["\n", "#define B 1\n"] {
+            for (body, lc, class) in cases {
+                let src = format!("{side}{SF3_LIB}{body}");
+                parse_and_tables(&src, |input| {
+                    let ules = sema_resolved_ules(input, None);
+                    let at: Vec<_> = ules.iter().filter(|(l, _, _)| l == lc).collect();
+                    assert!(!at.is_empty(), "{lc}: {ules:?}");
+                    assert!(at.iter().any(|(_, p1, _)| *p1), "{lc}: the precondition: {ules:?}");
+                    assert!(at.iter().all(|(_, _, s)| !s), "{lc}: no site-9 proof: {ules:?}");
+                    let classes = classes_at(input, lc);
+                    assert!(
+                        !classes.is_empty() && classes.iter().all(|&c| c == class),
+                        "{lc}: {classes:?}"
+                    );
+                });
+            }
+            let src = format!("{side}{SF3_LIB}{control}");
+            parse_and_tables(&src, |input| {
+                let ules = sema_resolved_ules(input, None);
+                let at: Vec<_> = ules.iter().filter(|(l, _, _)| l == "9:16").collect();
+                assert_eq!(at.len(), 1, "{ules:?}");
+                assert!(at[0].1 && at[0].2, "control: accepted through site-9: {ules:?}");
+            });
+        }
+    }
 }

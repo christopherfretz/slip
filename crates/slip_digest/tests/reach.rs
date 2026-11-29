@@ -413,6 +413,32 @@ fn reach_gate_all_pairs() {
     }
 }
 
+/// The Kiln K1 tripwire is exact (WP-122 FR4 G): the blessed set passes; a
+/// node more, a node less, none (Kiln K1 fixed), or one twice fails, and a
+/// vanished node tells the reader to remove the tripwire.
+#[test]
+fn kiln_k1_tripwire_is_exact() {
+    let node = |k: &str| (k.to_owned(), format!("{k} (described)"));
+    let blessed: Vec<(String, String)> = KILN_K1_TRIPWIRE.iter().map(|k| node(k)).collect();
+    check_tripwire(&blessed).expect("the blessed set");
+    let third = "equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:18:47 BinaryOperator unit=\"O::S::<friend O::In>\"";
+    let mut more = blessed.clone();
+    more.push(node(third));
+    let err = check_tripwire(&more).expect_err("a third node");
+    assert!(err.contains("not blessed") && err.contains("18:47"), "{err}");
+    for i in 0..blessed.len() {
+        let mut less = blessed.clone();
+        less.remove(i);
+        let err = check_tripwire(&less).expect_err("a node less");
+        assert!(err.contains("vanished") && err.contains("remove KILN_K1_TRIPWIRE"), "{err}");
+    }
+    let err = check_tripwire(&[]).expect_err("Kiln K1 fixed");
+    assert!(err.contains("vanished") && err.contains("remove KILN_K1_TRIPWIRE"), "{err}");
+    let mut twice = blessed.clone();
+    twice.push(blessed[0].clone());
+    check_tripwire(&twice).expect_err("a node twice");
+}
+
 /// Dedicated fail-closed gate test (WP-122 item 4): a source holding an
 /// unreached audited node in no class fails with a message naming its exact
 /// `file:line:col`.
