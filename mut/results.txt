@@ -1,0 +1,23 @@
+RB1 lib=101 reach=0 failed: reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain 
+RB2 lib=101 reach=101 failed: reach::tests::s2_rb2_orphan_widened_requires_larger_expr_id reach_gate_all_pairs 
+RB7 lib=101 reach=101 failed: reach::tests::s2_rb7_locator_skips_implicit_instantiation_extent reach_gate_all_pairs 
+RB8 lib=101 reach=0 failed: reach::tests::s2_rb8_locator_body_span_outside_header_extent 
+RB9 lib=101 reach=0 failed: reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain 
+F-M2 lib=101 reach=101 failed: reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies reach_gate_all_pairs 
+F-M3 lib=101 reach=0 failed: reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header reach::tests::r10_net_fails_closed_for_any_unit 
+F-S3a lib=101 reach=0 failed: reach::tests::s3_none_owner_templated_unknown_and_explicit_instantiation_extent 
+F-S3b lib=101 reach=101 failed: reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders reach::tests::s3_none_owner_templated_unknown_and_explicit_instantiation_extent reach_gate_all_pairs 
+F-macro lib=101 reach=0 failed: reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders reach::tests::adv_m2_macro_two_decls_same_call_site 
+F-skipbody lib=101 reach=0 failed: reach::tests::adv_m3_skipped_derived_cross_file_body_span 
+O1-unowned lib=101 reach=101 failed: reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders reach_gate_all_pairs 
+O2-templ lib=0 reach=101 failed: reach_gate_all_pairs 
+O3-noskip lib=101 reach=0 failed: reach::tests::adv_m3_skipped_derived_cross_file_body_span reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header 
+O4-friendskip lib=0 reach=101 failed: reach_gate_all_pairs 
+O5-withinowner lib=0 reach=0 failed: 
+O6-macroinner lib=101 reach=0 failed: reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders 
+O7-split lib=0 reach=0 failed: 
+O8-defarg lib=0 reach=101 failed: reach_gate_all_pairs 
+DONE
+P1-bothunowned lib=0 reach=0 failed: 
+P2-nontempl lib=0 reach=101 failed: reach_gate_all_pairs 
+DONE

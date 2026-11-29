@@ -1,0 +1,36 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.90s
+     Running tests/differ.rs (/build/slip-helper/target-rev-122c/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=partial-spec: 7 of 2735 directories
+differ: 7 run, 0 skipped, 2 failed
+
+thread 'differ' (29383) panicked at crates/slip_digest/tests/common/mod.rs:1119:13:
+2 of 7 failed:
+differ/_/spelling-redecl-partial-spec-args: expected but not seen: [Changed("P<type-parameter-0-0 *, sizeof(f(T()))>")]
+seen but not expected: [Added("f(long)")]
+
+differ/_/spelling-redecl-partial-spec-requires: expected but not seen: [Changed("use()")]
+seen but not expected: [Added("f(long)")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+EXIT 101

@@ -1,0 +1,5 @@
+base probe=0
+O5-withinowner probe=0
+P1-bothunowned probe=0
+P2-nontempl probe=0
+DONE

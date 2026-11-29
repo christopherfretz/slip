@@ -1,0 +1,21 @@
+   Compiling slip_model v0.0.0 (/build/slip-helper/rev-122c-main/crates/slip_model)
+   Compiling slip_kiln v0.0.0 (/build/slip-helper/rev-122c-main/crates/slip_kiln)
+   Compiling slip_spelling v0.0.0 (/build/slip-helper/rev-122c-main/crates/slip_spelling)
+   Compiling slip_cdb v0.0.0 (/build/slip-helper/rev-122c-main/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/build/slip-helper/rev-122c-main/crates/slip_verify)
+   Compiling slip_digest v0.0.0 (/build/slip-helper/rev-122c-main/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.55s
+     Running tests/zz_dump.rs (/build/slip-helper/target-rev-122c-main/debug/deps/zz_dump-ee5551d2ff484db9)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test zz_dump ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.86s
+
+EXIT 0

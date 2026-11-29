@@ -1,0 +1,96 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+warning: unnecessary parentheses around block return value
+    --> crates/slip_digest/src/reach.rs:1628:21
+     |
+1628 |                     (is_resolved_kind || is_widened)
+     |                     ^                              ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+1628 -                     (is_resolved_kind || is_widened)
+1628 +                     is_resolved_kind || is_widened
+     |
+
+warning: `slip_digest` (lib test) generated 1 warning (run `cargo fix --lib -p slip_digest --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 14.90s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 38 tests
+test reach::tests::adv_m2_generic_lambda_instantiation_owner_isolation ... ok
+test reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders ... ok
+test reach::tests::adv_m2_outer_template_head_requires_in_expr_owner_map ... ok
+test reach::tests::adv_m2_friend_target_type_in_expr_owner_map ... ok
+test reach::tests::adv_m2_macro_two_decls_same_call_site ... ok
+test reach::tests::adv_m2_s1_var_tmpl_redecl_and_multi_owner_expr_map ... ok
+test reach::tests::audited_policy_covers_all_dependent_lookup_kinds ... ok
+test reach::tests::classify_fails_closed_on_mismatched_kind_at_same_loc ... ok
+test reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup ... FAILED
+test reach::tests::adv_m2_m3_nested_anon_inline_nsdmi_default_arg_and_skipped_inner ... ok
+test reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header ... ok
+test reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan ... FAILED
+test reach::tests::adv_m3_skipped_derived_cross_file_body_span ... ok
+test reach::tests::fold_expansion_copy_accounted ... ok
+test reach::tests::must_fix_c_non_dependent_evaluated_drops_lookup_kinds_and_none_owner ... ok
+test reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies ... FAILED
+test reach::tests::must_fix_b_pattern_copy_same_loc_requires_larger_expr_id ... ok
+test reach::tests::every_verdict_class_is_reached ... ok
+test reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders ... ok
+test reach::tests::must_fix_a_sema_resolved_lookup_does_not_hide_live_lookup ... ok
+test reach::tests::adv_s1_redecl_include_macro_scopes_and_both_orders ... ok
+test reach::tests::r10_net_fails_closed_for_any_unit ... ok
+test reach::tests::net_catches_hole_1_when_rule_13_disabled ... ok
+test reach::tests::r12_fold_oper_set_check ... ok
+test reach::tests::r11_pseudo_destructor_auditing ... ok
+test reach::tests::record_marks_back_referenced_expression ... ok
+test reach::tests::r13_recovery_parent_accounts_error_node ... ok
+test reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net ... ok
+test reach::tests::net_uses_stream_predicate_for_generic_lambda_g1 ... ok
+test reach::tests::record_on_equals_record_off ... ok
+test reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain ... ok
+test reach::tests::s2_rb2_orphan_widened_requires_larger_expr_id ... ok
+test reach::tests::s2_rb8_locator_body_span_outside_header_extent ... ok
+test reach::tests::s2_rb7_locator_skips_implicit_instantiation_extent ... ok
+test reach::tests::s3_none_owner_templated_unknown_and_explicit_instantiation_extent ... ok
+test reach::tests::s1_q4g_redecl_skips_instantiated_member_template ... ok
+test reach::tests::should_fix_dropped_guards_and_node_marks_after_facts ... ok
+test reach::tests::unaccounted_hole_fails_closed_and_net_catches_it ... ok
+
+failures:
+
+---- reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup stdout ----
+
+thread 'reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup' (58905) panicked at crates/slip_digest/src/reach.rs:4417:13:
+templated forward decl on line 2 must fail closed when Rule 13 off, got unreached=[UnreachedNode { expr: ExprId(2), kind: UnresolvedLookupExpr, deps: ExprDeps(7), class: ReadElsewhere, construct: SemaResolvedLookup, file: [109, 97, 105, 110, 46, 99, 112, 112], line: 2, column: 40, unit_name: Some("template <class> char (*)[v<T>] g(type-parameter-0-0)"), unit_key: Some(Digest(a028f96e07a89db006fbffb10aaabdb4952579a96b90a75edc3c1c675c4967f5)), unit_indeterminate: false, unit_templated: true, parent_summary: "orphan", same_loc_reached: [DeclRefExpr], has_error_dep: false }, UnreachedNode { expr: ExprId(9), kind: UnresolvedLookupExpr, deps: ExprDeps(0), class: ReadElsewhere, construct: SemaResolvedLookup, file: [109, 97, 105, 110, 46, 99, 112, 112], line: 4, column: 17, unit_name: Some("u"), unit_key: Some(Digest(a83725c71e14f36b36807d0a8434981e8505a8ff9e28b90c6eb3625ce536ca68)), unit_indeterminate: false, unit_templated: false, parent_summary: "orphan", same_loc_reached: [DeclRefExpr, ImplicitCastExpr], has_error_dep: false }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup' (58905) panicked at crates/slip_digest/src/reach.rs:2296:10:
+snippet parses: "the callback panicked: templated forward decl on line 2 must fail closed when Rule 13 off, got unreached=[UnreachedNode { expr: ExprId(2), kind: UnresolvedLookupExpr, deps: ExprDeps(7), class: ReadElsewhere, construct: SemaResolvedLookup, file: [109, 97, 105, 110, 46, 99, 112, 112], line: 2, column: 40, unit_name: Some(\"template <class> char (*)[v<T>] g(type-parameter-0-0)\"), unit_key: Some(Digest(a028f96e07a89db006fbffb10aaabdb4952579a96b90a75edc3c1c675c4967f5)), unit_indeterminate: false, unit_templated: true, parent_summary: \"orphan\", same_loc_reached: [DeclRefExpr], has_error_dep: false }, UnreachedNode { expr: ExprId(9), kind: UnresolvedLookupExpr, deps: ExprDeps(0), class: ReadElsewhere, construct: SemaResolvedLookup, file: [109, 97, 105, 110, 46, 99, 112, 112], line: 4, column: 17, unit_name: Some(\"u\"), unit_key: Some(Digest(a83725c71e14f36b36807d0a8434981e8505a8ff9e28b90c6eb3625ce536ca68)), unit_indeterminate: false, unit_templated: false, parent_summary: \"orphan\", same_loc_reached: [DeclRefExpr, ImplicitCastExpr], has_error_dep: false }]"
+
+---- reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan stdout ----
+
+thread 'reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan' (58887) panicked at crates/slip_digest/src/reach.rs:3817:13:
+expected >=3 unaccounted lookups across orphan/paren/call in hdr.h, got: [UnreachedNode { expr: ExprId(2), kind: UnresolvedLookupExpr, deps: ExprDeps(7), class: Unaccounted, construct: Unaccounted, file: [104, 100, 114, 46, 104], line: 6, column: 1, unit_name: Some("template <class> decltype((f<T>)) g_par(type-parameter-0-0)"), unit_key: Some(Digest(e673d11acd4411f17231618228f0b5b63f6ec252db430b456b5021b02e260b2a)), unit_indeterminate: false, unit_templated: true, parent_summary: "ParenExpr(unreached)", same_loc_reached: [DeclRefExpr], has_error_dep: false }, UnreachedNode { expr: ExprId(4), kind: UnresolvedLookupExpr, deps: ExprDeps(0), class: Unaccounted, construct: Unaccounted, file: [104, 100, 114, 46, 104], line: 7, column: 1, unit_name: Some("template <class> decltype(f(t)) g_call(type-parameter-0-0)"), unit_key: Some(Digest(1b0d52bd5eddd66e56abb7d40a88be793f813beb3ab5cef0556ff0a5316e4040)), unit_indeterminate: false, unit_templated: true, parent_summary: "CallExpr(unreached)", same_loc_reached: [DeclRefExpr, ImplicitCastExpr, CallExpr], has_error_dep: false }]
+
+thread 'reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan' (58887) panicked at crates/slip_digest/src/reach.rs:3736:10:
+snippet parses: "the callback panicked: expected >=3 unaccounted lookups across orphan/paren/call in hdr.h, got: [UnreachedNode { expr: ExprId(2), kind: UnresolvedLookupExpr, deps: ExprDeps(7), class: Unaccounted, construct: Unaccounted, file: [104, 100, 114, 46, 104], line: 6, column: 1, unit_name: Some(\"template <class> decltype((f<T>)) g_par(type-parameter-0-0)\"), unit_key: Some(Digest(e673d11acd4411f17231618228f0b5b63f6ec252db430b456b5021b02e260b2a)), unit_indeterminate: false, unit_templated: true, parent_summary: \"ParenExpr(unreached)\", same_loc_reached: [DeclRefExpr], has_error_dep: false }, UnreachedNode { expr: ExprId(4), kind: UnresolvedLookupExpr, deps: ExprDeps(0), class: Unaccounted, construct: Unaccounted, file: [104, 100, 114, 46, 104], line: 7, column: 1, unit_name: Some(\"template <class> decltype(f(t)) g_call(type-parameter-0-0)\"), unit_key: Some(Digest(1b0d52bd5eddd66e56abb7d40a88be793f813beb3ab5cef0556ff0a5316e4040)), unit_indeterminate: false, unit_templated: true, parent_summary: \"CallExpr(unreached)\", same_loc_reached: [DeclRefExpr, ImplicitCastExpr, CallExpr], has_error_dep: false }]"
+
+---- reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies stdout ----
+
+thread 'reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies' (58928) panicked at crates/slip_digest/src/reach.rs:3309:17:
+assertion `left == right` failed: a3_orphan_declref: instantiation copy at same Loc must NOT hide live orphan/wrapper lookup: UnreachedNode { expr: ExprId(1), kind: UnresolvedLookupExpr, deps: ExprDeps(7), class: ReadElsewhere, construct: SemaResolvedLookup, file: [109, 97, 105, 110, 46, 99, 112, 112], line: 2, column: 42, unit_name: Some("template <class> decltype(f<T>) * g(type-parameter-0-0)"), unit_key: Some(Digest(5ff26513ed8a4b3fddef56dc1e0188e662b34f00f1d5c81fe1eafb9e11f4cc4e)), unit_indeterminate: false, unit_templated: true, parent_summary: "orphan", same_loc_reached: [DeclRefExpr], has_error_dep: false }
+  left: (ReadElsewhere, SemaResolvedLookup)
+ right: (Unaccounted, Unaccounted)
+
+thread 'reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies' (58928) panicked at crates/slip_digest/src/reach.rs:2296:10:
+snippet parses: "the callback panicked: assertion `left == right` failed: a3_orphan_declref: instantiation copy at same Loc must NOT hide live orphan/wrapper lookup: UnreachedNode { expr: ExprId(1), kind: UnresolvedLookupExpr, deps: ExprDeps(7), class: ReadElsewhere, construct: SemaResolvedLookup, file: [109, 97, 105, 110, 46, 99, 112, 112], line: 2, column: 42, unit_name: Some(\"template <class> decltype(f<T>) * g(type-parameter-0-0)\"), unit_key: Some(Digest(5ff26513ed8a4b3fddef56dc1e0188e662b34f00f1d5c81fe1eafb9e11f4cc4e)), unit_indeterminate: false, unit_templated: true, parent_summary: \"orphan\", same_loc_reached: [DeclRefExpr], has_error_dep: false }\n  left: (ReadElsewhere, SemaResolvedLookup)\n right: (Unaccounted, Unaccounted)"
+
+
+failures:
+    reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan
+    reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup
+    reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies
+
+test result: FAILED. 35 passed; 3 failed; 0 ignored; 0 measured; 362 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p slip_digest --lib`

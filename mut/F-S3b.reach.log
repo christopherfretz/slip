@@ -1,0 +1,67 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.76s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test unaccounted_node_fails_with_place ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test reach_gate_all_pairs ... FAILED
+test reach_stdlib_units ... ok
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4204, sides=8292, audited=4679, unreached=2671, unaccounted=35, unowned_unaccounted=35, tu_wide_triggers=19, net_refusals=647, max_bitset=1264B, walk_off=16090.8ms, walk_on=14206.2ms
+
+thread 'reach_gate_all_pairs' (55742) panicked at crates/slip_digest/tests/reach.rs:215:5:
+reach gate found 35 unaccounted unreached audited node(s):
+  equal/_/operands-namespace-qualifier-added (A): main.cpp:13:43 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-decl-holders (A): main.cpp:30:27 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-decl-holders (B): main.cpp:30:27 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:12:24 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:14:30 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:16:26 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:18:23 UnresolvedLookupExpr (expr=33, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:20:26 UnresolvedLookupExpr (expr=48, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:24:27 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:27:28 UnresolvedLookupExpr (expr=74, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:12:24 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:14:30 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:16:26 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:18:23 UnresolvedLookupExpr (expr=33, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:20:26 UnresolvedLookupExpr (expr=48, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:24:27 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:27:28 UnresolvedLookupExpr (expr=74, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (A): main.cpp:13:44 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (A): main.cpp:15:53 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (A): main.cpp:18:44 UnresolvedLookupExpr (expr=41, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (B): main.cpp:13:44 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (B): main.cpp:15:53 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (B): main.cpp:18:44 UnresolvedLookupExpr (expr=41, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-ord-sites (A): main.cpp:47:33 UnresolvedLookupExpr (expr=325, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-ord-sites (B): main.cpp:47:33 UnresolvedLookupExpr (expr=325, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c01 (A): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c01 (B): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c02 (A): main.cpp:14:51 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c02 (B): main.cpp:14:51 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c03 (A): main.cpp:14:54 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c03 (B): main.cpp:14:54 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c27 (A): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/operands-unread-a1-c27 (B): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/spelling-decl-explicit-instantiation (A): main.cpp:12:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+  differ/_/spelling-decl-explicit-instantiation (B): main.cpp:12:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.51s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`

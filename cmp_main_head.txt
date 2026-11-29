@@ -1,0 +1,125 @@
+only first 0 []
+only second 20
+differ 34
+== probes/a1_first.cpp b=true t=false
+  - probes/a1_first.cpp b=true t=false template <class> decltype(f(t)) g(type-parameter-0-0) | Digest(74096133531c400ccc8215f47bbc309679bc262d434b02b749ef6afe434df5d1) 0
+  + probes/a1_first.cpp b=true t=false template <class> decltype(f(t)) g(type-parameter-0-0) | Digest(15830932b6a9037d8b91fcca249bf407d169e402dc8383d8c14414b3bc791383) 0
+== probes/a1_first.cpp b=true t=true
+  - probes/a1_first.cpp b=true t=true template <class> decltype(f(t)) g(type-parameter-0-0) | Digest(74096133531c400ccc8215f47bbc309679bc262d434b02b749ef6afe434df5d1) 0
+  + probes/a1_first.cpp b=true t=true template <class> decltype(f(t)) g(type-parameter-0-0) | Digest(15830932b6a9037d8b91fcca249bf407d169e402dc8383d8c14414b3bc791383) 0
+== probes/a3_orphan_declref.cpp b=true t=false
+  - probes/a3_orphan_declref.cpp b=true t=false template <class> decltype(f<T>) * g(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/a3_orphan_declref.cpp b=true t=false template <class> decltype(f<T>) * g(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/a3_orphan_declref.cpp b=true t=true
+  - probes/a3_orphan_declref.cpp b=true t=true template <class> decltype(f<T>) * g(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/a3_orphan_declref.cpp b=true t=true template <class> decltype(f<T>) * g(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/a4_orphan_widened.cpp b=true t=false
+  - probes/a4_orphan_widened.cpp b=true t=false template <class> decltype(f<T>) * S::m(type-parameter-1-0) | Digest(fdf4919ad5a796a91640dd9da728653e9acc2119cc6ba10742da314bfa4c2303) 0
+  + probes/a4_orphan_widened.cpp b=true t=false template <class> decltype(f<T>) * S::m(type-parameter-1-0) | Digest(aab63c7b7b8a6811e29a2be5ef05a8f5ba404f77a09f7221a09c541dd4f9ba5a) 0
+== probes/a4_orphan_widened.cpp b=true t=true
+  - probes/a4_orphan_widened.cpp b=true t=true template <class> decltype(f<T>) * S::m(type-parameter-1-0) | Digest(fdf4919ad5a796a91640dd9da728653e9acc2119cc6ba10742da314bfa4c2303) 0
+  + probes/a4_orphan_widened.cpp b=true t=true template <class> decltype(f<T>) * S::m(type-parameter-1-0) | Digest(aab63c7b7b8a6811e29a2be5ef05a8f5ba404f77a09f7221a09c541dd4f9ba5a) 0
+== probes/a5_addr.cpp b=true t=false
+  - probes/a5_addr.cpp b=true t=false template <class> decltype(&f<T>) g(type-parameter-0-0) | Digest(4248e5ec39bbacc77db40264f52cb94ce23d435284d40a891f372be968c81702) 0
+  + probes/a5_addr.cpp b=true t=false template <class> decltype(&f<T>) g(type-parameter-0-0) | Digest(6d22c5d4fefad4534c614bcaf39058b51631bae89f7395d90b9c9bb72afd81e2) 0
+== probes/a5_addr.cpp b=true t=true
+  - probes/a5_addr.cpp b=true t=true template <class> decltype(&f<T>) g(type-parameter-0-0) | Digest(4248e5ec39bbacc77db40264f52cb94ce23d435284d40a891f372be968c81702) 0
+  + probes/a5_addr.cpp b=true t=true template <class> decltype(&f<T>) g(type-parameter-0-0) | Digest(6d22c5d4fefad4534c614bcaf39058b51631bae89f7395d90b9c9bb72afd81e2) 0
+== probes/a6_paren_orphan.cpp b=true t=false
+  - probes/a6_paren_orphan.cpp b=true t=false template <class> decltype((f<T>)) g(type-parameter-0-0) | Digest(fc1f18ad72a914f5a6922a25306f5bad2f90f58bf8164a92d94866909affef74) 0
+  + probes/a6_paren_orphan.cpp b=true t=false template <class> decltype((f<T>)) g(type-parameter-0-0) | Digest(1fbbde07ed6a40323a1eff5b0cf96dbf76933d9c153270ef828315ee726b9a07) 0
+== probes/a6_paren_orphan.cpp b=true t=true
+  - probes/a6_paren_orphan.cpp b=true t=true template <class> decltype((f<T>)) g(type-parameter-0-0) | Digest(fc1f18ad72a914f5a6922a25306f5bad2f90f58bf8164a92d94866909affef74) 0
+  + probes/a6_paren_orphan.cpp b=true t=true template <class> decltype((f<T>)) g(type-parameter-0-0) | Digest(1fbbde07ed6a40323a1eff5b0cf96dbf76933d9c153270ef828315ee726b9a07) 0
+== probes/e4_requires.cpp b=true t=false
+  - probes/e4_requires.cpp b=true t=false template <class> requires (sizeof (&f<T>) > 0) void g(type-parameter-0-0) | Digest(5a566040437dd38628e575f35ca9e91bcc82882ae14203c4596704a3cf796ee4) 0
+  + probes/e4_requires.cpp b=true t=false template <class> requires (sizeof (&f<T>) > 0) void g(type-parameter-0-0) | Digest(2d4cf7641828dbc464a7cd485a848d60c2c4650cd04becd0307ced0ea8b629c1) 0
+== probes/e4_requires.cpp b=true t=true
+  - probes/e4_requires.cpp b=true t=true template <class> requires (sizeof (&f<T>) > 0) void g(type-parameter-0-0) | Digest(5a566040437dd38628e575f35ca9e91bcc82882ae14203c4596704a3cf796ee4) 0
+  + probes/e4_requires.cpp b=true t=true template <class> requires (sizeof (&f<T>) > 0) void g(type-parameter-0-0) | Digest(2d4cf7641828dbc464a7cd485a848d60c2c4650cd04becd0307ced0ea8b629c1) 0
+== probes/e5_noexcept.cpp b=true t=false
+  - probes/e5_noexcept.cpp b=true t=false template <class> void g(type-parameter-0-0) | Digest(d854071ed1809c5b31b71a70600ca18ff7955f4ad7a77c262a81297ebf97b299) 0
+  + probes/e5_noexcept.cpp b=true t=false template <class> void g(type-parameter-0-0) | Digest(0868ef975200ff7faebbb19b81ddacaefe1b0687c47a907ca9ecbb9c40b7e8b8) 0
+== probes/e5_noexcept.cpp b=true t=true
+  - probes/e5_noexcept.cpp b=true t=true template <class> void g(type-parameter-0-0) | Digest(d854071ed1809c5b31b71a70600ca18ff7955f4ad7a77c262a81297ebf97b299) 0
+  + probes/e5_noexcept.cpp b=true t=true template <class> void g(type-parameter-0-0) | Digest(0868ef975200ff7faebbb19b81ddacaefe1b0687c47a907ca9ecbb9c40b7e8b8) 0
+== probes/e9_macro2.cpp b=true t=false
+  - probes/e9_macro2.cpp b=true t=false template <class> decltype(f<T>) * g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/e9_macro2.cpp b=true t=false template <class> decltype(f<T>) * g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/e9_macro2.cpp b=true t=false template <class> decltype(f<T>) * g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/e9_macro2.cpp b=true t=false template <class> decltype(f<T>) * g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/e9_macro2.cpp b=true t=true
+  - probes/e9_macro2.cpp b=true t=true template <class> decltype(f<T>) * g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/e9_macro2.cpp b=true t=true template <class> decltype(f<T>) * g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/e9_macro2.cpp b=true t=true template <class> decltype(f<T>) * g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/e9_macro2.cpp b=true t=true template <class> decltype(f<T>) * g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k1_macro_two_plus_nested.cpp b=true t=false
+  - probes/k1_macro_two_plus_nested.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k1_macro_two_plus_nested.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k1_macro_two_plus_nested.cpp b=true t=false template <class> decltype(f<T>) * ns::g3(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k1_macro_two_plus_nested.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k1_macro_two_plus_nested.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k1_macro_two_plus_nested.cpp b=true t=false template <class> decltype(f<T>) * ns::g3(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k1_macro_two_plus_nested.cpp b=true t=true
+  - probes/k1_macro_two_plus_nested.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k1_macro_two_plus_nested.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k1_macro_two_plus_nested.cpp b=true t=true template <class> decltype(f<T>) * ns::g3(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k1_macro_two_plus_nested.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k1_macro_two_plus_nested.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k1_macro_two_plus_nested.cpp b=true t=true template <class> decltype(f<T>) * ns::g3(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k2_same_line_twice.cpp b=true t=false
+  - probes/k2_same_line_twice.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k2_same_line_twice.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k2_same_line_twice.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k2_same_line_twice.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k2_same_line_twice.cpp b=true t=true
+  - probes/k2_same_line_twice.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k2_same_line_twice.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k2_same_line_twice.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k2_same_line_twice.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k4_two_args_split.cpp b=true t=false
+  - probes/k4_two_args_split.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k4_two_args_split.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k4_two_args_split.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k4_two_args_split.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k4_two_args_split.cpp b=true t=true
+  - probes/k4_two_args_split.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k4_two_args_split.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k4_two_args_split.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k4_two_args_split.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k5_id_macro.cpp b=true t=false
+  - probes/k5_id_macro.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k5_id_macro.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k5_id_macro.cpp b=true t=false template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k5_id_macro.cpp b=true t=false template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/k5_id_macro.cpp b=true t=true
+  - probes/k5_id_macro.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  - probes/k5_id_macro.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/k5_id_macro.cpp b=true t=true template <class> decltype(f<T>) * ns::g1(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+  + probes/k5_id_macro.cpp b=true t=true template <class> decltype(f<T>) * ns::g2(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/m7_fwd_tail_macro_arg.cpp b=true t=false
+  - probes/m7_fwd_tail_macro_arg.cpp b=true t=false template <class> decltype(f<T>) * ns::g(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/m7_fwd_tail_macro_arg.cpp b=true t=false template <class> decltype(f<T>) * ns::g(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/m7_fwd_tail_macro_arg.cpp b=true t=true
+  - probes/m7_fwd_tail_macro_arg.cpp b=true t=true template <class> decltype(f<T>) * ns::g(type-parameter-0-0) | Digest(888fdca7c0e44f9335b65f894adcec9baa284158c34a39537b4ec3e7760b296d) 0
+  + probes/m7_fwd_tail_macro_arg.cpp b=true t=true template <class> decltype(f<T>) * ns::g(type-parameter-0-0) | Digest(376b18cc8c085f4660ffe996ddbc81ff4af607c626b583f0dcdcac686cf8112b) 0
+== probes/q2_derived_ns.cpp b=true t=false
+  - probes/q2_derived_ns.cpp b=true t=false template <class> decltype(f(u)) ns::O<char>::g(type-parameter-0-0) | Digest(1825ac9ada52919f9f0f2e2b0b10a938fc7b504803f7281e04d8aa28382e1058) 0
+  + probes/q2_derived_ns.cpp b=true t=false template <class> decltype(f(u)) ns::O<char>::g(type-parameter-0-0) | Digest(8bce16f0b3ee6c5a3a9e3879b3d7cd0864fd625ce1dbe2171cee837e63978d3f) 0
+== probes/q2_derived_ns.cpp b=true t=true
+  - probes/q2_derived_ns.cpp b=true t=true template <class> decltype(f(u)) ns::O<char>::g(type-parameter-0-0) | Digest(1825ac9ada52919f9f0f2e2b0b10a938fc7b504803f7281e04d8aa28382e1058) 0
+  + probes/q2_derived_ns.cpp b=true t=true template <class> decltype(f(u)) ns::O<char>::g(type-parameter-0-0) | Digest(8bce16f0b3ee6c5a3a9e3879b3d7cd0864fd625ce1dbe2171cee837e63978d3f) 0
+== probes/q2_derived_tu.cpp b=true t=false
+  - probes/q2_derived_tu.cpp b=true t=false template <class> decltype(f(u)) O<char>::g(type-parameter-0-0) | Digest(a9fe369fe405412cde068bbc9abdfd8b68cdf4397d97dec05f53f0df248df9dc) 0
+  + probes/q2_derived_tu.cpp b=true t=false template <class> decltype(f(u)) O<char>::g(type-parameter-0-0) | Digest(b75d1b84869c12e9d6e18661af91d1200f8925a7cc07ca51732164ea2e174f5a) 0
+== probes/q2_derived_tu.cpp b=true t=true
+  - probes/q2_derived_tu.cpp b=true t=true template <class> decltype(f(u)) O<char>::g(type-parameter-0-0) | Digest(a9fe369fe405412cde068bbc9abdfd8b68cdf4397d97dec05f53f0df248df9dc) 0
+  + probes/q2_derived_tu.cpp b=true t=true template <class> decltype(f(u)) O<char>::g(type-parameter-0-0) | Digest(b75d1b84869c12e9d6e18661af91d1200f8925a7cc07ca51732164ea2e174f5a) 0
+== probes/q4g_nested_class_tmpl.cpp b=true t=false
+  - probes/q4g_nested_class_tmpl.cpp b=true t=false template <class> decltype(f(u)) O::g(type-parameter-1-0) | Digest(e0f577e74c65b6a649d5a72119fb083b5989da0ac9f3b053604d98d646f35064) 0
+  + probes/q4g_nested_class_tmpl.cpp b=true t=false template <class> decltype(f(u)) O::g(type-parameter-1-0) | Digest(305dccc68f826c7e41fa26cefcef87e59d2de415fbbc6612413d0f2c325cdfda) 0
+== probes/q4g_nested_class_tmpl.cpp b=true t=true
+  - probes/q4g_nested_class_tmpl.cpp b=true t=true template <class> decltype(f(u)) O::g(type-parameter-1-0) | Digest(e0f577e74c65b6a649d5a72119fb083b5989da0ac9f3b053604d98d646f35064) 0
+  + probes/q4g_nested_class_tmpl.cpp b=true t=true template <class> decltype(f(u)) O::g(type-parameter-1-0) | Digest(305dccc68f826c7e41fa26cefcef87e59d2de415fbbc6612413d0f2c325cdfda) 0
+== stdlib-small
+== stdlib-broad

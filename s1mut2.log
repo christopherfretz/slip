@@ -1,0 +1,28 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.65s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+test reach::tests::s1_q4g_redecl_skips_instantiated_member_template ... FAILED
+
+failures:
+
+---- reach::tests::s1_q4g_redecl_skips_instantiated_member_template stdout ----
+
+thread 'reach::tests::s1_q4g_redecl_skips_instantiated_member_template' (11416) panicked at crates/slip_digest/src/reach.rs:3386:13:
+assertion `left == right` failed: S1/RB10: O<char>::g must not emit Fact::Redecl from instantiated in-class decl
+  left: Digest(b75d1b84869c12e9d6e18661af91d1200f8925a7cc07ca51732164ea2e174f5a)
+ right: Digest(a9fe369fe405412cde068bbc9abdfd8b68cdf4397d97dec05f53f0df248df9dc)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'reach::tests::s1_q4g_redecl_skips_instantiated_member_template' (11416) panicked at crates/slip_digest/src/reach.rs:2321:10:
+snippet parses: "the callback panicked: assertion `left == right` failed: S1/RB10: O<char>::g must not emit Fact::Redecl from instantiated in-class decl\n  left: Digest(b75d1b84869c12e9d6e18661af91d1200f8925a7cc07ca51732164ea2e174f5a)\n right: Digest(a9fe369fe405412cde068bbc9abdfd8b68cdf4397d97dec05f53f0df248df9dc)"
+
+
+failures:
+    reach::tests::s1_q4g_redecl_skips_instantiated_member_template
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+EXIT 101

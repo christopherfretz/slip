@@ -1,0 +1,34 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.68s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test unaccounted_node_fails_with_place ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test reach_gate_all_pairs ... FAILED
+test reach_stdlib_units ... ok
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4204, sides=8292, audited=4679, unreached=2671, unaccounted=0, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=0, max_bitset=1264B, walk_off=16361.7ms, walk_on=13758.6ms
+
+thread 'reach_gate_all_pairs' (90810) panicked at crates/slip_digest/tests/reach.rs:239:9:
+assertion `left == right` failed: reach audit table changed vs /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest/tests/reach/expected.txt; if intentional, re-bless with SLIP_BLESS=1
+  left: "# Blessed reach audit summary over all pair directories (WP-122 item 4).\n# Format: <class> <construct> <count> <example>\n# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach\nread_elsewhere sema_resolved_lookup 2253 equal/_/auto-deduced-specialization (A) main.cpp:4:10\nread_elsewhere sema_resolved_member 178 equal/_/operands-relocated-b3 (A) main.cpp:12:22\nread_elsewhere unit_already_indeterminate 211 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77\nnot_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50\ninstantiation_copy pattern_copy_same_loc 28 differ/ExprKind/FunctionParmPackExpr (A) main.cpp:7:99\n"
+ right: "# Blessed reach audit summary over all pair directories (WP-122 item 4).\n# Format: <class> <construct> <count> <example>\n# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach\nread_elsewhere sema_resolved_lookup 2163 equal/_/auto-deduced-specialization (A) main.cpp:4:10\nread_elsewhere sema_resolved_member 178 equal/_/operands-relocated-b3 (A) main.cpp:12:22\nread_elsewhere unit_already_indeterminate 211 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77\nnot_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50\ninstantiation_copy pattern_copy_same_loc 118 equal/_/name-value-instantiated-member (A) main.cpp:7:36\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.56s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`

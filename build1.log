@@ -1,0 +1,8 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.43s
+  Executable unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+  Executable tests/differ.rs (/build/slip-helper/target-rev-122c/debug/deps/differ-fe3d92d2fe448dfd)
+  Executable tests/equal.rs (/build/slip-helper/target-rev-122c/debug/deps/equal-318d2cc2392083ff)
+  Executable tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+  Executable tests/written_on_off.rs (/build/slip-helper/target-rev-122c/debug/deps/written_on_off-a2ebaa0cd023f017)
+EXIT 0
