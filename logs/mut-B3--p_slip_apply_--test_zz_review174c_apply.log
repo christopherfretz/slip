@@ -1,0 +1,68 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 1.73s
+     Running tests/zz_review174c_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_apply-13178dc08a8ba191)
+
+running 6 tests
+test zzc_layout_methods_with_insertions ... ok
+test zzc_mf1_variants ... ok
+test zzc_mf1_fr1_probes_now_fail_closed ... ok
+test zzc_q3_hand_differentials ... FAILED
+test zzc_q2_shapes ... ok
+test zzc_q3_root_vs_copy_differential ... ok
+
+failures:
+
+---- zzc_q3_hand_differentials stdout ----
+at-in-indent-copy-at-token:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+copy-mid-indent:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+copy-whole-line:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+nested-crlf:
+   root="  aa \r\n  G1;\r\nbb;\r\n  G2;\r\n  cc;\r\n"
+   copy="  aa \r\n  G1;\r\nbb;\r\n  G2;\r\n  cc;\r\n"
+split-at-adjacent:
+   root="  aa;\n  G1;\n  G2;\nbb;\n"
+   copy="  aa;\n  G1;\n  G2;\nbb;\n"
+after-at-copy-hi-before-eol:
+   root="  aa;\n  G1;\n  bb;\n"
+   copy="  aa;\n  G1;\n\n  bb;\n"
+after-at-copy-hi-mid-line:
+   root="  aa;\n  G1;\n bb;\n"
+   copy="  aa;\n  G1;\n bb;\n"
+depth2-splice:
+   root="x = 1; \\\n\n   G1;\n   G2;\n   aa bb;\n"
+   copy="x = 1; \\\n\n   G1;\n   G2;\n   aa bb;\n"
+copy-starts-at-splice-newline:
+   root="x = 1; \\\n\nG1;\nfoo;\n"
+   copy="x = 1; \\\nG1;\nfoo;\n"
+copy-starts-at-splice-cr:
+   root="x = 1; \\\r\n\r\nG1;\r\nfoo;\r\n"
+   copy="x = 1; \\\r\nG1;\r\nfoo;\r\n"
+copy-starts-at-splice-lf-of-crlf:
+   root="x = 1; \\\r\n\r\nG1;\r\nfoo;\r\n"
+   copy="x = 1; \\\r\nG1;\r\nfoo;\r\n"
+order-two-offsets:
+   root="  G1;\n  G2;\n  foo;\n"
+   copy="  G2;\n  G1;\n  foo;\n"
+
+thread 'zzc_q3_hand_differentials' (30713) panicked at crates/slip_apply/tests/zz_review174c_apply.rs:869:5:
+after-at-copy-hi-before-eol: root "  aa;\n  G1;\n  bb;\n" != copy "  aa;\n  G1;\n\n  bb;\n"
+copy-starts-at-splice-newline: root "x = 1; \\\n\nG1;\nfoo;\n" != copy "x = 1; \\\nG1;\nfoo;\n"
+copy-starts-at-splice-cr: root "x = 1; \\\r\n\r\nG1;\r\nfoo;\r\n" != copy "x = 1; \\\r\nG1;\r\nfoo;\r\n"
+copy-starts-at-splice-lf-of-crlf: root "x = 1; \\\r\n\r\nG1;\r\nfoo;\r\n" != copy "x = 1; \\\r\nG1;\r\nfoo;\r\n"
+order-two-offsets: root "  G1;\n  G2;\n  foo;\n" != copy "  G2;\n  G1;\n  foo;\n"
+
+
+failures:
+    zzc_q3_hand_differentials
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.71s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174c_apply`
+error: 1 target failed:
+    `-p slip_apply --test zz_review174c_apply`

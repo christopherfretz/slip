@@ -1,0 +1,64 @@
+warning: unused variable: `shift2`
+   --> crates/slip_apply/src/compose.rs:115:17
+    |
+115 |             let shift2 = shift1 + pending_ws.len() as u64;
+    |                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_shift2`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_apply` (lib) generated 1 warning (run `cargo fix --lib -p slip_apply` to apply 1 suggestion)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 1.80s
+     Running tests/zz_review174b_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174b_apply-e832d978c1f5e08f)
+
+running 8 tests
+test zzb_dependent_landings_with_insertions ... FAILED
+test zzb_dependent_piece_in_insertion_has_no_landing ... FAILED
+test zzb_dependent_landings_copy_path ... FAILED
+test zzb_eol_before_inside_after_spelled ... ok
+test zzb_inner_copy_conjuncts ... ok
+test zzb_s1_shapes ... ok
+test zzb_w1_exact_and_neighbourhood ... ok
+test zzb_generated_travel_counts_and_obligations ... FAILED
+
+failures:
+
+---- zzb_dependent_landings_with_insertions stdout ----
+
+thread 'zzb_dependent_landings_with_insertions' (19531) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:634:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+
+---- zzb_dependent_piece_in_insertion_has_no_landing stdout ----
+
+thread 'zzb_dependent_piece_in_insertion_has_no_landing' (19532) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:691:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- zzb_dependent_landings_copy_path stdout ----
+
+thread 'zzb_dependent_landings_copy_path' (19530) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:669:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+
+---- zzb_generated_travel_counts_and_obligations stdout ----
+zzb stats: {"build refused": 8128, "built": 16950, "built with a replace copy": 6727, "invalid": 14922, "oracleA cases": 21533}
+FAIL decision7: obligation != text: 37 cases; first:
+obligations [(11, 15, 1), (18, 22, 2), (29, 33, 6), (39, 43, 3), (46, 50, 6), (62, 66, 5), (68, 72, 1), (75, 79, 2), (87, 91, 5), (93, 97, 1), (100, 104, 2), (111, 115, 6), (123, 127, 4)] != text [(11, 15, 1), (18, 22, 2), (29, 33, 6), (39, 43, 3), (46, 50, 6), (63, 67, 5), (69, 73, 1), (76, 80, 2), (87, 91, 5), (93, 97, 1), (100, 104, 2), (111, 115, 6), (123, 127, 4)] in "t00 t01\tt05J001t07J002\n\tt05\n\tI006;\n t06R003;\n\tI006;\n  t06t04\n  I005;\nJ001t07J002 t04\n  I005;\nJ001t07J002\n\tt05\n\tI006;\n t06;\nJ004"
+set: [Edit { file: 0, lo: 7, hi: 11, pieces: [Copy(Place { file: 0, lo: 24, hi: 28 }), Copy(Place { file: 0, lo: 22, hi: 32 }), Spelled { key: Digest(0303030303030303030303030303030303030303030303030303030303030303), text: [82, 48, 48, 51] }], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 14, hi: 18, pieces: [Copy(Place { file: 0, lo: 28, hi: 32 }), Copy(Place { file: 0, lo: 19, hi: 23 })], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 22, hi: 23, pieces: [Identifier { text: [74, 48, 48, 49], key: Some(Digest(0101010101010101010101010101010101010101010101010101010101010101)) }, Copy(Place { file: 0, lo: 34, hi: 37 }), Identifier { text: [74, 48, 48, 50], key: Some(Digest(0202020202020202020202020202020202020202020202020202020202020202)) }], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 34, hi: 43, pieces: [Identifier { text: [74, 48, 48, 52], key: Some(Digest(0404040404040404040404040404040404040404040404040404040404040404)) }], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }]
+[InsertEdit { file: 0, at: 22, side: After, rank: 1, token: TokenRange { lo: 19, hi: 22 }, pieces: [Spelled { key: Digest(0505050505050505050505050505050505050505050505050505050505050505), text: [73, 48, 48, 53] }, Literal([59])], subjects: [Digest(1010101010101010101010101010101010101010101010101010101010101010)], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, InsertEdit { file: 0, at: 28, side: Before, rank: 0, token: TokenRange { lo: 29, hi: 32 }, pieces: [Spelled { key: Digest(0606060606060606060606060606060606060606060606060606060606060606), text: [73, 48, 48, 54] }, Literal([59])], subjects: [Digest(1010101010101010101010101010101010101010101010101010101010101010)], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }]
+
+
+thread 'zzb_generated_travel_counts_and_obligations' (19535) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:525:5:
+failures: ["decision7: obligation != text"]
+
+
+failures:
+    zzb_dependent_landings_copy_path
+    zzb_dependent_landings_with_insertions
+    zzb_dependent_piece_in_insertion_has_no_landing
+    zzb_generated_travel_counts_and_obligations
+
+test result: FAILED. 4 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.98s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174b_apply`
+error: 1 target failed:
+    `-p slip_apply --test zz_review174b_apply`

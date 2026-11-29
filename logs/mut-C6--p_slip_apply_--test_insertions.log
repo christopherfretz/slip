@@ -1,0 +1,83 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+warning: unused variable: `shift2`
+   --> crates/slip_apply/src/compose.rs:115:17
+    |
+115 |             let shift2 = shift1 + pending_ws.len() as u64;
+    |                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_shift2`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_apply` (lib) generated 1 warning (run `cargo fix --lib -p slip_apply` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 3.91s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174b/debug/deps/insertions-31e2a554894474dd)
+
+running 24 tests
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... FAILED
+test adv_consecutive_leading_insertions_in_copy_matches_root ... FAILED
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_indent_own_line ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_copy_indent_matches_root ... FAILED
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+patching file a.h
+test zzb_dependent_landings_copy_path ... ok
+test insert_patch_form ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test insert_travels_with_copy ... ok
+test zzb_inner_copy_conjuncts ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... ok
+
+failures:
+
+---- adv_cross_file_copy_splice_indent_and_inner_copy stdout ----
+
+thread 'adv_cross_file_copy_splice_indent_and_inner_copy' (11312) panicked at crates/slip_apply/tests/insertions.rs:1653:5:
+assertion `left == right` failed
+  left: [("G1;", Digest(b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1)), (" TAI", Digest(b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2))]
+ right: [("G1;", Digest(b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1)), ("TAIL", Digest(b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2))]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- adv_consecutive_leading_insertions_in_copy_matches_root stdout ----
+
+thread 'adv_consecutive_leading_insertions_in_copy_matches_root' (11311) panicked at crates/slip_apply/tests/insertions.rs:2038:5:
+assertion `left == right` failed
+  left: [(6, 9, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (18, 21, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (24, 27, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (34, 36, Digest(c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3))]
+ right: [(6, 9, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (18, 21, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (24, 27, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (38, 40, Digest(c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3))]
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (11321) panicked at crates/slip_apply/tests/insertions.rs:1931:5:
+assertion `left == right` failed: depth-3 obligations mismatch: "  G1;\n  G2;\n  foo + T1;\n  G1;\n  G2;\n    foo + T1;\n  G1;\n  G2;\n\t foo + T1;\nx = \\\r\n\n  G1;\n  G2;\n\t \t foo + T1;\r\n;\n  G1;\n  G2;\n\t foo + T1;\n"
+  left: [(2, 5, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (18, 20, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (26, 29, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (42, 44, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (52, 55, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (68, 70, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (84, 87, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (100, 102, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (113, 116, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (129, 131, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2))]
+ right: [(2, 5, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (20, 22, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (26, 29, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (46, 48, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (52, 55, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (70, 72, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (84, 87, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (104, 106, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (113, 116, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (131, 133, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2))]
+
+---- insert_copy_indent_matches_root stdout ----
+
+thread 'insert_copy_indent_matches_root' (11335) panicked at crates/slip_apply/tests/insertions.rs:1387:13:
+assertion `left == right` failed
+  left: "+ TA"
+ right: "TAIL"
+
+
+failures:
+    adv_consecutive_leading_insertions_in_copy_matches_root
+    adv_cross_file_copy_splice_indent_and_inner_copy
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    insert_copy_indent_matches_root
+
+test result: FAILED. 20 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

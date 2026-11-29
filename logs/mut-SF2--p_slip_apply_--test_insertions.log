@@ -1,0 +1,96 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 2.91s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174b/debug/deps/insertions-31e2a554894474dd)
+
+running 24 tests
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... FAILED
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... FAILED
+test adv_cross_file_copy_splice_indent_and_inner_copy ... FAILED
+test adv_line_splice_chains_macros_and_double_backslash ... FAILED
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... FAILED
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... FAILED
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... ok
+patching file a.h
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test zzb_inner_copy_conjuncts ... ok
+test insert_patch_form ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... ok
+
+failures:
+
+---- adv_consecutive_leading_insertions_in_copy_matches_root stdout ----
+
+thread 'adv_consecutive_leading_insertions_in_copy_matches_root' (25961) panicked at crates/slip_apply/tests/insertions.rs:1981:9:
+assertion `left == right` failed: consecutive leading insertions in copy must match root
+  left: "    G1;\n  G2;\n;\n"
+ right: "  G1;\n  G2;\n  ;\n"
+
+---- adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch stdout ----
+
+thread 'adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch' (25960) panicked at crates/slip_apply/tests/insertions.rs:2185:9:
+assertion `left == right` failed
+  left: [9, 32, 32, 9, 32, 32, 71, 59, 10, 105, 110, 116, 32, 120, 59]
+ right: [9, 32, 32, 71, 59, 10, 9, 32, 32, 105, 110, 116, 32, 120, 59]
+
+---- adv_cross_file_copy_splice_indent_and_inner_copy stdout ----
+
+thread 'adv_cross_file_copy_splice_indent_and_inner_copy' (25962) panicked at crates/slip_apply/tests/insertions.rs:1640:5:
+assertion `left == right` failed
+  left: "y = \\\n\t\r\n  G1;\r\nfoo + TAIL;\n"
+ right: "y = \\\n\r\n  G1;\r\n\tfoo + TAIL;\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- adv_line_splice_chains_macros_and_double_backslash stdout ----
+
+thread 'adv_line_splice_chains_macros_and_double_backslash' (25965) panicked at crates/slip_apply/tests/insertions.rs:1756:9:
+assertion `left == right` failed
+  left: "x = \\\r\n\\\r\n  \r\n  g;\r\nfoo;\r\n"
+ right: "x = \\\r\n\\\r\n\r\n  g;\r\n  foo;\r\n"
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (25967) panicked at crates/slip_apply/src/compose.rs:90:21:
+assertion failed: self.bytes.is_empty()
+
+---- insert_after_backslash_newline_splice_stays_on_own_line stdout ----
+
+thread 'insert_after_backslash_newline_splice_stays_on_own_line' (25971) panicked at crates/slip_apply/tests/insertions.rs:1303:5:
+assertion `left == right` failed: indented copy path after splice must match root
+  left: "x = \\\n  \n  g;\nfoo;\n"
+ right: "x = \\\n\n  g;\n  foo;\n"
+
+---- insert_copy_indent_matches_root stdout ----
+
+thread 'insert_copy_indent_matches_root' (25977) panicked at crates/slip_apply/tests/insertions.rs:1346:5:
+assertion `left == right` failed: copy path indent must match root
+  left: "    g;\nfoo;\n"
+ right: "  g;\n  foo;\n"
+
+
+failures:
+    adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch
+    adv_consecutive_leading_insertions_in_copy_matches_root
+    adv_cross_file_copy_splice_indent_and_inner_copy
+    adv_line_splice_chains_macros_and_double_backslash
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    insert_after_backslash_newline_splice_stays_on_own_line
+    insert_copy_indent_matches_root
+
+test result: FAILED. 17 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

@@ -1,0 +1,24 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 2.55s
+     Running tests/zz_review174c_reduce.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_reduce-71bc9f65cd032a8d)
+
+running 1 test
+test zzc_reduce_dependent_inside_insert_claim ... FAILED
+
+failures:
+
+---- zzc_reduce_dependent_inside_insert_claim stdout ----
+
+thread 'zzc_reduce_dependent_inside_insert_claim' (11060) panicked at crates/slip_reduce/tests/zz_review174c_reduce.rs:193:18:
+reduce accepted: tokens=Some(0) ins=1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    zzc_reduce_dependent_inside_insert_claim
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_reduce --test zz_review174c_reduce`
+error: 1 target failed:
+    `-p slip_reduce --test zz_review174c_reduce`

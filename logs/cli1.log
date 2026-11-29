@@ -1,0 +1,53 @@
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_verify)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_exec)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_kiln)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_script)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_cli)
+warning: duplicated attribute
+   --> crates/slip_cli/tests/zz_review174c_cli.rs:218:1
+    |
+218 | #[test]
+    | ^^^^^^^
+    |
+    = note: `#[warn(duplicate_macro_attributes)]` on by default
+
+warning: `slip_cli` (test "zz_review174c_cli") generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 15.64s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174b/debug/deps/insertions-a2ae069224309e90)
+
+running 4 tests
+test insert_spelled_carried_by_copy_obligation_holds ... ok
+test insert_spelled_obligation_holds ... ok
+test insert_at_directive_refused_by_slip_check ... ok
+test insert_spelled_obligation_unseen_fails ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests/zz_review174c_cli.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_cli-07bb207042e971ef)
+
+running 2 tests
+
+thread 'zzc_slip_check_dependent_with_insertions' (50003) panicked at crates/slip_cli/tests/zz_review174c_cli.rs:304:57:
+called `Result::unwrap()` on an `Err` value: Unrecognised("/build/slip-helper/zzc-174c/testroot/slip_cli/zz_review174c_cli.50000.18ec758780f7adbe/wp174-cli-zzc_dep-50000/store")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zzc_slip_check_dependent_with_insertions ... FAILED
+slip check: status=Some(3)
+stdout=
+stderr=slip: the edit set's declared changes: edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present
+
+test zzc_slip_check_dependent_with_insertions ... ok
+
+failures:
+
+failures:
+    zzc_slip_check_dependent_with_insertions
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_review174c_cli`
+error: 1 target failed:
+    `-p slip_cli --test zz_review174c_cli`
+EXIT=101

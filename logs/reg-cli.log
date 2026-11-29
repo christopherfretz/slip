@@ -1,0 +1,92 @@
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_verify)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_exec)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_kiln)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_digest)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_script)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_refactor)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 21.02s
+     Running tests/identifier_obligation.rs (/build/slip-helper/target-rev-174b/debug/deps/identifier_obligation-b1a9d92730299c53)
+
+running 2 tests
+test wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located ... ok
+test wp132_a_right_rename_with_identifier_pieces_holds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
+
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174b/debug/deps/insertions-a2ae069224309e90)
+
+running 4 tests
+test insert_spelled_obligation_holds ... ok
+test insert_spelled_carried_by_copy_obligation_holds ... ok
+test insert_at_directive_refused_by_slip_check ... ok
+test insert_spelled_obligation_unseen_fails ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/stages.rs (/build/slip-helper/target-rev-174b/debug/deps/stages-e0dba93d3f4e29a9)
+
+running 43 tests
+test s10_5_reduce_contested_site ... ok
+test s10_5_reduce_groups_line_of_a_divisible_request ... ok
+test s10_5_mixed_follower_refusal_prints_display ... ok
+test s10_5_reduce_instance_lines ... ok
+test s10_5_apply_unknown_result ... ok
+test s10_2_reduce_round_of_parse ... ok
+test s10_5_reduce_offset_when_the_file_changed ... ok
+test s10_5_reduce_shard_of_another_request ... ok
+work root /build/slip-helper/zzc-174c/testroot/slip_cli/stages.39975.18ec760ec7956185: does not fold
+folding root /build/slip-helper/target-rev-174b/tmp/folding/slip_cli/stages.39975.18ec760ec7956185: folds
+source tree /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_cli: folds
+test s10_5_reduce_report_lines_and_the_cut ... ok
+test s10_5_reduce_two_observers_agree ... ok
+test s11_5_folding_root ... ok
+test s10_5_journal_refused_by_reduce_and_apply ... ok
+test s2_1_a_forged_entry_through_a_link_is_refused_by_apply ... ok
+test s2_1_declared_changes_under_another_id_are_refused ... ok
+the volume of the work root /build/slip-helper/zzc-174c/testroot/slip_cli/stages.39975.18ec760ec7956185/wp075-volume-39975-21 is case-sensitive
+the volume of the folding root /Volumes/AgentWork/slip-helper/.build/folding/target-rev-174b/slip_cli/stages.39975.18ec760ec7956185/wp075-volume-39975-22 is case-insensitive
+test s2_1_the_volume_of_the_tests ... ok
+test s2_1_a_request_entry_that_does_not_exist ... ok
+test s2_1_a_plan_under_another_id_is_refused ... ok
+test s2_2_reduce_reads_the_selected_observers_only ... ok
+test s2_an_earlier_store_with_an_unfinished_write ... ok
+test s5_3_reduce_is_deterministic_across_j ... ok
+test s10_5_apply_result_prefix_of_two ... ok
+test s7_2_apply_verified_patch ... ok
+test s7_2_patch_refuses_a_file_not_owned ... ok
+test s2_1_a_file_name_in_another_case_refused ... ok
+test s7_1_apply_not_owned_and_unchanged_entries ... ok
+test s7_2_patch_reports_a_temporary_left_by_another_run ... ok
+test s2_1_a_forged_entry_in_another_case_is_refused_by_apply ... ok
+test s7_3_apply_stale_file_refused ... ok
+test s7_3_recover_refuses_a_journal_not_of_its_overlay ... ok
+test s7_3_recover_refused_until_the_entry_exists_again ... ok
+test s7_3_apply_verified_write ... ok
+test s7_3_recover_refuses_a_journal_not_owned ... ok
+test s2_1_two_spellings_of_one_file_refused_before_staging ... ok
+test s2_1_another_case_of_a_readonly_directory_refused ... ok
+test s7_3_recover_reports_and_keeps_the_journal ... ok
+test s8_help_lists_reduce_and_apply ... ok
+test s7_3_recover_restores_a_half_written_tree ... ok
+test s7_3_recover_removes_an_interrupted_journal ... ok
+test s8_usage_errors ... ok
+test s7_2_relative_to_in_another_case ... ok
+test s7_3_recover_refuses_a_path_not_spelled_as_on_disk ... ok
+test s2_1_a_request_entry_not_spelled_on_disk ... ok
+test s8_5_apply_permits_table ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+
+     Running tests/zz_review174c_cli.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_cli-07bb207042e971ef)
+
+running 1 test
+slip check: status=Some(3)
+stdout=
+stderr=slip: the edit set's declared changes: edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present
+
+test zzc_slip_check_dependent_with_insertions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

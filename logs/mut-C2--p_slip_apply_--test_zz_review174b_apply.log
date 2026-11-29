@@ -1,0 +1,43 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 4.42s
+     Running tests/zz_review174b_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174b_apply-e832d978c1f5e08f)
+
+running 8 tests
+test zzb_dependent_piece_in_insertion_has_no_landing ... FAILED
+test zzb_dependent_landings_copy_path ... FAILED
+test zzb_dependent_landings_with_insertions ... FAILED
+test zzb_eol_before_inside_after_spelled ... ok
+test zzb_inner_copy_conjuncts ... ok
+test zzb_s1_shapes ... ok
+test zzb_w1_exact_and_neighbourhood ... ok
+test zzb_generated_travel_counts_and_obligations ... ok
+
+failures:
+
+---- zzb_dependent_piece_in_insertion_has_no_landing stdout ----
+
+thread 'zzb_dependent_piece_in_insertion_has_no_landing' (61274) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:691:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+
+---- zzb_dependent_landings_copy_path stdout ----
+
+thread 'zzb_dependent_landings_copy_path' (61272) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:669:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- zzb_dependent_landings_with_insertions stdout ----
+
+thread 'zzb_dependent_landings_with_insertions' (61273) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:634:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+
+
+failures:
+    zzb_dependent_landings_copy_path
+    zzb_dependent_landings_with_insertions
+    zzb_dependent_piece_in_insertion_has_no_landing
+
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.85s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174b_apply`
+error: 1 target failed:
+    `-p slip_apply --test zz_review174b_apply`

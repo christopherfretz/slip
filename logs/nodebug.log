@@ -1,0 +1,18 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_spelling)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_model)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 13.58s
+     Running tests/zz_review174c_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_apply-cb150f1e79482289)
+
+running 3 tests
+test zzc_layout_methods_with_insertions ... Layout::landings() with insertions: Ok([(15, 18)]) (post has bar at 25)
+Layout::for_each_spelled() with insertions: Ok([(15, 18)])
+ok
+test zzc_mf1_fr1_probes_now_fail_closed ... ok
+test zzc_mf1_variants ... landings() on insertions without dependent: Some(Invalid("post-image landings with insertions depend on file bytes and cannot be computed from the edit set alone"))
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+
+EXIT=0

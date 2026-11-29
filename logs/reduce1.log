@@ -1,0 +1,14 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Blocking waiting for file lock on package cache
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 4.52s
+     Running tests/zz_review174c_reduce.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_reduce-71bc9f65cd032a8d)
+
+running 1 test
+reduce error: reduce: edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present
+contested: state=Accepted ins=0 refusals=1 tokens=Some(1)
+test zzc_reduce_dependent_inside_insert_claim ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+EXIT=0

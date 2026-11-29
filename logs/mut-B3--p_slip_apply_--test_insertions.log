@@ -1,0 +1,62 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_model)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 5.66s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174b/debug/deps/insertions-31e2a554894474dd)
+
+running 24 tests
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+patching file a.h
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... FAILED
+test insert_patch_form ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test zzb_inner_copy_conjuncts ... FAILED
+
+failures:
+
+---- zz_inner_copy_of_unrelated_edit_suppresses_travel stdout ----
+
+thread 'zz_inner_copy_of_unrelated_edit_suppresses_travel' (29584) panicked at crates/slip_apply/tests/insertions.rs:894:13:
+assertion `left == right` failed: case 3: insertion SP_M1 count 1 != oracle 2
+post="uk0 SP_M0\naa SP_R1 \nuk3 SP_M3\nc;\n  uk1 SP_M1\n  d\n  ID_I2\n <ee;\nbb ID_S0;\nuk0 SP_M0\naa SP_R1 c;\n  d <ee;\n;d <ee;\n"
+edits=[Edit { file: 0, lo: 3, hi: 5, pieces: [Spelled { key: Digest(2121212121212121212121212121212121212121212121212121212121212121), text: [83, 80, 95, 82, 49] }], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 6, hi: 8, pieces: [Copy(Place { file: 0, lo: 6, hi: 7 })], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 12, hi: 14, pieces: [Copy(Place { file: 0, lo: 12, hi: 13 })], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 15, hi: 17, pieces: [Literal([60]), Copy(Place { file: 0, lo: 15, hi: 17 })], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 19, hi: 21, pieces: [Copy(Place { file: 0, lo: 3, hi: 5 }), Literal([32]), Identifier { text: [73, 68, 95, 83, 48], key: Some(Digest(4040404040404040404040404040404040404040404040404040404040404040)) }], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 23, hi: 25, pieces: [Copy(Place { file: 0, lo: 0, hi: 17 })], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, Edit { file: 0, lo: 28, hi: 30, pieces: [Copy(Place { file: 0, lo: 12, hi: 17 })], subjects: [], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }]
+ins=[InsertEdit { file: 0, at: 0, side: Before, rank: 0, token: TokenRange { lo: 0, hi: 2 }, pieces: [Identifier { text: [117, 107, 48], key: None }, Literal([32]), Spelled { key: Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0), text: [83, 80, 95, 77, 48] }], subjects: [Digest(1010101010101010101010101010101010101010101010101010101010101010)], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, InsertEdit { file: 0, at: 6, side: Before, rank: 3, token: TokenRange { lo: 6, hi: 8 }, pieces: [Identifier { text: [117, 107, 51], key: None }, Literal([32]), Spelled { key: Digest(c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3), text: [83, 80, 95, 77, 51] }], subjects: [Digest(1010101010101010101010101010101010101010101010101010101010101010)], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, InsertEdit { file: 0, at: 12, side: Before, rank: 1, token: TokenRange { lo: 12, hi: 14 }, pieces: [Identifier { text: [117, 107, 49], key: None }, Literal([32]), Spelled { key: Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1), text: [83, 80, 95, 77, 49] }], subjects: [Digest(1010101010101010101010101010101010101010101010101010101010101010)], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }, InsertEdit { file: 0, at: 14, side: After, rank: 2, token: TokenRange { lo: 12, hi: 14 }, pieces: [Identifier { text: [73, 68, 95, 73, 50], key: Some(Digest(8282828282828282828282828282828282828282828282828282828282828282)) }], subjects: [Digest(1010101010101010101010101010101010101010101010101010101010101010)], tiers: 1, macro_site: None, notes: [], observers: 1, votes: 1, first: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0)] }]
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- zzb_inner_copy_conjuncts stdout ----
+
+thread 'zzb_inner_copy_conjuncts' (29590) panicked at crates/slip_apply/tests/insertions.rs:1451:5:
+assertion `left == right` failed: partial inner copy (B3): "aa \nINS\nb cc;\naa b cc;\naa b cc;\n"
+  left: 1
+ right: 2
+
+
+failures:
+    zz_inner_copy_of_unrelated_edit_suppresses_travel
+    zzb_inner_copy_conjuncts
+
+test result: FAILED. 22 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

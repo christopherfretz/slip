@@ -1,0 +1,413 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174c_apply.rs:612:9
+    |
+612 |     let mut bump = |stats: &mut BTreeMap<String, u64>, k: &str| *stats.entry(k.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `cpf` is never used
+   --> crates/slip_apply/tests/zz_review174c_apply.rs:121:4
+    |
+121 | fn cpf(file: u64, lo: u64, hi: u64) -> Piece {
+    |    ^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_apply` (test "zz_review174c_apply") generated 2 warnings (run `cargo fix --test "zz_review174c_apply" -p slip_apply` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.47s
+     Running tests/zz_review174c_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_apply-13178dc08a8ba191)
+
+running 6 tests
+
+thread 'zzc_layout_methods_with_insertions' (1508) panicked at crates/slip_model/src/landings.rs:298:17:
+assertion `left == right` failed: post-image landing length matches planned size
+  left: 23
+ right: 26
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zzc_mf1_fr1_probes_now_fail_closed ... oksplice-root: 
+"int a = 1; \\\nint b = 2;\nint c = G + b;\n"
+    -> "int a = 1; \\\n\n#define G 2\nint b = 2;\nint c = G + b;\n"
+landings() on insertions without dependent: Some(Invalid("post-image landings with insertions depend on file bytes and cannot be computed from the edit set alone"))
+test zzc_mf1_variants ... okLayout::landings() with insertions: Err
+(Any { .. }) (post has bar at 25)
+
+thread 'zzc_layout_methods_with_insertions' (1508) panicked at crates/slip_model/src/landings.rs:298:17:
+assertion `left == right` failed: post-image landing length matches planned size
+  left: 23
+ right: 26
+at-in-indent-copy-at-token:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+splice-copy: "int a = 1; \\\nint b = 2;\nint c = G + b;\n"
+    -> "int a = 1; \\\n\n#define G 2\nint b = 2;\nint c = G + b;\n"
+Layout::for_each_spelled() with insertions: Err(Any { .. })
+copy-mid-indent:
+   root=test zzc_layout_methods_with_insertions ... ok"\t
+  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+splice-copy-depth2: "int a = 1; \\\nint b = 2; int d = 4;\nint c = G + b + d;\n"
+    -> "int a = 1; \\\n\n#define G 2\nint s52 = 0;\nint b = 2; int d = 4;\nint c = G + b + d;\n"
+copy-whole-line:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+splice-tab-root: "\tint a = 1; \\\n\t  int b = 2;\nint c = G + b;\n"
+    -> "\tint a = 1; \\\n\n\t  #define G 2\n\t  int b = 2;\nint c = G + b;\n"
+nested-crlf:
+   root="  aa \r\n  G1;\r\nbb;\r\n  G2;\r\n  cc;\r\n"
+   copy="  aa \r\n  G1;\r\nbb;\r\n  G2;\r\n  cc;\r\n"
+splice-tab-copy: "\tint a = 1; \\\n\t  int b = 2;\nint c = G + b;\n"
+    -> "\tint a = 1; \\\n\n\t  #define G 2\n\t  int b = 2;\nint c = G + b;\n"
+split-at-adjacent:
+   root="  aa;\n  G1;\n  G2;\nbb;\n"
+   copy="  aa;\n  G1;\n  G2;\nbb;\n"
+splice-bs-space-root: "int a = 1; \\ \nint b = 2;\nint c = G + b;\n"
+    -> "int a = 1; \\ \n#define G 2\nint b = 2;\nint c = G + b;\n"
+after-at-copy-hi-before-eol:
+   root="  aa;\n  G1;\n  bb;\n"
+   copy="  aa;\n  G1;\n\n  bb;\n"
+leading-copy-depth1: "void f() {\n  int a = 1;\n  int b = a;\n}\nvoid h() {\n  SLOT;\n}\n"
+    -> "void f() {\n  int s53 = 0;\n  int s54 = 0;\n  int a = 1;\n  int s55 = 0;\n  int b = a;\n}\nvoid h() {\n  int s53 = 0;\n  int s54 = 0;\n  int a = 1;\n  int s55 = 0;\n  int b = a;\n}\n"
+after-at-copy-hi-mid-line:
+   root="  aa;\n  G1;\n bb;\n"
+   copy="  aa;\n  G1;\n bb;\n"
+leading-copy-depth2: "void f() {\n  int a = 1;\n}\nvoid h() {\n    XX;\n}\nvoid k() {\n\tSLOT;\n}\n"
+    -> "void f() {\n  int s56 = 0;\n  int s57 = 0;\n  int a = 1;\n}\nvoid h() {\n  int s56 = 0;\n  int s57 = 0;\n    int a = 1;\n}\nvoid k() {\n\tXX;\n}\n"
+depth2-splice:
+   root="x = 1; \\\n\n   G1;\n   G2;\n   aa bb;\n"
+   copy="x = 1; \\\n\n   G1;\n   G2;\n   aa bb;\n"
+two-leading-copies-after-code: 
+thread 'zzc_q3_hand_differentials' (1514) panicked at crates/slip_apply/tests/zz_review174c_apply.rs:787:5:
+after-at-copy-hi-before-eol: root "  aa;\n  G1;\n  bb;\n" != copy "  aa;\n  G1;\n\n  bb;\n"
+"void f() {test zzc_q3_hand_differentials ... FAILED\n  int a = 1;
+\n  int b = 2;\n}\nvoid h() { SLOT; }\n"
+    -> "void f() {\n  int s58 = 0;\n  int a = 1;\n  int s59 = 0;\n  int b = 2;\n}\nvoid h() { \n  int s58 = 0;\nint a = 1; \n  int s59 = 0;\nint b = 2; }\n"
+byte0-root: "int b = G;\n"
+    -> "#define G 1\nint b = G;\n"
+byte0-copy: "int b = G;\n"
+    -> "#define G 1\nint s5a = G;\nint b = G;\n"
+eof-nonl-root: "int b = 2;"
+    -> "int b = 2;\nint s5b = b;\n"
+eof-nonl-copy: "int b = 2;"
+    -> "int b = 2;\nint s5b = b;\n"
+eof-nl-root: "int b = 2;\n"
+    -> "int b = 2;\nint s5c = b;\n"
+eof-nl-copy: "int b = 2;\n"
+    -> "int b = 2;\nint s5c = b;\n\n"
+batch3-mid-bs-root: "int b = 2;\nint c = G3 + b;\n"
+    -> "int s5d = 1;\nint s5e = 2; \\\n\n#define G3 3\nint b = 2;\nint c = G3 + b;\n"
+batch3-mid-bs-copy: "int b = 2;\nint c = G3 + b;\n"
+    -> "int s5d = 1;\nint s5e = 2; \\\n\n#define G3 3\nint b = 2;\nint c = G3 + b;\n"
+batch2-last-bs-root: "int b = 2;\nint c = b;\n"
+    -> "int s5d = 1;\nint s5e = 2; // tail \\\nint b = 2;\nint c = b;\n"
+batch3-mid-bs-after-code: "int b = 2; int c = G3 + b;\n"
+    -> "int b = 2; \nint s5d = 1;\nint s5e = 2; \\\n\n#define G3 3\nint c = G3 + b;\n"
+ws-gap-root: "void f() {\n    int b = 2;\n}\nvoid h() {\n  SLOT;\n}\n"
+    -> "void f() {\n    int s60 = 0;\n    int s61 = 0;\n    int b = 2;\n}\nvoid h() {\n  SLOT;\n}\n"
+ws-gap-copy: "void f() {\n    int b = 2;\n}\nvoid h() {\n  SLOT;\n}\n"
+    -> "void f() {\n    int s60 = 0;\n    int s61 = 0;\n    int b = 2;\n}\nvoid h() {\n    int s60 = 0;\n    int s61 = 0;\n      int b = 2;\n}\n"
+splice-root-crlf: "int a = 1; \\\r\nint b = 2;\r\nint c = G + b;\r\n"
+    -> "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;\r\nint c = G + b;\r\n"
+splice-copy-crlf: "int a = 1; \\\r\nint b = 2;\r\nint c = G + b;\r\n"
+    -> "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;\r\nint c = G + b;\r\n"
+splice-copy-depth2-crlf: "int a = 1; \\\r\nint b = 2; int d = 4;\r\nint c = G + b + d;\r\n"
+    -> "int a = 1; \\\r\n\r\n#define G 2\r\nint s52 = 0;\r\nint b = 2; int d = 4;\r\nint c = G + b + d;\r\n"
+splice-tab-root-crlf: "\tint a = 1; \\\r\n\t  int b = 2;\r\nint c = G + b;\r\n"
+    -> "\tint a = 1; \\\r\n\r\n\t  #define G 2\r\n\t  int b = 2;\r\nint c = G + b;\r\n"
+splice-tab-copy-crlf: "\tint a = 1; \\\r\n\t  int b = 2;\r\nint c = G + b;\r\n"
+    -> "\tint a = 1; \\\r\n\r\n\t  #define G 2\r\n\t  int b = 2;\r\nint c = G + b;\r\n"
+splice-bs-space-root-crlf: "int a = 1; \\ \r\nint b = 2;\r\nint c = G + b;\r\n"
+    -> "int a = 1; \\ \r\n#define G 2\r\nint b = 2;\r\nint c = G + b;\r\n"
+leading-copy-depth1-crlf: "void f() {\r\n  int a = 1;\r\n  int b = a;\r\n}\r\nvoid h() {\r\n  SLOT;\r\n}\r\n"
+    -> "void f() {\r\n  int s53 = 0;\r\n  int s54 = 0;\r\n  int a = 1;\r\n  int s55 = 0;\r\n  int b = a;\r\n}\r\nvoid h() {\r\n  int s53 = 0;\r\n  int s54 = 0;\r\n  int a = 1;\r\n  int s55 = 0;\r\n  int b = a;\r\n}\r\n"
+leading-copy-depth2-crlf: "void f() {\r\n  int a = 1;\r\n}\r\nvoid h() {\r\n    XX;\r\n}\r\nvoid k() {\r\n\tSLOT;\r\n}\r\n"
+    -> "void f() {\r\n  int s56 = 0;\r\n  int s57 = 0;\r\n  int a = 1;\r\n}\r\nvoid h() {\r\n  int s56 = 0;\r\n  int s57 = 0;\r\n    int a = 1;\r\n}\r\nvoid k() {\r\n\tXX;\r\n}\r\n"
+two-leading-copies-after-code-crlf: "void f() {\r\n  int a = 1;\r\n  int b = 2;\r\n}\r\nvoid h() { SLOT; }\r\n"
+    -> "void f() {\r\n  int s58 = 0;\r\n  int a = 1;\r\n  int s59 = 0;\r\n  int b = 2;\r\n}\r\nvoid h() { \r\n  int s58 = 0;\r\nint a = 1; \r\n  int s59 = 0;\r\nint b = 2; }\r\n"
+byte0-root-crlf: "int b = G;\r\n"
+    -> "#define G 1\r\nint b = G;\r\n"
+byte0-copy-crlf: "int b = G;\r\n"
+    -> "#define G 1\r\nint s5a = G;\r\nint b = G;\r\n"
+eof-nonl-root-crlf: "int b = 2;"
+    -> "int b = 2;\nint s5b = b;\n"
+eof-nonl-copy-crlf: "int b = 2;"
+    -> "int b = 2;\nint s5b = b;\n"
+eof-nl-root-crlf: "int b = 2;\r\n"
+    -> "int b = 2;\r\nint s5c = b;\r\n"
+eof-nl-copy-crlf: "int b = 2;\r\n"
+    -> "int b = 2;\r\nint s5c = b;\r\n\r\n"
+batch3-mid-bs-root-crlf: "int b = 2;\r\nint c = G3 + b;\r\n"
+    -> "int s5d = 1;\r\nint s5e = 2; \\\r\n\r\n#define G3 3\r\nint b = 2;\r\nint c = G3 + b;\r\n"
+batch3-mid-bs-copy-crlf: "int b = 2;\r\nint c = G3 + b;\r\n"
+    -> "int s5d = 1;\r\nint s5e = 2; \\\r\n\r\n#define G3 3\r\nint b = 2;\r\nint c = G3 + b;\r\n"
+batch2-last-bs-root-crlf: "int b = 2;\r\nint c = b;\r\n"
+    -> "int s5d = 1;\r\nint s5e = 2; // tail \\\r\nint b = 2;\r\nint c = b;\r\n"
+batch3-mid-bs-after-code-crlf: "int b = 2; int c = G3 + b;\r\n"
+    -> "int b = 2; \r\nint s5d = 1;\r\nint s5e = 2; \\\r\n\r\n#define G3 3\r\nint c = G3 + b;\r\n"
+ws-gap-root-crlf: "void f() {\r\n    int b = 2;\r\n}\r\nvoid h() {\r\n  SLOT;\r\n}\r\n"
+    -> "void f() {\r\n    int s60 = 0;\r\n    int s61 = 0;\r\n    int b = 2;\r\n}\r\nvoid h() {\r\n  SLOT;\r\n}\r\n"
+ws-gap-copy-crlf: "void f() {\r\n    int b = 2;\r\n}\r\nvoid h() {\r\n  SLOT;\r\n}\r\n"
+    -> "void f() {\r\n    int s60 = 0;\r\n    int s61 = 0;\r\n    int b = 2;\r\n}\r\nvoid h() {\r\n    int s60 = 0;\r\n    int s61 = 0;\r\n      int b = 2;\r\n}\r\n"
+test zzc_q2_shapes ... ok
+stats: {
+    "nested.built": 790,
+    "nested.diff.after-at-copy-hi": 47,
+    "nested.diff.at-before-copy-lo": 3,
+    "nested.diff.other": 42,
+    "nested.identical": 698,
+    "nested.refused": 21,
+    "nested.tried": 811,
+    "single.built": 4474,
+    "single.diff.after-at-copy-hi": 192,
+    "single.diff.at-before-copy-lo": 15,
+    "single.diff.other": 127,
+    "single.identical": 4140,
+    "single.refused": 50,
+    "single.tried": 4524,
+    "split.built": 3641,
+    "split.diff.after-at-copy-hi": 262,
+    "split.diff.at-before-copy-lo": 21,
+    "split.diff.other": 116,
+    "split.identical": 3242,
+    "split.refused": 37,
+    "split.tried": 3678,
+    "two.built": 1205,
+    "two.diff.after-at-copy-hi": 85,
+    "two.diff.at-before-copy-lo": 5,
+    "two.diff.other": 46,
+    "two.identical": 1069,
+    "two.refused": 23,
+    "two.tried": 1228,
+}
+== nested.diff.after-at-copy-hi
+   pre="  cc(\r\n    (\r\n    ;) bb\r\n"
+      edits=[(2, 23, [(2, 23)]), (5, 19, [(5, 19)])] ins=[(20, After, 2, 19, 20), (19, Before, 1, 19, 20), (23, After, 0, 21, 23)]
+      root="  cc(\r\n    (\r\n    ;\r\n    Q1z;\r\n)\r\n    Q0z;\r\n bb\r\n    Q2z;\r\n"
+      copy="  cc(\r\n    (\r\n    ;\r\n    Q1z;\r\n)\r\n    Q0z;\r\n bb\r\n    Q2z;\r\n\r\n"
+   pre="    ((\n \taa( cc\n \taa\n\tbb"
+      edits=[(11, 20, [(11, 20)]), (11, 16, [(11, 16)])] ins=[(5, After, 1, 4, 5), (12, After, 1, 11, 12), (20, After, 0, 18, 20), (15, After, 2, 13, 15)]
+      root="    (\n    Q0z;\n(\n \taa(\n \tQ1z;\n cc\n \tQ3z;\n \taa\n \tQ2z;\n\tbb"
+      copy="    (\n    Q0z;\n(\n \taa(\n \tQ1z;\n cc\n \tQ3z;\n \taa\n \tQ2z;\n\n\tbb"
+   pre="\t;\ncc\n \t(bbaa\n    ("
+      edits=[(3, 9, [(3, 9)]), (3, 5, [(3, 5)])] ins=[(1, Before, 0, 1, 2), (5, After, 1, 3, 5), (19, After, 0, 18, 19), (9, After, 1, 8, 9)]
+      root="\tQ0z;\n\t;\ncc\nQ1z;\n \t(\n \tQ3z;\nbbaa\n    (\n    Q2z;\n"
+      copy="\tQ0z;\n\t;\ncc\nQ1z;\n\n \t(\n \tQ3z;\nbbaa\n    (\n    Q2z;\n"
+   pre="    (\r\n"
+      edits=[(0, 5, [(0, 5)]), (0, 4, [(0, 4)])] ins=[(5, After, 2, 4, 5)]
+      root="    (\r\n    Q0z;\r\n"
+      copy="    (\r\n    Q0z;\r\n\r\n"
+== nested.diff.at-before-copy-lo
+   pre=" \t) (\n"
+      edits=[(2, 5, [(2, 5)]), (3, 5, [(3, 5)])] ins=[(1, Before, 0, 2, 3), (0, Before, 1, 2, 3), (4, Before, 2, 4, 5), (4, Before, 0, 4, 5)]
+      root=" \tQ1z;\n \tQ0z;\n \t) \n \tQ3z;\n \tQ2z;\n(\n"
+      copy=" \tQ0z;\n \tQ1z;\n \t)\n \tQ3z;\n \tQ2z;\n (\n"
+   pre=" \t) )aa\n    aa(\n \t( )cc\n"
+      edits=[(4, 23, [(4, 23)]), (12, 14, [(12, 14)])] ins=[(12, Before, 0, 12, 14), (11, Before, 1, 12, 14), (2, Before, 0, 2, 3)]
+      root=" \tQ2z;\n \t) )aa\n    Q1z;\n    Q0z;\n    aa(\n \t( )cc\n"
+      copy=" \tQ2z;\n \t) )aa\n    Q0z;\n    Q1z;\n    aa(\n \t( )cc\n"
+   pre=" \tcc \\\n"
+      edits=[(0, 7, [(0, 7)]), (2, 7, [(2, 7)])] ins=[(0, Before, 2, 2, 4), (2, Before, 1, 2, 4), (2, Before, 2, 2, 4)]
+      root=" \tQ0z;\n \tQ1z;\n \tQ2z;\n \tcc \\\n"
+      copy=" \tQ1z;\n \tQ0z;\n \tQ2z;\n \tcc \\\n"
+== nested.diff.other
+   pre=" \t( bb bb"
+      edits=[(3, 9, [(3, 9)]), (3, 4, [(3, 4)])] ins=[(4, Before, 2, 4, 6), (4, Before, 0, 4, 6)]
+      root=" \t( \n \tQ1z;\n \tQ0z;\nbb bb"
+      copy=" \t(\n \tQ1z;\n \tQ0z;\n bb bb"
+   pre="  bb ) ;\n    (\n  cc;\n"
+      edits=[(4, 15, [(4, 15)]), (4, 5, [(4, 5)])] ins=[(14, After, 0, 13, 14), (5, Before, 1, 5, 6)]
+      root="  bb \n  Q1z;\n) ;\n    (\n    Q0z;\n  cc;\n"
+      copy="  bb\n  Q1z;\n ) ;\n    (\n    Q0z;\n  cc;\n"
+   pre="    )\n  bb bb)\n"
+      edits=[(0, 14, [(0, 14)]), (10, 13, [(10, 13)])] ins=[(4, Before, 2, 4, 5), (11, Before, 2, 11, 13)]
+      root="    Q0z;\n    )\n  bb \n  Q2z;\nbb)\n"
+      copy="    Q0z;\n    )\n  bb\n  Q2z;\n bb)\n"
+   pre="; bbbb\n  ; (\n\t;\r\n"
+      edits=[(1, 10, [(1, 10)]), (4, 9, [(4, 9)])] ins=[(2, Before, 0, 2, 4)]
+      root="; \nQ0z;\nbbbb\n  ; (\n\t;\r\n"
+      copy=";\nQ0z;\n bbbb\n  ; (\n\t;\r\n"
+== refused:Invalid("sections.insertions.edits[0]
+   "  bb\r\n    )\r\n    bbbbbb\r\n" edits=[(0, 10), (11, 25)] ins=[(17, Before, 17, 19), (23, After, 21, 23), (13, Before, 17, 19), (8, Before, 10, 11)] -> Invalid("sections.insertions.edits[0]: the edit is not effective: it is inside another edit and no copy carries it")
+   " \t;\n \tbb\n \tbb\n    ) bb ;\n" edits=[(9, 22), (0, 6)] ins=[(8, After, 6, 8), (5, Before, 6, 8), (20, Before, 20, 22), (6, Before, 6, 8)] -> Invalid("sections.insertions.edits[0]: the edit is not effective: it is inside another edit and no copy carries it")
+   "    bb \\\n  bb bb(\n" edits=[(8, 11)] ins=[(9, Before, 11, 13)] -> Invalid("sections.insertions.edits[0]: the edit is not effective: it is inside another edit and no copy carries it")
+== refused:Invalid("sections.insertions.edits[1]
+   "\tbbaa\n    aa\n" edits=[(5, 10)] ins=[(5, After, 3, 5), (6, Before, 10, 12), (12, After, 10, 12)] -> Invalid("sections.insertions.edits[1]: the edit is not effective: it is inside another edit and no copy carries it")
+   "cc )\r\n \t)\r\n\taa )bb\r\n" edits=[(0, 12)] ins=[(11, Before, 12, 14), (12, Before, 12, 14), (3, Before, 3, 4)] -> Invalid("sections.insertions.edits[1]: the edit is not effective: it is inside another edit and no copy carries it")
+   " \t( ccbb\r\n \tcc\r\n) ;\r\n  aa" edits=[(10, 23)] ins=[(22, Before, 23, 25), (6, After, 4, 6)] -> Invalid("sections.insertions.edits[1]: the edit is not effective: it is inside another edit and no copy carries it")
+== refused:Invalid("sections.insertions.edits[2]
+   " \t( \\\r\n  ; (\r\n \taa( \\\r\n    )\r\n" edits=[(0, 16), (16, 27)] ins=[(9, Before, 9, 10), (28, After, 27, 28), (24, Before, 27, 28), (19, After, 18, 19)] -> Invalid("sections.insertions.edits[2]: the edit is not effective: it is inside another edit and no copy carries it")
+   "\t)\n \t) aa bb\n  aa;aa \\\n" edits=[(6, 15)] ins=[(1, Before, 1, 2), (14, Before, 15, 17), (18, Before, 18, 20), (9, After, 7, 9)] -> Invalid("sections.insertions.edits[2]: the edit is not effective: it is inside another edit and no copy carries it")
+   "\taa bb)\n  aa\n" edits=[(6, 10)] ins=[(9, Before, 10, 12), (6, Before, 6, 7), (0, Before, 1, 3)] -> Invalid("sections.insertions.edits[2]: the edit is not effective: it is inside another edit and no copy carries it")
+== refused:Invalid("sections.insertions.edits[3]
+   "    ;; (\r\n \tcc\r\n" edits=[(0, 12), (0, 5)] ins=[(5, After, 4, 5), (5, Before, 5, 6), (7, Before, 7, 8), (10, Before, 12, 14)] -> Invalid("sections.insertions.edits[3]: the edit is not effective: it is inside another edit and no copy carries it")
+   "\tcc ;\n    aa\n  aa \\\n" edits=[(1, 15)] ins=[(0, Before, 1, 3), (5, After, 4, 5), (5, After, 4, 5), (14, Before, 15, 17)] -> Invalid("sections.insertions.edits[3]: the edit is not effective: it is inside another edit and no copy carries it")
+   " \t)\nbb aabb\n    (cc\n    aa \\\n" edits=[(4, 24), (9, 19)] ins=[(21, Before, 24, 26), (19, After, 17, 19), (19, After, 17, 19), (4, Before, 4, 6)] -> Invalid("sections.insertions.edits[3]: the edit is not effective: it is inside another edit and no copy carries it")
+== single.diff.after-at-copy-hi
+   pre="  cc aa\n\t( (\n"
+      edits=[(11, 12, [(11, 12)])] ins=[(12, After, 2, 11, 12)]
+      root="  cc aa\n\t( (\n\tQ0z;\n"
+      copy="  cc aa\n\t( (\n\tQ0z;\n\n"
+   pre="  ;\n"
+      edits=[(0, 3, [(0, 3)])] ins=[(3, After, 0, 2, 3)]
+      root="  ;\n  Q0z;\n"
+      copy="  ;\n  Q0z;\n\n"
+   pre=" \tcc (bb\r\n"
+      edits=[(2, 8, [(2, 8)])] ins=[(4, After, 1, 2, 4), (5, Before, 2, 5, 6), (6, Before, 2, 6, 8), (8, After, 2, 6, 8)]
+      root=" \tcc\r\n \tQ0z;\r\n \tQ1z;\r\n (\r\n \tQ2z;\r\nbb\r\n \tQ3z;\r\n"
+      copy=" \tcc\r\n \tQ0z;\r\n \tQ1z;\r\n (\r\n \tQ2z;\r\nbb\r\n \tQ3z;\r\n\r\n"
+   pre=" \tcc\r\n"
+      edits=[(0, 4, [(0, 4)])] ins=[(2, Before, 0, 2, 4), (4, After, 0, 2, 4)]
+      root=" \tQ0z;\r\n \tcc\r\n \tQ1z;\r\n"
+      copy=" \tQ0z;\r\n \tcc\r\n \tQ1z;\r\n\r\n"
+== single.diff.at-before-copy-lo
+   pre=";cc(\r\n  ( \\\r\n( aa\r\n"
+      edits=[(8, 19, [(8, 19)])] ins=[(6, Before, 2, 8, 9), (3, Before, 1, 3, 4), (7, Before, 0, 8, 9)]
+      root=";cc\r\nQ1z;\r\n(\r\n  Q0z;\r\n  Q2z;\r\n  ( \\\r\n( aa\r\n"
+      copy=";cc\r\nQ1z;\r\n(\r\n  Q2z;\r\n  Q0z;\r\n  ( \\\r\n( aa\r\n"
+   pre="    cc\r\n"
+      edits=[(4, 8, [(4, 8)])] ins=[(3, Before, 1, 4, 6), (2, Before, 2, 4, 6), (3, Before, 2, 4, 6)]
+      root="    Q1z;\r\n    Q0z;\r\n    Q2z;\r\n    cc\r\n"
+      copy="    Q0z;\r\n    Q1z;\r\n    Q2z;\r\n    cc\r\n"
+   pre="  ;\r\n\tbb\r\n"
+      edits=[(2, 8, [(2, 8)])] ins=[(2, Before, 2, 2, 3), (2, Before, 0, 2, 3), (1, Before, 2, 2, 3)]
+      root="  Q3z;\r\n  Q2z;\r\n  Q0z;\r\n  ;\r\n\tbb\r\n"
+      copy="  Q2z;\r\n  Q3z;\r\n  Q0z;\r\n  ;\r\n\tbb\r\n"
+   pre="    bb \\\r\n"
+      edits=[(4, 10, [(4, 10)])] ins=[(4, Before, 0, 4, 6), (4, Before, 1, 4, 6), (1, Before, 2, 4, 6)]
+      root="    Q2z;\r\n    Q0z;\r\n    Q1z;\r\n    bb \\\r\n"
+      copy="    Q0z;\r\n    Q1z;\r\n    Q2z;\r\n    bb \\\r\n"
+== single.diff.other
+   pre=" \taa ;\r\n \taa ; aa\n"
+      edits=[(14, 17, [(14, 17)])] ins=[(15, Before, 0, 15, 17)]
+      root=" \taa ;\r\n \taa ; \n \tQ0z;\naa\n"
+      copy=" \taa ;\r\n \taa ;\n \tQ0z;\n aa\n"
+   pre="  bbaa bb\n \t) aabb\n    cc aa ;\n"
+      edits=[(6, 13, [(6, 13)])] ins=[(26, Before, 0, 26, 28), (14, Before, 0, 14, 16), (7, Before, 1, 7, 9), (4, Before, 2, 4, 6)]
+      root="  bb\n  Q3z;\naa \n  Q2z;\nbb\n \t) \n \tQ1z;\naabb\n    cc \n    Q0z;\naa ;\n"
+      copy="  bb\n  Q3z;\naa\n  Q2z;\n bb\n \t) \n \tQ1z;\naabb\n    cc \n    Q0z;\naa ;\n"
+   pre="  cc bb ;\r\n"
+      edits=[(4, 11, [(4, 11)])] ins=[(5, Before, 2, 5, 7)]
+      root="  cc \r\n  Q0z;\r\nbb ;\r\n"
+      copy="  cc\r\n  Q0z;\r\n bb ;\r\n"
+   pre="\tbb bb cc\n"
+      edits=[(3, 10, [(3, 10)])] ins=[(4, Before, 1, 4, 6), (4, Before, 0, 4, 6), (1, Before, 1, 1, 3), (7, Before, 1, 7, 9)]
+      root="\tQ2z;\n\tbb \n\tQ1z;\n\tQ0z;\nbb \n\tQ3z;\ncc\n"
+      copy="\tQ2z;\n\tbb\n\tQ1z;\n\tQ0z;\n bb \n\tQ3z;\ncc\n"
+== split.diff.after-at-copy-hi
+   pre="\tcc(\n"
+      edits=[(0, 4, [(0, 3), (3, 4)])] ins=[(3, After, 1, 1, 3), (3, Before, 0, 3, 4), (1, Before, 1, 1, 3), (4, After, 2, 3, 4)]
+      root="\tQ2z;\n\tcc\n\tQ0z;\n\tQ1z;\n(\n\tQ3z;\n"
+      copy="\tQ2z;\n\tcc\n\tQ0z;\n\tQ1z;\n(\n\tQ3z;\n\n"
+   pre="\taa )cc\r\n  bb ) aa\n  ; ccbb\r\n"
+      edits=[(1, 25, [(1, 7), (7, 25)])] ins=[(14, Before, 2, 14, 15), (7, After, 2, 5, 7), (25, Before, 1, 25, 27)]
+      root="\taa )cc\r\n\tQ1z;\r\n  bb \n  Q0z;\n) aa\n  ; cc\r\n  Q2z;\r\nbb\r\n"
+      copy="\taa )cc\r\n\tQ1z;\r\n\r\n  bb \n  Q0z;\n) aa\n  ; cc\r\n  Q2z;\r\nbb\r\n"
+   pre="    cc\n \t;\n\t) bbaa\n"
+      edits=[(6, 10, [(6, 7), (7, 10)])] ins=[(4, Before, 1, 4, 6), (3, Before, 1, 4, 6), (10, After, 2, 9, 10)]
+      root="    Q1z;\n    Q0z;\n    cc\n \t;\n \tQ2z;\n\t) bbaa\n"
+      copy="    Q1z;\n    Q0z;\n    cc\n \t;\n \tQ2z;\n\n\t) bbaa\n"
+   pre="\taa\n"
+      edits=[(1, 4, [(1, 3), (3, 4)])] ins=[(3, After, 2, 1, 3), (1, Before, 2, 1, 3), (0, Before, 2, 1, 3), (0, Before, 0, 1, 3)]
+      root="\tQ3z;\n\tQ2z;\n\tQ1z;\n\taa\n\tQ0z;\n"
+      copy="\tQ3z;\n\tQ2z;\n\tQ1z;\n\taa\n\tQ0z;\n\n"
+== split.diff.at-before-copy-lo
+   pre="    bb ; )"
+      edits=[(4, 7, [(4, 6), (6, 7)])] ins=[(2, Before, 2, 4, 6), (4, Before, 1, 4, 6), (10, After, 2, 9, 10), (4, Before, 2, 4, 6)]
+      root="    Q0z;\n    Q1z;\n    Q3z;\n    bb ; )\n    Q2z;\n"
+      copy="    Q1z;\n    Q0z;\n    Q3z;\n    bb ; )\n    Q2z;\n"
+   pre="    ( bb\n"
+      edits=[(0, 5, [(0, 4), (4, 5)])] ins=[(3, Before, 1, 4, 5), (4, Before, 0, 4, 5)]
+      root="    Q0z;\n    Q1z;\n    ( bb\n"
+      copy="    Q1z;\n    Q0z;\n    ( bb\n"
+   pre="    )\r\n; bb \\\n  bb \\\n"
+      edits=[(4, 13, [(4, 5), (5, 13)])] ins=[(7, Before, 1, 7, 8), (2, Before, 1, 4, 5), (4, Before, 0, 4, 5)]
+      root="    Q1z;\r\n    Q2z;\r\n    )\r\nQ0z;\n; bb \\\n  bb \\\n"
+      copy="    Q2z;\r\n    Q1z;\r\n    )\r\nQ0z;\n; bb \\\n  bb \\\n"
+   pre="aa cc\r\n  aa\r\n"
+      edits=[(9, 13, [(9, 11), (11, 13)])] ins=[(0, Before, 1, 0, 2), (8, Before, 0, 9, 11), (7, Before, 1, 9, 11), (5, After, 1, 3, 5)]
+      root="Q0z;\r\naa cc\r\nQ3z;\r\n  Q2z;\r\n  Q1z;\r\n  aa\r\n"
+      copy="Q0z;\r\naa cc\r\nQ3z;\r\n  Q1z;\r\n  Q2z;\r\n  aa\r\n"
+== split.diff.other
+   pre="  ) (\r\n  cc aa (\r\n\tbb\r\n"
+      edits=[(3, 21, [(3, 16), (16, 21)])] ins=[(19, Before, 2, 19, 21), (12, Before, 1, 12, 14), (4, Before, 2, 4, 5), (5, After, 0, 4, 5)]
+      root="  ) \r\n  Q2z;\r\n(\r\n  Q3z;\r\n  cc \r\n  Q1z;\r\naa (\r\n\tQ0z;\r\n\tbb\r\n"
+      copy="  )\r\n  Q2z;\r\n (\r\n  Q3z;\r\n  cc \r\n  Q1z;\r\naa (\r\n\tQ0z;\r\n\tbb\r\n"
+   pre="    ( cc\r\n  ( \\\r\n"
+      edits=[(5, 17, [(5, 10), (10, 17)])] ins=[(4, Before, 2, 4, 5), (6, Before, 0, 6, 8)]
+      root="    Q0z;\r\n    ( \r\n    Q1z;\r\ncc\r\n  ( \\\r\n"
+      copy="    Q0z;\r\n    (\r\n    Q1z;\r\n cc\r\n  ( \\\r\n"
+   pre="    )aa bb\r\n  bb bb \\"
+      edits=[(7, 14, [(7, 10), (10, 14)])] ins=[(8, Before, 1, 8, 10), (5, Before, 2, 5, 7), (16, After, 0, 14, 16), (8, Before, 2, 8, 10)]
+      root="    )\r\n    Q1z;\r\naa \r\n    Q0z;\r\n    Q3z;\r\nbb\r\n  bb\n  Q2z;\n bb \\"
+      copy="    )\r\n    Q1z;\r\naa\r\n    Q0z;\r\n    Q3z;\r\n bb\r\n  bb\n  Q2z;\n bb \\"
+   pre="    (\r\n \tbb ( ( \\\r\n\t;bb (\r\n"
+      edits=[(17, 25, [(17, 20), (20, 25)])] ins=[(14, Before, 1, 14, 15), (15, After, 0, 14, 15), (20, Before, 0, 20, 21)]
+      root="    (\r\n \tbb ( \r\n \tQ0z;\r\n(\r\n \tQ1z;\r\n \\\r\n\r\n\tQ2z;\r\n\t;bb (\r\n"
+      copy="    (\r\n \tbb ( \r\n \tQ0z;\r\n(\r\n \tQ1z;\r\n \\\r\n\tQ2z;\r\n\t;bb (\r\n"
+== two.diff.after-at-copy-hi
+   pre=" \t;\r\n \t; aa aa \\\r\n;\r\n"
+      edits=[(16, 18, [(16, 18)]), (18, 19, [(18, 19)])] ins=[(9, Before, 2, 9, 11), (9, Before, 0, 9, 11), (14, After, 1, 12, 14), (19, After, 2, 18, 19)]
+      root=" \t;\r\n \t; \r\n \tQ1z;\r\n \tQ0z;\r\naa aa\r\n \tQ2z;\r\n \\\r\n;\r\nQ3z;\r\n"
+      copy=" \t;\r\n \t; \r\n \tQ1z;\r\n \tQ0z;\r\naa aa\r\n \tQ2z;\r\n \\\r\n;\r\nQ3z;\r\n\r\n"
+   pre="\taa\r\n \t;bb\n"
+      edits=[(5, 10, [(5, 10)]), (1, 5, [(1, 5)])] ins=[(10, After, 2, 8, 10), (7, Before, 2, 7, 8)]
+      root="\taa\r\n \tQ1z;\n \t;bb\n \tQ0z;\n"
+      copy="\taa\r\n \tQ1z;\n \t;bb\n \tQ0z;\n\n"
+   pre="bb\r\n\t( (\r\n"
+      edits=[(0, 2, [(0, 2)]), (8, 10, [(8, 10)])] ins=[(2, After, 0, 0, 2), (0, Before, 0, 0, 2), (5, Before, 1, 5, 6), (6, After, 2, 5, 6)]
+      root="Q1z;\r\nbb\r\nQ0z;\r\n\tQ2z;\r\n\t(\r\n\tQ3z;\r\n (\r\n"
+      copy="Q1z;\r\nbb\r\nQ0z;\r\n\r\n\tQ2z;\r\n\t(\r\n\tQ3z;\r\n (\r\n"
+   pre="  ;\r\n; )(\r\n    bb aa;\r\n    ;\r\n"
+      edits=[(2, 7, [(2, 7)]), (15, 28, [(15, 28)])] ins=[(28, After, 0, 27, 28)]
+      root="  ;\r\n; )(\r\n    bb aa;\r\n    ;\r\n    Q0z;\r\n"
+      copy="  ;\r\n; )(\r\n    bb aa;\r\n    ;\r\n    Q0z;\r\n\r\n"
+== two.diff.at-before-copy-lo
+   pre="    (( \\\r\n"
+      edits=[(4, 6, [(4, 6)]), (8, 10, [(8, 10)])] ins=[(5, After, 2, 4, 5), (4, Before, 0, 4, 5), (0, Before, 1, 4, 5)]
+      root="    Q3z;\r\n    Q1z;\r\n    (\r\n    Q0z;\r\n( \\\r\n"
+      copy="    Q1z;\r\n    Q3z;\r\n    (\r\n    Q0z;\r\n( \\\r\n"
+   pre="\t; (bb\r\n"
+      edits=[(1, 2, [(1, 2)]), (2, 8, [(2, 8)])] ins=[(3, Before, 2, 3, 4), (0, Before, 2, 1, 2), (3, Before, 0, 3, 4)]
+      root="\tQ1z;\r\n\t; \r\n\tQ2z;\r\n\tQ0z;\r\n(bb\r\n"
+      copy="\tQ1z;\r\n\t;\r\n\tQ2z;\r\n\tQ0z;\r\n (bb\r\n"
+   pre="\t)\n"
+      edits=[(1, 3, [(1, 3)]), (0, 1, [(0, 1)])] ins=[(1, Before, 0, 1, 2), (0, Before, 2, 1, 2), (1, Before, 2, 1, 2)]
+      root="\tQ1z;\n\tQ0z;\n\tQ2z;\n\t)\n"
+      copy="\tQ0z;\n\tQ1z;\n\tQ2z;\n\t)\n"
+   pre="    aa ;"
+      edits=[(6, 8, [(6, 8)]), (4, 6, [(4, 6)])] ins=[(3, Before, 0, 4, 6), (1, Before, 2, 4, 6)]
+      root="    Q1z;\n    Q0z;\n    aa ;"
+      copy="    Q0z;\n    Q1z;\n    aa ;"
+== two.diff.other
+   pre="cc\r\n\tbb aa bb\r\n\t;\r\n"
+      edits=[(2, 4, [(2, 4)]), (10, 19, [(10, 19)])] ins=[(11, Before, 1, 11, 13), (11, Before, 2, 11, 13)]
+      root="cc\r\n\tbb aa \r\n\tQ0z;\r\n\tQ1z;\r\nbb\r\n\t;\r\n"
+      copy="cc\r\n\tbb aa\r\n\tQ0z;\r\n\tQ1z;\r\n bb\r\n\t;\r\n"
+   pre="cc cc ;"
+      edits=[(0, 2, [(0, 2)]), (2, 5, [(2, 5)])] ins=[(3, Before, 1, 3, 5)]
+      root="cc \nQ0z;\ncc ;"
+      copy="cc\nQ0z;\n cc ;"
+   pre="    ( ;\r\n"
+      edits=[(5, 7, [(5, 7)]), (0, 4, [(0, 4)])] ins=[(4, Before, 2, 4, 5), (6, Before, 0, 6, 7)]
+      root="    Q0z;\r\n    ( \r\n    Q2z;\r\n;\r\n"
+      copy="    Q0z;\r\n    (\r\n    Q2z;\r\n ;\r\n"
+   pre="    cc ( ;\n    ;\n\t(\n"
+      edits=[(6, 7, [(6, 7)]), (8, 16, [(8, 16)])] ins=[(9, Before, 2, 9, 10), (7, Before, 1, 7, 8)]
+      root="    cc \n    Q1z;\n( \n    Q0z;\n;\n    ;\n\t(\n"
+      copy="    cc \n    Q1z;\n(\n    Q0z;\n ;\n    ;\n\t(\n"
+test zzc_q3_root_vs_copy_differential ... ok
+
+failures:
+
+failures:
+    zzc_q3_hand_differentials
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.89s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174c_apply`
+error: 1 target failed:
+    `-p slip_apply --test zz_review174c_apply`
+EXIT=101

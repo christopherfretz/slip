@@ -1,0 +1,74 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 4.50s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174b/debug/deps/insertions-31e2a554894474dd)
+
+running 24 tests
+test adv_cross_file_copy_splice_indent_and_inner_copy ... FAILED
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... FAILED
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... FAILED
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... patching file a.h
+ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test zzb_inner_copy_conjuncts ... ok
+test insert_patch_form ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... ok
+
+failures:
+
+---- adv_cross_file_copy_splice_indent_and_inner_copy stdout ----
+
+thread 'adv_cross_file_copy_splice_indent_and_inner_copy' (89209) panicked at crates/slip_apply/tests/insertions.rs:1639:5:
+assertion `left == right` failed
+  left: "x = \\\r\n  G1;\r\n  foo;\r\n"
+ right: "x = \\\r\n\r\n  G1;\r\n  foo;\r\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- adv_line_splice_chains_macros_and_double_backslash stdout ----
+
+thread 'adv_line_splice_chains_macros_and_double_backslash' (89214) panicked at crates/slip_apply/tests/insertions.rs:1741:9:
+assertion `left == right` failed
+  left: "x = \\\r\n\\\r\n  g;\r\n  foo;\r\n"
+ right: "x = \\\r\n\\\r\n\r\n  g;\r\n  foo;\r\n"
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (89216) panicked at crates/slip_apply/tests/insertions.rs:1922:5:
+assertion `left == right` failed
+  left: "  G1;\n  G2;\n  foo + T1;\n  G1;\n  G2;\n    foo + T1;\n  G1;\n  G2;\n\t foo + T1;\nx = \\\r\n  G1;\n  G2;\n\t \t foo + T1;\r\n;\n  G1;\n  G2;\n\t foo + T1;\n"
+ right: "  G1;\n  G2;\n  foo + T1;\n  G1;\n  G2;\n    foo + T1;\n  G1;\n  G2;\n\t foo + T1;\nx = \\\r\n\n  G1;\n  G2;\n\t \t foo + T1;\r\n;\n  G1;\n  G2;\n\t foo + T1;\n"
+
+---- insert_after_backslash_newline_splice_stays_on_own_line stdout ----
+
+thread 'insert_after_backslash_newline_splice_stays_on_own_line' (89220) panicked at crates/slip_apply/tests/insertions.rs:1264:5:
+assertion `left == right` failed
+  left: "x = \\\r\ng;\r\nfoo;\r\n"
+ right: "x = \\\r\n\r\ng;\r\nfoo;\r\n"
+
+
+failures:
+    adv_cross_file_copy_splice_indent_and_inner_copy
+    adv_line_splice_chains_macros_and_double_backslash
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    insert_after_backslash_newline_splice_stays_on_own_line
+
+test result: FAILED. 20 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

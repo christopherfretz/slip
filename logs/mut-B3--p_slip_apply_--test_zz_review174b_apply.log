@@ -1,0 +1,52 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 1.66s
+     Running tests/zz_review174b_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174b_apply-e832d978c1f5e08f)
+
+running 8 tests
+test zzb_dependent_landings_with_insertions ... FAILED
+test zzb_dependent_landings_copy_path ... FAILED
+test zzb_dependent_piece_in_insertion_has_no_landing ... FAILED
+test zzb_inner_copy_conjuncts ... FAILED
+test zzb_w1_exact_and_neighbourhood ... ok
+test zzb_s1_shapes ... ok
+test zzb_eol_before_inside_after_spelled ... ok
+test zzb_generated_travel_counts_and_obligations ... ok
+
+failures:
+
+---- zzb_dependent_landings_with_insertions stdout ----
+
+thread 'zzb_dependent_landings_with_insertions' (36138) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:634:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+
+---- zzb_dependent_landings_copy_path stdout ----
+
+thread 'zzb_dependent_landings_copy_path' (36137) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:669:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+
+---- zzb_dependent_piece_in_insertion_has_no_landing stdout ----
+
+thread 'zzb_dependent_piece_in_insertion_has_no_landing' (36139) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:691:39:
+called `Result::unwrap()` on an `Err` value: Invalid("edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- zzb_inner_copy_conjuncts stdout ----
+partial inner copy: "aa \nINS\nb cc;\naa b cc;\naa b cc;\n"
+
+thread 'zzb_inner_copy_conjuncts' (36143) panicked at crates/slip_apply/tests/zz_review174b_apply.rs:709:5:
+assertion `left == right` failed: partial inner copy: "aa \nINS\nb cc;\naa b cc;\naa b cc;\n"
+  left: 1
+ right: 2
+
+
+failures:
+    zzb_dependent_landings_copy_path
+    zzb_dependent_landings_with_insertions
+    zzb_dependent_piece_in_insertion_has_no_landing
+    zzb_inner_copy_conjuncts
+
+test result: FAILED. 4 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.60s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174b_apply`
+error: 1 target failed:
+    `-p slip_apply --test zz_review174b_apply`

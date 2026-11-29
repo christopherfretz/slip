@@ -1,0 +1,122 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_model)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174b/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174c_apply.rs:612:9
+    |
+612 |     let mut bump = |stats: &mut BTreeMap<String, u64>, k: &str| *stats.entry(k.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `cpf` is never used
+   --> crates/slip_apply/tests/zz_review174c_apply.rs:121:4
+    |
+121 | fn cpf(file: u64, lo: u64, hi: u64) -> Piece {
+    |    ^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_apply` (test "zz_review174c_apply") generated 2 warnings (run `cargo fix --test "zz_review174c_apply" -p slip_apply` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 8.84s
+     Running tests/zz_review174c_apply.rs (/build/slip-helper/target-rev-174b/debug/deps/zz_review174c_apply-13178dc08a8ba191)
+
+running 6 tests
+test zzc_layout_methods_with_insertions ... ok
+test zzc_mf1_fr1_probes_now_fail_closed ... ok
+test zzc_mf1_variants ... ok
+test zzc_q2_shapes ... FAILED
+test zzc_q3_hand_differentials ... FAILED
+test zzc_q3_root_vs_copy_differential ... ok
+
+failures:
+
+---- zzc_q2_shapes stdout ----
+splice-root: "int a = 1; \\\nint b = 2;\nint c = G + b;\n"
+    -> "int a = 1; \\\n\n#define G 2\nint b = 2;\nint c = G + b;\n"
+splice-copy: "int a = 1; \\\nint b = 2;\nint c = G + b;\n"
+    -> "int a = 1; \\\n\n#define G 2\nint b = 2;\nint c = G + b;\n"
+splice-copy-depth2: "int a = 1; \\\nint b = 2; int d = 4;\nint c = G + b + d;\n"
+    -> "int a = 1; \\\n\n#define G 2\nint s52 = 0;\nint b = 2; int d = 4;\nint c = G + b + d;\n"
+splice-tab-root: "\tint a = 1; \\\n\t  int b = 2;\nint c = G + b;\n"
+    -> "\tint a = 1; \\\n\n\t  #define G 2\n\t  int b = 2;\nint c = G + b;\n"
+splice-tab-copy: "\tint a = 1; \\\n\t  int b = 2;\nint c = G + b;\n"
+    -> "\tint a = 1; \\\n\n\t  #define G 2\n\t  int b = 2;\nint c = G + b;\n"
+splice-bs-space-root: "int a = 1; \\ \nint b = 2;\nint c = G + b;\n"
+    -> "int a = 1; \\ \n#define G 2\nint b = 2;\nint c = G + b;\n"
+leading-copy-depth1: "void f() {\n  int a = 1;\n  int b = a;\n}\nvoid h() {\n  SLOT;\n}\n"
+    -> "void f() {\n  int s53 = 0;\n  int s54 = 0;\n  int a = 1;\n  int s55 = 0;\n  int b = a;\n}\nvoid h() {\n  int s53 = 0;\n  int s54 = 0;\n  int a = 1;\n  int s55 = 0;\n  int b = a;\n}\n"
+leading-copy-depth2: "void f() {\n  int a = 1;\n}\nvoid h() {\n    XX;\n}\nvoid k() {\n\tSLOT;\n}\n"
+    -> "void f() {\n  int s56 = 0;\n  int s57 = 0;\n  int a = 1;\n}\nvoid h() {\n  int s56 = 0;\n  int s57 = 0;\n    int a = 1;\n}\nvoid k() {\n\tXX;\n}\n"
+two-leading-copies-after-code: "void f() {\n  int a = 1;\n  int b = 2;\n}\nvoid h() { SLOT; }\n"
+    -> "void f() {\n  int s58 = 0;\n  int a = 1;\n  int s59 = 0;\n  int b = 2;\n}\nvoid h() { \n  int s58 = 0;\nint a = 1; \n  int s59 = 0;\nint b = 2; }\n"
+byte0-root: "int b = G;\n"
+    -> "#define G 1\nint b = G;\n"
+byte0-copy: "int b = G;\n"
+    -> "#define G 1\nint s5a = G;\nint b = G;\n"
+eof-nonl-root: "int b = 2;"
+    -> "int b = 2;\nint s5b = b;\n"
+eof-nonl-copy: "int b = 2;"
+    -> "int b = 2;\nint s5b = b;\n"
+eof-nl-root: "int b = 2;\n"
+    -> "int b = 2;\nint s5c = b;\n"
+eof-nl-copy: "int b = 2;\n"
+    -> "int b = 2;\nint s5c = b;\n\n"
+batch3-mid-bs-root: "int b = 2;\nint c = G3 + b;\n"
+    -> "int s5d = 1;\nint s5e = 2; \\\n\n#define G3 3\nint b = 2;\nint c = G3 + b;\n"
+batch3-mid-bs-copy: "int b = 2;\nint c = G3 + b;\n"
+    -> "int s5d = 1;\nint s5e = 2; \\\n\n#define G3 3\nint b = 2;\nint c = G3 + b;\n"
+batch2-last-bs-root: "int b = 2;\nint c = b;\n"
+    -> "int s5d = 1;\nint s5e = 2; // tail \\\nint b = 2;\nint c = b;\n"
+batch3-mid-bs-after-code: "int b = 2; int c = G3 + b;\n"
+    -> "int b = 2; \nint s5d = 1;\nint s5e = 2; \\\n\n#define G3 3\nint c = G3 + b;\n"
+ws-gap-root: "void f() {\n    int b = 2;\n}\nvoid h() {\n  SLOT;\n}\n"
+    -> "void f() {\n    int s60 = 0;\n    int s61 = 0;\n    int b = 2;\n}\nvoid h() {\n  SLOT;\n}\n"
+ws-gap-copy: "void f() {\n    int b = 2;\n}\nvoid h() {\n  SLOT;\n}\n"
+    -> "void f() {\n    int s60 = 0;\n    int s61 = 0;\n    int b = 2;\n}\nvoid h() {\n    int s60 = 0;\n    int s61 = 0;\n      int b = 2;\n}\n"
+
+thread 'zzc_q2_shapes' (73854) panicked at crates/slip_apply/tests/zz_review174c_apply.rs:296:40:
+a;
+} in "void f() {\r\n  int a = 1;\r\n  int b = a;\r\n}\r\nvoid h() {\r\n  SLOT;\r\n}\r\n"
+
+---- zzc_q3_hand_differentials stdout ----
+at-in-indent-copy-at-token:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+copy-mid-indent:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+copy-whole-line:
+   root="\t  G1;\n\t  foo;\n"
+   copy="\t  G1;\n\t  foo;\n"
+nested-crlf:
+   root="  aa \r\n  G1;\r\nbb;\r\n  G2;\r\n  cc;\r\n"
+   copy="  aa \r\n  G1;\r\nbb;\r\n  G2;\r\n  cc;\r\n"
+split-at-adjacent:
+   root="  aa;\n  G1;\n  G2;\nbb;\n"
+   copy="  aa;\n  G1;\n  G2;\nbb;\n"
+after-at-copy-hi-before-eol:
+   root="  aa;\n  G1;\n  bb;\n"
+   copy="  aa;\n  G1;\n\n  bb;\n"
+after-at-copy-hi-mid-line:
+   root="  aa;\n  G1;\n bb;\n"
+   copy="  aa;\n  G1;\n bb;\n"
+depth2-splice:
+   root="x = 1; \\\n\n   G1;\n   G2;\n   aa bb;\n"
+   copy="x = 1; \\\n\n   G1;\n   G2;\n   aa bb;\n"
+
+thread 'zzc_q3_hand_differentials' (73857) panicked at crates/slip_apply/tests/zz_review174c_apply.rs:787:5:
+after-at-copy-hi-before-eol: root "  aa;\n  G1;\n  bb;\n" != copy "  aa;\n  G1;\n\n  bb;\n"
+
+
+failures:
+    zzc_q2_shapes
+    zzc_q3_hand_differentials
+
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.83s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174c_apply`
+error: 1 target failed:
+    `-p slip_apply --test zz_review174c_apply`
+EXIT=101
