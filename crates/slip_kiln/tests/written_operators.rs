@@ -12,10 +12,11 @@ use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_DEPENDENT_ROW,
-    CAUSE_UNWALKED_SPEC_ROW, DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee,
-    OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances, all_written_refs,
-    associated_set, associated_set_of_types, operator_exprs, written_refs,
+    AssocSet, AssocSetResult, AssocUnknown, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_NO_KILN_ROW,
+    CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef,
+    FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
+    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
+    operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -4304,10 +4305,16 @@ struct B { int v;
   bool operator==(B) const { return true; }
   bool operator<(B) const { return true; }
   B operator+(B) const { return *this; }
-  o::Ord operator<=>(B) const { return {0}; } };
+  o::Ord operator<=>(B) const { return {0}; }
+  B& operator+=(B) { return *this; }
+  B& operator<<=(B) { return *this; } };
 namespace n1 { struct D1 : B {}; }
 B b; n1::D1 d;
 auto e1 = b == d; auto l1 = b < d; auto p1 = b + d; auto s1 = b <=> d; auto g1 = b > d;
+B c1 = (b += d); B h1 = (b <<= d);
+template <class T> B pc(B x, T y) { return x += y; }
+template <class T> B ph(B x, T y) { return x <<= y; }
+B c2 = pc(b, d); B h2 = ph(b, d);
 template <class T> auto pe(B x, T y) { return x == y; }
 template <class T> auto pl(B x, T y) { return x < y; }
 template <class T> auto pp(B x, T y) { return x + y; }
@@ -4321,7 +4328,9 @@ static_assert(same<decltype(s1), o::Ord> && same<decltype(g2), bool>);
     with_unit("wp191_fr2_mfa_member_operators_by_value_w2", &src, |u| {
         let o_ns = find_ns(u, "o");
         for phase2 in [false, true] {
-            for tok in ["==", "<", "+", "<=>", ">"] {
+            // Fix round 3 SF-a: a member compound assignment is not
+            // member-only (clang `q2_compound.cpp`: non-member ADL runs).
+            for tok in ["==", "<", "+", "<=>", ">", "+=", "<<="] {
                 let ops: Vec<_> = walked_phase(u, &src, tok, phase2)
                     .into_iter()
                     .filter(|o| !matches!(o.callee, OperatorCallee::Dependent))
@@ -4682,25 +4691,39 @@ template<class... T> bool fe(T... t) { (... , t); return (t && ...) || (... || t
 /// alias-declaration in a class template and constructor initialisers
 /// (a class-template constructor and a constructor template), giving each
 /// dependent operator a `Dependent` entry at Kiln's token; the walk
-/// visits a dependent `p->~T()`'s `->`; and a main-table DEPENDENT row the walk never
-/// reaches (an operator in a call's explicit template argument) is
-/// reported as `Unknown(operator/unwalked-dependent-row)`, never dropped.
+/// visits a dependent `p->~T()`'s `->`; fix round 3 MF-1 walks a call's
+/// explicit template argument (`gi<(T::v ^ 1)>`); and a main-table
+/// DEPENDENT row the walk never reaches (a dependent `_BitInt` width, which
+/// no `written_exprs` holds) is reported as
+/// `Unknown(operator/unwalked-dependent-row)`, never dropped. Fix round 3
+/// SF-c: the same shapes written through macro arguments.
 #[test]
 fn wp191_fr2_sf5_dependent_rows_walked_or_reported() {
-    let src = r"
+    for mac in [false, true] {
+        let src =
+            if mac { format!("#define ID(x) x\n{SF5_SRC}") } else { SF5_SRC.replace("ID(", "(") };
+        sf5_check(&src, mac);
+    }
+}
+
+const SF5_SRC: &str = r"
 template <class T> struct K {
-  alignas(T::a * 2) int al;
-  explicit(T::b + 1 > 2) K(int) {}
-  using U = decltype(T() - T());
+  alignas(ID(T::a * 2)) int al;
+  explicit(ID(T::b + 1) > 2) K(int) {}
+  using U = decltype(ID(T() - T()));
   T m;
-  K(T a, T b) : m(a / b) {}
-  template <class V> K(V v) : m(v % 3) {}
-  void d(T* p) { p->~T(); }
+  K(T a, T b) : m(ID(a / b)) {}
+  template <class V> K(V v) : m(ID(v % 3)) {}
+  void d(T* p) { ID(p->~T()); }
 };
 template <int N> int gi(int x) { return x + N; }
-template <class T> int ex(int x) { return gi<(T::v ^ 1)>(x); }
+template <class T> int ex(int x) { return gi<(ID(T::v ^ 1))>(x); }
+template <class T> void bi() { _BitInt(ID(T::w & 7)) x = 0; (void)x; }
 ";
-    with_unit("wp191_fr2_sf5_dependent_rows_walked_or_reported", src, |u| {
+
+fn sf5_check(src: &str, mac: bool) {
+    let name = if mac { "wp191_fr2_sf5_macro" } else { "wp191_fr2_sf5_direct" };
+    with_unit(name, src, |u| {
         let all = operator_exprs(u);
         let main: Vec<&OperatorExpr> = all.iter().filter(|e| e.spec.is_none()).collect();
         let at =
@@ -4714,24 +4737,319 @@ template <class T> int ex(int x) { return gi<(T::v ^ 1)>(x); }
             ("T() - T()", "-"),
             ("a / b", "/"),
             ("v % 3", "%"),
+            ("T::v ^ 1", "^"),
         ] {
             let es = entries(at(needle, op));
-            assert_eq!(es.len(), 1, "{needle}: one Phase 1 entry: {main:#?}");
-            assert_eq!(es[0].callee, OperatorCallee::Dependent, "{needle}: {es:#?}");
+            assert_eq!(es.len(), 1, "{needle} mac={mac}: one Phase 1 entry: {main:#?}");
+            assert_eq!(es[0].callee, OperatorCallee::Dependent, "{needle} mac={mac}: {es:#?}");
         }
         // `p` is a `T*`: the `->` cannot be overloaded, so no entry, and
         // its DEPENDENT row is visited (not reported).
         assert!(entries(at("p->~T()", "->")).is_empty(), "{main:#?}");
-        let ex = entries(at("T::v ^ 1", "^"));
-        assert_eq!(ex.len(), 1, "the unwalked row is reported: {main:#?}");
-        assert_eq!(ex[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW));
-        let reported: Vec<_> = main
-            .iter()
-            .filter(|e| e.callee == OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW))
-            .collect();
-        assert_eq!(reported.len(), 1, "only that row is reported: {reported:#?}");
+        let bi = entries(at("T::w & 7", "&"));
+        assert_eq!(bi.len(), 1, "mac={mac}: the unwalked row is reported: {main:#?}");
+        assert_eq!(bi[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW));
+        let reported: Vec<_> =
+            main.iter().filter(|e| matches!(e.callee, OperatorCallee::Unknown(_))).collect();
+        assert_eq!(reported.len(), 1, "mac={mac}: only that row is reported: {reported:#?}");
     });
 }
+
+/// WP-191 fix round 3 MF-1 (the class: a main-table operator row that
+/// becomes neither an entry nor a report). The operator in every
+/// non-template position that can hold one, at namespace scope and in a
+/// function, directly and through a macro argument (SF-c): each `ga == ga`
+/// and `gm += 1` is walked and answered `Known` with clang's callee.
+/// Clang (`-DADD`): without ADD the global template is chosen, with ADD the
+/// `lib` overload found only by ADL wins, in every position. A `_BitInt`
+/// width, which no AST node keeps, is reported as
+/// `Unknown(operator/unwalked-main-row)`; the unresolved `->` of Error.h's
+/// `(*getErrorStorage())->template isA<ErrT>()` gets its own token.
+#[test]
+fn wp191_fr3_mf1_positions_walked_or_reported() {
+    for add in [false, true] {
+        let src = format!("{}{MF1_SRC}", if add { "#define ADD\n" } else { "" });
+        let name = if add { "wp191_fr3_mf1_add" } else { "wp191_fr3_mf1" };
+        with_unit(name, &src, |u| {
+            let ast = u.ast();
+            let lib = find_ns(u, "lib");
+            let rec_a = find_decl(u, DeclKind::CXXRecord, "A");
+            let all = operator_exprs(u);
+            let main: Vec<&OperatorExpr> = all.iter().filter(|e| e.spec.is_none()).collect();
+            let at = |o: usize| -> Vec<&&OperatorExpr> {
+                main.iter().filter(|e| off(u, e.op_range.lo) == o).collect()
+            };
+            let mut n = 0;
+            for (needle, tok) in [("ga == ga", "=="), ("(a == a)", "=="), ("gm += 1", "+=")] {
+                for (i, _) in src.match_indices(needle) {
+                    n += 1;
+                    let o = i + needle.find(tok).unwrap();
+                    let es = at(o);
+                    assert_eq!(es.len(), 1, "add={add} `{needle}`@{o}: {main:#?}");
+                    let OperatorCallee::Function { decl, how, .. } = es[0].callee else {
+                        panic!("add={add} `{needle}`@{o}: {es:#?}")
+                    };
+                    let in_lib = ast
+                        .decls
+                        .get(decl)
+                        .ctx()
+                        .is_some_and(|c| ast.primary_context(c) == ast.primary_context(lib));
+                    assert_eq!(in_lib, add, "add={add} `{needle}`@{o}: {es:#?}");
+                    assert_eq!(how == Lookup::Adl, add, "add={add} `{needle}`@{o}: {es:#?}");
+                    assert!(known_has(es[0], lib, rec_a), "add={add} `{needle}`@{o}: {es:#?}");
+                }
+            }
+            assert_eq!(n, 32, "every probe position");
+            let bw: Vec<usize> = src
+                .match_indices("L{}()")
+                .map(|(i, _)| i + 3)
+                .chain(src.match_indices("8; }()").map(|(i, _)| i + 4))
+                .collect();
+            assert_eq!(bw.len(), 4);
+            for &o in &bw {
+                let es = at(o);
+                assert_eq!(es.len(), 1, "add={add} _BitInt `(`@{o}: {main:#?}");
+                assert_eq!(es[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_MAIN_ROW));
+            }
+            let unknown: Vec<_> =
+                main.iter().filter(|e| matches!(e.callee, OperatorCallee::Unknown(_))).collect();
+            assert_eq!(unknown.len(), 4, "add={add}: only the _BitInt widths: {unknown:#?}");
+            let arrow = at(src.find(")->template isA").unwrap() + 1);
+            assert_eq!(arrow.len(), 1, "add={add}: {main:#?}");
+            assert_eq!(arrow[0].callee, OperatorCallee::Dependent);
+            assert_eq!(arrow[0].kind, OperatorKind::Arrow);
+            assert_eq!(span_text(u, &src, arrow[0].op_range), "->");
+        });
+    }
+}
+
+const MF1_SRC: &str = r#"// WP-191 FR3 MF-1 variants: an operator in every non-template position that
+// can hold one. Without ADD the global template operator== is chosen (int,
+// value 1). ADD adds a non-template lib::operator== (long, value 2), found
+// only by ADL, which wins: so `lib` is associated in every position.
+template <class U, class V> constexpr bool same = false;
+template <class U> constexpr bool same<U, U> = true;
+template <int N> struct I { static constexpr int value = N; };
+template <class X> struct PP { X a, b; };
+template <class X> constexpr PP<X> pairof(X x) { return {x, x}; }
+namespace lib { struct A {}; }
+template <class T> constexpr int operator==(const T&, const T&) { return 1; }
+#ifdef ADD
+namespace lib { constexpr long operator==(A, A) { return 2; } }
+#define W 2
+#define WT long
+#else
+#define W 1
+#define WT int
+#endif
+constexpr lib::A ga{};
+// array bound (namespace scope and in a function)
+int arr[ga == ga];
+static_assert(sizeof(arr) == W * sizeof(int));
+void farr() { int a2[ga == ga]; static_assert(sizeof(a2) == W * sizeof(int)); }
+// bit-field width
+struct BF { unsigned b : 4 * (ga == ga); };
+constexpr BF bf{(1u << (4 * W)) - 1};
+static_assert(bf.b == (1u << (4 * W)) - 1);
+// alignas
+struct AL { alignas(8 * (ga == ga)) char c; };
+static_assert(alignof(AL) == 8 * W);
+// noexcept(...)
+void ne() noexcept((ga == ga) == 2);
+static_assert(noexcept(ne()) == (W == 2));
+// a default argument
+constexpr long da(long b = ga == ga) { return b; }
+static_assert(da() == W);
+// a default member initializer
+struct DM { long m = ga == ga; };
+static_assert(DM{}.m == W);
+// an enumerator value
+enum En { en1 = ga == ga };
+static_assert(en1 == W);
+// a requires-clause of a non-template member (of a class template)
+template <class T> struct RQ {
+  static constexpr int f() requires ((ga == ga) == 2) { return 2; }
+  static constexpr int f() requires ((ga == ga) == 1) { return 1; }
+};
+static_assert(RQ<int>::f() == W);
+// a static_assert in a class
+struct SA { static_assert((ga == ga) == W); };
+// a lambda's trailing return type
+auto lt = []() -> decltype(ga == ga) { return 0; };
+static_assert(same<decltype(lt()), WT>);
+// a structured binding initializer
+auto [sb1, sb2] = pairof(ga == ga);
+static_assert(same<decltype(sb1), WT>);
+// if constexpr
+constexpr int ic() { if constexpr ((ga == ga) == 2) return 2; else return 1; }
+static_assert(ic() == W);
+// a template argument of an alias, of a variable template and of a concept-id
+template <int N> using AL2 = I<N>;
+static_assert(AL2<(ga == ga)>::value == W);
+AL2<(ga == ga)> al2v;
+static_assert(same<decltype(al2v), I<W>>);
+template <int N> constexpr int VT = N;
+static_assert(VT<(ga == ga)> == W);
+template <class X, int N> concept CC = N == 2;
+static_assert(CC<int, (ga == ga)> == (W == 2));
+// the re-check's MF-1 probes: static_assert, a variable initializer, sizeof
+// in a template argument, decltype in a template argument (namespace scope
+// and in a function)
+static_assert(same<decltype(ga == ga), WT>);
+bool bsa = same<decltype(ga == ga), WT>;
+template <int N> constexpr int g() { return N; }
+static_assert(g<sizeof(ga == ga)>() == sizeof(WT));
+void fn() {
+  static_assert(same<decltype(ga == ga), WT>);
+  static_assert(g<sizeof(ga == ga)>() == sizeof(WT));
+  bool b2 = same<decltype(ga == ga), WT>;
+  (void)b2;
+}
+// an enable_if attribute on a non-template function
+int f3n(lib::A a) __attribute__((enable_if((a == a) == W, ""))) { return 0; }
+int f3b = f3n(lib::A{});
+// decltype(a += 1) in a template argument, at namespace scope and in a
+// function. Without ADD the global template (int -> long) is chosen; ADD
+// adds an exact lib::operator+= found only by ADL.
+template <class T> constexpr T& operator+=(T& t, long) { return t; }
+#ifdef ADD
+namespace lib { constexpr long operator+=(A&, int) { return 2; } }
+#define WP long
+#else
+#define WP lib::A&
+#endif
+lib::A gm;
+static_assert(same<decltype(gm += 1), WP>);
+bool bpe = same<decltype(gm += 1), WP>;
+void fpe() { static_assert(same<decltype(gm += 1), WP>); }
+// a _BitInt width (no AST node keeps it: reported), namespace scope and in
+// a function
+struct L { constexpr int operator()() const { return 8; } };
+unsigned _BitInt(L{}()) bw1 = 0;
+_BitInt([] { return 8; }()) bw2 = 0;
+void fbw() { unsigned _BitInt(L{}()) bw3 = 0; _BitInt([] { return 8; }()) bw4 = 0; (void)bw3; (void)bw4; }
+static_assert(sizeof(bw1) == 1);
+// the Error.h shape: an unresolved `->` whose member is a dependent template
+struct EB { template <class T> bool isA() const { return true; } };
+struct UP { EB* operator->() const { return nullptr; } };
+template <class T> struct Exp { UP s; UP* getS() { return &s; } template <class E> bool f() { return (*getS())->template isA<E>(); } };
+bool exv = Exp<int>{}.f<int>();
+// SF-c / the macro-argument variant of the MF-1 positions
+#define ID(x) x
+int marr[ID(ga == ga)];
+static_assert(sizeof(marr) == W * sizeof(int));
+static_assert(same<decltype(ID(ga == ga)), WT>);
+void fm() { static_assert(g<sizeof(ID(ga == ga))>() == sizeof(WT)); }
+enum Em { em1 = ID(ga == ga) };
+static_assert(em1 == W);
+"#;
+
+/// WP-191 fix round 3 MF-2 (Kiln K5): an `explicit(bool)` whose operator
+/// depends on the function template's own parameters has no Kiln SpecRef
+/// row, so each specialization of a constructor template, a deduction
+/// guide or a conversion function template whose pattern's `explicit`
+/// holds a Phase 1 `Dependent` entry fails closed with
+/// `Unknown(operator/explicit-spec-no-row)`; one depending only on the
+/// class's `T` is reported keyed on the class
+/// (`Unknown(operator/unwalked-spec-row)`). Clang (`-DADD`): the operator,
+/// found by ADL, flips `__is_convertible` and copy-init CTAD. Covers the
+/// template's own parameters, the class's `T`, both, a macro, a nested
+/// class template, and the re-check's shapes.
+#[test]
+fn wp191_fr3_mf2_explicit_specs_fail_closed() {
+    for add in [false, true] {
+        let src = format!("{}{MF2_SRC}", if add { "#define ADD\n" } else { "" });
+        let name = if add { "wp191_fr3_mf2_add" } else { "wp191_fr3_mf2" };
+        with_unit(name, &src, |u| {
+            let all = operator_exprs(u);
+            let ex = OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW);
+            let un = OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW);
+            for (needle, tok, want) in [
+                ("U{} == U{}) E(", "==", &ex),
+                ("T{} == T{}) KT(", "==", &un),
+                ("T{} == T{}) KTU(", "==", &un),
+                ("T{} == U{}) KB(", "==", &ex),
+                ("EXPL(U{} == U{})", "==", &ex),
+                ("U{} == U{}) N(", "==", &ex),
+                ("U{} == U{}) G(U)", "==", &ex),
+                ("U{} == U{}) operator U", "==", &ex),
+                ("U{}[0]) == 4) P(", "[", &ex),
+                ("U{}[0]) == 4) K2(", "[", &ex),
+                ("T{}[0]) == 4) G2(", "[", &ex),
+                ("U{} + U{}", "+", &ex),
+            ] {
+                let o = src.find(needle).expect(needle) + needle.find(tok).unwrap();
+                let p1: Vec<_> =
+                    all.iter().filter(|e| e.spec.is_none() && off(u, e.op_range.lo) == o).collect();
+                assert_eq!(p1.len(), 1, "add={add} {needle}: {p1:#?}");
+                assert_eq!(p1[0].callee, OperatorCallee::Dependent, "add={add} {needle}");
+                let p2: Vec<_> =
+                    all.iter().filter(|e| e.spec.is_some() && off(u, e.op_range.lo) == o).collect();
+                assert!(
+                    p2.iter().any(|e| &e.callee == want),
+                    "add={add} {needle}: fails closed with {want:?}: {p2:#?}"
+                );
+                for e in &p2 {
+                    assert!(e.callee == ex || e.callee == un, "add={add} {needle}: {e:#?}");
+                    assert!(e.assoc.as_known().is_none(), "add={add} {needle}: {e:#?}");
+                }
+            }
+        });
+    }
+}
+
+const MF2_SRC: &str = r#"// WP-191 FR3 MF-2 variants: the operator in an explicit(bool) is resolved by
+// ADL at each specialization and decides convertibility. ADD adds a better
+// match in a's namespace and flips the answer.
+namespace a { struct X {}; }
+template <class T> constexpr bool operator==(const T&, const T&) { return true; }
+#ifdef ADD
+namespace a { constexpr bool operator==(X, X) { return false; } }
+#define WANT true
+#else
+#define WANT false
+#endif
+// on the constructor template's own parameter
+struct E { template <class U> explicit(U{} == U{}) E(U) {} };
+static_assert(__is_convertible(a::X, E) == WANT);
+// on the class's T (a non-template constructor of a class template)
+template <class T> struct KT { explicit(T{} == T{}) KT(int) {} };
+static_assert(__is_convertible(int, KT<a::X>) == WANT);
+// on the class's T, in a constructor template
+template <class T> struct KTU { template <class U> explicit(T{} == T{}) KTU(U*) {} };
+static_assert(__is_convertible(int*, KTU<a::X>) == WANT);
+// on both
+template <class T> struct KB { template <class U> explicit(T{} == U{}) KB(U) {} };
+static_assert(__is_convertible(a::X, KB<a::X>) == WANT);
+// inside a macro
+#define EXPL(c) explicit(c)
+struct EM { template <class U> EXPL(U{} == U{}) EM(U) {} };
+static_assert(__is_convertible(a::X, EM) == WANT);
+// in a nested class template
+template <class T> struct O { template <class V> struct N { template <class U> explicit(U{} == U{}) N(U) {} }; };
+static_assert(__is_convertible(a::X, O<int>::N<int>) == WANT);
+// a deduction guide
+template <class T> struct G { template <class U> G(U) {} };
+template <class U> explicit(U{} == U{}) G(U) -> G<int>;
+G g1{a::X{}};
+// a conversion function template
+struct CV { template <class U> explicit(U{} == U{}) operator U() const { return U{}; } };
+static_assert(__is_convertible(CV, a::X) == WANT);
+// the re-check's MF-2 shapes (operands of a pointer-converting class)
+struct CP { operator const int*() const { return nullptr; } };
+struct P { template <class U> explicit(sizeof(U{}[0]) == 4) P(U) {} };
+P p1{CP{}};
+template <class T> struct K2 { template <class U> explicit(sizeof(U{}[0]) == 4) K2(U) {} };
+K2<int> k21{(int*)nullptr};
+K2<int> k22{CP{}};
+template <class T> struct G2 { G2(T) {} };
+template <class T> explicit(sizeof(T{}[0]) == 4) G2(T) -> G2<T>;
+G2 g21{CP{}};
+namespace lib { struct A { int v; }; bool operator==(A, A) { return true; } A operator+(A x, A) { return x; } }
+template <class T> struct KR { explicit(sizeof(T{} == T{}) == 1) KR(int) {} template <class U> explicit(sizeof(U{} + U{}) > 0) KR(U, U) {} };
+KR<lib::A> kr1{1};
+KR<int> kr2{lib::A{}, lib::A{}};
+"#;
 
 /// WP-191 fix round 2 N-2: every `Dependent` entry's `op_range` is its
 /// operator token: a call rebuilt in an instantiated generic lambda (whose
