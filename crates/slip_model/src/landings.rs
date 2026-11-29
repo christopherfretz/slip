@@ -86,7 +86,8 @@ pub struct Layout<'a> {
     pub copy_at: Vec<usize>,
     pub copies: Vec<CopyRef>,
     /// For each copy `c`, the insertion nodes (`E + i`) directly carried by
-    /// `c`, sorted by `(at.clamp(c.lo, c.hi), side, rank)`.
+    /// `c`, sorted by `(at, side, rank)`: the claims' order. An offset outside
+    /// the copy is clamped to its range only when the text is written.
     pub carried_inserts: Vec<Vec<usize>>,
     /// For each file `f`, the insertion nodes (`E + i`) emitted at the file's
     /// root, sorted by `(at, side, rank)`.

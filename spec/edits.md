@@ -625,8 +625,15 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   shards is `(file path, at, side, rank, token, pieces)` under its own
   domain tag (`slip.reduce.insert.v1`), leaving `replace` edit identities
   unchanged. Map-side rule (checked by `slip_apply` / `slip check` where
-  source bytes are read): no preprocessing directive may lie between `at`
-  and the bound token, nor strictly contain `at`. Pure `replace` groups
+  source bytes are read): the **gap** between `at` and the bound token
+  (`[at, token.lo)` for `before`, `[token.hi, at)` for `after`) is white
+  space only: spaces, tabs, form feeds, vertical tabs, line endings, line
+  splices and whole comments. No token or literal lies in it; neither
+  end of it lies inside a comment, a literal or a token; and no
+  preprocessing directive lies in it or strictly contains `at`. A
+  directive is a logical line whose first token is `#`, `%:` or `??=`
+  (trigraphs on), or an `import`, `export import`, `module` or
+  `export module` line ([cpp.pre]). Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
 - `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
@@ -1505,13 +1512,16 @@ exchanged; and an edit inside another edit's range is not applied at its
 own place: it appears wherever a copy carries it.
 
 **Insertions** (WP-174). Before composing a file with insertions, apply
-checks that no preprocessing directive lies between any insertion's offset
-and its bound token (nor strictly contains the offset), refusing the set
-as `Invalid` if one does. The check reads a line splice as `\` or `??/`,
+checks §4.2's map-side rule for every insertion (its gap, and no
+directive in it or around its offset) and the clamp rule below, refusing
+the set as `Invalid` if one fails. The check lexes the file: comments
+(their openers and closers read through splices), string, character and
+raw string literals (with their prefixes), pp-numbers (with digit
+separators) and other tokens. It reads a line splice as `\` or `??/`,
 then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
-a line ending. Apply does not know whether trigraphs are on, so it scans
-the file twice, once reading `??/` as a splice and once not; a directive
-found by either scan counts. An insertion travels with every copy whose range
+a line ending. Apply does not know whether trigraphs are on, so it lexes
+the file twice, once reading `??/` and `??=` as trigraphs and once not; a
+failure under either reading refuses the set. An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
@@ -1523,8 +1533,18 @@ and does not remain at the old offset.
 `after` before `before`, then ascending `rank`. A copy writes the
 insertions it carries in the same `(at, side, rank)` order as the root.
 An insertion whose offset lies outside the copied range is written at
-the nearer end of the range. Insertions whose offsets clamp to the same
-end form one run, still in `(at, side, rank)` order.
+the nearer end of the range (it is **clamped**), and only when the bytes
+between its offset and that end are spaces and tabs, none in a comment
+or literal. Otherwise (a token, a comment or part of one, part of a
+literal, a line ending or a splice lies there) the set is refused as
+`Invalid`: the copy would write the run where the root does not, across
+a line or into a comment or literal. Runs that meet, with only spaces
+and tabs and no spelled text between them, are one run, whatever wrote
+them: the file's own text, one copy, two adjacent copies, a copy and
+the text around it, at any depth. Its insertions are written in their
+claims' `(at, side, rank)` order, and the spaces and tabs between the
+runs move after it. Runs of insertions of two files that meet are
+refused: no claim orders them.
 
 *Lines.* Each insertion is written as three parts: the leading `[ \t]*`
 of its bound token's line (lines end at `\n`), its text, and that line's
@@ -1547,24 +1567,26 @@ does, at any depth and cut anywhere. For each run, in order:
   written again, at most twice, so the next insertion, or the text after
   the run, starts a logical line of its own.
 - The last insertion's line ending is left out in one case. The run
-  follows code on its line, the next post-image byte is a line ending
-  (or the end of an insertion that contains the run), and no splice is
-  open. In every other case it is written, so the text after the run
+  follows code on its line, the next post-image byte after `[ \t]*` is
+  a line ending (or the end of an insertion that contains the run), and
+  no splice is open. In every other case it is written, so the text after the run
   starts a line of its own. This includes the text after a lone
   insertion, or after a run's last insertion, whose text ends in a
   splice: an extra line ending closes the splice, and the set is not
   refused.
-- Two runs with no byte between them, such as two copies meeting at one
-  offset, are one run.
+- When that line ending is written after a run that followed code, the
+  text after the run starts a line it did not start before. If that
+  text, under either trigraph reading, begins a directive (`#`, `%:` or
+  `??=`, as in `IGN(a # b)`, or an `import`, `export import`, `module`
+  or `export module` line), the set is refused as `Invalid`: the text
+  would become a directive. (An insertion's own text is its claim's,
+  and may begin one.)
 
-The root path and every copy path write byte-identical lines around an
-insertion except in one shape, which is not refused. A copy carries an
-insertion whose offset lies outside the copied range, and the bytes
-between the offset and the range's end are not all `[ \t]`: they hold a
-line ending, a comment, a `\r` or other bytes. The run is written at the
-range's end and laid out there. It can differ from the root's layout in
-line breaks and in where white space falls, but never in tokens or in
-the order of insertions. No shape is refused for its line structure.
+The root path and every copy path write byte-identical post-images
+around every insertion; no shape is an exception. A shape where a copy
+could not write the root's bytes is refused (the clamp rule above).
+Apart from the directive rule above, no shape is refused for its line
+structure.
 Every `spelled` piece (or keyed `identifier` piece) inside an
 insertion produces an `Obligation` in `Overlay.spellings` at its exact
 post-image byte range, identical to one in a replacement (`verify.md` §10).
