@@ -752,6 +752,10 @@ moves a key away from the pre-image's (a finding):
 7. Enumeration at scale: listing every owned pre-image member of a shared
    namespace across 10^5 observers requires map-phase enumeration or a
    full parse (a separate package).
+8. A local existing entity whose file is renamed in the same run: its
+   `Declared.existing_local` entry carries the pre-image subject path, so
+   the post-image's new path does not match and the entity is keyed as
+   moved (fails closed).
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -849,13 +853,20 @@ rules:
 A line whose entity is not a namespace and is a dependency entity in a
 selected observer is `DependencyEntity` (a named namespace opened by both
 a dependency and owned code may be listed whole to list its owned part,
-§2.1). A named namespace matched by a `relocate` line's rule
-(mapping its parent chain through the file's rules: listing the target
-itself whole would say nothing moves), an unnamed namespace, a local
-entity with a declaration in no file (or a non-canonical path), and any
-`existing` line in a file without a namespace rule (`existing without a
-namespace rule`) are `Refused`. A second `existing` line for one entity is
-`Duplicate`. Line order between `existing` and `relocate` does not matter.
+§2.1). A named namespace matched by a `relocate` line's rule (mapping its
+parent chain through the file's rules) or enclosing (or equal to) a rule's
+target parent chain (where moved entities arrive; a rule whose matched
+entity merely lies under the listed namespace and moves elsewhere is
+accepted, because the rule still applies to that entity and the
+namespace's remaining members are existing), an unnamed namespace, a
+non-namespace entity whose key's parent is not a namespace (a class
+member, an enumerator, a global-scope entity, a C-linkage entity, or a
+builtin: the walk never asks `existing` about them), an entity that is
+local in some pre-images and program-wide in others, a local entity with a
+declaration in no file (or a non-canonical path), and any `existing` line
+in a file without a namespace rule (`existing without a namespace rule`)
+are `Refused`. A second `existing` line for one entity is `Duplicate`.
+Line order between `existing` and `relocate` does not matter.
 
 **The rule of a `relocate` line.** Let `K = (parent, kind, name, disc)` be
 the `Key` of `<entity>`, and `P'` the new parent: `root` for an empty
@@ -978,7 +989,7 @@ lists) the file gives:
 | `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key. Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule, an unnamed namespace, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -1289,6 +1300,85 @@ the difference the unit is on both sides and differs
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 
+An operand unit (`digest.md` §2.4, WP-156) exists without a demand
+too: it is derived because an operand is written in its parent's
+holders, whatever the parent's class, and its key is a function of its
+parent's key alone (`Key::operands_of`; no rule maps it). Its unit has
+bit 2 of its flags set (`digest.md` §11), which this step reads.
+
+- **One side only, with a parent both images have** (in either image's
+  units, declared or derived, of the keys this comparison is given): a
+  finding, `derived_changed` of the operand unit, counted by
+  `verify.derived.operands_one_sided` (WP-156 fix round 5, the
+  coordinator's ruling on WA-A, option 2). It is never read as "the
+  operand was removed".
+- **One side only, with its parent on the same side only**: it goes
+  with its parent. What step 2 or this step says of the parent is the
+  finding, and the operand unit adds none.
+- **Both sides**: compared as any derived unit; where a name in an
+  operand binds another entity, the operand unit differs.
+
+Why one side only with a parent on both sides is always a difference
+that matters, never a removal to excuse: every binding of a name in an
+operand to an entity that is not built in is written (site 9 for a name
+no stream walked, `digest.md` §2.4; a specialisation's own row that
+names nothing, `builtin` or `unresolved`, is written as an entry of its
+own). So a change of what a name binds always leaves an entry on at
+least one side: an operand unit on one side only, or a difference
+inside an operand unit both sides have. The four directions are each a
+case of that: a built-in operator against a function (the function's
+side writes the entity, the built-in side writes `builtin` or nothing),
+a function against a built-in, an unresolved name against a resolved
+one, and a resolved name against an unresolved one
+(pitfalls N54, subjects 1 to 3 and 4 and 5, and N55, subjects 2
+and 1: `crates/slip_verify/tests/pitfalls/n54-built-in-operator-against-a-function`,
+`n55-unresolved-name-against-a-resolved-one`). A parent that is not among the keys
+given (§4.1's restriction to the groups whose sums differ) is in both
+images with equal units, so its one-sided operand unit is a finding as
+well.
+
+**Named limit.** Three correct transforms are refused by this rule, as a
+finding, rather than verified:
+
+- replacing an operand with its value (`decltype(make(x))` replaced by
+  `int`, `void_t<int>` by `void`), which leaves the operand unit on the
+  pre-image's side only;
+- removing a redeclaration that wrote an operand, while the parent stays;
+- removing a failed attempt (WP-156 fix round 6, the coordinator's
+  ruling 2): a substitution that fails on one side only (an unqualified
+  call whose argument-dependent lookup tries a candidate template, made
+  qualified) leaves that side a specialisation's row, a built-in
+  operator in a closure the attempt instantiated, that the other side
+  never makes. The operand unit of the candidate's namespace is then on
+  one side only (`crates/slip_digest/tests/differ/_/subst-failed-closure-default-arg`).
+
+A transform that needs one of them declares it through a later package,
+which says what is compared instead
+(pitfall N56, `crates/slip_verify/tests/pitfalls/n56-operand-replaced-or-redeclaration-removed`,
+pins the first two refusals and the `differ` pair the third, so a change
+to them is made on purpose).
+
+**Named limit (WP-156 fix round 7, should-fix 3; the virtual half WA-2
+is closed by WP-207).** A wrong transform can still verify for a
+non-virtual member of a class specialisation both images have when
+nothing uses that member: if the transform changes its signature (a
+conversion function's type, a member function's parameter type:
+`conv-value`, `conversion-op`, `member-fn-unused-sig` in the sixth
+review), its key differs between the sides, so each side's member is a
+derived unit on that side only, its operand unit goes with it (above),
+and the pair is counted in `verify.derived.only_pre` and `only_post`,
+no finding. An instantiated class's `<definition>` lists no non-virtual
+derived members other than member templates (`digest-kinds.md` §5.5),
+so no unit both images have differs. Only virtual dispatch reaches a
+member without a reference to it, and WP-207 closes the virtual half
+(WA-2) by writing every virtual member and what it directly overrides
+into the class's `<definition>` (`digest-kinds.md` §5.5, §11.9;
+`crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`).
+Any use of a non-virtual member, named or implicit (a conversion),
+refers to its key, so the using unit, which both sides have, differs;
+this remaining non-virtual limit is harmless while nothing uses the
+member.
+
 ### 4.1 Through groups
 
 Unit lists are not normally in a shard. The comparison is carried out on
@@ -1413,7 +1503,7 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit but bits 0 and 1 (`BadFlags`: an
+   - every unit's `flags` has no bit but bits 0, 1 and 2 (`BadFlags`: an
      unknown flag bit would otherwise be ignored by §4, which compares
      digests and reads only those two; bit 1 since WP-155);
    - `count` is the number of units (`CountMismatch`);
@@ -2351,6 +2441,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a template parameter object | its scope and `<template_param_object>` |
 | a `default_argument` unit (digest-kinds §11.4) | its function's or field's name and `::<default_argument n>`, `n` the parameter's index: `X<int>::f(int)::<default_argument 0>` |
 | a resolved unit (digest-kinds §11.1) | its owner's name and `::<` the property `>`, with its discriminator after a space: `S::<key_function>`, `f(int)::<default_immediates 0>`, `X<int>::f(int)::<default_argument 0>::<default_immediates>` |
+| an operand unit (`digest.md` §2.4) | its parent's name, as its parent's unit is named, and `::<operands>`: `v::<operands>`, `S<N::A>::<definition>::<operands>`, `M::<friend It<type-parameter-0-0, 0>>::<operands>` |
 | the order unit | `<order>` |
 
 The plain name of an entity a unit refers to (a shadow's target, what a
@@ -2393,7 +2484,8 @@ Trace := key: KeyId, digest: digest
 Mark  := offset: uv                   the stream's length when the walk began to write the node
          node:   str                  the node's kind: the variant's name in Kiln's `ExprKind` or
                                       `StmtKind`; for a unit's first mark, the name of its key kind;
-                                      `declarations` for a declarations mark (below)
+                                      `declarations` for a declarations mark (below); `written name`
+                                      for a site-9 entry's mark (below)
          file:   bytes, line: uv, column: uv      subject path, line and column of the node's location in
                                                   the physical file (a `#line` directive does not
                                                   move it); empty, 0, 0 if it has none
@@ -2429,6 +2521,25 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
 - A content-keyed unit and the order unit have the first mark only.
+- An operand unit (`digest.md` §2.4) is traced as its parent's stream
+  is, with the parent's numbering: its first mark at its parent's
+  place, then a mark at each operand's expression where the operand
+  begins, so the site of a `derived_changed` of an operand unit is the
+  operand that differs, in each image, with `what` naming the entity
+  each side's operand refers to (`DeclRefExpr … refers to lib::make(lib::X)`
+  and `… refers to make<lib::X>(lib::X)`). That is the report's detail
+  of an operand unit: which operand is gone or binds another entity.
+- A site-9 entry of an operand unit (`digest.md` §2.4, a written name
+  no stream walked; WP-156 fix round 3) has a mark of its own where the
+  entry begins, node `written name`, at the name's location as written
+  (the start of its entry in Kiln's written-reference table, `name_lo`;
+  in a macro expansion, the outermost expansion's). The site of a
+  `derived_changed` whose first difference is in such an entry is that
+  name in each image, and `what` names the entity each side's entry
+  refers to when it is a unit (`refers to lib::X`). A mark is one
+  location: the name's end is not given. `<order>`'s operand unit has
+  these marks as well (its first mark has no place; the order unit
+  itself still has the first mark only).
 - The location of a node inside a macro expansion is that of the outermost
   expansion (as for a group's file, `digest.md` §11).
 - Tracing changes no byte of any stream: with and without it, `digests` are
@@ -3080,10 +3191,10 @@ Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
 `rule_use` (29) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
-The section is folded over this run's `verified` and `mismatch` shards
-(checked only on `unverifiable`, as `rule_use.kept` is); entries no
-folded observer matched are listed in the report like a `kept` key with 0
-observers and change no verdict (§9.2, §9.4).
+Every `ok` shard's section is bounds-checked against `Declared`, and only
+`verified` and `mismatch` shards are folded (as `rule_use.kept` is);
+entries no folded observer matched are listed in the report like a `kept`
+key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
 `surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
@@ -4160,7 +4271,7 @@ is pending, until Kiln records a range for it
   its unit) would let it be declared with a namespace rule; until then it
   fails closed.
 - **Limits of `existing` and enumeration at scale** (§2.1 "Entities that
-  were already there", WP-144). The seven stated limits fail closed: an
+  were already there", WP-144). The eight stated limits fail closed: an
   existing entity renamed or relocated in the same run, or a rule on a
   member of an existing entity (whose parent is written in mapped terms
   without the existing lists: `rules/existing/member-of-existing-renamed`);
@@ -4171,10 +4282,12 @@ is pending, until Kiln records a range for it
   (`rules/existing/local-one-file-both`); a typedef or alias of one name
   under both roots in headers no observer includes together; a C-linkage
   declaration in an existing opening of a namespace not listed whole; a
-  reference from existing code that now names more (WP-143); and
-  enumerating every owned pre-image member of a shared namespace across
-  10^5 observers (needs map-phase candidate emission + reducer union or a
-  full parse, a package of its own before the first real run).
+  reference from existing code that now names more (WP-143); enumerating
+  every owned pre-image member of a shared namespace across 10^5 observers
+  (needs map-phase candidate emission + reducer union or a full parse, a
+  package of its own before the first real run); and a local existing
+  entity whose file is renamed in the same run (its `existing_local` entry
+  carries the pre-image subject path, so the post-image path misses).
 - **References to a namespace that two views key** (WP-140; §2.1,
   "A dependency that itself opens `acme`"; `digest.md` §3.4). A
   namespace with a unit in each view keeps **one** key wherever it is
@@ -4233,7 +4346,7 @@ is pending, until Kiln records a range for it
   WP-143 adds alternates (§4 step 1a, §4.1 `tu_alt` and alternate group
   sums) and F3 empty owned openings, so `directive-redirected`,
   `alias-redirected`, the central split directive (`c1`, `c4`, `c5`,
-  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N48
+  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N57
   verify without declaration. What
   still fails closed: an alias that named both parts (`a4`, `a5`; needs
   `changed L` today; a narrower `narrowed <alias>` form is proposed for
@@ -4268,8 +4381,8 @@ is pending, until Kiln records a range for it
   --write` to refuse. `wp146_ownership_differs_between_observers_is_not_verified`
   in `crates/slip_cli/tests/verify_job.rs`, all `*_stage3` tests in
   `crates/slip_cli/tests/ownership_observers.rs`,
-  `crates/slip_cli/tests/ownership_fold.rs`, and pitfall rows `N49` and
-  `N50` pin it.
+  `crates/slip_cli/tests/ownership_fold.rs`, and pitfall rows `N58` and
+  `N59` pin it.
 - **A dependency's header no observer includes** (§2.1, the first of
   the three holes; §8; WP-146 ruling 6). Where owned code defines an
   entity that a dependency's header also declares, and no observer of

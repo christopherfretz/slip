@@ -1,0 +1,11 @@
+# N54 (WP-156 fix round 5, WA-A, the coordinator's rulings 1b and option 2): the operator in an operand of a bound is built in on one side and a function on the other. Subjects 1 to 3, built in to a function: in `legacy`, `T() + T()` for the enumeration `E` is the built-in `+`; moved, argument-dependent lookup on `acme::E` finds the dependency's `acme::operator+<E>`, of the same size. Subject 1 in a class specialisation's bound (`CB<E>`, the specialisation's own row `builtin` against the function), 2 in a plain bound (the operand unit on the post-image's side only, a finding), 3 in a function specialisation's local bound. Subjects 4 and 5, a function to built in: the dependency's `legacy::operator+<E>` found from `legacy`, the built-in `+` once moved; `using legacy::operator+;` in `acme` is the correct edit.
+good: none no edit keeps the built-in operator: argument-dependent lookup on the moved enumeration finds the dependency's acme::operator+
+bad: mismatch derived_changed CB<legacy::E>::a::<operands> @ main.cpp:3
+good-2: none as good
+bad-2: mismatch derived_changed acme::a::<operands> @ main.cpp:5
+good-3: none as good
+bad-3: mismatch derived_changed fb<legacy::E>()::<definition>::<operands> @ main.cpp:3
+good-4: verified
+bad-4: mismatch derived_changed CB<legacy::E>::a::<operands> @ main.cpp:3
+good-5: verified
+bad-5: mismatch derived_changed fb<legacy::E>()::<definition>::<operands> @ main.cpp:3

@@ -1726,24 +1726,31 @@ fn wp144_probe_abort_on_using_directive() {
                     include: &[""],
                     std: "c++20",
                 };
-                slip_kiln::snippet::parse(&snippet, |p| {
-                    let path =
-                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
-                    let plain =
-                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
-                            .unwrap();
-                    let key = plain
-                        .iter()
-                        .find(|r| r.name == existing_local_name)
-                        .unwrap_or_else(|| panic!("missing {existing_local_name}"))
-                        .id;
-                    let local = vec![ExistingLocal { key, file: b"main.cpp".to_vec() }];
-                    let out = digest_under(&input, &table, ReadOnly::NO_FILE, &[], &local);
-                    let d = common::digested(out);
-                    let (indet, _) = hard(&d);
-                    indet
-                })
+                // With the written-reference table, as every digested
+                // parse (WP-156): without it `<order>`'s operand unit is
+                // `kiln/written-refs-not-recorded`.
+                slip_kiln::snippet::parse_with_tables(
+                    &snippet,
+                    &slip_kiln::snippet::Extra::default(),
+                    |p| {
+                        let path =
+                            |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let plain =
+                            records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                                .unwrap();
+                        let key = plain
+                            .iter()
+                            .find(|r| r.name == existing_local_name)
+                            .unwrap_or_else(|| panic!("missing {existing_local_name}"))
+                            .id;
+                        let local = vec![ExistingLocal { key, file: b"main.cpp".to_vec() }];
+                        let out = digest_under(&input, &table, ReadOnly::NO_FILE, &[], &local);
+                        let d = common::digested(out);
+                        let (indet, _) = hard(&d);
+                        indet
+                    },
+                )
                 .expect("snippet parses")
             })
             .unwrap()
@@ -1899,7 +1906,11 @@ fn wp144_probe_abort_clean_and_aborted_directives() {
                     include: &[""],
                     std: "c++20",
                 };
-                slip_kiln::snippet::parse(&snippet, |p| {
+                // With the written-reference table, as every digested parse
+                // (WP-156): without it `<order>::<operands>` is
+                // `kiln/written-refs-not-recorded`.
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                     let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
@@ -2098,7 +2109,11 @@ fn wp144_probe_abort_deep_namespace_listed() {
                     include: &[""],
                     std: "c++20",
                 };
-                slip_kiln::snippet::parse(&snippet, |p| {
+                // With the written-reference table, as every digested parse
+                // (WP-156): without it `<order>::<operands>` is
+                // `kiln/written-refs-not-recorded`.
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                     let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
@@ -2152,11 +2167,15 @@ fn wp144_probe_abort_deep_namespace_listed() {
         "1: unrelated units must stay clean: {indet_1:?}"
     );
 
-    // (2) C-linkage decl inside 201-deep `target` sets `holds1_cause` via `n_cause`.
+    // (2) C-linkage decl inside 201-deep `target` sets `holds1_cause` via `n_cause`
+    // (`ns_refs.rs:758`, killing fr2's K). A prior global `extern "C" void cf();`
+    // ensures `representative(cf)` is outside the unnamed namespaces so
+    // `in_c_linkage(cf)` is genuinely `true` and Pass 2 takes the C-linkage arm.
     let table_one = RuleTable::new(vec![rule_acme]).unwrap();
     let dep_2 = "namespace acme { struct Dep {}; }\n".to_owned();
     let src_2 = format!(
         "#include \"dep.h\"\n\
+         extern \"C\" void cf();\n\
          namespace acme {{\n\
            int x() {{ return 1; }}\n\
            {}\n\

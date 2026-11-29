@@ -2,3 +2,5 @@ removed C::f()
 added C::f(int)
 changed D::f()
 changed C
+# WP-207: D's virtual overrides list records what D::f() directly overrides.
+changed D

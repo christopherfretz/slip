@@ -1,0 +1,12 @@
+# The template's key spells its head, so the template is removed and added and its instance with it; nothing is indeterminate: the head's entry is not dependent, and the instance is not refused.
+exact derived
+changed n::S
+removed n::S::X
+removed n::S::X::m
+changed u
+removed template <class, C<n::S::X> auto> int ntc()
+added template <class, C<Base::X> auto> int ntc()
+derived-removed ntc<int, 1>()
+derived-removed ntc<int, 1>()::<definition>
+derived-added ntc<int, 1>()
+derived-added ntc<int, 1>()::<definition>

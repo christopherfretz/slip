@@ -22,4 +22,5 @@ residue: dependent 1, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
 finding derived_changed probe<a::S>(a::S)::<definition>: 1 observer(s), first a.cpp: a.cpp:3:17
+finding derived_changed probe<a::S>(a::S)::<definition>::<operands>: 1 observer(s), first a.cpp: a.cpp:2:24
 residue dependent: a.cpp:3:30

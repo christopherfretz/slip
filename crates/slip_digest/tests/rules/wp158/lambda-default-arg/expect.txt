@@ -3,3 +3,5 @@
 # X::mf(long) / X::f(long), renamed, so it binds the other overload.
 exact derived
 derived-changed c<X>(X)::local(0)::operator()(int) const::<default_argument 0>
+# WP-156 fix round 4 (ruling 1): the specialisation's own row (Kiln §18.9) of the default argument is a site-9 entry of the operand unit of the instantiation's definition: the change above, again.
+derived-changed c<X>(X)::<definition>::<operands>

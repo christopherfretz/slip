@@ -1,0 +1,4 @@
+# N56 (WP-156 fix round 5, the coordinator's condition 2): the named limit of `verify.md` §4 step 3. Two correct edits are refused, as a finding, rather than verified: replacing an operand with its value (`decltype(make(0))` by `int`, subject 1) and removing a redeclaration that wrote an operand (subject 2). The operand unit is then on the pre-image's side only while its parent is on both. A transform that needs either declares it through a later package; this row changes on purpose then.
+good: mismatch derived_changed legacy::v::<operands>
+good-2: mismatch derived_changed legacy::g(int)::<operands>
+# A one-sided operand unit of the pre-image has no place in the post-image (`where.post`), so its line names no place.

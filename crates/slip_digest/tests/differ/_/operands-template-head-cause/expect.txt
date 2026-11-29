@@ -1,0 +1,7 @@
+# The instance's operand unit is indeterminate on both sides, with the template-head's cause.
+changed n::S
+added n::S::h
+added n::S::h::m
+removed n::S::X
+removed n::S::X::m
+indeterminate ntf<n::S, 1>()::<operands> (unsupported kiln/template-head-spec-rows)
