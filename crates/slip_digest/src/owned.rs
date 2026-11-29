@@ -337,11 +337,14 @@ pub(crate) enum ProbeKey {
 pub(crate) struct ExistingState {
     /// Whether a namespace entity is listed (directly or through an
     /// enclosing namespace), and any probe-abort cause if not listed.
-    listed: HashMap<DeclId, (bool, Option<Cause>)>,
+    /// Whether a namespace is listed (`Walk::existing`), paired with any
+    /// probe-abort cause and its intrinsic `DEPTH_LIMIT` height (WP-208).
+    listed: HashMap<DeclId, (bool, Option<Cause>, u32)>,
     pub(crate) listed_in_progress: HashSet<DeclId>,
     /// Whether an owned non-namespace entity is existing (`Walk::existing`),
-    /// and any probe-abort cause if not existing.
-    memo: HashMap<DeclId, (bool, Option<Cause>)>,
+    /// paired with any probe-abort cause and its intrinsic `DEPTH_LIMIT`
+    /// height (WP-208).
+    memo: HashMap<DeclId, (bool, Option<Cause>, u32)>,
     pub(crate) in_progress: HashSet<DeclId>,
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
@@ -511,8 +514,10 @@ impl Walk<'_> {
         if self.ast.decls.get(n).kind() != DeclKind::Namespace {
             return (false, None);
         }
-        if let Some(&ans) = self.existing_state.listed.get(&n) {
-            return ans;
+        if let Some(&(ans, cause, height)) = self.existing_state.listed.get(&n)
+            && self.fits_depth(height)
+        {
+            return (ans, cause);
         }
         if !self.existing_state.listed_in_progress.insert(n) {
             if let Some((default, flipped)) = &self.existing_state.probe_override {
@@ -527,6 +532,7 @@ impl Walk<'_> {
         }
         let cycles = self.existing_state.cycles;
         let aborts = self.aborts;
+        let h_mark = self.start_height();
         let unnamed =
             matches!(self.ast.names.view(self.ast.decls.get(n).name()), DeclNameView::Empty);
         let (direct, direct_cause) = if unnamed {
@@ -554,10 +560,11 @@ impl Walk<'_> {
         } else {
             (false, direct_cause)
         };
+        let height = self.finish_height(h_mark);
         self.existing_state.listed_in_progress.remove(&n);
         let cause = self.finish_probe_cause(n, ans, cause);
         if self.existing_state.cycles == cycles && self.aborts == aborts {
-            self.existing_state.listed.insert(n, (ans, cause));
+            self.existing_state.listed.insert(n, (ans, cause, height));
         }
         (ans, cause)
     }
@@ -606,8 +613,10 @@ impl Walk<'_> {
         if self.ast.decls.get(e).kind() == DeclKind::Namespace {
             return (false, None);
         }
-        if let Some(&ans) = self.existing_state.memo.get(&e) {
-            return ans;
+        if let Some(&(ans, cause, height)) = self.existing_state.memo.get(&e)
+            && self.fits_depth(height)
+        {
+            return (ans, cause);
         }
         if !self.owned(e) {
             return (false, None);
@@ -628,6 +637,7 @@ impl Walk<'_> {
         }
         let cycles = self.existing_state.cycles;
         let aborts = self.aborts;
+        let h_mark = self.start_height();
         let (n_listed, n_cause) = self.listed_res(n);
         let (ans, cause) = if n_listed {
             (true, None)
@@ -689,10 +699,11 @@ impl Walk<'_> {
         } else {
             (false, n_cause)
         };
+        let height = self.finish_height(h_mark);
         self.existing_state.in_progress.remove(&e);
         let cause = self.finish_probe_cause(e, ans, cause);
         if self.existing_state.cycles == cycles && self.aborts == aborts {
-            self.existing_state.memo.insert(e, (ans, cause));
+            self.existing_state.memo.insert(e, (ans, cause, height));
         }
         (ans, cause)
     }

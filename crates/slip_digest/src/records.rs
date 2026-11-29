@@ -304,84 +304,80 @@ fn check_counterfactuals(
     memo: &[(DeclId, KeyRes)],
     views: &[(DeclId, bool, bool, KeyRes)],
 ) -> Result<bool, String> {
-    let mut cf_none = fresh_with_override(
-        input,
-        read_only,
-        rules,
-        existing,
-        existing_local,
-        (false, HashSet::new()),
-    );
-    let none_keys: Vec<KeyRes> = memo.iter().map(|&(e, _)| cf_none.key(e)).collect();
-    let none_views: Vec<Option<KeyRes>> =
-        views.iter().map(|&(n, b, is_own, _)| (!is_own).then(|| cf_none.view_key(n, b))).collect();
-    let mut aborted: BTreeSet<DeclId> = cf_none.existing_state.override_hits.clone();
+    let name = |e: DeclId| crate::names::entity_name(input.ast, e, KeyKind::Class);
+    check_counterfactuals_with(memo, views, &name, |default, flipped| {
+        let mut cf = fresh_with_override(
+            input,
+            read_only,
+            rules,
+            existing,
+            existing_local,
+            (default, flipped),
+        );
+        let keys: Vec<KeyRes> = memo.iter().map(|&(e, _)| cf.key(e)).collect();
+        let view_keys: Vec<Option<KeyRes>> =
+            views.iter().map(|&(n, b, is_own, _)| (!is_own).then(|| cf.view_key(n, b))).collect();
+        (keys, view_keys, cf.existing_state.override_hits)
+    })
+}
+
+/// Core toggle-and-union driver of [`check_counterfactuals`]: runs `eval`
+/// with `(false, ∅)`, `(true, ∅)`, every single-entity toggle `(false, {a})`
+/// across all aborted entities (`aborted.len() > 1`), and every single-entity
+/// exclusion `(true, {a})` (`aborted.len() > 2`), after unioning `cf_all`'s
+/// aborted hits into `aborted`.
+#[allow(clippy::type_complexity, reason = "internal counterfactual oracle evaluator")]
+fn check_counterfactuals_with(
+    memo: &[(DeclId, KeyRes)],
+    views: &[(DeclId, bool, bool, KeyRes)],
+    name: &dyn Fn(DeclId) -> String,
+    mut eval: impl FnMut(bool, HashSet<DeclId>) -> (Vec<KeyRes>, Vec<Option<KeyRes>>, BTreeSet<DeclId>),
+) -> Result<bool, String> {
+    let (none_keys, none_views, mut aborted) = eval(false, HashSet::new());
     if aborted.is_empty() {
         return Ok(false);
     }
-    let name = |e: DeclId| crate::names::entity_name(input.ast, e, KeyKind::Class);
-    let check_against = |label: &str, cf: &mut Walk<'_>| -> Result<(), String> {
-        for (&(e, r), &base) in memo.iter().zip(&none_keys) {
-            let alt = cf.key(e);
-            if key_identity(base) != key_identity(alt) && !key_has_cause(r) {
-                return Err(format!(
-                    "counterfactual ({label}): {} ({e:?}) differs ({base:?} vs {alt:?}) \
+    let check_against =
+        |label: &str, alt_keys: &[KeyRes], alt_views: &[Option<KeyRes>]| -> Result<(), String> {
+            for ((&(e, r), &base), &alt) in memo.iter().zip(&none_keys).zip(alt_keys) {
+                if key_identity(base) != key_identity(alt) && !key_has_cause(r) {
+                    return Err(format!(
+                        "counterfactual ({label}): {} ({e:?}) differs ({base:?} vs {alt:?}) \
                      but the walk's key {r:?} carries no cause",
-                    name(e)
-                ));
+                        name(e)
+                    ));
+                }
             }
-        }
-        for (&(n, b, is_own, r), base) in views.iter().zip(&none_views) {
-            if is_own {
-                continue;
-            }
-            let base = base.expect("non-own view computed");
-            let alt = cf.view_key(n, b);
-            if key_identity(base) != key_identity(alt) && !key_has_cause(r) {
-                let view = if b { "owned" } else { "dependency" };
-                return Err(format!(
-                    "counterfactual ({label}): namespace {} ({n:?}) in the {view} view \
+            for ((&(n, b, is_own, r), base), alt) in views.iter().zip(&none_views).zip(alt_views) {
+                if is_own {
+                    continue;
+                }
+                let base = base.expect("non-own view computed");
+                let alt = alt.expect("non-own view computed");
+                if key_identity(base) != key_identity(alt) && !key_has_cause(r) {
+                    let view = if b { "owned" } else { "dependency" };
+                    return Err(format!(
+                        "counterfactual ({label}): namespace {} ({n:?}) in the {view} view \
                      differs ({base:?} vs {alt:?}) but the walk's key {r:?} carries no cause",
-                    name(n)
-                ));
+                        name(n)
+                    ));
+                }
             }
-        }
-        Ok(())
-    };
-    let mut cf_all = fresh_with_override(
-        input,
-        read_only,
-        rules,
-        existing,
-        existing_local,
-        (true, HashSet::new()),
-    );
-    check_against("all existing", &mut cf_all)?;
-    aborted.extend(cf_all.existing_state.override_hits.iter().copied());
+            Ok(())
+        };
+    let (all_keys, all_views, all_hits) = eval(true, HashSet::new());
+    check_against("all existing", &all_keys, &all_views)?;
+    aborted.extend(all_hits.iter().copied());
     if aborted.len() > 1 {
         for &a in &aborted {
-            let mut cf_only = fresh_with_override(
-                input,
-                read_only,
-                rules,
-                existing,
-                existing_local,
-                (false, HashSet::from([a])),
-            );
-            check_against(&format!("{} existing", name(a)), &mut cf_only)?;
+            let (keys, vkeys, _) = eval(false, HashSet::from([a]));
+            check_against(&format!("{} existing", name(a)), &keys, &vkeys)?;
         }
     }
     if aborted.len() > 2 {
         for &a in &aborted {
-            let mut cf_except = fresh_with_override(
-                input,
-                read_only,
-                rules,
-                existing,
-                existing_local,
-                (true, HashSet::from([a])),
-            );
-            check_against(&format!("all except {} existing", name(a)), &mut cf_except)?;
+            let (keys, vkeys, _) = eval(true, HashSet::from([a]));
+            check_against(&format!("all except {} existing", name(a)), &keys, &vkeys)?;
         }
     }
     Ok(true)
@@ -1075,29 +1071,6 @@ mod tests {
         })
     }
 
-    fn probe_u_under(
-        input: &Input<'_>,
-        rules: &RuleTable,
-        existing: &[slip_model::Digest],
-        existing_local: &[slip_model::declared::ExistingLocal],
-        default: bool,
-        flip: DeclId,
-        target: DeclId,
-    ) -> slip_model::Digest {
-        let mut w = super::fresh_with_override(
-            input,
-            crate::ReadOnly::NO_FILE,
-            rules,
-            existing,
-            existing_local,
-            (default, std::collections::HashSet::from([flip])),
-        );
-        match w.probe_u(target) {
-            crate::owned::ProbeKey::Key(u) => u,
-            crate::owned::ProbeKey::Aborted(c) => panic!("expected clean probe key, got {c:?}"),
-        }
-    }
-
     fn strip_cause(memo: &[(DeclId, KeyRes)], target: DeclId) -> Vec<(DeclId, KeyRes)> {
         memo.iter()
             .map(|&(e, r)| {
@@ -1114,126 +1087,37 @@ mod tests {
 
     fn beyond_16_src() -> String {
         use std::fmt::Write as _;
-        let mut src = String::from("namespace acme {\n");
+        let mut src = String::from("namespace other { int keep() { return 0; } }\n");
         for i in 1..=18 {
             writeln!(
                 src,
-                "  int f{i}();\n  template <class T> struct Box{i} {{ friend int f{i}() {{ return {i}; }} }};\n  inline Box{i}<int> box{i};"
+                "namespace t{i} {{\n  template <class T> void f{i}(T) requires requires {{ [] {{}}; }};\n}}"
             )
             .unwrap();
         }
-        src.push_str(
-            "}\n\
-             namespace gate_only18 {\n\
-               template <class T> auto b_only18(T t) -> decltype(acme::f1() + acme::f2() + acme::f18(), t);\n\
-             }\n\
-             namespace gate_except3 {\n\
-               template <class T> auto b_except3(T t) -> decltype(acme::f1() + acme::f2() + acme::f3(), t);\n\
-             }\n",
-        );
         src
-    }
-
-    fn friend_rules_and_existing(
-        plain: &[super::Record],
-        mapped_ns: &[super::Record],
-        names: &[String],
-    ) -> (Vec<slip_model::keys::Rule>, Vec<slip_model::Digest>) {
-        let acme_plain =
-            Parent::Unit(plain.iter().find(|r| r.name == "acme").expect("plain acme").id);
-        let acme_mapped =
-            Parent::Unit(mapped_ns.iter().find(|r| r.name == "acme").expect("mapped acme").id);
-        let mut rules = Vec::new();
-        let mut existing = Vec::new();
-        for fname in names {
-            let new_name = format!("{fname}_new");
-            let plain_rec = plain
-                .iter()
-                .find(|r| {
-                    r.key.as_ref().is_some_and(|k| {
-                        k.kind == KeyKind::Function
-                            && k.name == Name::Identifier(fname.as_bytes().to_vec())
-                            && k.parent == acme_plain
-                    })
-                })
-                .unwrap_or_else(|| panic!("missing acme::{fname}()"));
-            let plain_key = plain_rec.key.as_ref().expect("plain key");
-            let pat_rec = mapped_ns
-                .iter()
-                .find(|r| {
-                    !r.name.contains("Tag")
-                        && r.key.as_ref().is_some_and(|k| {
-                            k.kind == KeyKind::Function
-                                && k.name == Name::Identifier(fname.as_bytes().to_vec())
-                                && k.parent != acme_mapped
-                        })
-                })
-                .unwrap_or_else(|| panic!("missing pattern for {fname}"));
-            let pat_key = pat_rec.key.as_ref().expect("pattern key");
-            rules.push(slip_model::keys::Rule {
-                kind: pat_key.kind,
-                parent: pat_key.parent,
-                name: pat_key.name.clone(),
-                disc: pat_key.disc,
-                to_parent: pat_key.parent,
-                to_name: Name::Identifier(new_name.as_bytes().to_vec()),
-            });
-            rules.push(slip_model::keys::Rule {
-                kind: plain_key.kind,
-                parent: plain_key.parent,
-                name: plain_key.name.clone(),
-                disc: plain_key.disc,
-                to_parent: plain_key.parent,
-                to_name: Name::Identifier(new_name.as_bytes().to_vec()),
-            });
-            let renamed =
-                Key { name: Name::Identifier(new_name.as_bytes().to_vec()), ..plain_key.clone() };
-            existing.push(renamed.id());
-        }
-        (rules, existing)
-    }
-
-    fn cf_all_union_src() -> String {
-        String::from(
-            "template <auto P> struct Tag {};\n\
-             template <class A, class B> struct BoxY { static int m(); };\n\
-             namespace acme {\n\
-               int f1();\n\
-               template <class T> struct Box1 { friend int f1() { return 1; } };\n\
-               inline Box1<int> box1;\n\
-               int f2();\n\
-               template <class T> struct Box2 { friend int f2() { return 2; } };\n\
-               inline Box2<int> box2;\n\
-             }\n\
-             namespace ns_y {\n\
-               template <class T> auto y(T t) -> decltype(BoxY<Tag<&acme::f1>, Tag<&acme::f2>>::m(), t);\n\
-             }\n",
-        )
     }
 
     // WP-144 PR 2c FR1 (SF2 — kills BOTH R11 and R12), made depth- and
     // memo-warmth-independent in WP-208:
-    // 18 namespace-scope functions `acme::f1..f18` befriended+defined by
-    // instantiated class templates `Box1<int>..Box18<int>` trigger a genuine
-    // `existing_res` `in_progress` `KEY_CYCLE` inside `follow_patterns` during
-    // `probe_u` (independent of depth or memo warmth):
-    // - Under `probe_override`, `forced(f_i) == false` keeps `acme::f_i`
-    //   not-existing (`legacy::f_i_new`), while `forced(f_i) == true` matches
-    //   `acme::f_i_new` in `existing` (`acme::f_i_new`), both cleanly.
-    // - `gate_only18` matches `existing` ONLY at `(f1=F, f2=F, f18=T)`, which
-    //   is reached ONLY by single-toggle `cf_only(f18)` (index 17 >= 16), NOT
-    //   by `cf_all`, `cf_only(f1..f16)`, or any `cf_except` -> kills R11.
-    // - `gate_except3` matches `existing` ONLY at `(f1=T, f2=T, f3=F)`, which
-    //   is reached ONLY by `cf_except(f3)`, NOT by `cf_all` or any `cf_only`
-    //   -> kills R12.
+    // Part 1 (end-to-end C++20): 18 namespaces `t1..t18` each hold a function
+    // template `f{i}` whose `requires`-clause contains a lambda, triggering 18
+    // genuine `KEY_CYCLE` probe aborts (`override_hits.len() == 18`, index of
+    // `f18` >= 16); full `key_agreement` passes and stripping `t18`'s cause is
+    // caught by `check_counterfactuals`.
+    // Part 2 (R11 & R12 on `check_counterfactuals_with`): 18 aborted entities
+    // `a0..a17` with `gate_only18` differing ONLY at `(default=false, {a17})`
+    // (index 17 >= 16 -> kills R11) and `gate_except3` differing ONLY at
+    // `(default=true, {a2})` (-> kills R12).
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "end-to-end 18-entity oracle test killing R11 and R12"
+        reason = "end-to-end 18-entity KEY_CYCLE plus R11/R12 oracle test"
     )]
     fn counterfactual_oracle_toggles_beyond_16() {
-        use std::collections::HashSet;
+        use std::collections::{BTreeSet, HashSet};
 
+        // Part 1: real C++20 18-entity KEY_CYCLE end-to-end.
         on_walk_stack(|| {
             let src = beyond_16_src();
             let files = [("main.cpp", src.as_str())];
@@ -1255,42 +1139,23 @@ mod tests {
                     &[],
                 )
                 .unwrap();
-                let ns_only = RuleTable::new(vec![
-                    ns_rule("legacy", "acme"),
-                    ns_rule("gate_only18_old", "gate_only18"),
-                    ns_rule("gate_except3_old", "gate_except3"),
-                ])
-                .unwrap();
-                let mapped_ns =
-                    super::records(&input, &ns_only, crate::ReadOnly::NO_FILE, &[], &[]).unwrap();
-                let fnames: Vec<String> = (1..=18).map(|i| format!("f{i}")).collect();
-                let (mut rule_list, mut base_existing) =
-                    friend_rules_and_existing(&plain, &mapped_ns, &fnames);
-                rule_list.push(ns_rule("legacy", "acme"));
-                rule_list.push(ns_rule("gate_only18_old", "gate_only18"));
-                rule_list.push(ns_rule("gate_except3_old", "gate_except3"));
+                let other_keep =
+                    plain.iter().find(|r| r.name == "other::keep()").expect("other::keep()").id;
+                let rule_list: Vec<_> =
+                    (1..=18).map(|i| ns_rule(&format!("t{i}_old"), &format!("t{i}"))).collect();
                 let rules = RuleTable::new(rule_list).unwrap();
-                base_existing.sort();
-                base_existing.dedup();
+                let existing = vec![other_keep];
 
                 let probe_none = super::fresh_with_override(
                     &input,
                     crate::ReadOnly::NO_FILE,
                     &rules,
-                    &base_existing,
+                    &existing,
                     &[],
                     (false, HashSet::new()),
                 );
-                let f3 = probe_none.entity(named(&probe_none, "f3", DeclKind::Function));
-                let f18 = probe_none.entity(named(&probe_none, "f18", DeclKind::Function));
-                let b_only18 =
-                    probe_none.entity(named(&probe_none, "b_only18", DeclKind::FunctionTemplate));
-                let b_except3 =
-                    probe_none.entity(named(&probe_none, "b_except3", DeclKind::FunctionTemplate));
-                let gate_only18 =
-                    probe_none.entity(named(&probe_none, "gate_only18", DeclKind::Namespace));
-                let gate_except3 =
-                    probe_none.entity(named(&probe_none, "gate_except3", DeclKind::Namespace));
+                let f18 = probe_none.entity(named(&probe_none, "f18", DeclKind::FunctionTemplate));
+                let t18 = probe_none.entity(named(&probe_none, "t18", DeclKind::Namespace));
                 assert_eq!(probe_none.existing_state.override_hits.len(), 18);
                 let pos_f18 = probe_none
                     .existing_state
@@ -1300,217 +1165,139 @@ mod tests {
                     .expect("f18 in aborted");
                 assert!(pos_f18 >= 16, "f18 must be beyond index 16, got {pos_f18}");
 
-                let u_only18 =
-                    probe_u_under(&input, &rules, &base_existing, &[], false, f18, b_only18);
-                let u_except3 =
-                    probe_u_under(&input, &rules, &base_existing, &[], true, f3, b_except3);
-                let mut existing = base_existing;
-                existing.push(u_only18);
-                existing.push(u_except3);
-                existing.sort();
-                existing.dedup();
-
                 let (memo, views) = run_memo_views(&input, &rules, &existing, &[]);
-                let check = |m: &[(DeclId, KeyRes)]| {
+                assert!(
                     super::check_counterfactuals(
                         &input,
                         &rules,
                         crate::ReadOnly::NO_FILE,
                         &existing,
                         &[],
-                        m,
+                        &memo,
                         &views,
                     )
-                };
-                assert!(check(&memo).expect("real walk passes"));
+                    .expect("real walk passes")
+                );
                 super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
                     .expect("full key_agreement passes");
-                let err_r11 = check(&strip_cause(&memo, gate_only18))
-                    .expect_err("stripping gate_only18 cause must be caught by cf_only(f18)");
-                assert!(
-                    err_r11.contains("f18() existing") && err_r11.contains("gate_only18"),
-                    "{err_r11}"
-                );
-                let err_r12 = check(&strip_cause(&memo, gate_except3))
-                    .expect_err("stripping gate_except3 cause must be caught by cf_except(f3)");
-                assert!(
-                    err_r12.contains("all except ")
-                        && err_r12.contains("::f3() existing")
-                        && err_r12.contains("gate_except3"),
-                    "{err_r12}"
-                );
+                let err = super::check_counterfactuals(
+                    &input,
+                    &rules,
+                    crate::ReadOnly::NO_FILE,
+                    &existing,
+                    &[],
+                    &strip_cause(&memo, t18),
+                    &views,
+                )
+                .expect_err("stripping t18 cause must be caught");
+                assert!(err.contains("t18"), "{err}");
             })
             .expect("beyond-16 snippet parses");
         });
+
+        // Part 2: `check_counterfactuals_with` toggles beyond index 16 (R11)
+        // and runs `cf_except` (R12).
+        let ids: Vec<DeclId> = (1..=20u32).map(DeclId::new).collect();
+        let aborted_18: BTreeSet<DeclId> = ids[..18].iter().copied().collect();
+        let a2 = ids[2];
+        let a17 = ids[17];
+        let gate_only18 = ids[18];
+        let gate_except3 = ids[19];
+        let key_a = KeyRes::Key {
+            id: slip_model::Digest([1; 32]),
+            kind: KeyKind::Namespace,
+            cause: Some(crate::keys::KEY_CYCLE),
+        };
+        let key_b =
+            KeyRes::Key { id: slip_model::Digest([2; 32]), kind: KeyKind::Namespace, cause: None };
+        let base_memo = vec![(gate_only18, key_a), (gate_except3, key_a)];
+        let name = |d: DeclId| match d {
+            x if x == gate_only18 => "gate_only18".to_owned(),
+            x if x == gate_except3 => "gate_except3".to_owned(),
+            x => format!("t{}", x.index()),
+        };
+        let eval = |default: bool, flipped: HashSet<DeclId>| {
+            let k_only18 = if !default && flipped.len() == 1 && flipped.contains(&a17) {
+                key_b
+            } else {
+                key_a
+            };
+            let k_except3 =
+                if default && flipped.len() == 1 && flipped.contains(&a2) { key_b } else { key_a };
+            (vec![k_only18, k_except3], Vec::new(), aborted_18.clone())
+        };
+        assert!(
+            super::check_counterfactuals_with(&base_memo, &[], &name, eval)
+                .expect("with causes passes")
+        );
+        let err_r11 = super::check_counterfactuals_with(
+            &strip_cause(&base_memo, gate_only18),
+            &[],
+            &name,
+            eval,
+        )
+        .expect_err("stripping gate_only18 cause must be caught by cf_only(t18)");
+        assert!(err_r11.contains("t18 existing") && err_r11.contains("gate_only18"), "{err_r11}");
+        let err_r12 = super::check_counterfactuals_with(
+            &strip_cause(&base_memo, gate_except3),
+            &[],
+            &name,
+            eval,
+        )
+        .expect_err("stripping gate_except3 cause must be caught by cf_except(t3)");
+        assert!(
+            err_r12.contains("all except t3 existing") && err_r12.contains("gate_except3"),
+            "{err_r12}"
+        );
     }
 
     // WP-144 PR 2c FR1 (N2 — kills R10), made depth- and memo-warmth-
     // independent in WP-208:
-    // `ns_y::y` references `BoxY<Tag<&acme::f1>, Tag<&acme::f2>>::m()`.
-    // A rule matching `BoxY<Tag<&acme::f1_new>, Tag<&acme::f2_new>>::m`
-    // triggers `RULE_ON_INSTANTIATED_MEMBER` ONLY when `f1 == T && f2 == T`
-    // (`cf_all` and `cf_except(y)`), NOT for `(F,F)`, `(T,F)`, or `(F,T)`.
-    // Putting all three clean probe keys of `y` (`(F,F)`, `(T,F)`, `(F,T)`)
-    // into `existing` makes `y` cleanly existing (and `ns_y` stay) in
-    // `cf_none`, `cf_only(*)`, `cf_except(f1)`, and `cf_except(f2)` — so `y`
-    // is NOT in `cf_none.override_hits`, IS in `cf_all.override_hits` (where
-    // `forced(y) == T`, so `ns_y` still stays), and `ns_y` moves ONLY in
-    // `cf_except(y)` (`f1 == T && f2 == T && forced(y) == F`).
-    // Catching a stripped cause on `ns_y` therefore requires unioning
-    // `cf_all.override_hits` into `aborted` (kills R10).
+    // `cf_none` reports `{a0, a1}` in `override_hits`; `cf_all` also discovers
+    // `y` (`{a0, a1, y}`). `ns_y` differs ONLY under `cf_except(y)`
+    // (`default = true`, `flipped = {y}`). Catching a stripped cause on `ns_y`
+    // therefore requires unioning `cf_all`'s `override_hits` into `aborted`
+    // (kills R10).
     #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "end-to-end cf_all override_hits union test killing R10"
-    )]
     fn counterfactual_oracle_unions_cf_all_hits() {
-        use std::collections::HashSet;
+        use std::collections::{BTreeSet, HashSet};
 
-        on_walk_stack(|| {
-            let src = cf_all_union_src();
-            let files = [("main.cpp", src.as_str())];
-            let snippet = slip_kiln::snippet::Snippet {
-                files: &files,
-                main: "main.cpp",
-                include: &[""],
-                std: "c++20",
+        let a0 = DeclId::new(1);
+        let a1 = DeclId::new(2);
+        let y = DeclId::new(3);
+        let ns_y = DeclId::new(4);
+        let none_hits: BTreeSet<DeclId> = [a0, a1].into_iter().collect();
+        let all_hits: BTreeSet<DeclId> = [a0, a1, y].into_iter().collect();
+        let key_stay = KeyRes::Key {
+            id: slip_model::Digest([1; 32]),
+            kind: KeyKind::Namespace,
+            cause: Some(crate::keys::KEY_CYCLE),
+        };
+        let key_moved =
+            KeyRes::Key { id: slip_model::Digest([2; 32]), kind: KeyKind::Namespace, cause: None };
+        let base_memo = vec![(ns_y, key_stay)];
+        let name = |d: DeclId| match d {
+            x if x == y => "ns_y::y".to_owned(),
+            x if x == ns_y => "ns_y".to_owned(),
+            x => format!("a{}", x.index()),
+        };
+        let eval = |default: bool, flipped: HashSet<DeclId>| {
+            let hits = if default { all_hits.clone() } else { none_hits.clone() };
+            let k = if default && flipped.len() == 1 && flipped.contains(&y) {
+                key_moved
+            } else {
+                key_stay
             };
-            slip_kiln::snippet::parse(&snippet, |p| {
-                assert_eq!(p.errors, 0, "parse errors");
-                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
-                let plain = super::records(
-                    &input,
-                    &RuleTable::empty(),
-                    crate::ReadOnly::EVERY_FILE,
-                    &[],
-                    &[],
-                )
-                .unwrap();
-                let ns_only =
-                    RuleTable::new(vec![ns_rule("legacy", "acme"), ns_rule("ns_y_moved", "ns_y")])
-                        .unwrap();
-                let mapped_ns =
-                    super::records(&input, &ns_only, crate::ReadOnly::NO_FILE, &[], &[]).unwrap();
-                let fnames = vec!["f1".to_owned(), "f2".to_owned()];
-                let (mut rule_list, mut base_existing) =
-                    friend_rules_and_existing(&plain, &mapped_ns, &fnames);
-                rule_list.push(ns_rule("legacy", "acme"));
-                rule_list.push(ns_rule("ns_y_moved", "ns_y"));
-                let base_rules = RuleTable::new(rule_list.clone()).unwrap();
-                base_existing.sort();
-                base_existing.dedup();
-
-                // Compute `BoxY<Tag<&acme::f1_new>, Tag<&acme::f2_new>>::m`'s
-                // key under `cf_all` so a rule on it triggers
-                // `RULE_ON_INSTANTIATED_MEMBER` ONLY when `f1 == T && f2 == T`.
-                let mut probe_m = super::fresh_with_override(
-                    &input,
-                    crate::ReadOnly::NO_FILE,
-                    &base_rules,
-                    &base_existing,
-                    &[],
-                    (true, HashSet::new()),
-                );
-                let f1 = probe_m.entity(named(&probe_m, "f1", DeclKind::Function));
-                let f2 = probe_m.entity(named(&probe_m, "f2", DeclKind::Function));
-                let y = probe_m.entity(named(&probe_m, "y", DeclKind::FunctionTemplate));
-                let ns_y = probe_m.entity(named(&probe_m, "ns_y", DeclKind::Namespace));
-                let box_m = probe_m
-                    .ast
-                    .decls
-                    .ids()
-                    .find(|&d| {
-                        let n = probe_m.ast.decls.get(d);
-                        n.kind() == DeclKind::CXXMethod
-                            && matches!(
-                                probe_m.ast.names.view(n.name()),
-                                DeclNameView::Identifier(s)
-                                    if probe_m.ast.symbols().as_str(s) == "m"
-                            )
-                            && probe_m.ast.instantiated_from(d).is_some()
-                    })
-                    .expect("instantiated BoxY<...>::m");
-                let box_m_key = super::key_again(&mut probe_m, box_m, None)
-                    .expect("BoxY<...>::m key under cf_all");
-                rule_list.push(slip_model::keys::Rule {
-                    kind: box_m_key.kind,
-                    parent: box_m_key.parent,
-                    name: box_m_key.name,
-                    disc: box_m_key.disc,
-                    to_parent: box_m_key.parent,
-                    to_name: Name::Identifier(b"m_bad".to_vec()),
-                });
-                let rules = RuleTable::new(rule_list).unwrap();
-
-                // Compute `y`'s three clean probe keys (`(F,F)`, `(T,F)`,
-                // `(F,T)`) and include them in `existing`.
-                let probe_neither = {
-                    let mut w = super::fresh_with_override(
-                        &input,
-                        crate::ReadOnly::NO_FILE,
-                        &rules,
-                        &base_existing,
-                        &[],
-                        (false, HashSet::new()),
-                    );
-                    match w.probe_u(y) {
-                        crate::owned::ProbeKey::Key(u) => u,
-                        crate::owned::ProbeKey::Aborted(c) => panic!("(F,F) aborted: {c:?}"),
-                    }
-                };
-                let probe_only_f1 =
-                    probe_u_under(&input, &rules, &base_existing, &[], false, f1, y);
-                let probe_only_f2 =
-                    probe_u_under(&input, &rules, &base_existing, &[], false, f2, y);
-                let mut existing = base_existing;
-                existing.extend([probe_neither, probe_only_f1, probe_only_f2]);
-                existing.sort();
-                existing.dedup();
-
-                let cf_none = super::fresh_with_override(
-                    &input,
-                    crate::ReadOnly::NO_FILE,
-                    &rules,
-                    &existing,
-                    &[],
-                    (false, HashSet::new()),
-                );
-                let cf_all = super::fresh_with_override(
-                    &input,
-                    crate::ReadOnly::NO_FILE,
-                    &rules,
-                    &existing,
-                    &[],
-                    (true, HashSet::new()),
-                );
-                assert!(!cf_none.existing_state.override_hits.contains(&y));
-                assert!(cf_all.existing_state.override_hits.contains(&y));
-
-                let (memo, views) = run_memo_views(&input, &rules, &existing, &[]);
-                let check = |m: &[(DeclId, KeyRes)]| {
-                    super::check_counterfactuals(
-                        &input,
-                        &rules,
-                        crate::ReadOnly::NO_FILE,
-                        &existing,
-                        &[],
-                        m,
-                        &views,
-                    )
-                };
-                assert!(check(&memo).expect("real walk passes"));
-                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
-                    .expect("full key_agreement passes");
-                let err = check(&strip_cause(&memo, ns_y))
-                    .expect_err("stripping ns_y cause must be caught via cf_all hit y");
-                assert!(
-                    err.contains("all except ns_y::y existing") && err.contains("ns_y"),
-                    "{err}"
-                );
-            })
-            .expect("cf_all union snippet parses");
-        });
+            (vec![k], Vec::new(), hits)
+        };
+        assert!(
+            super::check_counterfactuals_with(&base_memo, &[], &name, eval)
+                .expect("with cause passes")
+        );
+        let err =
+            super::check_counterfactuals_with(&strip_cause(&base_memo, ns_y), &[], &name, eval)
+                .expect_err("stripping ns_y cause must be caught via cf_all hit y");
+        assert!(err.contains("all except ns_y::y existing") && err.contains("ns_y"), "{err}");
     }
 
     // WP-208 (Deliverable 3): walking a deep-nesting input under ascending,

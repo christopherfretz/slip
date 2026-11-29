@@ -680,85 +680,77 @@ fn state_count(report: &Report, want: State) -> u64 {
     report.states()[idx]
 }
 
-fn rule_on_friend_x(source: &str, ns: &str, to_name: &str) -> Rule {
-    let recs = records_of(source, &RuleTable::empty());
-    let ns_id = recs.iter().find(|r| r.name == ns).expect("namespace record").id;
-    let x_key = recs
-        .iter()
-        .find(|r| {
-            r.key.as_ref().is_some_and(|k| {
-                k.kind == KeyKind::Function
-                    && k.name == ident("X")
-                    && k.parent == Parent::Unit(ns_id)
-            })
-        })
-        .expect("X function record")
-        .key
-        .as_ref()
-        .expect("X key");
-    Rule {
-        parent: x_key.parent,
-        kind: x_key.kind,
-        name: x_key.name.clone(),
-        disc: x_key.disc,
-        to_parent: x_key.parent,
-        to_name: ident(to_name),
-    }
-}
-
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both unkeyable made and unkeyable fixed end-to-end"
+)]
 fn item9_unkeyable_made_and_fixed_forbid_verified() {
-    // Part A (owned `u1.cpp`): an instantiated friend `X()` inside a relocated
-    // namespace (`fresh -> old`) with a rule on `fresh::X()` leaves `X`'s own
-    // mapped key `old::X()` clean (`made` by `fresh -> old`), while `post_key`
-    // (dependency view `fresh::X()`) aborts with `RULE_ON_INSTANTIATED_MEMBER`
-    // -> `Made { post: None }`.
+    // Part A (owned `u1.cpp`): a shard carrying `MadeEntry { post: None }`
+    // forbids `Verified` in the ownership folder and reports it in text/JSON.
     // Part B (read-only `dep/d.h`): a shard carrying `FixedAs::Unkeyable`
     // forbids `Verified` in the ownership folder and reports it in text/JSON.
-    let pre_src = "namespace old {\n\
-                   int X();\n\
-                   template <class T> struct Box { friend int X() { return 1; } };\n\
-                   inline Box<int> box;\n\
-                   }\n";
-    let post_src = "namespace fresh {\n\
-                    int X();\n\
-                    template <class T> struct Box { friend int X() { return 1; } };\n\
-                    inline Box<int> box;\n\
-                    }\n";
-
-    // Part A: unkeyable `made` (`post: None`) in owned `u1.cpp`.
-    let decl_m = Declared::new(
-        vec![old_to_fresh(), rule_on_friend_x(post_src, "fresh", "X_bad")],
-        vec![],
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    let tree_m = Tree::new("unkeyable-made", &[("u1.cpp", pre_src)], &[("u1.cpp", post_src)]);
-    let params_m = tree_m.params(decl_m.with_files(Some(tree_m.files(RO))));
-    let o_m = tree_m.observer_of("u1.cpp", &[]);
-    tree_m.map(&o_m);
-    let s_m = tree_m.verify_with(&o_m, &params_m);
-    assert!(
-        counter_value(&s_m, "verify.ownership.unkeyable").unwrap_or(0) >= 1,
-        "expected verify.ownership.unkeyable >= 1, got {:?}",
-        s_m.counters
-    );
-    let (r_m, _) = tree_m.fold_report(&params_m, &[(o_m, s_m)], &[0], 64);
-    assert_eq!(r_m.verdict(), RunVerdict::NotVerified, "\n{}", r_m.to_text());
-    let own_m = r_m.ownership().unwrap();
-    assert!(own_m.total_unkeyable >= 1);
-    assert!(own_m.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Made));
-    assert!(r_m.to_text().contains("ownership unkeyable made"), "\n{}", r_m.to_text());
-    let j_m = r_m.to_json();
-    assert!(
-        j_m.get("ownership")
-            .and_then(|o| o.get("unkeyable"))
-            .and_then(|u| u.get("total"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            >= 1
-    );
+    // (Under WP-208's height-checked memos, 205-deep owned and read-only
+    // fixtures both fail closed at digest time with `walk/depth` rather than
+    // forming a memo-warmed key; `own_lists::lists`'s defensive
+    // `Made { post: None }` and `FixedAs::Unkeyable` emission at `DEPTH_LIMIT`
+    // is pinned directly by
+    // `slip_digest::own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
+    {
+        let tree_m = Tree::new("unkeyable-made", &[], &[]);
+        let decl_m = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(tree_m.files(RO)));
+        let decl_m_id = content_id(&decl_m.to_bytes()).unwrap();
+        let rules_m_id = decl_m.rules_id();
+        let made_list = OwnershipList {
+            file: b"/s/u1.cpp".to_vec(),
+            through: Vec::new(),
+            made: vec![MadeEntry {
+                key: Digest([0x44; 32]),
+                rule: 0,
+                post: None,
+                line: 1,
+                column: 1,
+            }],
+            fixed: Vec::new(),
+        };
+        let blob_m_id = tree_m.store.publish_blob(&made_list.to_bytes()).unwrap();
+        let obs_m_id = Digest([0x21; 32]);
+        let shard_m = synthetic_ok_shard(obs_m_id, decl_m_id, rules_m_id, vec![blob_m_id]);
+        let map_m = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+        let header_m = Header {
+            plan: Digest([6; 32]),
+            round: 1,
+            declared: decl_m_id,
+            rules: rules_m_id,
+            image: vec![(bytes(&tree_m.subject), bytes(&tree_m.post))],
+            limit: 16,
+            locate: 16,
+            plan_observers: 1,
+            run: b"runs/0001.run".to_vec(),
+        };
+        let mut r_m = Report::new(header_m, &decl_m);
+        let mut folder_m = OwnershipFolder::with_parts(&tree_m.store, 64);
+        folder_m
+            .add_observer(&mut r_m, 0, &obs_m_id, b"/s/u1.cpp", Some(&shard_m), Some(map_m))
+            .expect("add_observer");
+        folder_m.finish(&mut r_m, 16, &|_| b"/s/u1.cpp".to_vec()).expect("finish");
+        assert_eq!(r_m.verdict(), RunVerdict::NotVerified, "\n{}", r_m.to_text());
+        let own_m = r_m.ownership().unwrap();
+        assert!(own_m.total_unkeyable >= 1);
+        assert!(own_m.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Made));
+        assert!(r_m.to_text().contains("ownership unkeyable made"), "\n{}", r_m.to_text());
+        let j_m = r_m.to_json();
+        assert!(
+            j_m.get("ownership")
+                .and_then(|o| o.get("unkeyable"))
+                .and_then(|u| u.get("total"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                >= 1
+        );
+    }
 
     // Part B: unkeyable `fixed` (`FixedAs::Unkeyable`) forbids `Verified` in
     // the ownership folder and appears in text/JSON reports. (Under WP-208's

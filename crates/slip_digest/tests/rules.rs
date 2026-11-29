@@ -2327,84 +2327,37 @@ const ENTRIES: &[&str] = &[
     "f1-rename-x: made fresh::k rule 0 main.cpp:1:45",
 ];
 
-/// WP-146 ruling 2, F1 (updated in WP-208): a made entity whose own key
-/// forms cleanly while its post-image (dependency-view) key cannot be
-/// formed is kept in `made` with `post: None`, never dropped.
-///
-/// Here `fresh::X()` is an owned friend instantiated from `Box<T>` under
-/// `fresh -> old`, while a rule on the dependency-view plain key
-/// `fresh::X() -> fresh::X_bad` causes `post_key` (`compute_view_key(X, false)`)
-/// to fail with `RULE_ON_INSTANTIATED_MEMBER` (returning `None`) while `X`'s
-/// own key under `old` forms cleanly. (The depth-limit `apart` path is also
-/// pinned directly in `own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
+/// WP-146 ruling 2, F1 & WP-208: on `tests/own_lists/deep-no-post` (205
+/// namespaces deep, past `DEPTH_LIMIT = 200`), height-checked memos ensure
+/// owned `X` deterministically fails closed with `Cause::Unaccounted("walk/depth")`
+/// instead of receiving a memo-warmed determinate key with `post: None`.
+/// (The defensive `Made { post: None }` emission when `post_key`'s `apart`
+/// hits `DEPTH_LIMIT` on an already keyed entity is pinned directly by
+/// `own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
 #[test]
 fn wp146_made_without_post() {
-    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
-
-    let src = "namespace fresh {\n\
-               int X();\n\
-               template <class T> struct Box { friend int X() { return 1; } };\n\
-               inline Box<int> box;\n\
-               }\n";
-    let files = [("main.cpp", src)];
-    let snippet = slip_kiln::snippet::Snippet {
-        files: &files,
-        main: "main.cpp",
-        include: &[""],
-        std: "c++20",
-    };
-    let made = slip_kiln::snippet::parse_with_tables(
-        &snippet,
-        &slip_kiln::snippet::Extra::default(),
-        |p| {
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
-            let plain =
-                records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
-            let fresh_id = plain.iter().find(|r| r.name == "fresh").expect("fresh").id;
-            let x_plain = plain
-                .iter()
-                .find(|r| {
-                    r.key.as_ref().is_some_and(|k| {
-                        k.kind == KeyKind::Function
-                            && k.name == Name::Identifier(b"X".to_vec())
-                            && k.parent == Parent::Unit(fresh_id)
-                    })
-                })
-                .expect("fresh::X()")
-                .key
-                .as_ref()
-                .expect("X key")
-                .clone();
-            let table = RuleTable::new(vec![
-                Rule {
-                    kind: KeyKind::Namespace,
-                    parent: Parent::Root,
-                    name: Name::Identifier(b"fresh".to_vec()),
-                    disc: None,
-                    to_parent: Parent::Root,
-                    to_name: Name::Identifier(b"old".to_vec()),
-                },
-                Rule {
-                    kind: x_plain.kind,
-                    parent: x_plain.parent,
-                    name: x_plain.name,
-                    disc: x_plain.disc,
-                    to_parent: x_plain.parent,
-                    to_name: Name::Identifier(b"X_bad".to_vec()),
-                },
-            ])
-            .unwrap();
-            digest_with(&input, &table, ReadOnly::NO_FILE, &[], &[], true, &[]).made
-        },
-    )
-    .expect("snippet parses");
-    let got: Vec<(String, bool)> = made
+    let dir = common::manifest().join("tests/own_lists/deep-no-post");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let lines = lines_of(&dir).unwrap();
+    let out = common::with_side(&dir, Side::B, |input| {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let t = table(&lines, &pre, &plain).unwrap();
+        digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[])
+    })
+    .unwrap();
+    let x_causes: Vec<Cause> = out
+        .causes
         .iter()
-        .filter(|m| m.name == "fresh::X()")
-        .map(|m| (m.name.rsplit("::").next().unwrap_or("").to_owned(), m.post.is_some()))
+        .filter(|(k, _)| {
+            out.names.iter().any(|(nk, n)| nk == k && n.rsplit("::").next() == Some("X"))
+        })
+        .map(|(_, c)| *c)
         .collect();
-    assert_eq!(got, [("X()".to_owned(), false)], "{made:?}");
+    assert_eq!(x_causes, [Cause::Unaccounted("walk/depth")], "{:?}", out.causes);
 }
 
 /// WP-150 stage 3, item 9 & WP-208: on `tests/own_lists/deep-no-post` (205

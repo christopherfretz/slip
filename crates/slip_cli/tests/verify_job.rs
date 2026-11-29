@@ -4741,19 +4741,22 @@ fn wp144_existing_local_two_observers_verified() {
     assert_eq!(report.verdict(), RunVerdict::Verified);
 }
 
-// WP-144 W1 + SF1 (regression test): a probe that aborts at `DEPTH_LIMIT`
-// (because `probe_memos` starts empty while the main walk's `type_memo` was
-// warmed by `w1..w70`) must NOT answer "not existing" and let a colliding
-// `legacy::x(T70) -> acme::x(T70)` verify. Instead, `x`'s key receives the
-// probe-abort cause (`walk/depth`), making `b.cpp` indeterminate and the run
-// `NotVerified`.
+// WP-144 W1 + SF1 + WP-208 (regression test): a probe that aborts at
+// `DEPTH_LIMIT` must NOT answer "not existing" and let a colliding
+// `legacy::x(T65****) -> acme::x(T65****)` verify — AND under WP-208's
+// height-checked memos, warming `y1..y65` in `a.cpp` cannot bypass
+// `DEPTH_LIMIT` either. Instead, `x`'s key receives the probe-abort cause
+// (`walk/depth`), making `a.cpp`, `b.cpp`, and `c.cpp` indeterminate on
+// `x(T65****)` and the run `NotVerified`.
+// - In `a.cpp`, even with `y1..y65` in `acme`, `acme::x(T65****)` fails closed
+//   with `Mismatch` (WP-208: memo warming cannot bypass `DEPTH_LIMIT`).
 // - In `b.cpp`, `acme` has no clean existing member or read-only opening, so
 //   `acme`'s own classification (`stays`) also depends on `x`'s aborted probe:
 //   `legacy`, `legacy::g()`, and `legacy::x(...)` are indeterminate while
-//   unrelated global `w1..w70` are not.
+//   unrelated global `w1..w65` are not.
 // - In `c.cpp`, `acme` is cleanly decided by existing `acme::k()` and moved
 //   `acme::g()`: ONLY `legacy::x(...)` is indeterminate — `acme`, `acme::k()`,
-//   `legacy::g()`, and `u()` are NOT indeterminate (MF1 / SF1).
+//   `legacy::g()`, `u()`, and `w1..w65` are NOT indeterminate (MF1 / SF1).
 #[test]
 #[allow(clippy::too_many_lines, reason = "3-observer end-to-end W1 + MF1 verify-job test")]
 fn wp144_probe_abort_at_depth_limit_is_not_verified() {
@@ -4761,35 +4764,39 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
     use slip_verify::run::{Header, MapShard, Report, RunVerdict};
     use std::fmt::Write as _;
 
+    // `S<...<int>>` adds 3 depth levels per wrapper (`T1..T65` fit cleanly
+    // under `DEPTH_LIMIT = 200`; `T65****` adds 4 pointer levels past
+    // `DEPTH_LIMIT` deterministically without introducing an extra deep
+    // template specialisation or making `w1..w65` / `T1..T65` indeterminate).
     let mut common = String::from("template<class T> struct S{};\ntypedef S<int> T1;\n");
-    for i in 2..=70 {
+    for i in 2..=65 {
         writeln!(common, "typedef S<T{}> T{i};", i - 1).unwrap();
     }
-    for i in 1..=70 {
+    for i in 1..=65 {
         writeln!(common, "void w{i}(T{i});").unwrap();
     }
     let mut ys = String::new();
-    for i in 1..=70 {
+    for i in 1..=65 {
         writeln!(ys, "  void y{i}(T{i});").unwrap();
     }
 
     let a_pre = format!(
-        "{common}namespace legacy {{\n{ys}}}\nnamespace acme {{\n  int k() {{ return 7; }}\n  inline int x(T70) {{ return 1; }}\n}}\n"
+        "{common}namespace legacy {{\n{ys}}}\nnamespace acme {{\n  int k() {{ return 7; }}\n  inline int x(T65****) {{ return 1; }}\n}}\n"
     );
     let a_post = format!(
-        "{common}namespace acme {{\n{ys}  int k() {{ return 7; }}\n  inline int x(T70) {{ return 1; }}\n}}\n"
+        "{common}namespace acme {{\n{ys}  int k() {{ return 7; }}\n  inline int x(T65****) {{ return 1; }}\n}}\n"
     );
     let b_pre = format!(
-        "{common}namespace legacy {{\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\n"
+        "{common}namespace legacy {{\n  inline int x(T65****) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\n"
     );
     let b_post = format!(
-        "{common}namespace acme {{\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\n"
+        "{common}namespace acme {{\n  inline int x(T65****) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\n"
     );
     let c_pre = format!(
-        "{common}namespace acme {{\n  int k() {{ return 7; }}\n}}\nnamespace legacy {{\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\nint u() {{ return acme::k() + legacy::g(); }}\n"
+        "{common}namespace acme {{\n  int k() {{ return 7; }}\n}}\nnamespace legacy {{\n  inline int x(T65****) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\nint u() {{ return acme::k() + legacy::g(); }}\n"
     );
     let c_post = format!(
-        "{common}namespace acme {{\n  int k() {{ return 7; }}\n  inline int x(T70) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\nint u() {{ return acme::k() + acme::g(); }}\n"
+        "{common}namespace acme {{\n  int k() {{ return 7; }}\n  inline int x(T65****) {{ return 3; }}\n  int g() {{ return 2; }}\n}}\nint u() {{ return acme::k() + acme::g(); }}\n"
     );
 
     let tree =
@@ -4839,8 +4846,9 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
     let vb = tree.verify_with(&ob, &params).unwrap();
     let vc = tree.verify_with(&oc, &params).unwrap();
 
-    // `a.cpp` warmed `probe_memos` via `y1..y70` in `acme`, so `a.cpp` verifies.
-    assert_eq!(kind(&va), VerdictKind::Verified, "{}", reason(&va));
+    // WP-208: `y1..y65` cannot warm `T67` past `DEPTH_LIMIT`, so `a.cpp` also
+    // fails closed with `Mismatch` (indeterminate on `acme::x(...)`).
+    assert_eq!(kind(&va), VerdictKind::Mismatch, "{}", reason(&va));
 
     // `b.cpp` must NOT verify: probing `acme::x(T70)` aborts at `DEPTH_LIMIT`,
     // and `acme`'s own `stays` depended on it (`legacy`, `legacy::g()`, and
