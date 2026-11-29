@@ -819,8 +819,9 @@ struct SplitAt<'a> {
 /// splits of the source, kept (fix round 7, R1 and R2; `spec/edits.md`
 /// §7.1, *Context*):
 ///
-/// - the punctuator was written from one contiguous source text: one
-///   file, its bytes at consecutive offsets, from any pieces (R1);
+/// - the token before it, what lies between, and the punctuator were
+///   written from one contiguous source text: one file, its bytes at
+///   consecutive offsets, every byte, from any pieces (R1);
 /// - Kiln split it there: every insertion of the run is of that file and
 ///   bound at that offset ([`Split`]: the bound token is the edit set's
 ///   record of Kiln's split), and the file's source lexing has exactly
@@ -847,9 +848,11 @@ fn split_kept(at: SplitAt<'_>) -> bool {
     let s = t + (lo - u_lo);
     let cut = s + (p - lo);
     // Every insertion of the run is bound at that cut of that file. Where
-    // runs land makes this hold already (bytes on both sides of a run
-    // written from one file at consecutive offsets put its anchors at that
-    // offset of that file); it is kept as the statement of the rule.
+    // runs land makes this hold already: a run between bytes `x - 1` and
+    // `x` of one file holds only insertions carried at offset `x` of that
+    // file (a copy is never empty), an insertion's `at` lies in its bound
+    // token's gap, and a split has no gap, so each is bound at `x`. It is
+    // kept as the statement of the rule (mutant K2b is equivalent).
     if cuts.is_empty() || cuts.iter().any(|&c| c != (f as u64, cut)) {
         return false;
     }
