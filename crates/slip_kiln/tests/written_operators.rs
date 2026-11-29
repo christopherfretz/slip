@@ -13,10 +13,10 @@ use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
     AssocSet, AssocSetResult, AssocUnknown, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_NO_KILN_ROW,
-    CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef,
-    FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
-    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
-    operator_exprs, written_refs,
+    CAUSE_SYNTH_GUIDE_EXPLICIT, CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_MAIN_ROW,
+    CAUSE_UNWALKED_SPEC_ROW, DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee,
+    OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances, all_written_refs,
+    associated_set, associated_set_of_types, operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -5063,6 +5063,257 @@ namespace lib { struct A { int v; }; bool operator==(A, A) { return true; } A op
 template <class T> struct KR { explicit(sizeof(T{} == T{}) == 1) KR(int) {} template <class U> explicit(sizeof(U{} + U{}) > 0) KR(U, U) {} };
 KR<lib::A> kr1{1};
 KR<int> kr2{lib::A{}, lib::A{}};
+";
+
+/// The prelude of the fix round 4 sources: the operator in each
+/// `explicit(expr)` is found by ADL, and `ADD` adds a better match in `a`
+/// (false) for the global template (true).
+const SLD1_PRE: &str = r"namespace a { struct X {}; }
+template <class T> constexpr bool operator==(const T&, const T&) { return true; }
+#ifdef ADD
+namespace a { constexpr bool operator==(X, X) { return false; } }
+#endif
+template <class A, class B> struct Pr { A a; B b; };
+template <class T> struct W { T t; };
+";
+
+/// The `CAUSE_SYNTH_GUIDE_EXPLICIT` entries of `u`, by the offset of
+/// their token in `src`, with their `spec`.
+fn sld1_entries(u: &Unit<'_>, src: &str) -> Vec<(String, Option<DeclId>)> {
+    operator_exprs(u)
+        .into_iter()
+        .filter(|e| e.callee == OperatorCallee::Unknown(CAUSE_SYNTH_GUIDE_EXPLICIT))
+        .map(|e| {
+            assert_eq!(e.kind, OperatorKind::Unknown, "{e:#?}");
+            assert_eq!(e.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet), "{e:#?}");
+            (span_text(u, src, e.op_range).to_owned(), e.spec)
+        })
+        .collect()
+}
+
+/// WP-191 fix round 4 SL-d1 (Kiln K6): Kiln's synthesized deduction
+/// guides (an alias template's, the implicit guides of constructors, an
+/// inherited constructor's) carry no explicit-specifier expression and no
+/// link to their source, so with a value-dependent `explicit(expr)` on a
+/// constructor or guide in the unit, every copy-initialization with class
+/// template argument deduction fails closed with
+/// `Unknown(operator/synth-guide-explicit.k6)` at the declared name, keyed
+/// on the specialization it is walked under. Direct-initialization, where
+/// a guide's explicit does not matter, is not refused. Clang 19
+/// (`.build/impl-191-fr4/clang/v1`-`v10`): without `ADD` the source guide
+/// is not explicit and `v1`, `v2`, `v3`, `v4` deduce `G<long>`,
+/// `G<long>`, `C<int>`, `H<a::X>`; with `ADD` it is explicit and they
+/// deduce `G<a::X>`, `G<a::X>`, ill-formed, `H<W<a::X>>`. Kiln deduces the
+/// `ADD` answers in both (K6).
+#[test]
+fn wp191_fr4_sld1_synthesized_guides_fail_closed() {
+    for add in [false, true] {
+        let src = format!("{}{SLD1_PRE}{SLD1_SRC}", if add { "#define ADD\n" } else { "" });
+        let name = if add { "wp191_fr4_sld1_add" } else { "wp191_fr4_sld1" };
+        with_unit(name, &src, |u| {
+            let got = sld1_entries(u, &src);
+            let mut want: Vec<&str> =
+                vec!["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "vf", "vr", "vi", "vs", "P"];
+            for (tok, spec) in &got {
+                assert_eq!(spec.is_some(), tok == "vf", "add={add} {tok}: {got:?}");
+            }
+            let mut toks: Vec<&str> = got.iter().map(|(t, _)| t.as_str()).collect();
+            toks.sort_unstable();
+            want.sort_unstable();
+            assert_eq!(toks, want, "add={add}");
+        });
+    }
+}
+
+const SLD1_SRC: &str = r"// through an alias template and an alias of an alias (the user guide's
+// explicit decides)
+template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
+template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
+template <class T> using GA = G<T>;
+template <class T> using GAA = GA<T>;
+GA v1 = a::X{};
+GAA v2 = a::X{};
+// the implicit guide of a constructor template, of a non-template
+// constructor of a class template
+template <class T> struct C { constexpr C(T) {} template <class U> constexpr explicit(!(U{} == U{})) C(Pr<T, U>) {} };
+C v3 = Pr<int, a::X>{};
+template <class T> struct H { constexpr H(T) {} constexpr explicit(!(T{} == T{})) H(W<T>) {} };
+H v4 = W<a::X>{};
+// an inherited constructor (P2582)
+template <class T> struct D : H<T> { using H<T>::H; };
+D v5 = W<a::X>{};
+// the copy deduction candidate, aggregate deduction
+constexpr H<a::X> h0{a::X{}};
+H v6 = h0;
+template <class T> struct Ag { T t; };
+Ag v7 = {a::X{}};
+// an alias in another namespace
+namespace n { template <class T> using GN = ::G<T>; }
+n::GN v8 = a::X{};
+// the sites: a function template's (deduced in its specialization), a
+// range-for variable, an if init-statement, a static data member, a
+// template parameter of deduced class type
+template <class T> constexpr int f(T t) { GA vf = t; (void)vf; return 1; }
+constexpr int use = f(a::X{});
+inline void loops() { a::X arr[1] = {}; for (GA vr : arr) (void)vr; if (GA vi = a::X{}; true) {} }
+struct S { static inline GA vs = a::X{}; };
+template <GA P> struct NTA {};
+NTA<1L> nta;
+// direct-initialization, where a guide's explicit does not matter
+GA d1(a::X{});
+GA d2{a::X{}};
+inline auto d3 = GA(a::X{});
+";
+
+/// WP-191 fix round 4 SL-d1: what is not refused. With only literal
+/// `explicit(true)`/`explicit(false)` guides nothing is. With only a
+/// user-written guide's value-dependent explicit, a class template's own
+/// deduction is not refused (its guide's specialization fails closed,
+/// round 3's `explicit-spec-no-row`), but an alias template's is, and so
+/// is a class template's that inherits constructors.
+#[test]
+fn wp191_fr4_sld1_what_is_refused() {
+    let literal = format!("{SLD1_PRE}{SLD1_LITERAL_SRC}");
+    with_unit("wp191_fr4_sld1_literal", &literal, |u| {
+        assert_eq!(sld1_entries(u, &literal), [], "literal explicit-specifiers");
+    });
+    for add in [false, true] {
+        let src = format!("{}{SLD1_PRE}{SLD1_GUIDE_SRC}", if add { "#define ADD\n" } else { "" });
+        let name = if add { "wp191_fr4_sld1_guide_add" } else { "wp191_fr4_sld1_guide" };
+        with_unit(name, &src, |u| {
+            let mut toks: Vec<String> = sld1_entries(u, &src).into_iter().map(|t| t.0).collect();
+            toks.sort_unstable();
+            assert_eq!(toks, ["g2", "g3"], "add={add}");
+            let o = src.find("U{} == U{})) G(U)").unwrap() + "U{} ".len();
+            let k5: Vec<_> = operator_exprs(u)
+                .into_iter()
+                .filter(|e| e.spec.is_some() && off(u, e.op_range.lo) == o)
+                .collect();
+            assert!(
+                k5.iter().any(|e| e.callee == OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW)),
+                "add={add}: the user guide's specialization: {k5:#?}"
+            );
+        });
+    }
+}
+
+const SLD1_LITERAL_SRC: &str = r"template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
+template <class U> explicit(false) G(U*) -> G<long>;
+template <class U> explicit(true) G(W<U>) -> G<int>;
+template <class T> using GA = G<T>;
+GA v9 = (a::X*)nullptr;
+GA v9b = W<a::X>{};
+template <class T> struct H { constexpr H(T) {} explicit(true) H(W<T>) {} };
+H v9c = W<a::X>{};
+";
+
+const SLD1_GUIDE_SRC: &str = r"template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
+template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
+G g1 = a::X{};
+template <class T> using GA = G<T>;
+GA g2 = a::X{};
+template <class T> struct D : G<T> { using G<T>::G; };
+D g3 = a::X{};
+template <class T> struct K { constexpr K(T) {} };
+K g4 = a::X{};
+";
+
+/// WP-191 fix round 4 SL-d1: re-check d's shapes, verbatim
+/// (`.build/review-191/d/clang/q2_alias.cpp`, `q2_implicit_guide.cpp`, and
+/// `q2_spec_exprs.cpp` lines 31-36). Each is refused: where Kiln's
+/// deduction (K6) fails the unit's own `static_assert` or finds no viable
+/// guide, by the diagnosis; otherwise by the entry at the site.
+#[test]
+fn wp191_fr4_sld1_recheck_shapes() {
+    let mut parsed = Vec::new();
+    for (file, src, site) in [
+        ("q2_alias", SLD1_Q2_ALIAS, "gal"),
+        ("q2_implicit_guide", SLD1_Q2_IMPLICIT, "h"),
+        ("q2_spec_exprs_34", SLD1_Q2_LINE34, "gal"),
+    ] {
+        for add in [false, true] {
+            let src = format!("{}{src}", if add { "#define ADD\n" } else { "" });
+            let dir = tree(&format!("wp191_fr4_{file}_{add}"));
+            std::fs::write(dir.join("main.cpp"), &src).unwrap();
+            let argv: Vec<String> = ["clang++", "-std=c++20", "-I.", "main.cpp"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            let (shard, r) =
+                parse_observer_with(&observer(&dir, &argv), Phase::Map, 1, options(), |u| {
+                    sld1_entries(u, &src)
+                })
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            if shard.outcome.status == Status::Ok {
+                let got = r.expect("a parse happened");
+                assert_eq!(got, [(site.to_owned(), None)], "{file} add={add}");
+                parsed.push((file, add));
+            } else {
+                assert_eq!(shard.outcome.status, Status::Diagnosed, "{file} add={add}");
+            }
+        }
+    }
+    // Kiln's K6 answer is clang's with `ADD` (the guide explicit): those
+    // parse, and the entry refuses them.
+    assert_eq!(parsed, [("q2_alias", true), ("q2_spec_exprs_34", true)]);
+}
+
+const SLD1_Q2_ALIAS: &str = r"// Re-check d, Q2: CTAD through an alias template only. The guide's
+// explicit(bool) decides copy-init CTAD: with ADD it is explicit (G<a::X>
+// from the implicit guide), without it G<long> (the user guide wins).
+namespace a { struct X {}; }
+template <class T> constexpr bool operator==(const T&, const T&) { return true; }
+#ifdef ADD
+namespace a { constexpr bool operator==(X, X) { return false; } }
+#define WANT false
+#else
+#define WANT true
+#endif
+template <class U, class V> constexpr bool same = false;
+template <class U> constexpr bool same<U, U> = true;
+template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
+template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
+template <class T> using GA = G<T>;
+GA gal = a::X{};
+static_assert(same<decltype(gal), G<long>> == WANT);
+";
+
+const SLD1_Q2_IMPLICIT: &str = r"// Re-check d, Q2: copy-initialisation CTAD through the implicit guide of a
+// conditionally explicit constructor. The guide's explicit is the
+// constructor's. With ADD it is explicit and the program is ill-formed
+// (no viable guide for copy-init), so ADL decides the deduction.
+namespace a { struct X {}; }
+template <class T> constexpr bool operator==(const T&, const T&) { return true; }
+#ifdef ADD
+namespace a { constexpr bool operator==(X, X) { return false; } }
+#endif
+template <class U, class V> constexpr bool same = false;
+template <class U> constexpr bool same<U, U> = true;
+template <class T> struct H { constexpr explicit(!(T{} == T{})) H(T) {} };
+H h = a::X{};
+static_assert(same<decltype(h), H<a::X>>);
+template <class T> struct H2 { template <class U> constexpr explicit(!(U{} == U{})) H2(T, U) {} };
+H2 h2 = {1, a::X{}};
+static_assert(same<decltype(h2), H2<int>>);
+";
+
+const SLD1_Q2_LINE34: &str = r"namespace a { struct X {}; }
+template <class T> constexpr bool operator==(const T&, const T&) { return true; }
+#ifdef ADD
+namespace a { constexpr bool operator==(X, X) { return false; } }
+#define WANT false
+#else
+#define WANT true
+#endif
+template <class U, class V> constexpr bool same = false;
+template <class U> constexpr bool same<U, U> = true;
+// q2f: CTAD through an alias template, with an explicit deduction guide
+template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
+template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
+template <class T> using GA = G<T>;
+GA gal = a::X{};
+static_assert(same<decltype(gal), G<long>> == WANT);
 ";
 
 /// WP-191 fix round 2 N-2: every `Dependent` entry's `op_range` is its
