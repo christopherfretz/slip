@@ -316,6 +316,21 @@ impl Walk<'_> {
                 // namespace's key in a member's view is no entity's, but
                 // in the owned view it is a level of the chain a namespace
                 // rule's counts climb (WP-111).
+                // `rule_applies(e, None)` adds no `key/cycle` of its own
+                // (the one `follow_patterns` avoids by taking its view):
+                // the same question was asked for `view_cause` above,
+                // before `e` entered `keys_in_progress`, and has returned
+                // (memoised, or not, with its cause in `view_cause`). This
+                // `key_in(e, None)` is reached from inside `existing_res(e)`
+                // only through `probe_u(e)`, which puts `e` in
+                // `keys_in_progress` first, so the call returns `key/cycle`
+                // before this point, or through a key that names `e` (an
+                // instantiating template's, `existing_res`'s S1 branch):
+                // a real cycle of the definitions, already a cause in
+                // `view_cause`, which fails closed. The rest of
+                // `existing_res` reads no key of `e` (`key_namespace`,
+                // `candidate_namespace`, `key_kind_of`, `is_program_wide`
+                // are structural; `listed_res` keys namespaces only).
                 let key = match view {
                     None if self.rule_applies(e, None) => {
                         keyed = before.map(|k| (true, k));
@@ -542,7 +557,7 @@ impl Walk<'_> {
         if !decomposition && !self.rules.is_empty() && follows_pattern(&key.name) {
             let patterns = self.instantiated_patterns(e);
             if !patterns.is_empty() {
-                return self.follow_patterns(e, &patterns, key, cause);
+                return self.follow_patterns(e, &patterns, key, cause, view);
             }
         }
         Ok((key, cause))
@@ -605,12 +620,23 @@ impl Walk<'_> {
     /// ownership maps it (`mapped_name`), and the check of a rule on the
     /// member is made only for an owned member: a rule matches no
     /// dependency entity (rule 1).
+    ///
+    /// Whether a rule may apply to `e` is asked in `view`, the view
+    /// `e`'s key is being formed in (`compute_key_in`): `Some(false)` in
+    /// the probe `U(e)` (`Walk::probe_u`), where no rule applies to `e`'s
+    /// own key. Asking `e`'s own view there instead would ask whether `e`
+    /// is existing while its probe is computing the answer (`existing_res`
+    /// → `probe_u` → here → `rule_applies(e, None)` → `existing_res(e)`,
+    /// a `key/cycle`): a friend defined in a class template and declared
+    /// again at namespace scope was then never existing
+    /// (`rules/existing/hidden-friend-redeclared-{after,before}`).
     fn follow_patterns(
         &mut self,
         e: DeclId,
         patterns: &[DeclId],
         key: Key,
         cause: Option<Cause>,
+        view: Option<bool>,
     ) -> Result<(Key, Option<Cause>), Option<Cause>> {
         let mut name: Option<Name> = None;
         for &p in patterns {
@@ -625,7 +651,7 @@ impl Walk<'_> {
             return Ok((key, cause));
         };
         let followed = Key { name, ..key.clone() };
-        if !self.rule_applies(e, None) {
+        if !self.rule_applies(e, view) {
             return Ok((followed, cause));
         }
         match self.rules.map_traced(key.clone()) {
@@ -779,6 +805,51 @@ impl Walk<'_> {
             return None;
         }
         Some(ns)
+    }
+
+    /// The class or class template whose instantiation made declaration
+    /// `d` (`templ::made_by_instantiation`), for `existing_res`'s
+    /// all-instantiated entities (WP-172 S1): from `d`'s lexical context
+    /// (a friend Kiln declares in an instantiated class has the namespace
+    /// as its semantic context), out of each class specialisation to its
+    /// template and out of each class to the class around it, the first
+    /// that is keyed directly under a namespace (`key_namespace`): `S` for
+    /// a friend of `S<int>`, `Outer` for one of `Outer<int>::Inner` or of
+    /// `Outer<int>::Inner<long>`, `C` for one of `C::N<int>`. Its members
+    /// are keyed under its key at any depth, so a rule reaches them only
+    /// through it, and the friend is a member of the namespace it is in
+    /// ([namespace.memdef]/3). `None` (the caller fails closed) when no
+    /// class specialisation is passed on the way, or a context that is no
+    /// class (a function, a namespace) is reached first. Structural: no
+    /// key is computed.
+    pub(crate) fn instantiating_class(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        let mut c = ast.decls.lexical_ctx(d)?;
+        let mut specialisation = false;
+        for _ in 0..CTX_LIMIT {
+            let kind = ast.decls.get(c).kind();
+            if !matches!(
+                kind,
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplate
+            ) {
+                return None;
+            }
+            if kind != DeclKind::ClassTemplate
+                && let Some((_, si)) = ast.spec_info(c)
+            {
+                specialisation = true;
+                c = si.template;
+                continue;
+            }
+            let e = self.entity(c);
+            if self.key_namespace(e).is_some() {
+                return specialisation.then_some(e);
+            }
+            c = ast.decls.get(c).ctx()?;
+        }
+        None
     }
 
     /// What `parent_in` keys entity `e` under, before any key is
