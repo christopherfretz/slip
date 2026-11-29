@@ -23,10 +23,10 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
-use slip_digest::spelling::{Spelling, check_spellings};
+use slip_digest::spelling::{Spelling, check_pre_string_claims, check_spellings};
 use slip_digest::{
-    Detail, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxTables, digest,
-    digest_kept, digest_relaxed,
+    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxSide,
+    RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
@@ -50,7 +50,9 @@ use slip_verify::compare::{
     comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
     verdict, verified,
 };
-use slip_verify::guards::{OverlayGuard, overlay_inputs};
+use slip_verify::guards::{
+    OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
+};
 
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::worker::post::{Loaded, Read, reads};
@@ -241,8 +243,27 @@ pub fn verify_caching<S: BuildHasher>(
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
         post.rule_use.as_ref().is_some_and(|ru| namespace_rule_used(&params.declared, &ru.uses));
-    let parsed =
-        pre_image(observer, params, &pre, &g, &post.digests, &post.relaxed_units, ns_used)?;
+    let edits =
+        overlay_markable_edits(&params.declared, through.as_ref().map(|t| t.loaded.overlay()));
+    let mut post_held = HashSet::new();
+    if let Some((spellings, _)) = &post.spellings {
+        for span in &spellings.held {
+            for idx in span.first..span.first.saturating_add(span.count) {
+                post_held.insert(idx);
+            }
+        }
+    }
+    let parsed = pre_image(
+        observer,
+        params,
+        &pre,
+        &g,
+        &post.digests,
+        &post.relaxed_units,
+        ns_used,
+        &edits,
+        &post_held,
+    )?;
     post.reparsed += 1;
     let (comparison, pre_side) = match parsed {
         Ok(parsed) => parsed,
@@ -295,11 +316,38 @@ pub(crate) fn has_namespace_rule(declared: &Declared) -> bool {
     declared.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace)
 }
 
+/// Whether relaxed-pair recording and walking are active for `declared` given
+/// `sites_enabled` ([`Relax::any_site_enabled`] in production).
+pub fn relaxed_active_for(declared: &Declared, sites_enabled: bool) -> bool {
+    sites_enabled && has_namespace_rule(declared)
+}
+
 /// Whether relaxed-pair recording and walking are active for `declared`:
 /// requires BOTH a relaxed site kind enabled in production
 /// ([`Relax::any_site_enabled`]) AND at least one namespace rule in `declared`.
-fn relaxed_active(declared: &Declared) -> bool {
-    Relax::any_site_enabled() && has_namespace_rule(declared)
+pub fn relaxed_active(declared: &Declared) -> bool {
+    relaxed_active_for(declared, Relax::any_site_enabled())
+}
+
+/// Parse options for `post_walk`, `overlay_walk`, and `pre_image`
+/// (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7; WP-187 S2):
+/// enables `written` and `pp_record` on top of `base` iff
+/// [`relaxed_active_for`] holds, leaving `base` untouched otherwise.
+pub fn job_parse_options_for<'a>(
+    declared: &Declared,
+    mut base: ParseOptions<'a>,
+    sites_enabled: bool,
+) -> ParseOptions<'a> {
+    if relaxed_active_for(declared, sites_enabled) {
+        base.written = true;
+        base.pp_record = true;
+    }
+    base
+}
+
+/// Production [`job_parse_options_for`] using [`Relax::any_site_enabled`].
+pub fn job_parse_options<'a>(declared: &Declared, base: ParseOptions<'a>) -> ParseOptions<'a> {
+    job_parse_options_for(declared, base, Relax::any_site_enabled())
 }
 
 /// Parse options for step 4 (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7;
@@ -307,19 +355,30 @@ fn relaxed_active(declared: &Declared) -> bool {
 /// rows) and the preprocessing record are enabled whenever a relaxed site kind is
 /// on and `declared` has a namespace rule, and off otherwise.
 pub fn step4_parse_options(declared: &Declared) -> ParseOptions<'static> {
-    step4_parse_options_for(declared, Relax::any_site_enabled())
+    job_parse_options(declared, ParseOptions::default())
 }
 
 /// [`step4_parse_options`] with `sites_enabled` supplied explicitly (used by
 /// tests to verify the enabled path while no site kind is switched on in
 /// production).
 pub fn step4_parse_options_for(declared: &Declared, sites_enabled: bool) -> ParseOptions<'static> {
-    let mut opts = ParseOptions::default();
-    if sites_enabled && has_namespace_rule(declared) {
-        opts.written = true;
-        opts.pp_record = true;
+    job_parse_options_for(declared, ParseOptions::default(), sites_enabled)
+}
+
+/// Markable edits for G-str (`m4-trusted-base-gaps.md` §4.2, §5.1; WP-188):
+/// non-empty only when `declared` has a namespace rule and the post-image is
+/// an `OVLY` v2 overlay with at least one markable span.
+fn overlay_markable_edits(declared: &Declared, overlay: Option<&Overlay>) -> Vec<MarkableEdit> {
+    if !has_namespace_rule(declared) {
+        return Vec::new();
     }
-    opts
+    overlay.map(markable_edits_from_overlay).unwrap_or_default()
+}
+
+/// Whether any relaxed site kind can fire for a job with `edits`: set sites
+/// (WP-189/WP-190) OR string sites (WP-188) when `edits` is non-empty.
+fn sites_enabled_for_edits(edits: &[MarkableEdit]) -> bool {
+    Relax::set_sites_enabled() || (Relax::string_sites_enabled() && !edits.is_empty())
 }
 
 /// Whether `uses` records at least one namespace rule with a non-zero count
@@ -354,38 +413,14 @@ fn post_walk(
     let kept = params.declared.kept();
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
-    let relax_on = relaxed_active(&params.declared);
-    if !relax_on {
-        return params
-            .image
-            .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
-                let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
-                let options = Options {
-                    rules,
-                    read_only: ReadOnly::files(&read_only),
-                    existing,
-                    existing_local,
-                    detail,
-                    names: false,
-                    rule_use: !rules.is_empty(),
-                    reach_net: false,
-                    owned_lists: false,
-                };
-                // `Declared.kept` decides a namespace rule's `direct` and
-                // `kept_via` (§9.2, WP-111).
-                digest_kept(input, &options, kept)
-            })
-            .map(|(mut shard, output)| {
-                if shard.outcome.status != Status::Failed {
-                    shard.binding = Some(binding(params));
-                }
-                (shard, output)
-            });
-    }
-    let mut parse_opts = ParseOptions::default();
-    parse_opts.lookups = true;
-    parse_opts.written = true;
-    parse_opts.pp_record = true;
+    // Tree form has no overlay spans, so G-str is inactive there (`O5`).
+    let sites_on = Relax::set_sites_enabled();
+    let relax_on = relaxed_active_for(&params.declared, sites_on);
+    let mut base = ParseOptions::default();
+    base.lookups = true;
+    // The digest's ledger of written names reads the table (L0, `image::parse_with`).
+    base.written = true;
+    let parse_opts = job_parse_options_for(&params.declared, base, sites_on);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -394,7 +429,7 @@ fn post_walk(
         parse_opts,
         |unit, subject| {
             (unit.errors() == 0).then(|| {
-                let tables = RelaxTables::from_unit(unit);
+                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let out = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -408,7 +443,12 @@ fn post_walk(
                         reach_net: false,
                         owned_lists: false,
                     };
-                    digest_relaxed(input, &options, kept, Relax::production(tables))
+                    // `Declared.kept` decides a namespace rule's `direct` and
+                    // `kept_via` (§9.2, WP-111).
+                    match tables {
+                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        None => digest_kept(input, &options, kept),
+                    }
                 });
                 (out, unit.lookups().cloned())
             })
@@ -503,6 +543,7 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
 ///
 /// [`Loaded::load`]'s (a blob absent or invalid: the job fails); the
 /// parse's; the walk's.
+#[allow(clippy::too_many_lines, reason = "overlay loading loop, relaxed walk, and spelling check")]
 fn overlay_walk<'o>(
     store: &Store,
     params: &Params,
@@ -524,16 +565,17 @@ fn overlay_walk<'o>(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let limit = params.image.loading_limit();
-    let relax_on = relaxed_active(&params.declared);
+    let edits = overlay_markable_edits(&params.declared, Some(loaded.overlay()));
+    let sites_on = sites_enabled_for_edits(&edits);
+    let relax_on = relaxed_active_for(&params.declared, sites_on);
     let mut parses = 0usize;
     loop {
         parses += 1;
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
-        let mut options = l.parse_options();
-        options.lookups = true;
-        options.written |= relax_on;
-        options.pp_record |= relax_on;
+        let mut base = l.parse_options();
+        base.lookups = true;
+        let options = job_parse_options_for(&params.declared, base, sites_on);
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -561,7 +603,12 @@ fn overlay_walk<'o>(
                         owned_lists: false,
                     };
                     let output = match tables {
-                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        Some(t) => digest_relaxed(
+                            input,
+                            &options,
+                            kept,
+                            Relax::for_strings(t, RelaxSide::Post, &edits),
+                        ),
                         None => digest_kept(input, &options, kept),
                     };
                     let checked = (!l.overlay().spellings.is_empty()).then(|| {
@@ -733,6 +780,7 @@ fn spellings_section(
 /// without error).
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(
@@ -743,6 +791,8 @@ fn pre_image(
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
     namespace_rule_used: bool,
+    edits: &[MarkableEdit],
+    post_held: &HashSet<u64>,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -762,9 +812,13 @@ fn pre_image(
         reach_net: false,
         owned_lists: false,
     };
-    let relax_on = relaxed_active(&params.declared);
-    let (pre_shard, parsed): (Shard, Option<PreParse>) = if relax_on {
-        let parse_opts = step4_parse_options(&params.declared);
+    let sites_on = sites_enabled_for_edits(edits);
+    let relax_on = relaxed_active_for(&params.declared, sites_on);
+    let mut base = ParseOptions::default();
+    // L0: the digest's ledger of written names reads the table (`image::parse_with`).
+    base.written = true;
+    let parse_opts = job_parse_options_for(&params.declared, base, sites_on);
+    let (pre_shard, parsed): (Shard, Option<PreParse>) = {
         let (shard, ran) = params.image.parse_unit(
             observer,
             Side::Pre,
@@ -773,27 +827,41 @@ fn pre_image(
             parse_opts,
             |unit, subject| {
                 (unit.errors() == 0).then(|| {
-                    let tables = RelaxTables::from_unit(unit);
+                    let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                     with_input(unit, subject, |input| {
-                        let out = digest_relaxed(input, &options, &[], Relax::production(tables));
-                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-                        let claim_holds = |_: u64| false;
-                        let rcx = RelaxedContext {
-                            pre: &out.relaxed,
-                            post: post_relaxed,
-                            has_namespace_rule: true,
-                            namespace_rule_used,
-                            claim_holds: &claim_holds,
+                        let out = match tables {
+                            Some(t) => digest_relaxed(
+                                input,
+                                &options,
+                                &[],
+                                Relax::for_strings(t, RelaxSide::Pre, edits),
+                            ),
+                            None => digest(input, &options),
                         };
+                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let comparison = compare_groups_full(
-                            &pre_g,
-                            &post_g,
-                            post_alts,
-                            &exemptions,
-                            Some(&rcx),
-                        );
+                        let comparison = if relax_on {
+                            let pre_held = check_pre_string_claims(unit, input, edits);
+                            let claim_holds =
+                                |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                            let pre_alts = out
+                                .digests
+                                .alt
+                                .as_ref()
+                                .map_or(&[][..], |a| a.alternates.as_slice());
+                            let rcx = RelaxedContext {
+                                pre: &out.relaxed,
+                                post: post_relaxed,
+                                pre_alternates: pre_alts,
+                                has_namespace_rule: true,
+                                namespace_rule_used,
+                                claim_holds: &claim_holds,
+                            };
+                            compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx))
+                        } else {
+                            compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions)
+                        };
                         let side = match &comparison {
                             Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                                 let keys = locate::wanted(
@@ -815,22 +883,6 @@ fn pre_image(
             _ => None,
         };
         (shard, value)
-    } else {
-        params.image.parse(observer, Side::Pre, Phase::Map, params.pre, |input| {
-            let out = digest(input, &options);
-            let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-            let post_alts = post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-            let comparison =
-                compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions);
-            let side = match &comparison {
-                Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
-                    let keys = locate::wanted(&c.findings[..c.findings.len().min(limit)], locate_n);
-                    Some(locate::take(input, &no_rules, None, &[], &[], &keys))
-                }
-                _ => None,
-            };
-            (out.digests, comparison, side)
-        })?
     };
     // R1.
     if pre_shard.outcome.status != Status::Ok {
@@ -1500,6 +1552,31 @@ fn overlay_guards(
             "pre-image: the overlay was made from another {} than the map phase read",
             show_path(&f.path)
         ));
+    }
+    // OVLY v2 span guard (`spec/edits.md` §7.1, `spec/verify.md` §5.3, WP-188):
+    // outside each file's spans, pre and post bytes must be equal gap by gap.
+    if overlay.has_spans() {
+        for &(path, ref post_bytes) in loaded.entries() {
+            let Some(i) = overlay.find(path) else { continue };
+            let file = &overlay.files[i];
+            let Ok(pre_bytes) = std::fs::read(OsStr::from_bytes(path)) else {
+                return Some(format!("pre-image: {} changed since the map phase", show_path(path)));
+            };
+            if pre_bytes.len() as u64 != file.pre.size
+                || content_digest(&pre_bytes) != file.pre.content
+            {
+                if pre_inputs.iter().any(|p| p.path == path) {
+                    return Some(format!(
+                        "pre-image: {} changed since the map phase",
+                        show_path(path)
+                    ));
+                }
+                return Some(SPANS_MISMATCH_REASON.to_owned());
+            }
+            if !check_overlay_spans(&pre_bytes, post_bytes, &file.spans) {
+                return Some(SPANS_MISMATCH_REASON.to_owned());
+            }
+        }
     }
     let mut resolver = params.image.resolver();
     if let Some((path, how)) = left_behind(&mut resolver, post_inputs, pre_inputs) {

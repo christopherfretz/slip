@@ -30,7 +30,12 @@ fn overlay(files: &[(&[u8], &[u8], &[u8])]) -> (Overlay, Mem, BTreeMap<Digest, V
         edits: Digest([4; 32]),
         files: files
             .iter()
-            .map(|(p, a, b)| OverlayFile { path: p.to_vec(), pre: content(a), post: content(b) })
+            .map(|(p, a, b)| OverlayFile {
+                path: p.to_vec(),
+                pre: content(a),
+                post: content(b),
+                spans: Vec::new(),
+            })
             .collect(),
         spellings: vec![],
     };
