@@ -1,0 +1,4 @@
+ crates/slip_digest/src/operands.rs        |  41 +--------
+ crates/slip_digest/src/operands/ledger.rs | 112 +++++------------------
+ crates/slip_digest/src/own_spelling.rs    | 144 +-----------------------------
+ 3 files changed, 29 insertions(+), 268 deletions(-)

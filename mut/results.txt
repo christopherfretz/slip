@@ -1,0 +1,19 @@
+M-MFA-skip-redecl KILLED by equal
+M-MFA-none-head KILLED by equal
+M-MFA-none-inst-guard KILLED by equal
+M-MFA-none-defaults-guard KILLED by equal
+M-MFB-inst-rep KILLED by equal
+M-INC-no-include-climb KILLED by equal
+M-MFC-no-macro-step KILLED by equal
+M-D1-at-least-one KILLED by lib
+M-D4-mark-in-types KILLED by operands
+M-Q4A-no-resolved-fn-tmpl KILLED by equal
+M-Q4A-ignore-inline-ns SURVIVED
+M-Q4A-ignore-sig-check KILLED by differ
+R1-defaults-never SURVIVED
+R2-rep-for-pattern KILLED by equal
+R3-sig-no-head KILLED by differ
+R4-sig-no-requires SURVIVED
+R5-no-ctx-check KILLED by lib
+R6-no-hidden-filter KILLED by lib
+MUT-DONE

@@ -1,0 +1,267 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-211/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.22s
+     Running tests/equal.rs (/build/slip-helper/target-rev-211/debug/deps/equal-98182dc304bb6ba2)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_r_: 72 of 501 directories
+equal: 72 run, 0 skipped, 49 failed
+
+thread 'equal' (17030) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+49 of 72 failed:
+equal/_/zz_r_df_mfa_friend_only_decl: only in A: N::S::<friend N::X>
+only in A: N::X
+differs: N::S
+only in A: N::S::<friend N::X>::<operands>
+only in B: N::S::<friend N::X>::<operands>
+only in B: N::S::<friend N::X>
+only in B: N::X
+
+equal/_/zz_r_df_mfa_member_unq_both_other_name: differs: N::O::S::<operands>
+
+equal/_/zz_r_df_mfa_same_type_other_name: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_r_df_mfa_unq_both_other_name: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_r_df_mfb_explicit_spec_target: differs: N::S<int>
+only in A: N::S<int>::<friend N::Y>
+only in B: N::S<int>::<friend N::Z>
+
+equal/_/zz_r_df_mfb_partial_spec_head: differs: N::S<type-parameter-0-0 *>
+only in A: N::S<type-parameter-0-0 *>::<friend N::Y>
+only in B: N::S<type-parameter-0-0 *>::<friend N::Y>
+
+equal/_/zz_r_df_mfb_two_specs_name: differs: N::S
+only in A: N::S::<friend N::Y>::<operands>
+only in A: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>::<operands>
+
+equal/_/zz_r_df_mfc_body_after_split_include: differs: N::S::z
+
+equal/_/zz_r_df_mfc_include_twice_two_friends: differs: N::S::<friend N::Y>::<operands>
+
+equal/_/zz_r_df_mfc_macro_in_arg_body: differs: N::S::z
+
+equal/_/zz_r_df_mfc_macro_in_arg_head: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_r_df_mfc_nested_macro: differs: N::S::<friend N::Y>::<operands>
+
+equal/_/zz_r_df_mfc_same_macro_twice_one_line: differs: N::S::<friend N::Y>::<operands>
+
+equal/_/zz_r_df_mfc_split_include_define: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_r_df_q4_class_in_inline_ns_inst: only in A: template <class> int N::I::peek(const type-parameter-0-0 &)
+differs: N::I::S::<friend template <class> int N::I::peek(const type-parameter-1-0 &)>
+differs: N::I::S<int>::<definition>
+only in A: N::I::S<int>::<friend template <class> int N::I::peek(const type-parameter-0-0 &)>
+differs: N::I::S::friend template <class> int N::I::peek(const type-parameter-1-0 &)
+differs: has::<value>
+differs: N::peek<int>(const int &)::<definition>
+only in B: N::I::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_class_in_inline_ns_nontmpl: differs: N::I::S
+only in A: N::I::S::<friend N::I::g(int)>
+only in A: N::I::S::friend N::I::g(int)
+only in B: N::I::S::<friend N::g(int)>
+
+equal/_/zz_r_df_q4_class_in_inline_ns_plain: only in A: N::I::S::<friend template <class> int N::I::peek(const type-parameter-0-0 &)>
+only in A: template <class> int N::I::peek(const type-parameter-0-0 &)
+differs: template <class> int N::peek(const type-parameter-0-0 &)
+differs: N::I::S
+only in B: N::I::S::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_class_in_inline_ns_used: only in A: template <class> int N::I::peek(const type-parameter-0-0 &)
+differs: N::I::S::<friend template <class> int N::I::peek(const type-parameter-1-0 &)>
+differs: N::I::S<int>::<definition>
+only in A: N::I::S<int>::<friend template <class> int N::I::peek(const type-parameter-0-0 &)>
+differs: N::I::S::friend template <class> int N::I::peek(const type-parameter-1-0 &)
+only in B: N::I::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_class_in_nested_ns_inst: differs: N::M::S::friend template <class> int N::M::peek(const type-parameter-1-0 &)
+differs: N::M::S<int>::<definition>
+only in A: N::M::S<int>::<friend template <class> int N::M::peek(const type-parameter-0-0 &)>
+differs: N::M::S::<friend template <class> int N::M::peek(const type-parameter-1-0 &)>
+only in A: template <class> int N::M::peek(const type-parameter-0-0 &)
+differs: has::<value>
+differs: N::peek<int>(const int &)::<definition>
+only in B: N::M::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_class_in_nested_ns_used: differs: N::M::S::friend template <class> int N::M::peek(const type-parameter-1-0 &)
+differs: N::M::S<int>::<definition>
+only in A: N::M::S<int>::<friend template <class> int N::M::peek(const type-parameter-0-0 &)>
+differs: N::M::S::<friend template <class> int N::M::peek(const type-parameter-1-0 &)>
+only in A: template <class> int N::M::peek(const type-parameter-0-0 &)
+only in B: N::M::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_direct_then_inline: only in A: N::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+differs: i_has::<value>
+differs: N::S<int>::<definition>
+differs: N::I::peek<int>(const int &)::<definition>
+only in B: N::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_sig_expr_equiv: differs: N::S
+only in A: N::S::<friend template <int> int N::peek(int (&)[1 + K])>
+only in B: N::S::<friend template <int> int N::peek(int (&)[1 + K])>
+
+equal/_/zz_r_df_q4_sig_headreq_vs_trailing: differs: N::S
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires C<T>>
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires C<T>>::<operands>
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires C<T>>
+
+equal/_/zz_r_df_q4_sig_noexcept_cand: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_noexcept_dep: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_nttp_auto: differs: N::S
+only in A: N::S::<friend template <int> int N::peek(int (&)[K])>
+only in B: N::S::<friend template <int> int N::peek(int (&)[K])>
+
+equal/_/zz_r_df_q4_sig_nttp_type: differs: N::S
+only in A: N::S::<friend template <int> int N::peek(int (&)[K])>
+only in B: N::S::<friend template <int> int N::peek(int (&)[K])>
+
+equal/_/zz_r_df_q4_sig_pack: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_param_order: differs: N::S
+only in A: N::S::<friend template <class, class> int N::peek(const type-parameter-1-1 &, const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class, class> int N::peek(const type-parameter-1-1 &, const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_ret_auto: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_ret_decltype: differs: N::S
+only in A: N::S::<friend template <class> const type-parameter-1-0 & N::peek(const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class> const type-parameter-1-0 & N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_tc_vs_headreq: differs: N::S
+only in A: N::S::<friend template <class> requires C<T> int N::peek(const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class> requires C<T> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_ttp_variadic: differs: N::S
+only in A: N::S::<friend template <template <class...> class, class> int N::peek(const template-parameter-1-0<type-parameter-1-1> &)>
+only in B: N::S::<friend template <template <class...> class, class> int N::peek(const template-parameter-1-0<type-parameter-1-1> &)>
+
+equal/_/zz_r_eq_mfc_include_twice_noguard: side A: indeterminate N::S::<friend N::X>::<operands> (collision)
+side B: indeterminate N::S::<friend N::X>::<operands> (collision)
+
+equal/_/zz_r_eq_q4_abbrev_cand: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_eq_q4_abbrev_friend: differs: N::S
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_inv_q4_later_decl: side B (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:7:35: error: friend declaration of 'peek' does not match any declaration in namespace 'N'
+    7 |   template<class T> friend int N::peek(const T&);
+      |                                   ^
+
+
+equal/_/zz_r_inv_q4_using_directive: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_kiln_chk_q4_class_in_nested_ns_inst: differs: N::M::S::friend template <class> int N::M::peek(const type-parameter-1-0 &)
+only in A: <static_assert>
+differs: N::M::S<int>::<definition>
+only in A: N::M::S<int>::<friend template <class> int N::M::peek(const type-parameter-0-0 &)>
+differs: N::M::S::<friend template <class> int N::M::peek(const type-parameter-1-0 &)>
+only in A: template <class> int N::M::peek(const type-parameter-0-0 &)
+differs: has::<value>
+differs: N::peek<int>(const int &)::<definition>
+only in B: N::M::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+only in B: <static_assert>
+
+equal/_/zz_r_kiln_chk_q4_inline_and_direct: side B (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:21:15: error: static assertion failed due to requirement 'i_has == 1'
+   21 | static_assert(i_has == 1);
+      |               ^~~~~~~~~~
+main.cpp:21:21: note: expression evaluates to '0 == 1'
+   21 | static_assert(i_has == 1);
+      |               ~~~~~~^~~~
+
+
+equal/_/zz_r_kiln_chk_q4_inline_and_direct_plain_check: side B (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:21:15: error: static assertion failed due to requirement 'i_has == 1'
+   21 | static_assert(i_has == 1);
+      |               ^~~~~~~~~~
+main.cpp:21:21: note: expression evaluates to '0 == 1'
+   21 | static_assert(i_has == 1);
+      |               ~~~~~~^~~~
+
+
+equal/_/zz_r_kiln_cv_nttp_friend: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:11:24: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   11 |   template<decltype(K) k> friend struct X;
+      |                        ^
+main.cpp:6:13: note: previous non-type template parameter with type 'int' is here
+    6 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_kiln_cv_nttp_plain: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:10:20: error: template non-type parameter has a different type 'const int' in template redeclaration
+   10 | template<const int k> struct X;
+      |                    ^
+main.cpp:6:13: note: previous non-type template parameter with type 'int' is here
+    6 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_kiln_k1_unqualified_mismatch: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:7:14: error: template non-type parameter has a different type 'long' in template redeclaration
+    7 |   template<V v> friend struct Y;
+      |              ^
+main.cpp:9:9: note: in instantiation of template class 'N::S<long>' requested here
+    9 | S<long> s;
+      |         ^
+main.cpp:5:14: note: previous non-type template parameter with type 'int' is here
+    5 | template<int v> struct Y;
+      |              ^
+
+
+equal/_/zz_r_pend_wp211-mfb-dependent-nttp-type-inst: only in A: N::Y::<operands>
+
+equal/_/zz_r_pend_wp211-q4-fn-nontmpl-include: differs: N::S
+only in A: N::S::friend N::g(int)
+only in A: N::S::<friend N::g(int)>
+only in B: N::S::<friend N::g(int)>
+
+equal/_/zz_r_pend_wp211-q4-fn-nontmpl-inst: differs: N::S
+only in A: N::S::friend N::g(int)
+only in A: N::S::<friend N::g(int)>
+only in B: N::S::<friend N::g(int)>
+
+equal/_/zz_r_pend_wp211-q4-fn-nontmpl-macro: differs: N::S
+only in A: N::S::friend N::g(int)
+only in A: N::S::<friend N::g(int)>
+only in B: N::S::<friend N::g(int)>
+
+equal/_/zz_r_pend_wp211-q4-fn-nontmpl-uninst: differs: N::S
+only in A: N::S::friend N::g(int)
+only in A: N::S::<friend N::g(int)>
+only in B: N::S::<friend N::g(int)>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.42s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

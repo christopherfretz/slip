@@ -1,0 +1,54 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-211/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.18s
+     Running tests/equal.rs (/build/slip-helper/target-rev-211/debug/deps/equal-98182dc304bb6ba2)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp126_fr3_fpow_22_is_fast ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+skipped (pending): equal/_/wp211-mfb-dependent-nttp-type-inst
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-include
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-inst
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-macro
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-uninst
+equal: 412 run, 17 skipped, 4 failed
+
+thread 'equal' (3857) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+4 of 412 failed:
+equal/_/wp211-include-mid-head: only in B: N::S::<operands>
+
+equal/_/wp211-include-mid-head-macro: only in B: N::S::<operands>
+
+equal/_/wp211-include-mid-head-tmpl-inst: only in B: N::S::<operands>
+
+equal/_/wp211-include-mid-head-tmpl-uninst: only in B: N::S::<operands>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`

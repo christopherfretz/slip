@@ -1,0 +1,354 @@
+    Finished `test` profile [unoptimized] target(s) in 0.30s
+     Running tests/equal.rs (/build/slip-helper/target-rev-211/debug/deps/equal-98182dc304bb6ba2)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_r_: 49 of 478 directories
+equal: 49 run, 0 skipped, 38 failed
+
+thread 'equal' (50558) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+38 of 49 failed:
+equal/_/zz_r_df_mfa_friend_only_decl: only in A: N::S::<friend N::X>::<operands>
+only in A: N::X
+only in A: N::S::<friend N::X>
+differs: N::S
+only in B: N::S::<friend N::X>
+only in B: N::X
+only in B: N::S::<friend N::X>::<operands>
+
+equal/_/zz_r_df_mfa_member_unq_both_other_name: differs: N::O::S::<operands>
+
+equal/_/zz_r_df_mfa_same_type_other_name: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:12:24: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   12 |   template<decltype(K) p> friend struct X;
+      |                        ^
+main.cpp:15:8: note: in instantiation of template class 'N::S<int>' requested here
+   15 | S<int> s;
+      |        ^
+main.cpp:7:14: note: previous non-type template parameter with type 'int' is here
+    7 | template<int p> struct X;
+      |              ^
+
+
+equal/_/zz_r_df_mfa_unq_both_other_name: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:12:24: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   12 |   template<decltype(K) p> friend struct X;
+      |                        ^
+main.cpp:15:8: note: in instantiation of template class 'N::S<int>' requested here
+   15 | S<int> s;
+      |        ^
+main.cpp:7:14: note: previous non-type template parameter with type 'int' is here
+    7 | template<int p> struct X;
+      |              ^
+
+
+equal/_/zz_r_df_mfb_explicit_spec_target: differs: N::S<int>
+only in A: N::S<int>::<friend N::Y>
+only in B: N::S<int>::<friend N::Z>
+
+equal/_/zz_r_df_mfb_partial_spec_head: differs: N::S<type-parameter-0-0 *>
+only in A: N::S<type-parameter-0-0 *>::<friend N::Y>
+only in B: N::S<type-parameter-0-0 *>::<friend N::Y>
+
+equal/_/zz_r_df_mfb_two_specs_name: differs: N::S
+only in A: N::S::<friend N::Y>::<operands>
+only in A: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>::<operands>
+
+equal/_/zz_r_df_mfc_body_after_split_include: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:10:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   10 |   HEAD
+      |   ^
+main.cpp:4:35: note: expanded from macro 'HEAD'
+    4 | #define HEAD template<decltype(K) k> requires (k > 0)
+      |                                   ^
+main.cpp:8:14: note: previous non-type template parameter with type 'int' is here
+    8 | template<int k> requires (k > 0) struct X;
+      |              ^
+
+
+equal/_/zz_r_df_mfc_include_twice_two_friends: side A (`kiln -std=c++20 -fsyntax-only`) has 2 error(s):
+In file included from main.cpp:12:
+fr.h:4:23: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+    4 | template<decltype(CC) k> friend struct NM;
+      |                       ^
+main.cpp:7:13: note: previous non-type template parameter with type 'int' is here
+    7 | template<int> struct X;
+      |             ^
+In file included from main.cpp:21:
+fr.h:4:23: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+    4 | template<decltype(CC) k> friend struct NM;
+      |                       ^
+main.cpp:8:13: note: previous non-type template parameter with type 'int' is here
+    8 | template<int> struct Y;
+      |             ^
+
+
+equal/_/zz_r_df_mfc_macro_in_arg_body: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:15:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   15 |   FR(KK, KK, X)
+      |   ^
+main.cpp:6:42: note: expanded from macro 'FR'
+    6 | #define FR(e, f, n) template<decltype(e) k> friend struct n; static constexpr int z = f;
+      |                                          ^
+main.cpp:10:13: note: previous non-type template parameter with type 'int' is here
+   10 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_df_mfc_macro_in_arg_head: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:15:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   15 |   FR(KK, KK, X)
+      |   ^
+main.cpp:6:42: note: expanded from macro 'FR'
+    6 | #define FR(e, f, n) template<decltype(e) k> friend struct n; static constexpr int z = f;
+      |                                          ^
+main.cpp:10:13: note: previous non-type template parameter with type 'int' is here
+   10 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_df_mfc_nested_macro: side A (`kiln -std=c++20 -fsyntax-only`) has 2 error(s):
+main.cpp:15:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   15 |   FR2(K, X, K, Y)
+      |   ^
+main.cpp:5:25: note: expanded from macro 'FR2'
+    5 | #define FR2(a, n, b, m) HD(a) friend struct n; HD(b) friend struct m;
+      |                         ^
+main.cpp:4:36: note: expanded from macro 'HD'
+    4 | #define HD(e) template<decltype(e) k>
+      |                                    ^
+main.cpp:9:13: note: previous non-type template parameter with type 'int' is here
+    9 | template<int> struct X;
+      |             ^
+main.cpp:15:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   15 |   FR2(K, X, K, Y)
+      |   ^
+main.cpp:5:48: note: expanded from macro 'FR2'
+    5 | #define FR2(a, n, b, m) HD(a) friend struct n; HD(b) friend struct m;
+      |                                                ^
+main.cpp:4:36: note: expanded from macro 'HD'
+    4 | #define HD(e) template<decltype(e) k>
+      |                                    ^
+main.cpp:10:13: note: previous non-type template parameter with type 'int' is here
+   10 | template<int> struct Y;
+      |             ^
+
+
+equal/_/zz_r_df_mfc_same_macro_twice_one_line: side A (`kiln -std=c++20 -fsyntax-only`) has 2 error(s):
+main.cpp:14:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   14 |   FR1(K, X) FR1(K, Y)
+      |   ^
+main.cpp:4:40: note: expanded from macro 'FR1'
+    4 | #define FR1(c, n) template<decltype(c) k> friend struct n;
+      |                                        ^
+main.cpp:8:13: note: previous non-type template parameter with type 'int' is here
+    8 | template<int> struct X;
+      |             ^
+main.cpp:14:13: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   14 |   FR1(K, X) FR1(K, Y)
+      |             ^
+main.cpp:4:40: note: expanded from macro 'FR1'
+    4 | #define FR1(c, n) template<decltype(c) k> friend struct n;
+      |                                        ^
+main.cpp:9:13: note: previous non-type template parameter with type 'int' is here
+    9 | template<int> struct Y;
+      |             ^
+
+
+equal/_/zz_r_df_mfc_split_include_define: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:14:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   14 |   HEAD
+      |   ^
+main.cpp:7:35: note: expanded from macro 'HEAD'
+    7 | #define HEAD template<decltype(K) k> requires (k > 0)
+      |                                   ^
+main.cpp:12:14: note: previous non-type template parameter with type 'int' is here
+   12 | template<int k> requires (k > 0) struct X;
+      |              ^
+
+
+equal/_/zz_r_df_q4_direct_then_inline: only in A: N::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+differs: i_has::<value>
+differs: N::S<int>::<definition>
+differs: N::I::peek<int>(const int &)::<definition>
+only in B: N::S<int>::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+
+equal/_/zz_r_df_q4_sig_expr_equiv: differs: N::S
+only in A: N::S::<friend template <int> int N::peek(int (&)[1 + K])>
+only in B: N::S::<friend template <int> int N::peek(int (&)[1 + K])>
+
+equal/_/zz_r_df_q4_sig_headreq_vs_trailing: differs: N::S
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires C<T>>
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires C<T>>::<operands>
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires C<T>>
+
+equal/_/zz_r_df_q4_sig_noexcept_cand: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_noexcept_dep: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_nttp_auto: differs: N::S
+only in A: N::S::<friend template <int> int N::peek(int (&)[K])>
+only in B: N::S::<friend template <int> int N::peek(int (&)[K])>
+
+equal/_/zz_r_df_q4_sig_nttp_type: differs: N::S
+only in A: N::S::<friend template <int> int N::peek(int (&)[K])>
+only in B: N::S::<friend template <int> int N::peek(int (&)[K])>
+
+equal/_/zz_r_df_q4_sig_pack: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_param_order: differs: N::S
+only in A: N::S::<friend template <class, class> int N::peek(const type-parameter-1-1 &, const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class, class> int N::peek(const type-parameter-1-1 &, const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_requires_other: differs: N::S
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires (sizeof(T) > 0)>
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &) requires (sizeof(T) > 0)>
+
+equal/_/zz_r_df_q4_sig_ret_auto: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_ret_decltype: differs: N::S
+only in A: N::S::<friend template <class> const type-parameter-1-0 & N::peek(const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class> const type-parameter-1-0 & N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_tc_vs_headreq: differs: N::S
+only in A: N::S::<friend template <class> requires C<T> int N::peek(const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class> requires C<T> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_df_q4_sig_ttp_variadic: differs: N::S
+only in A: N::S::<friend template <template <class...> class, class> int N::peek(const template-parameter-1-0<type-parameter-1-1> &)>
+only in B: N::S::<friend template <template <class...> class, class> int N::peek(const template-parameter-1-0<type-parameter-1-1> &)>
+
+equal/_/zz_r_eq_mfc_include_twice_guard: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+In file included from main.cpp:8:
+fr.h:5:22: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+    5 | template<decltype(K) k> friend struct X;
+      |                      ^
+main.cpp:6:13: note: previous non-type template parameter with type 'int' is here
+    6 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_eq_mfc_include_twice_noguard: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+In file included from main.cpp:8:
+fr.h:4:22: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+    4 | template<decltype(K) k> friend struct X;
+      |                      ^
+main.cpp:6:13: note: previous non-type template parameter with type 'int' is here
+    6 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_eq_mfc_macro_in_arg: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:13:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   13 |   FR(KK, X)
+      |   ^
+main.cpp:5:39: note: expanded from macro 'FR'
+    5 | #define FR(e, n) template<decltype(e) k> friend struct n; static constexpr int z = e;
+      |                                       ^
+main.cpp:8:13: note: previous non-type template parameter with type 'int' is here
+    8 | template<int> struct X;
+      |             ^
+
+
+equal/_/zz_r_eq_mfc_nested_macro: side A (`kiln -std=c++20 -fsyntax-only`) has 2 error(s):
+main.cpp:14:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   14 |   FR2(X, Y)
+      |   ^
+main.cpp:5:19: note: expanded from macro 'FR2'
+    5 | #define FR2(n, m) HD(K) friend struct n; HD(K) friend struct m;
+      |                   ^
+main.cpp:4:36: note: expanded from macro 'HD'
+    4 | #define HD(e) template<decltype(e) k>
+      |                                    ^
+main.cpp:8:13: note: previous non-type template parameter with type 'int' is here
+    8 | template<int> struct X;
+      |             ^
+main.cpp:14:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   14 |   FR2(X, Y)
+      |   ^
+main.cpp:5:42: note: expanded from macro 'FR2'
+    5 | #define FR2(n, m) HD(K) friend struct n; HD(K) friend struct m;
+      |                                          ^
+main.cpp:4:36: note: expanded from macro 'HD'
+    4 | #define HD(e) template<decltype(e) k>
+      |                                    ^
+main.cpp:9:13: note: previous non-type template parameter with type 'int' is here
+    9 | template<int> struct Y;
+      |             ^
+
+
+equal/_/zz_r_eq_mfc_same_macro_twice_one_line: side A (`kiln -std=c++20 -fsyntax-only`) has 2 error(s):
+main.cpp:13:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   13 |   FR1(X) FR1(Y)
+      |   ^
+main.cpp:4:37: note: expanded from macro 'FR1'
+    4 | #define FR1(n) template<decltype(K) k> friend struct n;
+      |                                     ^
+main.cpp:7:13: note: previous non-type template parameter with type 'int' is here
+    7 | template<int> struct X;
+      |             ^
+main.cpp:13:10: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+   13 |   FR1(X) FR1(Y)
+      |          ^
+main.cpp:4:37: note: expanded from macro 'FR1'
+    4 | #define FR1(n) template<decltype(K) k> friend struct n;
+      |                                     ^
+main.cpp:8:13: note: previous non-type template parameter with type 'int' is here
+    8 | template<int> struct Y;
+      |             ^
+
+
+equal/_/zz_r_eq_mfc_split_include_define: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:9:3: error: template non-type parameter has a different type 'decltype(K)' (aka 'const int') in template redeclaration
+    9 |   HEAD
+      |   ^
+main.cpp:4:35: note: expanded from macro 'HEAD'
+    4 | #define HEAD template<decltype(K) k> requires (k > 0)
+      |                                   ^
+main.cpp:7:14: note: previous non-type template parameter with type 'int' is here
+    7 | template<int k> requires (k > 0) struct X;
+      |              ^
+
+
+equal/_/zz_r_eq_q4_abbrev_cand: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_eq_q4_abbrev_friend: differs: N::S
+only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_r_inv_q4_later_decl: side B (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:7:35: error: friend declaration of 'peek' does not match any declaration in namespace 'N'
+    7 |   template<class T> friend int N::peek(const T&);
+      |                                   ^
+
+
+equal/_/zz_r_inv_q4_using_directive: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.36s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

@@ -1,0 +1,100 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-211/crates/slip_digest)
+warning: function `resolved_friend_fn_template` is never used
+    --> crates/slip_digest/src/own_spelling.rs:1265:4
+     |
+1265 | fn resolved_friend_fn_template(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `pure_namespace_nns` is never used
+    --> crates/slip_digest/src/own_spelling.rs:1319:4
+     |
+1319 | fn pure_namespace_nns(ast: &Ast, n: NnsId) -> Option<DeclId> {
+     |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `fn_template_relative_sig` is never used
+    --> crates/slip_digest/src/own_spelling.rs:1344:4
+     |
+1344 | fn fn_template_relative_sig(w: &mut Walk<'_>, t: DeclId) -> Option<Vec<u8>> {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `slip_digest` (lib) generated 3 warnings
+    Finished `test` profile [unoptimized] target(s) in 8.35s
+     Running tests/equal.rs (/build/slip-helper/target-rev-211/debug/deps/equal-98182dc304bb6ba2)
+
+running 8 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp126_fr3_fpow_22_is_fast ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+skipped (pending): equal/_/wp211-mfb-dependent-nttp-type-inst
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-include
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-inst
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-macro
+skipped (pending): equal/_/wp211-q4-fn-nontmpl-uninst
+equal: 412 run, 17 skipped, 8 failed
+
+thread 'equal' (31737) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+8 of 412 failed:
+equal/_/wp126-fr3-fn-tmpl-in-class-tmpl-requalify: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/wp126-fr3-fn-tmpl-requires-in-class-tmpl-requalify: differs: N::S
+only in A: N::S::<friend template <class> requires C<T> void N::f(type-parameter-1-0)>
+only in B: N::S::<friend template <class> requires C<T> void N::f(type-parameter-1-0)>
+
+equal/_/wp126-fr3-fn-trailing-requires-in-class-tmpl-requalify: differs: N::S
+only in A: N::S::<friend template <class> void N::f(type-parameter-1-0) requires C<T>>::<operands>
+only in A: N::S::<friend template <class> void N::f(type-parameter-1-0) requires C<T>>
+only in B: N::S::<friend template <class> void N::f(type-parameter-1-0) requires C<T>>
+
+equal/_/wp211-q4-fn-tmpl-include: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/wp211-q4-fn-tmpl-inst: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/wp211-q4-fn-tmpl-macro: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/wp211-q4-fn-tmpl-overloaded: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/wp211-q4-fn-tmpl-uninst: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
