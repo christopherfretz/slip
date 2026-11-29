@@ -447,7 +447,7 @@ pub(crate) fn profile(w: &mut Walk<'_>, s: &mut Stream, p: ProfileId) {
             // width, scan `first_expr` once per `ProfileId` (memoised and
             // independent of unit walk order) and poison if any lost sugar is
             // present.
-            if let Some(cause) = w.profile_lost_sugar(p, e) {
+            if let Some(cause) = w.lost_sugar_expr(e) {
                 s.indeterminate(cause);
             }
             if unit && w.left_out != left_out {

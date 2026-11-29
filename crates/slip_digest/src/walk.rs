@@ -300,11 +300,18 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
-    /// Memoised lost-sugar cause of each `ProfileId`'s `first_expr`
-    /// (`expr_dep::profile`, WP-106 FR2 / Kiln WP-3736). Keyed by raw
-    /// `ProfileId`; depends only on `self.ast`, so it is independent of
-    /// unit walk order.
-    pub profile_lost_sugar: HashMap<u32, Option<Cause>>,
+    /// The memo of the lost-sugar scan (`types::sugar_of`, WP-106 fix
+    /// round 3): a pure function of the AST, so independent of the order
+    /// in which units ask. A cell: the expression kinds read it through
+    /// `&Walk`, and the scan calls nothing of the walk's.
+    pub sugar_memo: std::cell::RefCell<crate::types::SugarMemo>,
+    /// Whether the type arena holds a `__typeof_unqual__` the lost-sugar
+    /// scan does not prove harmless (`types::arena_holds_unqual_typeof`,
+    /// WP-106 fix round 3, MF2), computed once.
+    pub unqual_typeof: std::cell::OnceCell<bool>,
+    /// Whether a canonical argument list holds `_Atomic` or an address
+    /// space (`templ::args_hold_ext_quals`), by its raw id (MF2).
+    pub ext_quals: std::cell::RefCell<HashMap<u32, bool>>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -499,7 +506,9 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: HashMap::new(),
             spelling_off: 0,
-            profile_lost_sugar: HashMap::new(),
+            sugar_memo: std::cell::RefCell::default(),
+            unqual_typeof: std::cell::OnceCell::new(),
+            ext_quals: std::cell::RefCell::default(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,

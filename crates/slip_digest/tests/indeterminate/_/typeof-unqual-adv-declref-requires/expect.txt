@@ -7,3 +7,11 @@ indeterminate template <class> void req_cast(type-parameter-0-0) requires (sizeo
 indeterminate template <class> void caller_req_v(type-parameter-0-0)
 indeterminate template <class> void caller_req_b(type-parameter-0-0)
 indeterminate template <class> void caller_req_cast(type-parameter-0-0)
+# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
+# hold `_Atomic` or an address space, and what is declared in it, is
+# refused; so is every specialisation of a unit holding a
+# `__typeof_unqual__` of one (`templ::unkept_args`).
+indeterminate Box<const _Atomic(int)>
+indeterminate Box<const _Atomic(int)>::val
+indeterminate Mem::m<const _Atomic(int)>()
+indeterminate v<const _Atomic(int)>

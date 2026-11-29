@@ -1468,7 +1468,7 @@ impl Walk<'_> {
                         self.write_type_opt(s, ret);
                         for r in ast.redecls_of(p) {
                             if let Some(wp) = written_func_proto(ast, r) {
-                                s.absorb(crate::types::lost_sugar_cause(ast, wp.ret()));
+                                s.absorb(self.lost_sugar(wp.ret()));
                             }
                         }
                     }
@@ -1683,18 +1683,18 @@ impl Walk<'_> {
         for r in ast.redecls_of(f) {
             if let Some(wp) = written_func_proto(ast, r) {
                 for &pt in ast.types.params(&wp) {
-                    s.absorb(crate::types::lost_sugar_cause(ast, pt));
+                    s.absorb(self.lost_sugar(pt));
                 }
             }
             if let Some(fd) = ast.decls.function(r) {
                 for param in ast.lists.iter::<DeclId>(fd.params) {
                     if let Some(pt) = ast.decls.get(param).ty() {
-                        s.absorb(crate::types::lost_sugar_cause(ast, pt));
+                        s.absorb(self.lost_sugar(pt));
                     }
                     if let Some(pd) = ast.decls.param(param)
                         && let Some(orig) = pd.original_ty
                     {
-                        s.absorb(crate::types::lost_sugar_cause(ast, orig));
+                        s.absorb(self.lost_sugar(orig));
                     }
                 }
             }

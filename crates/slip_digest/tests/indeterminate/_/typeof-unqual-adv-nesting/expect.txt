@@ -9,3 +9,11 @@ indeterminate nest_atomic_ptr
 indeterminate nest_as_arr
 indeterminate nest_wrap_atomic
 indeterminate nest_wrap_as
+# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
+# hold `_Atomic` or an address space, and what is declared in it, is
+# refused; so is every specialisation of a unit holding a
+# `__typeof_unqual__` of one (`templ::unkept_args`).
+indeterminate Wrap<const _Atomic(int)>
+indeterminate Wrap<const _Atomic(int)>::Wrap()
+indeterminate Wrap<const __attribute__((address_space(1))) int>
+indeterminate Wrap<const __attribute__((address_space(1))) int>::Wrap()

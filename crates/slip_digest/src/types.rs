@@ -99,25 +99,10 @@ impl Walk<'_> {
         if crate::local::numbering_mode(self) {
             return TypeRef { digest: Digest([0; 32]), cause: None, spelling: false, refs: false };
         }
-        let lost = lost_sugar_cause(self.ast, q);
+        let lost = self.lost_sugar(q);
         let mut t = self.type_digest_inner(q, no_exc);
         t.cause = t.cause.or(lost);
         t
-    }
-
-    /// Memoised lost-sugar cause of `ProfileId` `p`'s `first_expr` `e`
-    /// (`expr_dep::profile`, WP-106 FR2 / Kiln WP-3736). Depends only on
-    /// `(self.ast, p)`, so it is independent of unit walk order.
-    pub(crate) fn profile_lost_sugar(&mut self, p: ProfileId, e: ExprId) -> Option<Cause> {
-        use slip_kiln::kiln::ast::RawId;
-
-        let key = p.raw();
-        if let Some(&cached) = self.profile_lost_sugar.get(&key) {
-            return cached;
-        }
-        let cause = lost_sugar_expr_cause(self.ast, e);
-        self.profile_lost_sugar.insert(key, cause);
-        cause
     }
 
     #[allow(
@@ -738,7 +723,7 @@ impl Walk<'_> {
         }
         let types = &self.ast.types;
         let canon = types.canonical_nns(n);
-        let lost = if n == canon { None } else { lost_sugar_nns_cause(self.ast, n) };
+        let lost = if n == canon { None } else { self.lost_sugar_nns(n) };
         let view = types.nns_view(canon);
         s.tag(nns::row(&view));
         match view {
@@ -806,7 +791,7 @@ impl Walk<'_> {
         }
         let types = &self.ast.types;
         let canon = types.canonical_template_name(n);
-        let lost = if n == canon { None } else { lost_sugar_tname_cause(self.ast, n) };
+        let lost = if n == canon { None } else { self.lost_sugar_tname(n) };
         let view = types.template_name_view(canon);
         s.tag(template_name::row(&view));
         match view {
@@ -861,7 +846,7 @@ impl Walk<'_> {
     /// (`own_spelling::left_out_of_args`), and not those of the canonical
     /// list's types and profiles.
     pub(crate) fn write_args(&mut self, s: &mut Stream, l: ArgListId) {
-        let lost = lost_sugar_args_cause(self.ast, l);
+        let lost = self.lost_sugar_args(l);
         if self.unit_level() {
             let left_out = self.left_out;
             self.spelling_off += 1;
@@ -989,8 +974,8 @@ pub(crate) const ALIGNMENT_BY_DECLARATION: Cause =
 /// writes.
 const SUGAR_LIMIT: usize = 1 << 12;
 
-/// One item on the iterative worklist of [`lost_sugar_scan`].
-#[derive(Clone, Copy)]
+/// A node of the lost-sugar scan ([`sugar_of`]).
+#[derive(Clone, Copy, Debug)]
 enum ScanItem {
     Type(QualType),
     Expr(ExprId),
@@ -1116,8 +1101,10 @@ fn can_acquire_top_level_quals(ast: &slip_kiln::kiln::ast::Ast, mut q: QualType)
     true
 }
 
-/// Conservative check for Kiln canonicalisation defects where sugar carries a
-/// semantic fact that `TypeContext::canonical` drops (WP-106):
+/// The lost-sugar scan (WP-106): sugar that carries a semantic fact
+/// `TypeContext::canonical` drops, met in a written type, template
+/// argument list, qualifier, template name, expression, statement,
+/// declaration or profile:
 ///
 /// 1. `TypeView::DeducedTemplateSpecialization { deduced: Some(d), .. }`
 ///    with `d == QualType::DEPENDENT`: `dtst_node` (`kiln_ast/src/types/
@@ -1130,384 +1117,618 @@ fn can_acquire_top_level_quals(ast: &slip_kiln::kiln::ast::Ast, mut q: QualType)
 ///    `unqualified(canonical(t))`, dropping `unqual` before `t` acquires
 ///    cv-qualifiers at instantiation (Kiln WP-3736) or leaving `_Atomic` /
 ///    address-space qualifiers unstripped even when non-dependent (Kiln
-///    WP-3735).
+///    WP-3735, K1).
 ///
-/// Canonical top-level types return `None` in O(1); any `ProfileId` inside a
-/// canonical type is scanned separately via [`Walk::profile_lost_sugar`].
+/// The scan is a pure function of the AST, computed node by node
+/// (WP-106 fix round 3, SF-A): the cause of a node is its own cause, else
+/// the cause of the first of its children (in [`expand`]'s order, last
+/// pushed first) that has one; a node whose children all have none has
+/// none. [`SugarMemo`] keeps the result of every node met, so that each is
+/// expanded once per walk whoever asks first, and a scan is linear in the
+/// nodes it has not met before. The bound is on the height of what is
+/// scanned ([`SCAN_HEIGHT_LIMIT`], SF-B), which, unlike a count of steps,
+/// does not depend on what the memo already holds; past it the node's
+/// cause is [`TOO_DEEP`].
+///
+/// Canonical top-level types return `None` in O(1). With a memo of its
+/// own (the unit tests; the walk uses [`Walk::lost_sugar`]).
+#[cfg(test)]
 pub(crate) fn lost_sugar_cause(ast: &slip_kiln::kiln::ast::Ast, q: QualType) -> Option<Cause> {
     if ast.types.is_canonical(q.ty()) {
         return None;
     }
-    lost_sugar_scan(ast, vec![ScanItem::Type(q)])
+    sugar_of(ast, &mut SugarMemo::default(), ScanItem::Type(q))
 }
 
-/// [`lost_sugar_cause`] over a single written template argument `a`
-/// (`templ::decl_maps` default template arguments, WP-106).
-pub(crate) fn lost_sugar_arg_cause(
-    ast: &slip_kiln::kiln::ast::Ast,
-    a: slip_kiln::kiln::ast::types::TemplateArg,
-) -> Option<Cause> {
-    if a == ast.types.canonical_arg(a) {
-        return None;
-    }
-    let mut stack = Vec::new();
-    push_arg_scan(a.view(), &mut stack);
-    lost_sugar_scan(ast, stack)
-}
-
-/// [`lost_sugar_cause`] over a written template argument list `l` (WP-106
-/// FR1, W2).
-pub(crate) fn lost_sugar_args_cause(
-    ast: &slip_kiln::kiln::ast::Ast,
-    l: ArgListId,
-) -> Option<Cause> {
-    if l == ast.types.canonical_args(l) {
-        return None;
-    }
-    lost_sugar_scan(ast, vec![ScanItem::Args(l)])
-}
-
-/// [`lost_sugar_cause`] over a written expression `e` (used by
-/// `expr_dep::profile` on `ProfileEntry::first_expr`, WP-106 FR2 / Kiln
-/// WP-3736).
+/// The lost sugar of written expression `e`, with a memo of its own (the
+/// unit tests; the walk uses [`Walk::lost_sugar_expr`]).
+#[cfg(test)]
 pub(crate) fn lost_sugar_expr_cause(ast: &slip_kiln::kiln::ast::Ast, e: ExprId) -> Option<Cause> {
-    lost_sugar_scan(ast, vec![ScanItem::Expr(e)])
+    sugar_of(ast, &mut SugarMemo::default(), ScanItem::Expr(e))
 }
 
-/// [`lost_sugar_cause`] over a written nested-name-specifier `n`.
-pub(crate) fn lost_sugar_nns_cause(ast: &slip_kiln::kiln::ast::Ast, n: NnsId) -> Option<Cause> {
-    lost_sugar_scan(ast, vec![ScanItem::Nns(n)])
+impl Walk<'_> {
+    /// [`lost_sugar_cause`] of written type `q`, memoised in the walk.
+    pub(crate) fn lost_sugar(&self, q: QualType) -> Option<Cause> {
+        let ast = self.ast;
+        if ast.types.is_canonical(q.ty()) {
+            return None;
+        }
+        sugar_of(ast, &mut self.sugar_memo.borrow_mut(), ScanItem::Type(q))
+    }
+
+    /// The lost sugar of a single written template argument `a`
+    /// (`templ::decl_maps` default template arguments, WP-106): its
+    /// children's, in the scan's order.
+    pub(crate) fn lost_sugar_arg(
+        &self,
+        a: slip_kiln::kiln::ast::types::TemplateArg,
+    ) -> Option<Cause> {
+        let ast = self.ast;
+        if a == ast.types.canonical_arg(a) && !holds_written_expr(a.view()) {
+            return None;
+        }
+        let mut kids = Vec::new();
+        push_arg_scan(a.view(), &mut kids);
+        kids.into_iter().rev().find_map(|k| sugar_of(ast, &mut self.sugar_memo.borrow_mut(), k))
+    }
+
+    /// The lost sugar of written template argument list `l` (WP-106 FR1,
+    /// W2).
+    pub(crate) fn lost_sugar_args(&self, l: ArgListId) -> Option<Cause> {
+        let ast = self.ast;
+        if l == ast.types.canonical_args(l) && !ast.types.args(l).iter().any(|a| holds_written_expr(a.view())) {
+            return None;
+        }
+        sugar_of(ast, &mut self.sugar_memo.borrow_mut(), ScanItem::Args(l))
+    }
+
+    /// The lost sugar of written expression `e` (`expr_dep::profile` on
+    /// `ProfileEntry::first_expr`, WP-106 FR2 / Kiln WP-3736).
+    pub(crate) fn lost_sugar_expr(&self, e: ExprId) -> Option<Cause> {
+        let ast = self.ast;
+        sugar_of(ast, &mut self.sugar_memo.borrow_mut(), ScanItem::Expr(e))
+    }
+
+    /// The lost sugar of written nested-name-specifier `n`.
+    pub(crate) fn lost_sugar_nns(&self, n: NnsId) -> Option<Cause> {
+        let ast = self.ast;
+        sugar_of(ast, &mut self.sugar_memo.borrow_mut(), ScanItem::Nns(n))
+    }
+
+    /// The lost sugar of written template name `n`.
+    pub(crate) fn lost_sugar_tname(&self, n: TemplateNameId) -> Option<Cause> {
+        let ast = self.ast;
+        sugar_of(ast, &mut self.sugar_memo.borrow_mut(), ScanItem::TName(n))
+    }
 }
 
-/// [`lost_sugar_cause`] over a written template name `n`.
-fn lost_sugar_tname_cause(ast: &slip_kiln::kiln::ast::Ast, n: TemplateNameId) -> Option<Cause> {
-    lost_sugar_scan(ast, vec![ScanItem::TName(n)])
-}
-
-#[allow(clippy::too_many_lines, reason = "exhaustive TypeView/Nns/TemplateName/ArgView sugar scan")]
-fn lost_sugar_scan(ast: &slip_kiln::kiln::ast::Ast, mut stack: Vec<ScanItem>) -> Option<Cause> {
+/// Whether the type arena of `ast` holds both a `__typeof_unqual__` (a
+/// `TypeView::TypeOf` with `unqual`) that the lost-sugar scan does not
+/// prove harmless and a type that K1 misreads under it (`_Atomic`, an
+/// address space: `TypeView::Atomic`, `ExtQual`, `DependentAddrSpace`).
+/// Not proven harmless: one whose operand can acquire top-level
+/// qualifiers or is `_Atomic` or address-space qualified ([`expand`] gives
+/// it its own cause), or whose operand is a profile or an expression with
+/// no underlying type. The arena interns every type written or
+/// instantiated, so such a type written where Kiln keeps no written form
+/// (K4, K5) is still met here (WP-106 fix round 3, MF2). With no
+/// `_Atomic` or address space anywhere in the arena, K1 cannot arise: a
+/// `__typeof_unqual__(T)` that only ever meets cv-qualifiers is read as
+/// clang reads it once instantiated (`differ/_/typeof-unqual-cv-value-spec`).
+pub(crate) fn arena_holds_unqual_typeof(ast: &slip_kiln::kiln::ast::Ast) -> bool {
     use slip_kiln::kiln::ast::RawId;
-    use std::collections::HashSet;
+    use slip_kiln::kiln::ast::ids::TypeId;
+    use slip_kiln::kiln::ast::types::TypeKind;
 
     let types = &ast.types;
-    let mut seen_types = HashSet::new();
-    let mut seen_exprs = HashSet::new();
-    let mut seen_stmts = HashSet::new();
-    let mut seen_decls = HashSet::new();
-    let mut seen_profiles = HashSet::new();
-    let mut expr_kids = Vec::new();
-    let mut steps = 0usize;
-    let limit = usize::try_from(crate::walk::NODE_LIMIT).unwrap_or(SUGAR_LIMIT);
-    while let Some(item) = stack.pop() {
-        steps += 1;
-        if steps > limit {
-            return Some(TOO_DEEP);
-        }
-        match item {
-            ScanItem::Type(x) => {
-                // Non-dependent canonical types can hold neither lost sugar
-                // nor a `ProfileId`. Dependent canonical types (such as
-                // `DependentBitInt { width: ProfileId }`) may hold a
-                // `ProfileId` whose `first_expr` carries lost sugar (WP-3736).
-                if (types.is_canonical(x.ty())
-                    && !types.flags(x.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION))
-                    || !seen_types.insert(x.ty().raw())
-                {
+    let (mut kids, mut expr_kids) = (Vec::new(), Vec::new());
+    let last = u32::try_from(types.len()).unwrap_or(u32::MAX);
+    let (mut unqual, mut ext) = (false, false);
+    for id in (1..=last).filter_map(TypeId::from_raw) {
+        match types.kind(id) {
+            TypeKind::Atomic | TypeKind::ExtQual | TypeKind::DependentAddrSpace => ext = true,
+            TypeKind::TypeOf if !unqual => {
+                let TypeView::TypeOf { operand, underlying, unqual: true } = types.view(id) else {
                     continue;
-                }
-                match types.view(x.ty()) {
-                    TypeView::DeducedTemplateSpecialization { name, deduced } => {
-                        if deduced == Some(QualType::DEPENDENT) {
-                            return Some(Cause::Unaccounted(
-                                "TypeView/DeducedTemplateSpecialization.deduced",
-                            ));
-                        }
-                        stack.push(ScanItem::TName(name));
-                        if let Some(d) = deduced {
-                            stack.push(ScanItem::Type(d));
-                        }
+                };
+                kids.clear();
+                expr_kids.clear();
+                unqual = match operand {
+                    TypeOfOperand::Profile(_) => true,
+                    TypeOfOperand::Expr(_) if underlying.is_none() => true,
+                    TypeOfOperand::Type(_) | TypeOfOperand::Expr(_) => {
+                        let q = QualType::unqual(id);
+                        expand(ast, ScanItem::Type(q), &mut kids, &mut expr_kids).is_some()
                     }
-                    TypeView::TypeOf { operand, underlying, unqual } => match operand {
-                        TypeOfOperand::Type(t) => {
-                            if unqual && can_acquire_top_level_quals(ast, t) {
-                                return Some(Cause::Unaccounted("TypeView/TypeOf.unqual"));
-                            }
-                            stack.push(ScanItem::Type(t));
-                        }
-                        TypeOfOperand::Expr(e) => {
-                            if unqual
-                                && let Some(u) = underlying
-                                && !matches!(
-                                    types.view(types.canonical(x).ty()),
-                                    TypeView::TypeOf { .. }
-                                )
-                                && can_acquire_top_level_quals(ast, u)
-                            {
-                                return Some(Cause::Unaccounted("TypeView/TypeOf.unqual"));
-                            }
-                            stack.push(ScanItem::Expr(e));
-                            if let Some(u) = underlying {
-                                stack.push(ScanItem::Type(u));
-                            }
-                        }
-                        TypeOfOperand::Profile(p) => {
-                            stack.push(ScanItem::Profile(p));
-                            if let Some(u) = underlying {
-                                stack.push(ScanItem::Type(u));
-                            }
-                        }
-                    },
-                    TypeView::Pointer(t)
-                    | TypeView::LValueRef(t)
-                    | TypeView::RValueRef(t)
-                    | TypeView::IncompleteArray(t)
-                    | TypeView::Complex(t)
-                    | TypeView::Atomic(t)
-                    | TypeView::Paren(t) => stack.push(ScanItem::Type(t)),
-                    TypeView::MemberPointer { pointee, class } => {
-                        stack.push(ScanItem::Type(pointee));
-                        stack.push(ScanItem::Type(QualType::unqual(class)));
-                    }
-                    TypeView::ConstantArray(slip_kiln::kiln::ast::types::ConstArray {
-                        elem,
-                        size: _,
-                        size_expr,
-                    }) => {
-                        stack.push(ScanItem::Type(elem));
-                        if let Some(e) = size_expr {
-                            stack.push(ScanItem::Expr(e));
-                        }
-                    }
-                    TypeView::VariableArray { elem, size } => {
-                        stack.push(ScanItem::Type(elem));
-                        stack.push(ScanItem::Expr(size));
-                    }
-                    TypeView::DependentSizedArray { elem, size }
-                    | TypeView::DependentVector { elem, size, kind: _ } => {
-                        stack.push(ScanItem::Type(elem));
-                        match size {
-                            ExprOperand::Expr(e) => stack.push(ScanItem::Expr(e)),
-                            ExprOperand::Profile(p) => stack.push(ScanItem::Profile(p)),
-                        }
-                    }
-                    TypeView::Vector { elem, count: _, kind: _ } => {
-                        stack.push(ScanItem::Type(elem));
-                    }
-                    TypeView::Function(p) => {
-                        stack.push(ScanItem::Type(p.ret()));
-                        for &pt in types.params(&p) {
-                            stack.push(ScanItem::Type(pt));
-                        }
-                        match types.exc_spec(&p) {
-                            ExcSpec::Dynamic(ts) => {
-                                for &et in types.type_list_types(ts) {
-                                    stack.push(ScanItem::Type(et));
-                                }
-                            }
-                            ExcSpec::NoexceptExpr { expr, value } => {
-                                stack.push(ScanItem::Expr(expr));
-                                if let NoexceptValue::Dependent(pr) = value {
-                                    stack.push(ScanItem::Profile(pr));
-                                }
-                            }
-                            ExcSpec::DependentNoexcept(pr) => {
-                                stack.push(ScanItem::Profile(pr));
-                            }
-                            ExcSpec::None
-                            | ExcSpec::Nothrow
-                            | ExcSpec::DynamicNone
-                            | ExcSpec::NothrowAttr
-                            | ExcSpec::BasicNoexcept
-                            | ExcSpec::Deferred(_) => {}
-                        }
-                    }
-                    TypeView::ExtQual { base, word: _ } => stack.push(ScanItem::Type(base)),
-                    TypeView::DependentAddrSpace { pointee, space } => {
-                        stack.push(ScanItem::Type(pointee));
-                        match space {
-                            ExprOperand::Expr(e) => stack.push(ScanItem::Expr(e)),
-                            ExprOperand::Profile(p) => stack.push(ScanItem::Profile(p)),
-                        }
-                    }
-                    TypeView::Typedef { decl: _, underlying }
-                    | TypeView::Using { shadow: _, underlying } => {
-                        stack.push(ScanItem::Type(underlying));
-                    }
-                    TypeView::Decltype { expr, underlying } => {
-                        stack.push(ScanItem::Expr(expr));
-                        stack.push(ScanItem::Type(underlying));
-                    }
-                    TypeView::DependentDecltype(p)
-                    | TypeView::DependentBitInt { signed: _, width: p } => {
-                        stack.push(ScanItem::Profile(p));
-                    }
-                    TypeView::Elaborated { keyword: _, nns, named } => {
-                        if let Some(n) = nns {
-                            stack.push(ScanItem::Nns(n));
-                        }
-                        stack.push(ScanItem::Type(named));
-                    }
-                    TypeView::QualifiedArray { quals: _, base } => {
-                        stack.push(ScanItem::Type(QualType::unqual(base)));
-                    }
-                    TypeView::SubstTemplateTypeParm {
-                        replacement,
-                        associated: _,
-                        index: _,
-                        pack_index: _,
-                    } => stack.push(ScanItem::Type(replacement)),
-                    TypeView::SubstTemplateTypeParmPack { associated: _, index: _, pack } => {
-                        stack.push(ScanItem::Args(pack));
-                    }
-                    TypeView::TemplateSpecialization { name, args, underlying, alias: _ } => {
-                        stack.push(ScanItem::TName(name));
-                        stack.push(ScanItem::Args(args));
-                        if let Some(u) = underlying {
-                            stack.push(ScanItem::Type(u));
-                        }
-                    }
-                    TypeView::InjectedClassName { pattern: _, injected } => {
-                        stack.push(ScanItem::Type(injected));
-                    }
-                    TypeView::DependentName { keyword: _, nns, name: _ } => {
-                        stack.push(ScanItem::Nns(nns));
-                    }
-                    TypeView::DependentTemplateSpecialization {
-                        keyword: _,
-                        nns,
-                        name: _,
-                        args,
-                    } => {
-                        stack.push(ScanItem::Nns(nns));
-                        stack.push(ScanItem::Args(args));
-                    }
-                    TypeView::PackExpansion { pattern, num_expansions: _ } => {
-                        stack.push(ScanItem::Type(pattern));
-                    }
-                    TypeView::PackIndexing { pattern, index, selected } => {
-                        stack.push(ScanItem::Type(pattern));
-                        match index {
-                            ExprOperand::Expr(e) => stack.push(ScanItem::Expr(e)),
-                            ExprOperand::Profile(p) => stack.push(ScanItem::Profile(p)),
-                        }
-                        if let Some(sel) = selected {
-                            stack.push(ScanItem::Type(sel));
-                        }
-                    }
-                    TypeView::UnaryTransform { kind: _, base, result } => {
-                        stack.push(ScanItem::Type(base));
-                        if let Some(r) = result {
-                            stack.push(ScanItem::Type(r));
-                        }
-                    }
-                    TypeView::Auto { keyword: _, deduced, concept: _, args, pack: _ } => {
-                        if let Some(l) = args {
-                            stack.push(ScanItem::Args(l));
-                        }
-                        if let Some(d) = deduced {
-                            stack.push(ScanItem::Type(d));
-                        }
-                    }
-                    TypeView::Attributed { kind: _, modified, equivalent } => {
-                        stack.push(ScanItem::Type(modified));
-                        stack.push(ScanItem::Type(equivalent));
-                    }
-                    TypeView::Decayed { original, adjusted } => {
-                        stack.push(ScanItem::Type(original));
-                        stack.push(ScanItem::Type(adjusted));
-                    }
-                    TypeView::Splice { operand, designated } => {
-                        match operand {
-                            ExprOperand::Expr(e) => stack.push(ScanItem::Expr(e)),
-                            ExprOperand::Profile(p) => stack.push(ScanItem::Profile(p)),
-                        }
-                        if let Some(d) = designated {
-                            stack.push(ScanItem::Type(d));
-                        }
-                    }
-                    TypeView::Invalid
-                    | TypeView::Builtin(_)
-                    | TypeView::BitInt { signed: _, width: _ }
-                    | TypeView::Record(_)
-                    | TypeView::Enum(_)
-                    | TypeView::UnresolvedUsing(_)
-                    | TypeView::TemplateTypeParm(_)
-                    | TypeView::CanonTemplateTypeParm { depth: _, index: _, pack: _ } => {}
-                }
+                };
             }
-            ScanItem::Nns(n) => match types.nns_view(n) {
-                Nns::Global | Nns::Splice(_) => {}
-                Nns::Namespace { prefix, ns: _ }
-                | Nns::NamespaceAlias { prefix, alias: _, ns: _ }
-                | Nns::Identifier { prefix, name: _ } => {
-                    if let Some(p) = prefix {
-                        stack.push(ScanItem::Nns(p));
+            _ => {}
+        }
+        if unqual && ext {
+            return true;
+        }
+    }
+    false
+}
+
+impl Walk<'_> {
+    /// [`arena_holds_unqual_typeof`], once per walk.
+    pub(crate) fn holds_unqual_typeof(&self) -> bool {
+        *self.unqual_typeof.get_or_init(|| arena_holds_unqual_typeof(self.ast))
+    }
+}
+
+/// Whether argument `v` is or may hold a written expression, which a
+/// canonical list keeps as written (`ArgView::Expr`, an argument Kiln
+/// never converted): its sugar is the scan's even in a canonical list
+/// (WP-106 fix round 3, w16).
+fn holds_written_expr(v: ArgView) -> bool {
+    matches!(v, ArgView::Expr { expr: _, profile: _ } | ArgView::Pack(_))
+}
+
+/// The bound of the lost-sugar scan (SF-B): the height of what one node
+/// reaches, counted over the children the scan reads (it stops at the
+/// first cause). A function of the node alone, so the same whatever the
+/// memo holds. Well past any source: an operator chain of 20 000 in a
+/// `decltype` is 20 001 high.
+pub(crate) const SCAN_HEIGHT_LIMIT: u32 = 1 << 15;
+
+/// The key of a node of the scan: its kind and raw id.
+type ScanKey = (u8, u32);
+
+impl ScanItem {
+    fn key(self) -> ScanKey {
+        use slip_kiln::kiln::ast::RawId;
+        match self {
+            ScanItem::Type(q) => (0, q.ty().raw()),
+            ScanItem::Expr(e) => (1, e.raw()),
+            ScanItem::Stmt(s) => (2, s.raw()),
+            ScanItem::Decl(d) => (3, d.raw()),
+            ScanItem::Args(l) => (4, l.raw()),
+            ScanItem::Nns(n) => (5, n.raw()),
+            ScanItem::TName(n) => (6, n.raw()),
+            ScanItem::Profile(p) => (7, p.raw()),
+        }
+    }
+}
+
+/// What the scan found for one node.
+#[derive(Clone, Copy, Debug)]
+struct SugarRes {
+    cause: Option<Cause>,
+    height: u32,
+}
+
+/// A node whose children are being read.
+#[derive(Debug)]
+struct SugarFrame {
+    key: ScanKey,
+    /// Its children are `kids[start..next]`, read from the end.
+    start: usize,
+    next: usize,
+    height: u32,
+}
+
+/// The memo of the lost-sugar scan (SF-A), kept in [`Walk`] for the whole
+/// parse: a pure function of the AST, so independent of the order in
+/// which units ask (as `expr_dep::profile`'s use of it is).
+#[derive(Debug, Default)]
+pub(crate) struct SugarMemo {
+    done: std::collections::HashMap<ScanKey, SugarRes>,
+    on_path: std::collections::HashSet<ScanKey>,
+    frames: Vec<SugarFrame>,
+    kids: Vec<ScanItem>,
+    expr_kids: Vec<ExprId>,
+}
+
+/// A node that holds neither lost sugar nor a `ProfileId`: a canonical
+/// type that is not instantiation-dependent. A dependent canonical type
+/// (`DependentBitInt { width: ProfileId }`) may hold a `ProfileId` whose
+/// `first_expr` carries lost sugar (WP-3736).
+fn leaf_clean(ast: &slip_kiln::kiln::ast::Ast, item: ScanItem) -> bool {
+    match item {
+        ScanItem::Type(x) => {
+            ast.types.is_canonical(x.ty())
+                && !ast.types.flags(x.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        }
+        ScanItem::Expr(_)
+        | ScanItem::Stmt(_)
+        | ScanItem::Decl(_)
+        | ScanItem::Args(_)
+        | ScanItem::Nns(_)
+        | ScanItem::TName(_)
+        | ScanItem::Profile(_) => false,
+    }
+}
+
+/// Folds child result `r` into frame `f`: `Some` when that ends `f` (the
+/// child has a cause, or `f` passed the bound).
+fn sugar_fold(f: &mut SugarFrame, r: SugarRes) -> Option<SugarRes> {
+    f.height = f.height.max(r.height.saturating_add(1));
+    if f.height > SCAN_HEIGHT_LIMIT {
+        return Some(SugarRes { cause: Some(TOO_DEEP), height: f.height });
+    }
+    r.cause.map(|c| SugarRes { cause: Some(c), height: f.height })
+}
+
+/// The lost-sugar cause of `root` (see [`lost_sugar_cause`]), memoised in
+/// `m`. Iterative: the frames are on the heap, so no depth of the AST
+/// reaches the stack. A node met again while its own children are being
+/// read (a cycle, which no AST of Kiln's is known to have) makes the
+/// root's scan endless: the root is [`TOO_DEEP`], and no node on the path
+/// is memoised.
+fn sugar_of(ast: &slip_kiln::kiln::ast::Ast, m: &mut SugarMemo, root: ScanItem) -> Option<Cause> {
+    if leaf_clean(ast, root) {
+        return None;
+    }
+    if let Some(r) = m.done.get(&root.key()) {
+        return r.cause;
+    }
+    debug_assert!(m.frames.is_empty() && m.kids.is_empty() && m.on_path.is_empty());
+    if let Some(r) = sugar_open(ast, m, root) {
+        m.done.insert(root.key(), r);
+        return r.cause;
+    }
+    loop {
+        let top = m.frames.last_mut().expect("an open frame");
+        let mut res = if top.next == top.start {
+            SugarRes { cause: None, height: top.height }
+        } else {
+            top.next -= 1;
+            let child = m.kids[top.next];
+            if leaf_clean(ast, child) {
+                continue;
+            }
+            let ck = child.key();
+            let r = if let Some(&r) = m.done.get(&ck) {
+                r
+            } else if m.on_path.contains(&ck) {
+                m.frames.clear();
+                m.kids.clear();
+                m.on_path.clear();
+                return Some(TOO_DEEP);
+            } else if let Some(r) = sugar_open(ast, m, child) {
+                m.done.insert(ck, r);
+                r
+            } else {
+                continue;
+            };
+            let top = m.frames.last_mut().expect("an open frame");
+            match sugar_fold(top, r) {
+                Some(res) => res,
+                None => continue,
+            }
+        };
+        // `res` ends the top frame; fold it into its parents while it ends
+        // them too.
+        loop {
+            let f = m.frames.pop().expect("an open frame");
+            m.on_path.remove(&f.key);
+            m.kids.truncate(f.start);
+            m.done.insert(f.key, res);
+            let Some(parent) = m.frames.last_mut() else {
+                return res.cause;
+            };
+            match sugar_fold(parent, res) {
+                Some(r) => res = r,
+                None => break,
+            }
+        }
+    }
+}
+
+/// Opens `item`: `Some` when it is a leaf (it has a cause of its own or no
+/// child the scan reads), else pushes its frame and children.
+fn sugar_open(ast: &slip_kiln::kiln::ast::Ast, m: &mut SugarMemo, item: ScanItem) -> Option<SugarRes> {
+    let start = m.kids.len();
+    let own = expand(ast, item, &mut m.kids, &mut m.expr_kids);
+    if own.is_some() || m.kids.len() == start {
+        m.kids.truncate(start);
+        return Some(SugarRes { cause: own, height: 1 });
+    }
+    m.on_path.insert(item.key());
+    m.frames.push(SugarFrame { key: item.key(), start, next: m.kids.len(), height: 1 });
+    None
+}
+
+/// The cause `item` has of its own, or else its children pushed onto `out`
+/// (the scan reads them last pushed first).
+#[allow(clippy::too_many_lines, reason = "exhaustive TypeView/Nns/TemplateName/ArgView sugar scan")]
+fn expand(
+    ast: &slip_kiln::kiln::ast::Ast,
+    item: ScanItem,
+    out: &mut Vec<ScanItem>,
+    expr_kids: &mut Vec<ExprId>,
+) -> Option<Cause> {
+    let types = &ast.types;
+    match item {
+        ScanItem::Type(x) => {
+            // Non-dependent canonical types can hold neither lost sugar
+            // nor a `ProfileId`. Dependent canonical types (such as
+            // `DependentBitInt { width: ProfileId }`) may hold a
+            // `ProfileId` whose `first_expr` carries lost sugar (WP-3736).
+            if leaf_clean(ast, item) {
+                return None;
+            }
+            match types.view(x.ty()) {
+                TypeView::DeducedTemplateSpecialization { name, deduced } => {
+                    if deduced == Some(QualType::DEPENDENT) {
+                        return Some(Cause::Unaccounted(
+                            "TypeView/DeducedTemplateSpecialization.deduced",
+                        ));
+                    }
+                    out.push(ScanItem::TName(name));
+                    if let Some(d) = deduced {
+                        out.push(ScanItem::Type(d));
                     }
                 }
-                Nns::Type { prefix, ty, template_kw: _ } => {
-                    stack.push(ScanItem::Type(ty));
-                    if let Some(p) = prefix {
-                        stack.push(ScanItem::Nns(p));
+                TypeView::TypeOf { operand, underlying, unqual } => match operand {
+                    TypeOfOperand::Type(t) => {
+                        if unqual && can_acquire_top_level_quals(ast, t) {
+                            return Some(Cause::Unaccounted("TypeView/TypeOf.unqual"));
+                        }
+                        out.push(ScanItem::Type(t));
+                    }
+                    TypeOfOperand::Expr(e) => {
+                        if unqual
+                            && let Some(u) = underlying
+                            && !matches!(
+                                types.view(types.canonical(x).ty()),
+                                TypeView::TypeOf { .. }
+                            )
+                            && can_acquire_top_level_quals(ast, u)
+                        {
+                            return Some(Cause::Unaccounted("TypeView/TypeOf.unqual"));
+                        }
+                        out.push(ScanItem::Expr(e));
+                        if let Some(u) = underlying {
+                            out.push(ScanItem::Type(u));
+                        }
+                    }
+                    TypeOfOperand::Profile(p) => {
+                        out.push(ScanItem::Profile(p));
+                        if let Some(u) = underlying {
+                            out.push(ScanItem::Type(u));
+                        }
+                    }
+                },
+                TypeView::Pointer(t)
+                | TypeView::LValueRef(t)
+                | TypeView::RValueRef(t)
+                | TypeView::IncompleteArray(t)
+                | TypeView::Complex(t)
+                | TypeView::Atomic(t)
+                | TypeView::Paren(t) => out.push(ScanItem::Type(t)),
+                TypeView::MemberPointer { pointee, class } => {
+                    out.push(ScanItem::Type(pointee));
+                    out.push(ScanItem::Type(QualType::unqual(class)));
+                }
+                TypeView::ConstantArray(slip_kiln::kiln::ast::types::ConstArray {
+                    elem,
+                    size: _,
+                    size_expr,
+                }) => {
+                    out.push(ScanItem::Type(elem));
+                    if let Some(e) = size_expr {
+                        out.push(ScanItem::Expr(e));
                     }
                 }
-            },
-            ScanItem::TName(n) => match types.template_name_view(n) {
-                TemplateName::Qualified { nns, template_kw: _, underlying } => {
-                    stack.push(ScanItem::Nns(nns));
-                    stack.push(ScanItem::TName(underlying));
+                TypeView::VariableArray { elem, size } => {
+                    out.push(ScanItem::Type(elem));
+                    out.push(ScanItem::Expr(size));
                 }
-                TemplateName::DependentIdentifier { nns, name: _ }
-                | TemplateName::DependentOperator { nns, op: _ } => {
-                    stack.push(ScanItem::Nns(nns));
+                TypeView::DependentSizedArray { elem, size }
+                | TypeView::DependentVector { elem, size, kind: _ } => {
+                    out.push(ScanItem::Type(elem));
+                    match size {
+                        ExprOperand::Expr(e) => out.push(ScanItem::Expr(e)),
+                        ExprOperand::Profile(p) => out.push(ScanItem::Profile(p)),
+                    }
                 }
-                TemplateName::SubstTemplateTemplateParm {
+                TypeView::Vector { elem, count: _, kind: _ } => {
+                    out.push(ScanItem::Type(elem));
+                }
+                TypeView::Function(p) => {
+                    out.push(ScanItem::Type(p.ret()));
+                    for &pt in types.params(&p) {
+                        out.push(ScanItem::Type(pt));
+                    }
+                    match types.exc_spec(&p) {
+                        ExcSpec::Dynamic(ts) => {
+                            for &et in types.type_list_types(ts) {
+                                out.push(ScanItem::Type(et));
+                            }
+                        }
+                        ExcSpec::NoexceptExpr { expr, value } => {
+                            out.push(ScanItem::Expr(expr));
+                            if let NoexceptValue::Dependent(pr) = value {
+                                out.push(ScanItem::Profile(pr));
+                            }
+                        }
+                        ExcSpec::DependentNoexcept(pr) => {
+                            out.push(ScanItem::Profile(pr));
+                        }
+                        ExcSpec::None
+                        | ExcSpec::Nothrow
+                        | ExcSpec::DynamicNone
+                        | ExcSpec::NothrowAttr
+                        | ExcSpec::BasicNoexcept
+                        | ExcSpec::Deferred(_) => {}
+                    }
+                }
+                TypeView::ExtQual { base, word: _ } => out.push(ScanItem::Type(base)),
+                TypeView::DependentAddrSpace { pointee, space } => {
+                    out.push(ScanItem::Type(pointee));
+                    match space {
+                        ExprOperand::Expr(e) => out.push(ScanItem::Expr(e)),
+                        ExprOperand::Profile(p) => out.push(ScanItem::Profile(p)),
+                    }
+                }
+                TypeView::Typedef { decl: _, underlying }
+                | TypeView::Using { shadow: _, underlying } => {
+                    out.push(ScanItem::Type(underlying));
+                }
+                TypeView::Decltype { expr, underlying } => {
+                    out.push(ScanItem::Expr(expr));
+                    out.push(ScanItem::Type(underlying));
+                }
+                TypeView::DependentDecltype(p)
+                | TypeView::DependentBitInt { signed: _, width: p } => {
+                    out.push(ScanItem::Profile(p));
+                }
+                TypeView::Elaborated { keyword: _, nns, named } => {
+                    if let Some(n) = nns {
+                        out.push(ScanItem::Nns(n));
+                    }
+                    out.push(ScanItem::Type(named));
+                }
+                TypeView::QualifiedArray { quals: _, base } => {
+                    out.push(ScanItem::Type(QualType::unqual(base)));
+                }
+                TypeView::SubstTemplateTypeParm {
                     replacement,
                     associated: _,
                     index: _,
+                    pack_index: _,
+                } => out.push(ScanItem::Type(replacement)),
+                TypeView::SubstTemplateTypeParmPack { associated: _, index: _, pack } => {
+                    out.push(ScanItem::Args(pack));
+                }
+                TypeView::TemplateSpecialization { name, args, underlying, alias: _ } => {
+                    out.push(ScanItem::TName(name));
+                    out.push(ScanItem::Args(args));
+                    if let Some(u) = underlying {
+                        out.push(ScanItem::Type(u));
+                    }
+                }
+                TypeView::InjectedClassName { pattern: _, injected } => {
+                    out.push(ScanItem::Type(injected));
+                }
+                TypeView::DependentName { keyword: _, nns, name: _ } => {
+                    out.push(ScanItem::Nns(nns));
+                }
+                TypeView::DependentTemplateSpecialization {
+                    keyword: _,
+                    nns,
+                    name: _,
+                    args,
                 } => {
-                    stack.push(ScanItem::TName(replacement));
+                    out.push(ScanItem::Nns(nns));
+                    out.push(ScanItem::Args(args));
                 }
-                TemplateName::SubstTemplateTemplateParmPack { associated: _, index: _, args } => {
-                    stack.push(ScanItem::Args(args));
+                TypeView::PackExpansion { pattern, num_expansions: _ } => {
+                    out.push(ScanItem::Type(pattern));
                 }
-                TemplateName::Using { shadow: _, underlying } => {
-                    stack.push(ScanItem::TName(underlying));
+                TypeView::PackIndexing { pattern, index, selected } => {
+                    out.push(ScanItem::Type(pattern));
+                    match index {
+                        ExprOperand::Expr(e) => out.push(ScanItem::Expr(e)),
+                        ExprOperand::Profile(p) => out.push(ScanItem::Profile(p)),
+                    }
+                    if let Some(sel) = selected {
+                        out.push(ScanItem::Type(sel));
+                    }
                 }
-                TemplateName::Template(_)
-                | TemplateName::TemplateTemplateParm { decl: _, depth: _, index: _, pack: _ }
-                | TemplateName::CanonTemplateTemplateParm { depth: _, index: _, pack: _ }
-                | TemplateName::Overloaded(_)
-                | TemplateName::Splice { expr: _, profile: _ }
-                | TemplateName::SpliceProfile(_) => {}
-            },
-            ScanItem::Args(l) => {
-                for a in types.args(l) {
-                    push_arg_scan(a.view(), &mut stack);
+                TypeView::UnaryTransform { kind: _, base, result } => {
+                    out.push(ScanItem::Type(base));
+                    if let Some(r) = result {
+                        out.push(ScanItem::Type(r));
+                    }
                 }
-            }
-            ScanItem::Profile(p) => {
-                if seen_profiles.insert(p.raw())
-                    && let Some(e) = types.profile_expr(p)
-                {
-                    stack.push(ScanItem::Expr(e));
+                TypeView::Auto { keyword: _, deduced, concept: _, args, pack: _ } => {
+                    if let Some(l) = args {
+                        out.push(ScanItem::Args(l));
+                    }
+                    if let Some(d) = deduced {
+                        out.push(ScanItem::Type(d));
+                    }
                 }
-            }
-            ScanItem::Expr(e) => {
-                if seen_exprs.insert(e.raw()) {
-                    push_expr_scan(ast, e, &mut stack, &mut expr_kids);
+                TypeView::Attributed { kind: _, modified, equivalent } => {
+                    out.push(ScanItem::Type(modified));
+                    out.push(ScanItem::Type(equivalent));
                 }
-            }
-            ScanItem::Stmt(s) => {
-                if seen_stmts.insert(s.raw()) {
-                    push_stmt_scan(ast, s, &mut stack);
+                TypeView::Decayed { original, adjusted } => {
+                    out.push(ScanItem::Type(original));
+                    out.push(ScanItem::Type(adjusted));
                 }
-            }
-            ScanItem::Decl(d) => {
-                if seen_decls.insert(d.raw()) {
-                    push_decl_scan(ast, d, &mut stack);
+                TypeView::Splice { operand, designated } => {
+                    match operand {
+                        ExprOperand::Expr(e) => out.push(ScanItem::Expr(e)),
+                        ExprOperand::Profile(p) => out.push(ScanItem::Profile(p)),
+                    }
+                    if let Some(d) = designated {
+                        out.push(ScanItem::Type(d));
+                    }
                 }
+                TypeView::Invalid
+                | TypeView::Builtin(_)
+                | TypeView::BitInt { signed: _, width: _ }
+                | TypeView::Record(_)
+                | TypeView::Enum(_)
+                | TypeView::UnresolvedUsing(_)
+                | TypeView::TemplateTypeParm(_)
+                | TypeView::CanonTemplateTypeParm { depth: _, index: _, pack: _ } => {}
             }
         }
+        ScanItem::Nns(n) => match types.nns_view(n) {
+            Nns::Global | Nns::Splice(_) => {}
+            Nns::Namespace { prefix, ns: _ }
+            | Nns::NamespaceAlias { prefix, alias: _, ns: _ }
+            | Nns::Identifier { prefix, name: _ } => {
+                if let Some(p) = prefix {
+                    out.push(ScanItem::Nns(p));
+                }
+            }
+            Nns::Type { prefix, ty, template_kw: _ } => {
+                out.push(ScanItem::Type(ty));
+                if let Some(p) = prefix {
+                    out.push(ScanItem::Nns(p));
+                }
+            }
+        },
+        ScanItem::TName(n) => match types.template_name_view(n) {
+            TemplateName::Qualified { nns, template_kw: _, underlying } => {
+                out.push(ScanItem::Nns(nns));
+                out.push(ScanItem::TName(underlying));
+            }
+            TemplateName::DependentIdentifier { nns, name: _ }
+            | TemplateName::DependentOperator { nns, op: _ } => {
+                out.push(ScanItem::Nns(nns));
+            }
+            TemplateName::SubstTemplateTemplateParm {
+                replacement,
+                associated: _,
+                index: _,
+            } => {
+                out.push(ScanItem::TName(replacement));
+            }
+            TemplateName::SubstTemplateTemplateParmPack { associated: _, index: _, args } => {
+                out.push(ScanItem::Args(args));
+            }
+            TemplateName::Using { shadow: _, underlying } => {
+                out.push(ScanItem::TName(underlying));
+            }
+            TemplateName::Template(_)
+            | TemplateName::TemplateTemplateParm { decl: _, depth: _, index: _, pack: _ }
+            | TemplateName::CanonTemplateTemplateParm { depth: _, index: _, pack: _ }
+            | TemplateName::Overloaded(_)
+            | TemplateName::Splice { expr: _, profile: _ }
+            | TemplateName::SpliceProfile(_) => {}
+        },
+        ScanItem::Args(l) => {
+            for a in types.args(l) {
+                push_arg_scan(a.view(), out);
+            }
+        }
+        ScanItem::Profile(p) => {
+            if let Some(e) = types.profile_expr(p) {
+                out.push(ScanItem::Expr(e));
+            }
+        }
+        ScanItem::Expr(e) => push_expr_scan(ast, e, out, expr_kids),
+        ScanItem::Stmt(s) => push_stmt_scan(ast, s, out),
+        ScanItem::Decl(d) => push_decl_scan(ast, d, out),
     }
     None
 }
@@ -1533,7 +1754,7 @@ fn push_arg_scan(v: ArgView, stack: &mut Vec<ScanItem>) {
 
 /// Pushes every written type, template argument list, qualifier, statement,
 /// declaration, and child expression of `e` onto `stack` for
-/// [`lost_sugar_scan`] (WP-106 FR2, WA2).
+/// [`expand`] (WP-106 FR2, WA2).
 ///
 /// Child expressions come from Kiln's own [`ExprArena::children_into`] so
 /// this scanner never hand-decodes raw `ExprNode` layout words (`ChooseExpr`,
@@ -1836,7 +2057,7 @@ fn push_expr_scan(
 }
 
 /// Pushes child statements, expressions, and declarations of statement `s`
-/// onto `stack` for [`lost_sugar_scan`] (WP-106 FR2, WA2 — `StmtExpr` and
+/// onto `stack` for [`expand`] (WP-106 FR2, WA2 — `StmtExpr` and
 /// `LambdaExpr` bodies).
 #[allow(clippy::too_many_lines, reason = "exhaustive StmtKind scan without wildcards")]
 fn push_stmt_scan(ast: &slip_kiln::kiln::ast::Ast, s: StmtId, stack: &mut Vec<ScanItem>) {
@@ -1959,7 +2180,7 @@ fn push_stmt_scan(ast: &slip_kiln::kiln::ast::Ast, s: StmtId, stack: &mut Vec<Sc
 }
 
 /// Pushes written types, expressions, statements, and nested declarations of
-/// local declaration `d` onto `stack` for [`lost_sugar_scan`] (WP-106 FR2,
+/// local declaration `d` onto `stack` for [`expand`] (WP-106 FR2,
 /// WA2 — declarations inside `StmtExpr`, `LambdaExpr`, and `RequiresExpr`).
 fn push_decl_scan(ast: &slip_kiln::kiln::ast::Ast, d: DeclId, stack: &mut Vec<ScanItem>) {
     let decls = &ast.decls;
@@ -2223,6 +2444,7 @@ mod tests {
 
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::ids::DeclId;
+    use slip_kiln::kiln::ast::QualType;
     use slip_kiln::kiln::ast::types::TypeView;
     use slip_model::Digest;
     use slip_model::keys::RuleTable;
@@ -2454,7 +2676,7 @@ mod tests {
                             )),
                             "dependent CTAD variable must be indeterminate"
                         );
-                        let tdep = w.type_digest(slip_kiln::kiln::ast::QualType::DEPENDENT, false);
+                        let tdep = w.type_digest(QualType::DEPENDENT, false);
                         assert_eq!(
                             tdep.cause, None,
                             "QualType::DEPENDENT must not inherit dependent CTAD's cause via type_memo"
@@ -2677,7 +2899,7 @@ mod tests {
         }
 
         // R05 (Using): `TypeContext::using_type` has no callers in `kiln_sema`
-        // at pin `040bc36bf`, so pin `lost_sugar_scan`'s `TypeView::Using` arm
+        // at pin `040bc36bf`, so pin the lost-sugar scan's `TypeView::Using` arm
         // directly on a synthetic AST.
         {
             let interner = Arc::new(Interner::new());
@@ -2693,7 +2915,7 @@ mod tests {
             assert_eq!(
                 wu.type_digest(using_ty.into(), false).cause,
                 Some(Cause::Unaccounted("TypeView/TypeOf.unqual")),
-                "R05: lost_sugar_scan must scan through TypeView::Using"
+                "R05: the lost-sugar scan must scan through TypeView::Using"
             );
         }
 
@@ -2862,7 +3084,7 @@ mod tests {
                 assert_eq!(
                     super::lost_sugar_cause(p.ast, x_ty),
                     Some(Cause::Unaccounted("TypeView/TypeOf.unqual")),
-                    "WA2: LambdaExpr param type inside decltype must be scanned by lost_sugar_scan"
+                    "WA2: LambdaExpr param type inside decltype must be scanned by the lost-sugar scan"
                 );
                 let coawait_e = (1..=p.ast.exprs.len())
                     .find_map(|i| {
@@ -3071,5 +3293,169 @@ mod tests {
             gen_indet, 4,
             "all 4 typeof_unqual _Generic units must be indeterminate; clean_first stays determinate"
         );
+    }
+
+    /// Parses `src` on a thread with the walk's stack and runs `f` on its
+    /// AST and the underlying types of its typedefs and aliases, in the
+    /// order of their declarations, by name.
+    fn with_typedefs<R: Send>(
+        src: &str,
+        f: impl FnOnce(&slip_kiln::kiln::ast::Ast, &[(String, QualType)]) -> R + Send,
+    ) -> R {
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let files = [("main.cpp", src)];
+                    let snippet = slip_kiln::snippet::Snippet {
+                        files: &files,
+                        main: "main.cpp",
+                        include: &[""],
+                        std: "c++20",
+                    };
+                    slip_kiln::snippet::parse(&snippet, |p| {
+                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                        let ast = p.ast;
+                        let tys: Vec<(String, QualType)> = ast
+                            .decls
+                            .ids()
+                            .filter_map(|d: DeclId| {
+                                let n = ast.decls.get(d);
+                                let name = n.name().as_ident()?;
+                                let td = ast.decls.typedef(d)?;
+                                Some((ast.symbols().as_str(name).to_owned(), td.underlying))
+                            })
+                            .collect();
+                        f(ast, &tys)
+                    })
+                    .expect("parses")
+                })
+                .expect("spawns")
+                .join()
+                .expect("joins")
+        })
+    }
+
+    /// `typedef int T0; typedef T0 T1; …`, `n` typedefs.
+    fn typedef_chain(n: usize) -> String {
+        let mut s = String::from("typedef int T0;\n");
+        for k in 1..n {
+            s.push_str(&format!("typedef T{} T{k};\n", k - 1));
+        }
+        s
+    }
+
+    /// The fastest of three scans, each with a memo of its own, of every
+    /// typedef's underlying type of a chain of `n` (as each typedef's unit
+    /// asks for its own), and the causes.
+    fn scan_chain(n: usize) -> (std::time::Duration, usize) {
+        with_typedefs(&typedef_chain(n), |ast, tys| {
+            // Kiln's own typedefs (`__builtin_va_list`, …) are not the chain's.
+            let tys: Vec<&(String, QualType)> = tys
+                .iter()
+                .filter(|(name, _)| {
+                    name.strip_prefix('T').is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()))
+                })
+                .collect();
+            assert_eq!(tys.len(), n);
+            let mut best = std::time::Duration::MAX;
+            let mut causes = 0;
+            for _ in 0..3 {
+                let t = std::time::Instant::now();
+                let mut memo = super::SugarMemo::default();
+                causes = tys
+                    .iter()
+                    .filter(|(_, q)| super::sugar_of(ast, &mut memo, super::ScanItem::Type(*q)).is_some())
+                    .count();
+                best = best.min(t.elapsed());
+            }
+            (best, causes)
+        })
+    }
+
+    // WP-106 fix round 3 (SF-A): the scan of a chain of `n` typedefs, each
+    // reaching the ones before it, is linear in `n` with the walk's memo
+    // (it was quadratic: `indeterminate/_/typedef-alignment-bound` took
+    // 11.9 s): eight times the chain takes well under the 64 times a
+    // quadratic scan would (at most 20 times, with 20 ms of slack).
+    #[test]
+    fn the_scan_of_a_typedef_chain_is_linear() {
+        let (t_small, c_small) = scan_chain(500);
+        let (t_large, c_large) = scan_chain(4_000);
+        assert_eq!((c_small, c_large), (0, 0), "a chain of `int` has no lost sugar");
+        let limit = t_small * 20 + std::time::Duration::from_millis(20);
+        assert!(t_large <= limit, "time {t_small:?} -> {t_large:?}");
+    }
+
+    // WP-106 fix round 3 (SF-A): the memo is a pure function of the AST:
+    // the cause of every type is the same scanned alone (a memo of its
+    // own), in order with one memo, and in the reverse order with one.
+    #[test]
+    fn the_scan_is_independent_of_order() {
+        let src = "using UQ = __typeof_unqual__(_Atomic int);\n\
+            typedef UQ A1; typedef A1 A2; typedef A2 *A3;\n\
+            typedef int B1; typedef B1 B2; typedef B2 *B3;\n\
+            int a; using D = decltype(a + a); using E = decltype(sizeof(A2)); typedef E E2;\n\
+            using F = decltype((A3)0); typedef F F2;\n\
+            template <class T> struct S { using V = __typeof_unqual__(T); using W = V *; using X = T *; };\n";
+        with_typedefs(src, |ast, tys| {
+            let alone: Vec<Option<Cause>> = tys
+                .iter()
+                .map(|(_, q)| {
+                    super::sugar_of(ast, &mut super::SugarMemo::default(), super::ScanItem::Type(*q))
+                })
+                .collect();
+            let mut memo = super::SugarMemo::default();
+            let forward: Vec<Option<Cause>> = tys
+                .iter()
+                .map(|(_, q)| super::sugar_of(ast, &mut memo, super::ScanItem::Type(*q)))
+                .collect();
+            let mut memo = super::SugarMemo::default();
+            let mut reverse: Vec<Option<Cause>> = tys
+                .iter()
+                .rev()
+                .map(|(_, q)| super::sugar_of(ast, &mut memo, super::ScanItem::Type(*q)))
+                .collect();
+            reverse.reverse();
+            assert_eq!(forward, alone, "in order");
+            assert_eq!(reverse, alone, "in reverse");
+            let by_name: BTreeMap<&str, Option<Cause>> =
+                tys.iter().map(|(n, _)| n.as_str()).zip(alone.iter().copied()).collect();
+            let unqual = Some(Cause::Unaccounted("TypeView/TypeOf.unqual"));
+            for n in ["UQ", "A1", "A2", "A3", "E", "E2", "F", "F2", "V", "W"] {
+                assert_eq!(by_name[n], unqual, "{n}");
+            }
+            for n in ["B1", "B2", "B3", "D", "X"] {
+                assert_eq!(by_name[n], None, "{n}");
+            }
+        });
+    }
+
+    /// `int a; using L = decltype(a + a + … + a);`, `n` operators.
+    fn decltype_chain(n: usize) -> String {
+        let mut s = String::from("int a;\nusing L = decltype(a");
+        for _ in 0..n {
+            s.push_str(" + a");
+        }
+        s.push_str(");\n");
+        s
+    }
+
+    // WP-106 fix round 3 (SF-B): the scan's bound is its own, on the height
+    // of what it reads (`SCAN_HEIGHT_LIMIT`), not the walk's `NODE_LIMIT`:
+    // an operator chain of 20 000 in a `decltype` (higher than
+    // `NODE_LIMIT`) has no lost sugar; one of 40 000, past the bound,
+    // fails closed.
+    #[test]
+    fn the_scan_has_a_bound_of_its_own() {
+        assert!(20_000 > crate::walk::NODE_LIMIT && 20_000 < super::SCAN_HEIGHT_LIMIT);
+        assert!(40_000 > super::SCAN_HEIGHT_LIMIT);
+        for (n, want) in [(20_000, None), (40_000, Some(crate::walk::TOO_DEEP))] {
+            let got = with_typedefs(&decltype_chain(n), |ast, tys| {
+                let l = tys.iter().find(|(name, _)| name == "L").expect("alias L").1;
+                super::lost_sugar_cause(ast, l)
+            });
+            assert_eq!(got, want, "a chain of {n}");
+        }
     }
 }

@@ -4,7 +4,7 @@
 //! `TemplateTables` keyed by a declaration or an expression (§9.5).
 //! Decisions the specs left open: `spec/landed/digest-kinds/WP-029.md`.
 
-use slip_kiln::kiln::ast::decl::{DeclKind, TemplLink, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, TemplLink, TemplLinkKind};
 use slip_kiln::kiln::ast::templates::{
     MemberSpecInfo, PartialSpecInfo, SpecInfo, SpecKind, TemplateParmInfo,
 };
@@ -284,7 +284,15 @@ pub(crate) fn templ_link(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, l: TemplLi
     match kind {
         TemplLinkKind::Pattern => {}
         TemplLinkKind::Specialization => match templates.spec(index).copied() {
-            Some(info) => spec_info(w, s, &info),
+            Some(info) => {
+                spec_info(w, s, &info);
+                // The arguments as written (MF1, WP-106 fix round 3): the
+                // canonical list Kiln matched may have lost sugar that
+                // changes the specialisation (K1).
+                if let Some(l) = w.ast.templates.args_as_written(d) {
+                    s.absorb(w.lost_sugar_args(l));
+                }
+            }
             None => {
                 s.uv(0).indeterminate(Cause::Unaccounted("TemplLink/Specialization.0-index"));
             }
@@ -417,7 +425,7 @@ fn partial_spec_info(w: &mut Walk<'_>, s: &mut Stream, x: &PartialSpecInfo) {
     // a variable template.
     let written = w.ast.templates.args_as_written(x.partial).map(|l| (l, x.canonical));
     if let Some((l, _)) = written {
-        s.absorb(crate::types::lost_sugar_args_cause(w.ast, l));
+        s.absorb(w.lost_sugar_args(l));
     }
     crate::own_spelling::left_out_of_args(w, s, x.args, written, marked);
 }
@@ -578,6 +586,7 @@ pub(crate) fn param_object(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// form), `trailing_requires`, `ttp_owner`, `member_like_friend`,
 /// `instantiated_from`.
 pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    unkept_args(w, s, d);
     let ast = w.ast;
     let templates = &ast.templates;
     // defaults: enum ArgView?
@@ -593,7 +602,7 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             }
             (_, ArgView::Expr { expr, profile: _ }) => {
                 s.tag(arg_view::PROFILE);
-                s.absorb(crate::types::lost_sugar_arg_cause(ast, a));
+                s.absorb(w.lost_sugar_arg(a));
                 crate::expr_dep::profile_expr(w, s, expr);
             }
             (
@@ -609,7 +618,7 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                 // The canonical form's bytes; the left-out facts of the
                 // default as written (digest-kinds §4.4 "Spellings"), plus any
                 // lost sugar Kiln's `canonical_arg` dropped (WP-106).
-                s.absorb(crate::types::lost_sugar_arg_cause(ast, a));
+                s.absorb(w.lost_sugar_arg(a));
                 let unit = w.unit_level();
                 let left_out = w.left_out;
                 w.spelling_off += 1;
@@ -719,3 +728,264 @@ mod tests {
         assert_ne!(objects[0].1, objects[1].1, "the objects differ in `b`");
     }
 }
+
+/// The cause of a declaration whose arguments as written Kiln may not
+/// keep, where they hold a qualifier its `typeof_unqual` does not strip
+/// (WP-106 fix round 3, MF2; `spec/landed/digest/WP-106.md` "Fix round
+/// 3").
+pub(crate) const UNKEPT_ARGS: Cause = Cause::Unaccounted("SpecInfo/args-unkept");
+
+/// Fails closed where the lost-sugar scan cannot see what was written
+/// (MF2): Kiln K1 reads `__typeof_unqual__(_Atomic int)` as `_Atomic int`
+/// (clang: `int`), and keeps no written form of
+/// - a later declaration's arguments of a class explicit specialisation
+///   or instantiation (`args_as_written` holds the first's, and the
+///   declarations share one `DeclId`, K4);
+/// - the qualifier of a declarator that names a member of a
+///   specialisation (`template <> int X<...>::s = 5;`, an out-of-line
+///   definition, K5);
+/// - the written arguments of a friend naming a specialisation or a
+///   member of one (`own_spelling::FRIEND_NAME`);
+/// - the written parameter types of a function template's explicit
+///   instantiation whose arguments are deduced;
+/// - the arguments, as written at their use, of an implicit
+///   instantiation, whose members are units of their own.
+///
+/// So declaration `d` is `UNKEPT_ARGS` when it is, or is declared in, a
+/// specialisation of any kind (explicit, implicit or partial; of a class,
+/// function or variable template) whose canonical arguments hold
+/// `_Atomic` or an address space (`args_hold_ext_quals`, which K1 keeps
+/// in the canonical type); a friend `d` when the declaration or class it
+/// befriends is. This refuses such declarations written without the
+/// sugar too.
+///
+/// K1 can also hide in an argument's value or a folded type
+/// (`X<__is_same(__typeof_unqual__(_Atomic int), int)>`, whose canonical
+/// `false` holds no `_Atomic`; `X<int[1 + __is_same(..)]>`), and nothing
+/// shows a later declaration of a class specialisation (K4). So, whenever
+/// the type arena holds a `__typeof_unqual__` the scan does not prove
+/// harmless and an `_Atomic` or address space
+/// ([`Walk::holds_unqual_typeof`]), `d` is `UNKEPT_ARGS` when it is, or
+/// is declared in, any specialisation, whatever its arguments.
+fn unkept_args(w: &Walk<'_>, s: &mut Stream, d: DeclId) {
+    let ast = w.ast;
+    let any = w.holds_unqual_typeof();
+    let held = if ast.decls.get(d).kind() == DeclKind::Friend {
+        // The befriended declaration or class named through a qualifier
+        // or with arguments Kiln resolved and did not keep (K5,
+        // `own_spelling::FRIEND_NAME`).
+        match slip_kiln::written::friend_target(ast, d) {
+            FriendTarget::Decl(x) => within_held_spec(w, Some(x), any),
+            FriendTarget::Type { ty, owned_tag: _ } => {
+                any && ast.types.canonical_kind(ty)
+                    == slip_kiln::kiln::ast::types::TypeKind::Function
+                    || type_holds_ext_quals(ast, ty, any)
+            }
+        }
+    } else {
+        within_held_spec(w, Some(d), any)
+    };
+    if held {
+        s.absorb(Some(UNKEPT_ARGS));
+    }
+}
+
+/// Whether declaration `c` or a context enclosing it is a specialisation
+/// (explicit, implicit or partial) whose canonical arguments hold
+/// `_Atomic` or an address space ([`args_hold_ext_quals`], memoised in
+/// the walk), or, with `any`, is a specialisation at all; `true` past
+/// [`GOVERNING_LIMIT`] contexts (fail closed).
+fn within_held_spec(w: &Walk<'_>, mut c: Option<DeclId>, any: bool) -> bool {
+    use slip_kiln::kiln::ast::RawId;
+
+    let ast = w.ast;
+    for _ in 0..GOVERNING_LIMIT {
+        let Some(x) = c else { return false };
+        let args = match ast.templ_link(x).get() {
+            Some((TemplLinkKind::Specialization, _)) => ast.spec_info(x).map(|(_, i)| i.args),
+            Some((TemplLinkKind::PartialSpecialization, i)) => {
+                ast.templates.partial(i).map(|p| p.canonical)
+            }
+            Some((TemplLinkKind::Pattern | TemplLinkKind::MemberOfSpecialization, _)) | None => {
+                None
+            }
+        };
+        if let Some(l) = args {
+            if any {
+                return true;
+            }
+            let held = *w
+                .ext_quals
+                .borrow_mut()
+                .entry(l.raw())
+                .or_insert_with(|| args_hold_ext_quals(ast, l));
+            if held {
+                return true;
+            }
+        }
+        c = ast.decls.get(x).ctx();
+    }
+    true
+}
+
+/// [`args_hold_ext_quals`] of type `q`; with `any`, whether it names a
+/// class specialisation anywhere.
+fn type_holds_ext_quals(
+    ast: &slip_kiln::kiln::ast::Ast,
+    q: slip_kiln::kiln::ast::QualType,
+    any: bool,
+) -> bool {
+    ext_quals_in(ast, ExtItem::Ty(q), any)
+}
+
+/// Whether the canonical form of argument list `l` holds `_Atomic` or an
+/// extended (address-space) qualifier anywhere: in a type argument, the
+/// type of a value argument, a pack, and the arguments of a class
+/// specialisation a type names. `true` past [`SUGAR_STEPS`] (fail
+/// closed).
+pub(crate) fn args_hold_ext_quals(
+    ast: &slip_kiln::kiln::ast::Ast,
+    l: slip_kiln::kiln::ast::ArgListId,
+) -> bool {
+    ext_quals_in(ast, ExtItem::Args(l), false)
+}
+
+/// What [`ext_quals_in`] reads.
+enum ExtItem {
+    Ty(slip_kiln::kiln::ast::QualType),
+    Args(slip_kiln::kiln::ast::ArgListId),
+}
+
+/// The walk of [`args_hold_ext_quals`] from `root`. A class or enumeration
+/// is read with the arguments of every specialisation enclosing it
+/// (`X<_Atomic int>::In`). With `any`, `true` at any class specialisation
+/// too.
+fn ext_quals_in(ast: &slip_kiln::kiln::ast::Ast, root: ExtItem, any: bool) -> bool {
+    use slip_kiln::kiln::ast::types::{FuncProto, TypeView};
+    use ExtItem as Item;
+
+    let types = &ast.types;
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    let mut steps = 0usize;
+    while let Some(item) = stack.pop() {
+        steps += 1;
+        if steps > SUGAR_STEPS {
+            return true;
+        }
+        match item {
+            Item::Args(l) => {
+                for a in types.args(types.canonical_args(l)) {
+                    match a.view() {
+                        ArgView::Type(q) | ArgView::Value { ty: q, value: _ } => {
+                            stack.push(Item::Ty(q));
+                        }
+                        ArgView::Pack(p) => stack.push(Item::Args(p)),
+                        ArgView::Null
+                        | ArgView::Template(_)
+                        | ArgView::TemplateExpansion { name: _, num_expansions: _ }
+                        | ArgView::Expr { expr: _, profile: _ }
+                        | ArgView::Profile(_) => {}
+                    }
+                }
+            }
+            Item::Ty(q) => {
+                let c = types.canonical(q);
+                if !seen.insert(c.to_raw()) {
+                    continue;
+                }
+                match types.view(c.ty()) {
+                    TypeView::Atomic(_)
+                    | TypeView::ExtQual { base: _, word: _ }
+                    | TypeView::DependentAddrSpace { pointee: _, space: _ } => return true,
+                    TypeView::Pointer(t)
+                    | TypeView::LValueRef(t)
+                    | TypeView::RValueRef(t)
+                    | TypeView::IncompleteArray(t)
+                    | TypeView::Complex(t)
+                    | TypeView::Paren(t)
+                    | TypeView::Vector { elem: t, count: _, kind: _ }
+                    | TypeView::DependentVector { elem: t, size: _, kind: _ }
+                    | TypeView::VariableArray { elem: t, size: _ }
+                    | TypeView::DependentSizedArray { elem: t, size: _ }
+                    | TypeView::PackExpansion { pattern: t, num_expansions: _ }
+                    | TypeView::ConstantArray(slip_kiln::kiln::ast::types::ConstArray {
+                        elem: t,
+                        size: _,
+                        size_expr: _,
+                    }) => stack.push(Item::Ty(t)),
+                    TypeView::QualifiedArray { quals: _, base } => {
+                        stack.push(Item::Ty(slip_kiln::kiln::ast::QualType::unqual(base)));
+                    }
+                    TypeView::MemberPointer { pointee, class } => {
+                        stack.push(Item::Ty(pointee));
+                        stack.push(Item::Ty(slip_kiln::kiln::ast::QualType::unqual(class)));
+                    }
+                    TypeView::Function(p) => {
+                        stack.push(Item::Ty(FuncProto::ret(&p)));
+                        for &pt in types.params(&p) {
+                            stack.push(Item::Ty(pt));
+                        }
+                    }
+                    TypeView::Record(r) | TypeView::Enum(r) => {
+                        let mut c = Some(r);
+                        for _ in 0..GOVERNING_LIMIT {
+                            let Some(x) = c else { break };
+                            if let Some((_, i)) = ast.spec_info(x) {
+                                if any {
+                                    return true;
+                                }
+                                stack.push(Item::Args(i.args));
+                            }
+                            c = ast.decls.get(x).ctx();
+                        }
+                        if c.is_some() {
+                            return true;
+                        }
+                    }
+                    TypeView::TemplateSpecialization { name: _, args, underlying: _, alias: _ }
+                    | TypeView::DependentTemplateSpecialization {
+                        keyword: _,
+                        nns: _,
+                        name: _,
+                        args,
+                    } => stack.push(Item::Args(args)),
+                    TypeView::Invalid
+                    | TypeView::Builtin(_)
+                    | TypeView::BitInt { signed: _, width: _ }
+                    | TypeView::DependentBitInt { signed: _, width: _ }
+                    | TypeView::Typedef { decl: _, underlying: _ }
+                    | TypeView::Using { shadow: _, underlying: _ }
+                    | TypeView::Elaborated { keyword: _, nns: _, named: _ }
+                    | TypeView::SubstTemplateTypeParm {
+                        replacement: _,
+                        associated: _,
+                        index: _,
+                        pack_index: _,
+                    }
+                    | TypeView::SubstTemplateTypeParmPack { associated: _, index: _, pack: _ }
+                    | TypeView::TemplateTypeParm(_)
+                    | TypeView::CanonTemplateTypeParm { depth: _, index: _, pack: _ }
+                    | TypeView::UnresolvedUsing(_)
+                    | TypeView::DependentName { keyword: _, nns: _, name: _ }
+                    | TypeView::InjectedClassName { pattern: _, injected: _ }
+                    | TypeView::DeducedTemplateSpecialization { name: _, deduced: _ }
+                    | TypeView::PackIndexing { pattern: _, index: _, selected: _ }
+                    | TypeView::Decltype { expr: _, underlying: _ }
+                    | TypeView::DependentDecltype(_)
+                    | TypeView::TypeOf { operand: _, underlying: _, unqual: _ }
+                    | TypeView::UnaryTransform { kind: _, base: _, result: _ }
+                    | TypeView::Auto { keyword: _, deduced: _, concept: _, args: _, pack: _ }
+                    | TypeView::Attributed { kind: _, modified: _, equivalent: _ }
+                    | TypeView::Decayed { original: _, adjusted: _ }
+                    | TypeView::Splice { operand: _, designated: _ } => {}
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The bound of [`args_hold_ext_quals`]'s walk: more than any source
+/// writes.
+const SUGAR_STEPS: usize = 1 << 16;

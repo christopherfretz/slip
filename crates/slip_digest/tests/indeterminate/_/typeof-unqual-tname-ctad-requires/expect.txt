@@ -1,3 +1,9 @@
 indeterminate template <class> void f(type-parameter-0-0) requires (sizeof (Outer<_Atomic(int)>::<dependent type>(t)) > 0)
 indeterminate template <class> void g(type-parameter-0-0) requires (sizeof (Outer<typeof_unqual(_Atomic(int))>::<dependent type>(t)) > 0)
 indeterminate template <class> void caller_g(type-parameter-0-0)
+# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
+# hold `_Atomic` or an address space, and what is declared in it, is
+# refused; so is every specialisation of a unit holding a
+# `__typeof_unqual__` of one (`templ::unkept_args`).
+indeterminate Outer<_Atomic(int)>
+indeterminate Outer<_Atomic(int)>::A

@@ -9,3 +9,28 @@ indeterminate template <class> void Outer::Inner::ctad_fn(type-parameter-2-0)
 indeterminate template <class> Task coro_dep(type-parameter-0-0)
 indeterminate coro_nondep()
 indeterminate Awaiter::Awaiter<_Atomic(int) *>(_Atomic(int) *)
+# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
+# hold `_Atomic` or an address space, and what is declared in it, is
+# refused; so is every specialisation of a unit holding a
+# `__typeof_unqual__` of one (`templ::unkept_args`), as this one does
+# (`coro_nondep`), whatever its arguments.
+indeterminate Outer<int>
+indeterminate Awaiter::await_suspend<std::coroutine_handle<std::coroutine_traits<Task>::promise_type>>(std::coroutine_handle<std::coroutine_traits<Task>::promise_type>)
+indeterminate Outer<int>::Inner
+indeterminate Outer<int>::plain
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>::address() const
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>::from_address(void *)
+indeterminate std::coroutine_traits<Task>
+indeterminate std::coroutine_traits<Task>::promise_type
+indeterminate std::coroutine_traits<Task>::promise_type::Await
+indeterminate std::coroutine_traits<Task>::promise_type::Await::await_ready()
+indeterminate std::coroutine_traits<Task>::promise_type::Await::await_resume()
+indeterminate std::coroutine_traits<Task>::promise_type::Await::await_suspend<std::coroutine_handle<std::coroutine_traits<Task>::promise_type>>(std::coroutine_handle<std::coroutine_traits<Task>::promise_type>)
+indeterminate std::coroutine_traits<Task>::promise_type::final_suspend()
+indeterminate std::coroutine_traits<Task>::promise_type::get_return_object()
+indeterminate std::coroutine_traits<Task>::promise_type::initial_suspend()
+indeterminate std::coroutine_traits<Task>::promise_type::promise_type()
+indeterminate std::coroutine_traits<Task>::promise_type::return_void()
+indeterminate std::coroutine_traits<Task>::promise_type::unhandled_exception()
+indeterminate template <class> void std::coroutine_traits<Task>::promise_type::Await::await_suspend(type-parameter-0-0)

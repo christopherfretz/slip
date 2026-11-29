@@ -253,13 +253,13 @@ pub(crate) fn decl_ref_extra_lost_sugar(
     out: &mut Vec<Item>,
 ) {
     if let Some(q) = qualifier
-        && let Some(c) = crate::types::lost_sugar_nns_cause(w.ast, q)
+        && let Some(c) = w.lost_sugar_nns(q)
     {
         out.push(Item::Cause(c));
     }
     if let Some(l) = template_args
         && !named.is_some_and(|d| names_template(w, d))
-        && let Some(c) = crate::types::lost_sugar_args_cause(w.ast, l)
+        && let Some(c) = w.lost_sugar_args(l)
     {
         out.push(Item::Cause(c));
     }

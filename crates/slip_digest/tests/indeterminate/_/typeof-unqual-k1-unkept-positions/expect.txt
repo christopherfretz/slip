@@ -1,0 +1,11 @@
+indeterminate P
+indeterminate P::<friend X<false>::f()>
+indeterminate P::<friend X<false>::f()>::<operands>
+indeterminate Pa<type-parameter-0-0 *>
+indeterminate U
+indeterminate X<false>
+indeterminate X<false>::f()
+indeterminate X<false>::f()::<operands>
+indeterminate Z<X<false>>
+indeterminate Z<X<false>>::s
+indeterminate Z<X<false>>::s::<operands>
