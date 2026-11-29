@@ -242,6 +242,7 @@ pub fn residue(
                 hi: h.hi,
                 line: h.line,
                 column: h.column,
+                reasons: 0,
             });
         }
         Ok(out)

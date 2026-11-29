@@ -24,6 +24,19 @@ pub enum Category {
     Mention = 3,
 }
 
+/// Bit flags on [`Residue::reasons`] for a `Category::Dependent` entry
+/// (`spec/edits.md` §8.4, `spec/landed/edits/WP-154.md` §5.6). Bits above 1
+/// are 0, and non-zero bits are allowed only for `Category::Dependent`.
+pub mod residue_reasons {
+    /// Some observer read the token and did not instantiate it.
+    pub const NOT_INSTANTIATED: u64 = 1;
+    /// Some observer read the token in an outcome-only state (or left the site
+    /// outcome-only).
+    pub const OUTCOME_ONLY: u64 = 2;
+    /// Every bit that may be set.
+    pub const ALL: u64 = NOT_INSTANTIATED | OUTCOME_ONLY;
+}
+
 /// Text that spells the old name and that no observer accounted for (§8.4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Residue {
@@ -36,6 +49,9 @@ pub struct Residue {
     pub line: u64,
     /// 1-based, in bytes.
     pub column: u64,
+    /// [`residue_reasons`]: 0 for categories other than `Dependent` and in
+    /// version 2 containers (WP-154).
+    pub reasons: u64,
 }
 
 /// The counts of the run (§8.5): the seven states of `spec/verify.md` §7
@@ -107,6 +123,56 @@ pub struct Spellings {
     pub failed: Vec<FailedSpelling>,
 }
 
+/// The folded counts for one declared token (`spec/edits.md` §8.5,
+/// `spec/landed/edits/WP-154.md` §5.5, §5.6).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TokenSummary {
+    /// Index into `Declared.tokens`.
+    pub token: u64,
+    /// Observers that read the token.
+    pub read: u64,
+    /// Observers in which every entry is vouched.
+    pub vouched: u64,
+    /// Observers in which every entry is vouched or covered and at least one is covered.
+    pub covered: u64,
+    /// Observers with an uncovered `not_instantiated` entry.
+    pub not_instantiated: u64,
+    /// Observers with an uncovered `outcome_only` entry.
+    pub outcome_only: u64,
+    /// Reason text of the first outcome-only observer in plan order; empty iff `outcome_only == 0`.
+    pub reason: String,
+}
+
+/// A failed row of a declared token, folded across observers (§5.5, §5.6).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FailedTokenRow {
+    /// Index into `Declared.tokens`.
+    pub token: u64,
+    pub spec: Option<KeyId>,
+    pub spec_name: String,
+    pub found: Option<KeyId>,
+    pub name: String,
+    /// Observers in which this row failed; at least 1.
+    pub observers: u64,
+    /// The first observer in plan order in which this row failed.
+    pub first: Digest,
+}
+
+/// The folded dependent-token records over the run (§5.5, §5.6).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Tokens {
+    /// Strictly ascending by `token`.
+    pub tokens: Vec<TokenSummary>,
+    /// Strictly ascending by `(token, spec, spec_name, found, name)`.
+    pub failed: Vec<FailedTokenRow>,
+}
+
+impl Tokens {
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty() && self.failed.is_empty()
+    }
+}
+
 /// The state of a result (§8.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum State {
@@ -149,4 +215,7 @@ pub struct TransformResult {
     pub residue: Vec<Residue>,
     /// `Declared.changed`; strictly ascending.
     pub exempt: Vec<KeyId>,
+    /// Folded dependent-token results (WP-154); written in version 3 when
+    /// non-empty or when any residue carries a non-zero `reasons`.
+    pub tokens: Tokens,
 }

@@ -182,7 +182,10 @@ fn write_part(
 ) -> Written {
     let saved = w.take_unit();
     let mut stream = Stream::new();
+    w.relax_begin(&stream);
     body(w, &mut stream);
+    w.relax_mark_stream_end(&stream);
+    let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
     let stream_generic = w.unit.has_templated_stream;
     w.unit = saved;
@@ -231,6 +234,7 @@ fn write_part(
         denotes: None,
         emitted,
         templated_stream: owner.templated_stream || stream_generic,
+        relaxed,
         alternates: Vec::new(),
     }
 }
@@ -1113,6 +1117,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         denotes: None,
         emitted: false,
         templated_stream: crate::own_spelling::templated_decl_chain(w, e),
+        relaxed: None,
         alternates: Vec::new(),
     }
 }

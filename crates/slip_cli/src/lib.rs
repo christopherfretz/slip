@@ -16,6 +16,7 @@ pub mod declare;
 pub mod image;
 pub mod locate;
 pub mod negatives;
+pub mod ownership_fold;
 pub mod transform;
 pub mod units;
 pub mod verify_cmd;

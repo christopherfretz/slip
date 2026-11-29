@@ -407,6 +407,9 @@ fn render(case: &Case, ran: &Ran) -> String {
                 Piece::Identifier { text, key: Some(key) } => {
                     format!("identifier({}, {})", short(key), quoted(text))
                 }
+                Piece::Dependent { text, was } => {
+                    format!("dependent({}, {})", quoted(text), quoted(was))
+                }
             })
             .collect();
         let _ = write!(
@@ -680,6 +683,7 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::Instantiated => "instantiated",
         Reason::CapturedAtInstance => "captured_at_instance",
         Reason::UnsupportedRole => "unsupported_role",
+        Reason::OutcomeOnly => "outcome_only",
     }
 }
 
@@ -735,7 +739,8 @@ fn post_image(case: &Case, e: &Edits) -> Vec<(String, Vec<u8>)> {
                     .flat_map(|p| match p {
                         Piece::Literal(b)
                         | Piece::Spelled { text: b, .. }
-                        | Piece::Identifier { text: b, .. } => b.clone(),
+                        | Piece::Identifier { text: b, .. }
+                        | Piece::Dependent { text: b, .. } => b.clone(),
                         Piece::Copy(_) => panic!("{}: a copy piece", case.name),
                     })
                     .collect();
@@ -1521,7 +1526,8 @@ fn applied(name: &str, set: &slip_model::editset::EditSet, files: &[(&str, &[u8]
                     .flat_map(|p| match p {
                         Piece::Literal(b)
                         | Piece::Spelled { text: b, .. }
-                        | Piece::Identifier { text: b, .. } => b.clone(),
+                        | Piece::Identifier { text: b, .. }
+                        | Piece::Dependent { text: b, .. } => b.clone(),
                         Piece::Copy(_) => panic!("{name}: a copy piece"),
                     })
                     .collect();

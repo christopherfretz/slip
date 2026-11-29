@@ -1,12 +1,13 @@
 //! The declared changes of a run (`spec/verify.md` §2): the rule table,
-//! the three exemption lists, `kept`, the run's read-only files, and
-//! `existing` / `existing_local` (WP-144). Work packages WP-022, WP-110,
-//! WP-118, and WP-144.
+//! the three exemption lists, `kept`, the run's read-only files,
+//! `existing` / `existing_local` (WP-144) and respelled dependent tokens
+//! (WP-154). Work packages WP-022, WP-110, WP-118, WP-144 and WP-154.
 //!
 //! Plain data. Its container, kind `DECL`, version 2, 3 when the run's
-//! files have a `rebuilt` entry (WP-118), or 4 when either `existing`
-//! list is not empty (WP-144; version 1 is read), one required section
-//! `declared` (id 1), and its JSON rendering are implemented in `formats`.
+//! files have a `rebuilt` entry (WP-118), 4 when either `existing` list is
+//! not empty (WP-144), or 5 when `tokens` is not empty (WP-154; versions 1
+//! to 5 are read), one required section `declared` (id 1), and its JSON
+//! rendering are implemented in `formats`.
 
 use std::fmt;
 
@@ -40,10 +41,33 @@ pub struct ExistingLocal {
     pub file: Vec<u8>,
 }
 
+/// A dependent name token of the post-image that was spelled otherwise
+/// (`spec/verify.md` §2, `spec/landed/edits/WP-154.md` §5.1).
+///
+/// Ordered by `(file, lo, hi, was, now)`; a valid [`Declared::tokens`] list
+/// is strictly ascending by `(file, lo)` and no two tokens in one file share
+/// a byte.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Token {
+    /// The subject path of the file (`spec/verify.md` §5.1): a canonical
+    /// absolute file path.
+    pub file: Vec<u8>,
+    /// Start byte offset in the post-image file.
+    pub lo: u64,
+    /// End byte offset in the post-image file (`lo < hi`).
+    pub hi: u64,
+    /// The name before: one plain identifier (`spec/api.md` §6.1 rule 1).
+    pub was: Vec<u8>,
+    /// The bytes `[lo, hi)`: one plain identifier, `hi - lo` bytes long,
+    /// not equal to `was`.
+    pub now: Vec<u8>,
+}
+
 /// Declared changes (`spec/verify.md` §2). Every list is strictly
 /// ascending: rules by the bytes of their `(parent, kind, name, disc)`,
-/// keys by their bytes, `existing_local` by `(key, file)`. A key may be in
-/// more than one exemption list.
+/// keys by their bytes, `existing_local` by `(key, file)`, tokens by
+/// `(file, lo)` with no shared byte. A key may be in more than one
+/// exemption list.
 ///
 /// A value may hold rules and no `files` (what [`Declared::new`] makes):
 /// [`Declared::validate`] refuses it, and no container holds one
@@ -58,6 +82,7 @@ pub struct Declared {
     files: Option<Ownership>,
     existing: Vec<Digest>,
     existing_local: Vec<ExistingLocal>,
+    tokens: Vec<Token>,
 }
 
 /// Lists that cannot be declared changes.
@@ -138,6 +163,7 @@ impl Declared {
             files: None,
             existing: Vec::new(),
             existing_local: Vec::new(),
+            tokens: Vec::new(),
         })
     }
 
@@ -176,6 +202,14 @@ impl Declared {
         Ok(Declared { existing, existing_local, ..self })
     }
 
+    /// The same, with the respelled dependent tokens of the post-image
+    /// (`spec/verify.md` §2, `spec/landed/edits/WP-154.md` §5.1). Their
+    /// invariants are [`Declared::validate`]'s.
+    #[must_use]
+    pub fn with_tokens(self, tokens: Vec<Token>) -> Declared {
+        Declared { tokens, ..self }
+    }
+
     /// A value whose lists the caller has checked.
     pub(crate) fn from_checked(
         rules: RuleTable,
@@ -183,8 +217,9 @@ impl Declared {
         files: Option<Ownership>,
         existing: Vec<Digest>,
         existing_local: Vec<ExistingLocal>,
+        tokens: Vec<Token>,
     ) -> Declared {
-        Declared { rules, changed, created, removed, kept, files, existing, existing_local }
+        Declared { rules, changed, created, removed, kept, files, existing, existing_local, tokens }
     }
 
     /// The rule table. The run's `rules_id` is [`Declared::rules_id`],
@@ -294,5 +329,11 @@ impl Declared {
     /// Units that may exist only in the pre-image.
     pub fn removed(&self) -> &[Digest] {
         &self.removed
+    }
+
+    /// Dependent name tokens of the post-image that were spelled otherwise
+    /// (`spec/verify.md` §2, WP-154 §5.1). Not part of [`Self::rules_id`].
+    pub fn tokens(&self) -> &[Token] {
+        &self.tokens
     }
 }

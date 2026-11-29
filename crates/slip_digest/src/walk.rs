@@ -84,6 +84,9 @@ pub(crate) struct UnitState {
     /// lambda body, `local::lambda_expr`), matching WP-041's stream predicate
     /// for the reach net (`reach.rs`, WP-122).
     pub has_templated_stream: bool,
+    /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
+    /// `Walk::relax` is active and a unit's own stream is being written.
+    pub relax: Option<crate::relax::UnitRelax>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -383,6 +386,10 @@ pub(crate) struct Walk<'a> {
     /// written or read by the walk. `None` unless asked for, so the ordinary
     /// walk allocates nothing and does not touch it.
     pub reach: Option<crate::reach::ReachBits>,
+    /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
+    pub relax: Option<crate::relax::RelaxState<'a>>,
+    /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
+    pub content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -414,6 +421,7 @@ pub(crate) struct ProbeMemos {
     content: HashMap<DeclId, Hashed>,
     content_in_progress: HashSet<DeclId>,
     content_emits: HashMap<DeclId, Vec<DeclId>>,
+    content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
     const_memo: HashMap<u32, Hashed>,
     const_memo_by_value: HashMap<u32, Hashed>,
 }
@@ -492,6 +500,8 @@ impl<'a> Walk<'a> {
             names: None,
             const_names: HashMap::new(),
             reach: None,
+            relax: None,
+            content_relaxed: HashMap::new(),
         }
     }
 
@@ -565,6 +575,7 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.content, &mut self.probe_memos.content);
         std::mem::swap(&mut self.content_in_progress, &mut self.probe_memos.content_in_progress);
         std::mem::swap(&mut self.content_emits, &mut self.probe_memos.content_emits);
+        std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
         std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
     }
@@ -872,7 +883,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, &[], false, f)
+    run_kept_inner(input, options, &[], None, false, f)
 }
 
 /// The walk with the reach record enabled (`reach.rs`, WP-122).
@@ -881,7 +892,7 @@ pub(crate) fn run_with_reach<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, &[], true, f)
+    run_kept_inner(input, options, &[], None, true, f)
 }
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
@@ -893,14 +904,25 @@ pub(crate) enum Hold {
 
 /// [`run_with`], counting rule use with `Declared.kept` (`kept`,
 /// ascending; `spec/verify.md` §9.2).
-#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
 pub(crate) fn run_kept<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, kept, false, f)
+    run_kept_inner(input, options, kept, None, false, f)
+}
+
+/// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
+/// work package WP-187).
+pub(crate) fn run_relaxed<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_kept_inner(input, options, kept, relax, false, f)
 }
 
 fn drain_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usize, Digest)>) {
@@ -950,10 +972,12 @@ fn drain_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
 fn run_kept_inner<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
     record_reach: bool,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
@@ -964,6 +988,9 @@ fn run_kept_inner<R>(
     w.read_only = options.read_only;
     w.existing = options.existing;
     w.existing_local = options.existing_local;
+    if let Some(cfg) = relax {
+        w.relax = Some(crate::relax::RelaxState::new(cfg));
+    }
     if options.rule_use && !options.rules.is_empty() {
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
         w.owned_state.record_parents = true;
@@ -992,25 +1019,7 @@ fn run_kept_inner<R>(
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let causes = causes(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
-    // Rule 3 of the second fix round of WP-155: what neither way of the
-    // mark placed, always counted (`emitted::unplaced`).
-    let unplaced = crate::emitted::unplaced(&mut w);
-    counters
-        .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
-    // What Kiln instantiated that no unit holds (`demand::unheld`,
-    // WP-158), always counted.
-    counters.push(slip_model::Counter {
-        name: "digest.instantiated.unheld".to_owned(),
-        value: crate::demand::unheld(&w),
-    });
-    // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
-    // invalid declarations without Kiln's `subst_failed` mark. Must be 0
-    // in an observer with no error diagnostic.
-    counters.push(slip_model::Counter {
-        name: "digest.invalid.unmarked".to_owned(),
-        value: crate::units::unmarked_invalid(w.ast),
-    });
-    crate::ns_refs::counters(&w, &mut counters);
+    extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
         counters.push(slip_model::Counter {
             name: "digest.reach.unowned_unaccounted".to_owned(),
@@ -1022,6 +1031,7 @@ fn run_kept_inner<R>(
         });
     }
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
+    let (relaxed, relax_missing) = collect_relaxed(&w, &written, &digests, &mut counters);
     let counting = w.rule_use.take();
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
@@ -1052,8 +1062,86 @@ fn run_kept_inner<R>(
         fixed,
         rebuilt,
         existing_use,
+        relaxed,
+        relax_missing,
     };
     f(&mut w, &written, output)
+}
+
+fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+    // Rule 3 of the second fix round of WP-155: what neither way of the
+    // mark placed, always counted (`emitted::unplaced`).
+    let unplaced = crate::emitted::unplaced(w);
+    counters
+        .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
+    // What Kiln instantiated that no unit holds (`demand::unheld`,
+    // WP-158), always counted.
+    counters.push(slip_model::Counter {
+        name: "digest.instantiated.unheld".to_owned(),
+        value: crate::demand::unheld(w),
+    });
+    // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
+    // invalid declarations without Kiln's `subst_failed` mark. Must be 0
+    // in an observer with no error diagnostic.
+    counters.push(slip_model::Counter {
+        name: "digest.invalid.unmarked".to_owned(),
+        value: crate::units::unmarked_invalid(w.ast),
+    });
+    crate::ns_refs::counters(w, counters);
+}
+
+fn collect_relaxed(
+    w: &Walk<'_>,
+    written: &[Written],
+    digests: &slip_model::digests::Digests,
+    counters: &mut Vec<slip_model::Counter>,
+) -> (Vec<crate::relax::RelaxedUnit>, Vec<crate::relax::RelaxMissing>) {
+    let Some(state) = &w.relax else {
+        return (Vec::new(), Vec::new());
+    };
+    state.counters(counters);
+    counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let selected: Vec<&Written> = written
+        .iter()
+        .filter(|u| {
+            // Only determinate units with at least one site in groups this
+            // walk gives detail for (`spec/digest.md` §8).
+            u.cause.is_none()
+                && u.relaxed.is_some()
+                && digests
+                    .groups
+                    .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
+                    .ok()
+                    .is_some_and(|i| digests.groups[i].units.is_some())
+        })
+        .collect();
+    let shown: Vec<(Digest, String)> = if selected.is_empty() {
+        Vec::new()
+    } else {
+        let owned: Vec<Written> = selected.iter().map(|&u| u.clone()).collect();
+        crate::names::names(w, &owned)
+    };
+    let mut units: Vec<crate::relax::RelaxedUnit> = selected
+        .into_iter()
+        .map(|u| {
+            let draft = u.relaxed.as_ref().expect("filtered to u.relaxed.is_some()");
+            let name = shown
+                .binary_search_by(|(k, _)| k.cmp(&u.key))
+                .map_or_else(|_| String::new(), |at| shown[at].1.clone());
+            crate::relax::RelaxedUnit {
+                class: u.class,
+                key: u.key,
+                digest: u.digest,
+                relaxed: draft.relaxed,
+                frame: draft.frame,
+                sites: draft.sites.clone(),
+                name,
+            }
+        })
+        .collect();
+    units.sort_by_key(|u| (u.class, u.key, u.digest));
+    let missing: Vec<crate::relax::RelaxMissing> = state.missing.iter().copied().collect();
+    (units, missing)
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in
