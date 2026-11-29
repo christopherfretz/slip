@@ -2195,7 +2195,15 @@ impl UnitLocator {
                 );
             }
 
-            if has_extent_row && let Some((lb, rb)) = function_body_locs(ast, d) {
+            // An explicit instantiation carries its pattern's body locations
+            // (Kiln instantiates the body at the pattern's spelling); that
+            // body is lexically the pattern's, so it gets no row here. A row
+            // would tie with the pattern's in width and win by order when the
+            // instantiation precedes the definition (WP-122 FR3).
+            if has_extent_row
+                && !own_expl_inst
+                && let Some((lb, rb)) = function_body_locs(ast, d)
+            {
                 let target_idx = def_idx.unwrap_or(main_idx);
                 broken |= !record_locator_span(
                     sm,
@@ -2395,6 +2403,7 @@ fn function_body_locs(ast: &Ast, d: DeclId) -> Option<(Loc, Loc)> {
     }
     Some((ast.stmts.get(body).loc(), ast.stmts.rbrace(body)))
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -4950,14 +4959,31 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     // pattern's locations.
     #[test]
     fn fr3_explicit_instantiation_body_does_not_take_pattern_lookups() {
-        let src = "int q(int);\ntemplate <class T> int h(T t) { return q(t) + 1; }\n\
-template int h<int>(int);\n";
-        parse_and_tables(src, |input| {
-            let located = located_lookups(input);
-            assert!(!located.is_empty());
-            for l in &located {
-                assert_eq!(l.as_deref(), Some("template <class> int h(type-parameter-0-0)"), "{located:?}");
-            }
-        });
+        // Kiln gives an explicit instantiation the pattern's body locations;
+        // a body-span row for it would tie with the pattern's (same width)
+        // and win when the instantiation is recorded first. The orders: after
+        // the definition, before it (declaration then definition), and an
+        // explicit instantiation declaration before the definition.
+        let srcs = [
+            "int q(int);\ntemplate <class T> int h(T t) { return q(t) + 1; }\n\
+template int h<int>(int);\n",
+            "int q(int);\ntemplate <class T> int h(T);\ntemplate int h<int>(int);\n\
+template <class T> int h(T t) { return q(t) + 1; }\n",
+            "int q(int);\ntemplate <class T> int h(T);\nextern template int h<int>(int);\n\
+template <class T> int h(T t) { return q(t) + 1; }\ntemplate int h<int>(int);\n",
+        ];
+        for src in srcs {
+            parse_and_tables(src, |input| {
+                let located = located_lookups(input);
+                assert!(!located.is_empty(), "{src}");
+                for l in &located {
+                    assert_eq!(
+                        l.as_deref(),
+                        Some("template <class> int h(type-parameter-0-0)"),
+                        "{src}\n{located:?}"
+                    );
+                }
+            });
+        }
     }
 }
