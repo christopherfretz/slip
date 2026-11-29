@@ -153,6 +153,7 @@ const CONTROL: &[&str] = &[
     "relocate.txt",
     "kept.txt",
     "existing.txt",
+    "enumerate.txt",
     "rebuilt.txt",
     "expect-undeclared.txt",
     "expect-as-owned.txt",
@@ -5045,4 +5046,380 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
     let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
     eprintln!("G3 {incs} inclusions: from_record {from:?}, digest {digest:?}");
     assert!(from < bound && digest < bound, "G3: from_record {from:?}, digest {digest:?}");
+}
+
+/// Runs `slip_reduce::existing` on a single observer's pre-image `OwnedList`s.
+fn enumerate_pre_lists(
+    lists: &[slip_model::owned_lists::OwnedList],
+    rules: &RuleTable,
+    members_only: bool,
+) -> slip_reduce::existing::Enumerated {
+    let mut sp = slip_reduce::existing::Spaces::new();
+    for (i, list) in lists.iter().enumerate() {
+        let id = slip_model::hash::content_digest(&i.to_le_bytes());
+        sp.add(&id, list).expect("pre-image owned list is valid");
+    }
+    let amend = slip_reduce::existing::Amend { members_only, ..Default::default() };
+    let decided = sp.decide(rules, &amend).expect("decide succeeds");
+    let mut sel = slip_reduce::existing::Selected::new();
+    for list in lists {
+        decided.select(list, &mut sel);
+    }
+    decided.finish(vec![sel])
+}
+
+/// Coverage comparison between hand-written `existing.txt` and generated
+/// enumeration over the pre-image's owned lists (WP-172 item 9).
+#[allow(clippy::too_many_lines, reason = "compares wide, local, and whole-space coverage")]
+fn compare_existing_coverage(
+    lists: &[slip_model::owned_lists::OwnedList],
+    hand_ex: &[slip_model::Digest],
+    hand_loc: &[slip_model::declared::ExistingLocal],
+    gen_ex: &[slip_model::Digest],
+    gen_loc: &[slip_model::declared::ExistingLocal],
+    pre_recs: &[Record],
+    plain_recs: &[Record],
+) -> Vec<String> {
+    use slip_model::Digest;
+    use slip_model::keys::{Name, Parent};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    // Build space map and candidate tables from `lists`.
+    let mut spaces: HashMap<Digest, (Parent, Name)> = HashMap::new();
+    let mut wide_cands: BTreeMap<Digest, (Digest, String)> = BTreeMap::new();
+    let mut local_cands: BTreeMap<Digest, (Digest, String, BTreeSet<Vec<u8>>)> = BTreeMap::new();
+    let mut space_has_cand: HashSet<Digest> = HashSet::new();
+
+    for list in lists {
+        for sp in &list.spaces {
+            let sid = sp.space.id();
+            spaces.entry(sid).or_insert_with(|| (sp.space.parent, sp.space.name.clone()));
+            for e in &sp.wide {
+                wide_cands.entry(e.key).or_insert_with(|| (sid, e.name.clone()));
+                space_has_cand.insert(sid);
+            }
+            for e in &sp.local {
+                let entry = local_cands
+                    .entry(e.key)
+                    .or_insert_with(|| (sid, e.name.clone(), BTreeSet::new()));
+                entry.2.insert(list.file.clone());
+                space_has_cand.insert(sid);
+            }
+        }
+    }
+
+    // Propagate `space_has_cand` up to ancestor spaces.
+    let mut space_subtree_has_cand: HashSet<Digest> = space_has_cand.clone();
+    for &sid in &space_has_cand {
+        let mut cur = sid;
+        while let Some(&(Parent::Unit(p), _)) = spaces.get(&cur) {
+            space_subtree_has_cand.insert(p);
+            cur = p;
+        }
+    }
+
+    // Helper: is space `sid` listed (directly or through a named ancestor)?
+    let space_listed = |sid: Digest, ex: &HashSet<Digest>| -> bool {
+        let mut cur = sid;
+        loop {
+            let Some((parent, name)) = spaces.get(&cur) else { return false };
+            if *name != Name::Anonymous && ex.contains(&cur) {
+                return true;
+            }
+            match *parent {
+                Parent::Unit(p) => cur = p,
+                _ => return false,
+            }
+        }
+    };
+
+    let hand_ex_set: HashSet<Digest> = hand_ex.iter().copied().collect();
+    let hand_loc_set: HashSet<(Digest, Vec<u8>)> =
+        hand_loc.iter().map(|e| (e.key, e.file.clone())).collect();
+    let gen_ex_set: HashSet<Digest> = gen_ex.iter().copied().collect();
+    let gen_loc_set: HashSet<(Digest, Vec<u8>)> =
+        gen_loc.iter().map(|e| (e.key, e.file.clone())).collect();
+
+    let name_of = |k: Digest| -> String {
+        pre_recs
+            .iter()
+            .chain(plain_recs.iter())
+            .find(|r| r.id == k)
+            .map_or_else(|| k.to_string()[..16].to_owned(), |r| r.name.clone())
+    };
+
+    let mut diffs = Vec::new();
+
+    // 1. Pre-image wide candidates.
+    for (&k, (sid, name)) in &wide_cands {
+        let in_hand = space_listed(*sid, &hand_ex_set) || hand_ex_set.contains(&k);
+        let in_gen = space_listed(*sid, &gen_ex_set) || gen_ex_set.contains(&k);
+        if in_gen && !in_hand {
+            diffs.push(format!("+wide {name}"));
+        } else if in_hand && !in_gen {
+            diffs.push(format!("-wide {name}"));
+        }
+    }
+
+    // 2. Pre-image local candidates.
+    for (&k, (sid, name, files)) in &local_cands {
+        let in_hand = space_listed(*sid, &hand_ex_set)
+            || files.iter().all(|f| hand_loc_set.contains(&(k, f.clone())));
+        let in_gen = space_listed(*sid, &gen_ex_set)
+            || files.iter().all(|f| gen_loc_set.contains(&(k, f.clone())));
+        if in_gen && !in_hand {
+            diffs.push(format!("+local {name}"));
+        } else if in_hand && !in_gen {
+            diffs.push(format!("-local {name}"));
+        }
+    }
+
+    // 3. Hand entries that cover something outside pre-image candidates (or mismatch class/file).
+    for &k in hand_ex {
+        if let Some((sid, _)) = wide_cands.get(&k) {
+            if !space_listed(*sid, &gen_ex_set) && !gen_ex_set.contains(&k) {
+                // Already reported in (1) as `-wide`.
+            }
+        } else if spaces.contains_key(&k) {
+            // Hand lists a space whole: if `gen` did not also list it whole
+            // (e.g. W3 expanded it to members because a moved namespace maps to
+            // it, or it is empty and omitted), report the whole-space diff.
+            if !space_listed(k, &gen_ex_set) {
+                if space_subtree_has_cand.contains(&k) {
+                    diffs.push(format!("-whole {}", name_of(k)));
+                } else {
+                    diffs.push(format!("-space {}", name_of(k)));
+                }
+            }
+        } else {
+            // Key not a wide candidate and not a space (e.g. `post` key, local key in
+            // `existing`, instantiated friend, or dependency/unopened namespace).
+            if !gen_ex_set.contains(&k) {
+                diffs.push(format!("-extra-key {}", name_of(k)));
+            }
+        }
+    }
+    for gl in hand_loc {
+        let covered_by_gen = gen_loc_set.contains(&(gl.key, gl.file.clone()))
+            || local_cands.get(&gl.key).is_some_and(|(sid, _, files)| {
+                files.contains(&gl.file) && space_listed(*sid, &gen_ex_set)
+            });
+        if !covered_by_gen {
+            diffs.push(format!(
+                "-extra-local {} @ {}",
+                name_of(gl.key),
+                String::from_utf8_lossy(&gl.file)
+            ));
+        }
+    }
+
+    // 4. Empty whole space in `gen` that `hand` did not list.
+    for &k in gen_ex {
+        if spaces.contains_key(&k)
+            && !space_subtree_has_cand.contains(&k)
+            && !space_listed(k, &hand_ex_set)
+        {
+            diffs.push(format!("+space {}", name_of(k)));
+        }
+    }
+
+    diffs.sort();
+    diffs.dedup();
+    diffs
+}
+
+/// WP-172 item 9: compares the generated enumeration (default and
+/// `members_only`) against `existing.txt` across every fixture under
+/// `crates/slip_digest/tests/rules/existing/`, verifies each fixture's
+/// `enumerate.txt`, and re-runs every `same` fixture with both generated lists
+/// in place of `existing.txt` against `expect.txt`.
+#[allow(clippy::too_many_lines, reason = "sweeps every rules/existing fixture end-to-end")]
+#[test]
+fn wp172_item9_enumerate_existing_fixtures() {
+    let dirs: Vec<std::path::PathBuf> = common::dirs("rules")
+        .into_iter()
+        .filter(|d| common::rel(d).starts_with("rules/existing/"))
+        .collect();
+    assert!(!dirs.is_empty(), "no rules/existing fixtures found");
+
+    let inspect = std::env::var_os("WP172_INSPECT_ITEM9").is_some();
+    let mut failures = Vec::new();
+
+    for dir in &dirs {
+        let rel = common::rel(dir);
+        let res = (|| -> Result<(), String> {
+            let own = match (readonly_of(dir)?, rebuilt_of(dir)?) {
+                (None, None) => Own::All,
+                (Some(ro), None) => Own::Listed(ro),
+                (ro, Some(rb)) => Own::Rebuilt { readonly: ro.unwrap_or_default(), rebuilt: rb },
+            };
+            let exp = expected(dir, "expect.txt")?;
+            let lines = lines_of(dir)?;
+
+            // Side A: pre-image records, digests, and owned lists under `own`.
+            let (pre_recs, pre_digested, pre_lists) =
+                common::with_side(dir, Side::A, |input| -> Result<_, String> {
+                    let empty = RuleTable::empty();
+                    let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                    let pre_dig = common::digested(digest_under(
+                        input,
+                        &empty,
+                        ReadOnly::EVERY_FILE,
+                        &[],
+                        &[],
+                    ));
+                    let pre_out = with_own(input, &own, |ro| {
+                        slip_digest::digest(
+                            input,
+                            &Options {
+                                rules: &empty,
+                                read_only: ro,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: Detail::All,
+                                names: false,
+                                rule_use: false,
+                                owned_lists: true,
+                            },
+                        )
+                    });
+                    Ok((pre_recs, pre_dig, pre_out.owned_lists))
+                })??;
+
+            // Side B: resolve table & `existing.txt`, enumerate, compare, and re-run if `same`.
+            common::with_side(dir, Side::B, |input| -> Result<(), String> {
+                let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+                let t = table(&lines, &pre_recs, &plain)?;
+                let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
+
+                let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);
+                let gen_mem = enumerate_pre_lists(&pre_lists, &t.table, true);
+
+                // Invariant: default and members-only must cover identical pre-image candidates.
+                let def_vs_mem = compare_existing_coverage(
+                    &pre_lists,
+                    &gen_mem.existing,
+                    &gen_mem.existing_local,
+                    &gen_def.existing,
+                    &gen_def.existing_local,
+                    &pre_recs,
+                    &plain,
+                );
+                // Only empty opened whole spaces can differ between default and members-only.
+                let non_empty_space_diffs: Vec<&String> =
+                    def_vs_mem.iter().filter(|d| !d.starts_with("+space ")).collect();
+                if !non_empty_space_diffs.is_empty() {
+                    return Err(format!(
+                        "default vs members-only disagreed on candidates: {non_empty_space_diffs:?}"
+                    ));
+                }
+
+                let diffs = compare_existing_coverage(
+                    &pre_lists,
+                    &hand_ex,
+                    &hand_loc,
+                    &gen_def.existing,
+                    &gen_def.existing_local,
+                    &pre_recs,
+                    &plain,
+                );
+
+                if inspect {
+                    if diffs.is_empty() {
+                        eprintln!("ITEM9 SAME: {rel}");
+                    } else {
+                        eprintln!("ITEM9 DIFFERS: {rel} -> {}", diffs.join("; "));
+                    }
+                    return Ok(());
+                }
+
+                let enum_path = dir.join("enumerate.txt");
+                let enum_text = std::fs::read_to_string(&enum_path)
+                    .map_err(|e| format!("missing enumerate.txt ({e}); actual diffs: {diffs:?}"))?;
+                let non_empty: Vec<&str> = enum_text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .collect();
+                if non_empty.is_empty() {
+                    return Err("enumerate.txt is empty".into());
+                }
+                let first = non_empty[0];
+                if first == "same" {
+                    if !diffs.is_empty() {
+                        return Err(format!(
+                            "enumerate.txt says `same`, but coverage differs: {diffs:?}"
+                        ));
+                    }
+                    // Re-run Side B with `gen_def` in place of `existing.txt`, and
+                    // also with `gen_mem` whenever no empty-opened whole space was
+                    // omitted by `--members-only` (W6).
+                    let mut modes: Vec<(
+                        &str,
+                        &[slip_model::Digest],
+                        &[slip_model::declared::ExistingLocal],
+                    )> = vec![(
+                        "default",
+                        gen_def.existing.as_slice(),
+                        gen_def.existing_local.as_slice(),
+                    )];
+                    if def_vs_mem.is_empty() {
+                        modes.push((
+                            "members-only",
+                            gen_mem.existing.as_slice(),
+                            gen_mem.existing_local.as_slice(),
+                        ));
+                    }
+                    for (mode, ex, ex_loc) in modes {
+                        with_own(input, &own, |ro| -> Result<(), String> {
+                            let recs = records(input, &t.table, ro, ex, ex_loc)
+                                .map_err(|e| format!("{mode}: records: {e}"))?;
+                            let kept = kept_keys(&kept_names(dir), &recs)?;
+                            let out = digest_with(input, &t.table, ro, ex, ex_loc, true, &kept);
+                            let post_dig = common::digested(out);
+                            judge(&exp, &pre_digested, &post_dig)
+                                .map_err(|e| format!("{mode}: expect.txt mismatch:\n{e}"))?;
+                            for c in &exp.uses {
+                                let got = rule_use(&post_dig.output, &t, c.line)?;
+                                if got != *c {
+                                    return Err(format!(
+                                        "{mode}: rule {} use mismatch: got {got:?}, want {c:?}",
+                                        c.line
+                                    ));
+                                }
+                            }
+                            Ok(())
+                        })?;
+                    }
+                } else if let Some(_reason) = first.strip_prefix("differs: ") {
+                    if diffs.is_empty() {
+                        return Err("enumerate.txt says `differs`, but coverage is `same`".into());
+                    }
+                    let want_diffs: Vec<String> =
+                        non_empty[1..].iter().map(|s| (*s).to_owned()).collect();
+                    if want_diffs != diffs {
+                        return Err(format!(
+                            "enumerate.txt differs list mismatch:\n  got:  {diffs:?}\n  want: {want_diffs:?}"
+                        ));
+                    }
+                } else {
+                    return Err(format!(
+                        "enumerate.txt first line must be `same` or `differs: <reason>`, got `{first}`"
+                    ));
+                }
+                Ok(())
+            })?
+        })();
+        if let Err(e) = res {
+            failures.push(format!("{rel}: {e}"));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {} rules/existing fixtures failed item 9:\n\n{}",
+        failures.len(),
+        dirs.len(),
+        failures.join("\n\n")
+    );
 }

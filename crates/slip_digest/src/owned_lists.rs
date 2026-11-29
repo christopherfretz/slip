@@ -43,6 +43,7 @@ use slip_model::formats::clip_message;
 use slip_model::keys::{Key, KeyKind, Name, Parent};
 use slip_model::owned_lists::{Entry, OwnedList, Space};
 
+use crate::Cause;
 use crate::keys::KeyRes;
 use crate::walk::Walk;
 
@@ -67,30 +68,68 @@ struct SpaceAcc {
     local: Vec<RawEntry>,
 }
 
-/// Forms the per-file owned lists of `w` and counts unkeyed owned candidates.
+/// Forms the per-file owned lists of `w`, counts unkeyed owned candidates,
+/// and collects any fail-closed causes raised during list formation
+/// (post-`Output` ownership/inclusion taints pushed to `w.taints`, unit
+/// causes, aborts, ownership cycles, or unkeyed candidates/openings).
 ///
 /// Only runs under the empty rule table (`Options::owned_lists` on). Restores
-/// `w.bytes` and `w.owned_state.query` before returning so the walk's state is
+/// `w.bytes`, `w.owned_state.query`, `w.owned_state.cycles`, `w.taints`,
+/// `w.unit.cause`, and `w.aborts` before returning so the walk's state is
 /// unchanged.
-pub(crate) fn lists(w: &mut Walk<'_>) -> (Vec<OwnedList>, u64) {
+pub(crate) fn lists(w: &mut Walk<'_>) -> (Vec<OwnedList>, u64, Vec<Cause>) {
     if !w.rules.is_empty() {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, Vec::new());
     }
+    lists_with(w, |_| {})
+}
+
+/// Inner driver of [`lists`], accepting a post-collection hook used by unit
+/// tests to inject post-`Output` taints/causes as ownership/inclusion checks
+/// (such as WP-180's missing-inclusions or skipped-group taints) do.
+fn lists_with(
+    w: &mut Walk<'_>,
+    after_collect: impl FnOnce(&mut Walk<'_>),
+) -> (Vec<OwnedList>, u64, Vec<Cause>) {
     // Inert: put back everything this pass may touch on `Walk`.
     let bytes = w.bytes;
     let query = w.owned_state.query;
+    let taints_before = w.taints.len();
+    let aborts_before = w.aborts;
+    let cycles_before = w.owned_state.cycles;
     w.owned_state.query = true;
 
     let mut ns_keys: HashMap<DeclId, Option<Key>> = HashMap::new();
     let mut by_file: BTreeMap<Vec<u8>, HashMap<Digest, SpaceAcc>> = BTreeMap::new();
+    let mut causes: Vec<Cause> = Vec::new();
 
-    collect_openings(w, &mut by_file, &mut ns_keys);
-    let unkeyed = collect_candidates(w, &mut by_file, &mut ns_keys);
+    let opening_unkeyed = collect_openings(w, &mut by_file, &mut ns_keys, &mut causes);
+    let cand_unkeyed = collect_candidates(w, &mut by_file, &mut ns_keys, &mut causes);
+    after_collect(w);
+    let unkeyed = opening_unkeyed + cand_unkeyed;
 
+    // Drain any taint pushed during owned-list formation (e.g. WP-180 missing
+    // inclusions or skipped-group taints) so no cause is silently dropped
+    // after `Output` was built, and restore `w.taints` for inertness.
+    for (_, cause) in w.taints.drain(taints_before..) {
+        causes.push(cause);
+    }
+    if w.aborts > aborts_before {
+        causes.push(Cause::Unaccounted("owned_lists/abort"));
+    }
+    if w.owned_state.cycles > cycles_before {
+        causes.push(Cause::Unaccounted("owned_lists/ownership-cycle"));
+    }
+
+    w.aborts = aborts_before;
+    w.owned_state.cycles = cycles_before;
     w.owned_state.query = query;
     w.bytes = bytes;
 
-    (finish_lists(w, by_file), unkeyed)
+    causes.sort();
+    causes.dedup();
+
+    (finish_lists(w, by_file), unkeyed, causes)
 }
 
 /// Scans `w.ast.decls` for owned namespace openings (`Walk::in_owned_file`)
@@ -99,7 +138,9 @@ fn collect_openings(
     w: &mut Walk<'_>,
     by_file: &mut BTreeMap<Vec<u8>, HashMap<Digest, SpaceAcc>>,
     ns_keys: &mut HashMap<DeclId, Option<Key>>,
-) {
+    causes: &mut Vec<Cause>,
+) -> u64 {
+    let mut unkeyed = 0u64;
     for d in w.ast.decls.ids() {
         if w.ast.decls.get(d).kind() != DeclKind::Namespace {
             continue;
@@ -110,12 +151,16 @@ fn collect_openings(
         let Some(file) = w.decl_file(d) else { continue };
         let ns = w.entity(d);
         let file_map = by_file.entry(file).or_default();
-        if let Some(id) = ensure_space(w, file_map, ns, ns_keys)
-            && let Some(acc) = file_map.get_mut(&id)
-        {
-            acc.opened = true;
+        if let Some(id) = ensure_space(w, file_map, ns, ns_keys) {
+            if let Some(acc) = file_map.get_mut(&id) {
+                acc.opened = true;
+            }
+        } else {
+            unkeyed += 1;
+            causes.push(Cause::Unaccounted("owned_lists/space-chain"));
         }
     }
+    unkeyed
 }
 
 /// Scans `w.keys` in deterministic entity order, recording every owned
@@ -124,6 +169,7 @@ fn collect_candidates(
     w: &mut Walk<'_>,
     by_file: &mut BTreeMap<Vec<u8>, HashMap<Digest, SpaceAcc>>,
     ns_keys: &mut HashMap<DeclId, Option<Key>>,
+    causes: &mut Vec<Cause>,
 ) -> u64 {
     let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
     entities.sort_by_key(|&(e, _)| e.index());
@@ -165,9 +211,10 @@ fn collect_candidates(
             // reads again, memoised. The branches stay as the spec's count
             // of "an entity whose key cannot be formed", should the key
             // rules gain an error.
-            KeyRes::None(_) => {
+            KeyRes::None(cause) => {
                 if w.candidate_namespace(e).is_some() && w.owned(e) {
                     unkeyed += 1;
+                    causes.push(cause.unwrap_or(Cause::Unaccounted("owned_lists/unkeyed")));
                 }
                 continue;
             }
@@ -183,6 +230,7 @@ fn collect_candidates(
             let file_map = by_file.entry(file).or_default();
             let Some(ns_id) = ensure_space(w, file_map, ns, ns_keys) else {
                 unkeyed += 1;
+                causes.push(Cause::Unaccounted("owned_lists/space-chain"));
                 continue;
             };
             if let Some(acc) = file_map.get_mut(&ns_id) {
@@ -205,12 +253,15 @@ fn collect_candidates(
             }
             if !can_build_space_chain(w, ns, ns_keys) {
                 unkeyed += 1;
+                causes.push(Cause::Unaccounted("owned_lists/space-chain"));
                 continue;
             }
             for (file, d) in first_in_file {
                 let (line, column) = line_col(w, d);
                 let file_map = by_file.entry(file).or_default();
                 let Some(ns_id) = ensure_space(w, file_map, ns, ns_keys) else {
+                    unkeyed += 1;
+                    causes.push(Cause::Unaccounted("owned_lists/space-chain"));
                     continue;
                 };
                 if let Some(acc) = file_map.get_mut(&ns_id) {
@@ -441,8 +492,10 @@ mod tests {
             assert_eq!(w.bytes, 0);
             // `w.keys` is empty, so `resolve_ns_key` on `b` triggers `w.key(a)`
             // which bumps `w.bytes`; `lists` must put `w.bytes` back to 0.
-            let (lists, _) = super::lists(&mut w);
+            let (lists, unkeyed, causes) = super::lists(&mut w);
             assert!(!lists.is_empty());
+            assert_eq!(unkeyed, 0);
+            assert!(causes.is_empty());
             assert_eq!(w.bytes, 0, "owned_lists::lists must restore Walk::bytes");
             assert!(!w.owned_state.query, "owned_lists::lists must restore OwnedState::query");
         });
@@ -450,7 +503,7 @@ mod tests {
     }
 
     /// An owned namespace member whose key could not be formed (`KeyRes::None`)
-    /// is counted in `owned_unkeyed` (WP-172 S3 / R7).
+    /// is counted in `owned_unkeyed` and recorded in `owned_causes` (WP-172 S3 / R7).
     #[test]
     fn counts_unkeyed_owned_member() {
         let snippet = slip_kiln::snippet::Snippet {
@@ -490,15 +543,75 @@ mod tests {
                 .expect("owned namespace var");
             let entity = w.entity(var);
             w.keys.insert(entity, KeyRes::None(None));
-            let (lists, unkeyed) = super::lists(&mut w);
+            let (lists, unkeyed, causes) = super::lists(&mut w);
             assert_eq!(
                 unkeyed, 1,
                 "owned namespace member with KeyRes::None must count as unkeyed"
             );
+            assert_eq!(causes, vec![crate::Cause::Unaccounted("owned_lists/unkeyed")]);
             assert_eq!(lists.len(), 1);
             assert_eq!(lists[0].spaces.len(), 1);
             assert!(lists[0].spaces[0].wide.is_empty());
             assert!(lists[0].spaces[0].local.is_empty());
+        });
+        got.unwrap();
+    }
+
+    /// WP-180 / WP-172 Stage 2 fail-closed requirement: causes pushed onto
+    /// `Walk::taints`, `Walk::unit.cause`, `Walk::aborts`, or
+    /// `OwnedState::cycles` while `owned_lists::lists` runs (after `Output`
+    /// has already been built — e.g. missing inclusions or skipped-group
+    /// taints) MUST be returned in `owned_causes` and NEVER dropped, while
+    /// restoring `Walk`'s state for inertness.
+    #[test]
+    fn captures_post_output_taints_and_aborts_into_owned_causes() {
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", "namespace ns { int x = 1; }\n")],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
+        let got = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+            let paths: Vec<Vec<u8>> = p
+                .sm
+                .file_ids()
+                .map(|f| {
+                    p.path(f).map(|s: &str| format!("/case/{s}").into_bytes()).unwrap_or_default()
+                })
+                .collect();
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let rules = RuleTable::empty();
+            let mut w = Walk::new(&input, &rules);
+            w.read_only = ReadOnly::NO_FILE;
+            // Pre-existing taint before `lists` must stay untouched on `w.taints`
+            // and must not leak into `owned_causes`.
+            let pre_taint = crate::Cause::Unaccounted("pre/existing");
+            w.taints.push((None, pre_taint));
+            let (_, unkeyed, causes) = super::lists_with(&mut w, |w| {
+                w.taints.push((None, crate::Cause::Unaccounted("owned/missing-inclusions")));
+                w.taints.push((None, crate::Cause::Unaccounted("owned/skipped-group")));
+                w.aborts += 1;
+                w.owned_state.cycles += 1;
+            });
+            assert_eq!(unkeyed, 0);
+            assert!(causes.contains(&crate::Cause::Unaccounted("owned/missing-inclusions")));
+            assert!(causes.contains(&crate::Cause::Unaccounted("owned/skipped-group")));
+            assert!(causes.contains(&crate::Cause::Unaccounted("owned_lists/abort")));
+            assert!(causes.contains(&crate::Cause::Unaccounted("owned_lists/ownership-cycle")));
+            assert!(!causes.contains(&pre_taint), "pre-existing taint must not leak");
+            // Walk state restored for structural inertness.
+            assert_eq!(w.taints, vec![(None, pre_taint)]);
+            assert_eq!(w.aborts, 0);
+            assert_eq!(w.owned_state.cycles, 0);
         });
         got.unwrap();
     }

@@ -26,10 +26,11 @@ use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::formats::content_id;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::transform::{Ownership, is_canonical};
-use slip_model::{Digest, Observer, Phase};
+use slip_model::{Digest, Observer, Phase, Plan};
 
 use crate::args::{DeclareArgs, ImageArgs};
 use crate::commands::{self, Failure};
+use crate::enumerate::EnumeratedRun;
 use crate::image::{Image, Side};
 use crate::status;
 
@@ -61,6 +62,15 @@ pub enum Line {
     /// or whole namespace that was already in the target namespace before
     /// the edit.
     Existing(Entity),
+    /// `enumerate` (`spec/verify.md` §2.3, WP-172): enumerate owned entities
+    /// from the store's round-0 map shards.
+    Enumerate,
+    /// `members <entity>` (`spec/verify.md` §2.3, WP-172): a namespace not
+    /// listed whole by `enumerate`; its members are listed instead.
+    Members(Entity),
+    /// `unlisted <entity>` (`spec/verify.md` §2.3, WP-172): an entity, or a
+    /// namespace with all it holds, that `enumerate` does not list.
+    Unlisted(Entity),
 }
 
 /// The errors of `spec/verify.md` §2.3.
@@ -183,6 +193,14 @@ fn line(text: &str) -> Result<Option<Line>, String> {
         "removed" => one(Line::Removed),
         "kept" => one(Line::Kept),
         "existing" => one(Line::Existing),
+        "enumerate" => {
+            if !rest.is_empty() {
+                return Err("`enumerate` takes no arguments".to_owned());
+            }
+            Ok(Some(Line::Enumerate))
+        }
+        "members" => one(Line::Members),
+        "unlisted" => one(Line::Unlisted),
         "relocate" => {
             if rest.is_empty() {
                 return Err("a missing entity after `relocate`".to_owned());
@@ -222,6 +240,18 @@ pub fn read(text: &str) -> Result<Vec<(u64, Line)>, LineError> {
             out.push((n, l));
         }
     }
+    let has_enumerate = out.iter().any(|(_, l)| matches!(l, Line::Enumerate));
+    if !has_enumerate
+        && let Some((n, l)) =
+            out.iter().find(|(_, l)| matches!(l, Line::Members(_) | Line::Unlisted(_)))
+    {
+        let word = match l {
+            Line::Members(_) => "members",
+            Line::Unlisted(_) => "unlisted",
+            _ => unreachable!(),
+        };
+        return Err(error(*n, ErrorKind::Syntax, format!("{word} without enumerate")));
+    }
     Ok(out)
 }
 
@@ -257,6 +287,12 @@ pub struct Resolved {
     /// Local entities from `existing` lines, strictly ascending by
     /// `(key, file)` (WP-144).
     pub existing_local: Vec<ExistingLocal>,
+    /// Whether an `enumerate` line was given (WP-172).
+    pub enumerate: bool,
+    /// Namespaces from `members` lines, sorted, no two equal (WP-172).
+    pub members: Vec<Digest>,
+    /// Entities or namespaces from `unlisted` lines, sorted, no two equal (WP-172).
+    pub unlisted: Vec<Digest>,
     /// The `relocate` lines, ascending, that are accepted and write no
     /// rule: an entity with C language linkage moved without a new name,
     /// which changes no key (`spec/verify.md` §2.3).
@@ -746,6 +782,16 @@ struct ExistingState {
     local: BTreeSet<ExistingLocal>,
     local_keys: BTreeSet<Digest>,
     namespaces: Vec<(u64, String, Key)>,
+    given_names: HashMap<Digest, String>,
+}
+
+/// Extra resolution metadata used only by the `slip declare` command when
+/// `enumerate` is present (`given` display names for `--existing-list`, and
+/// enclosing namespaces of non-namespace `unlisted` entities).
+#[derive(Default)]
+struct EnumerateMeta {
+    given_names: HashMap<Digest, String>,
+    unlisted_parents: BTreeSet<Digest>,
 }
 
 /// Validates and inserts a local `existing` entity's `(key, file)` entries
@@ -896,15 +942,74 @@ fn resolve_existing(
                 format!("a second `existing` line for `{}`", e.text),
             ));
         }
+        out.given_names.entry(first.id).or_insert_with(|| first.name.clone());
         out.namespaces.push((n, e.text.clone(), k));
     } else if matching.iter().any(|r| r.local) {
         record_existing_local(n, e, first.id, &matching, out)?;
+        out.given_names.entry(first.id).or_insert_with(|| first.name.clone());
     } else if !out.keys.insert(first.id) {
         return Err(error(
             n,
             ErrorKind::Duplicate,
             format!("a second `existing` line for `{}`", e.text),
         ));
+    } else {
+        out.given_names.entry(first.id).or_insert_with(|| first.name.clone());
+    }
+    Ok(())
+}
+
+/// Resolves one `members <entity>` line in `pre` (`spec/verify.md` §2.3,
+/// WP-172): must name a namespace; duplicates are `Duplicate`.
+fn resolve_members(
+    n: u64,
+    e: &Entity,
+    pre: &Index<'_>,
+    members: &mut BTreeSet<Digest>,
+) -> Result<(), LineError> {
+    let r = resolve_in(e, pre, "pre-images").map_err(|(k, d)| error(n, k, d))?;
+    let Some(k) = r.key.as_ref() else { unreachable!("resolve_in gives a record with a Key") };
+    if k.kind != KeyKind::Namespace {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!("`{}` is not a namespace: `members` applies to namespaces only", e.text),
+        ));
+    }
+    if !members.insert(r.id) {
+        return Err(error(
+            n,
+            ErrorKind::Duplicate,
+            format!("a second `members` line for `{}`", e.text),
+        ));
+    }
+    Ok(())
+}
+
+/// Resolves one `unlisted <entity>` line in `pre` (`spec/verify.md` §2.3,
+/// WP-172): an entity or namespace; duplicates are `Duplicate`. Records the
+/// enclosing namespace of any non-namespace entity so enumeration expands
+/// that namespace instead of listing it whole.
+fn resolve_unlisted(
+    n: u64,
+    e: &Entity,
+    pre: &Index<'_>,
+    unlisted: &mut BTreeSet<Digest>,
+    unlisted_parents: &mut BTreeSet<Digest>,
+) -> Result<(), LineError> {
+    let r = resolve_in(e, pre, "pre-images").map_err(|(k, d)| error(n, k, d))?;
+    let Some(k) = r.key.as_ref() else { unreachable!("resolve_in gives a record with a Key") };
+    if !unlisted.insert(r.id) {
+        return Err(error(
+            n,
+            ErrorKind::Duplicate,
+            format!("a second `unlisted` line for `{}`", e.text),
+        ));
+    }
+    if k.kind != KeyKind::Namespace
+        && let Parent::Unit(pid) = k.parent
+    {
+        unlisted_parents.insert(pid);
     }
     Ok(())
 }
@@ -939,13 +1044,22 @@ fn finish_existing(
 /// `RuleTable` has no insertion, so the table a `relocate` line's parent is
 /// mapped by is built again from the rules above it, and only when that
 /// line has a parent and a rule was added since.
-#[allow(clippy::too_many_lines, reason = "file-order error tracking across line kinds")]
 pub fn resolve_with(
     lines: &[(u64, Line)],
     pre: &[Record],
     post: &[Record],
     facts: &Facts,
 ) -> Result<Resolved, LineError> {
+    resolve_with_meta(lines, pre, post, facts).map(|(r, _)| r)
+}
+
+#[allow(clippy::too_many_lines, reason = "file-order error tracking across line kinds")]
+fn resolve_with_meta(
+    lines: &[(u64, Line)],
+    pre: &[Record],
+    post: &[Record],
+    facts: &Facts,
+) -> Result<(Resolved, EnumerateMeta), LineError> {
     let (pre, post) = (Index::new(pre), Index::new(post));
     let (mut rules, mut unwritten, mut looked) = (Vec::new(), Vec::new(), Vec::new());
     let (mut matches, mut produced) = (BTreeSet::new(), BTreeMap::new());
@@ -953,6 +1067,10 @@ pub fn resolve_with(
     let (mut table, mut stale) = (RuleTable::empty(), false);
     let (mut changed, mut removed) = (BTreeSet::new(), BTreeSet::new());
     let mut existing = ExistingState::default();
+    let mut enumerate_line: Option<u64> = None;
+    let mut members: BTreeSet<Digest> = BTreeSet::new();
+    let mut unlisted: BTreeSet<Digest> = BTreeSet::new();
+    let mut unlisted_parents: BTreeSet<Digest> = BTreeSet::new();
     let mut target_parents: Vec<Parent> = Vec::new();
     let mut first_err: Option<LineError> = None;
     let mut relocate_ns_failed = false;
@@ -1089,6 +1207,26 @@ pub fn resolve_with(
                     record_err(&mut first_err, e);
                 }
             }
+            Line::Enumerate => {
+                if enumerate_line.is_some() {
+                    record_err(
+                        &mut first_err,
+                        error(n, ErrorKind::Duplicate, "a second `enumerate` line"),
+                    );
+                } else {
+                    enumerate_line = Some(n);
+                }
+            }
+            Line::Members(e) => {
+                if let Err(e) = resolve_members(n, e, &pre, &mut members) {
+                    record_err(&mut first_err, e);
+                }
+            }
+            Line::Unlisted(e) => {
+                if let Err(e) = resolve_unlisted(n, e, &pre, &mut unlisted, &mut unlisted_parents) {
+                    record_err(&mut first_err, e);
+                }
+            }
             Line::Created(_) | Line::Kept(_) => {}
         }
     }
@@ -1103,17 +1241,31 @@ pub fn resolve_with(
     {
         record_err(&mut first_err, e);
     }
+    if let Some(en) = enumerate_line
+        && !relocate_ns_failed
+        && !table.rules().iter().any(|r| r.kind == KeyKind::Namespace)
+    {
+        record_err(
+            &mut first_err,
+            error(en, ErrorKind::Refused, "enumerate without a namespace rule"),
+        );
+    }
     if let Some(e) = first_err {
         return Err(e);
     }
-    Ok(Resolved {
+    let meta = EnumerateMeta { given_names: existing.given_names, unlisted_parents };
+    let resolved = Resolved {
         rules: table,
         changed: changed.into_iter().collect(),
         removed: removed.into_iter().collect(),
         existing: existing.keys.into_iter().collect(),
         existing_local: existing.local.into_iter().collect(),
+        enumerate: enumerate_line.is_some(),
+        members: members.into_iter().collect(),
+        unlisted: unlisted.into_iter().collect(),
         unwritten,
-    })
+    };
+    Ok((resolved, meta))
 }
 
 /// `post_mapped`: the post-images' records under `resolved.rules` (and its
@@ -1155,10 +1307,12 @@ pub fn finish(
 pub(crate) const MAX_SELECTED: usize = 64;
 
 /// What `declare` and `units` work over: the store (opened shared), the
-/// plan's selected observers and the image, every path made absolute.
+/// plan, its selected observers and the image, every path made absolute.
 pub(crate) struct InProcess {
     /// Kept open (shared) while the command runs.
-    _store: Store,
+    pub(crate) store: Store,
+    pub(crate) plan: Plan,
+    pub(crate) plan_id: Digest,
     pub(crate) observers: Vec<Observer>,
     pub(crate) image: Image,
 }
@@ -1179,7 +1333,7 @@ impl InProcess {
         let store = commands::open_store(&absolute(store)?, Access::Shared)?;
         // A plan given as a file is read here, before any parse changes the
         // current directory.
-        let (plan, _) = commands::load_plan_for_kiln(&store, plan)?;
+        let (plan, plan_id) = commands::load_plan_for_kiln(&store, plan)?;
         let image =
             Image::from_args(image).map_err(|e| Failure::Input(format!("{command}: {e}")))?;
         let observers = commands::select(&plan.observers, only, limit);
@@ -1191,7 +1345,7 @@ impl InProcess {
                 plan.observers.len()
             )));
         }
-        Ok(InProcess { _store: store, observers, image })
+        Ok(InProcess { store, plan, plan_id, observers, image })
     }
 
     /// The unit records (`slip_digest::records`) of `side` of `o` under
@@ -1348,9 +1502,14 @@ fn warn_uncovered(files: &Ownership, read: &BTreeSet<Vec<u8>>, err: &mut dyn Wri
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "command orchestration across parse, enumerate, and write"
+)]
 fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> commands::Result<u8> {
     let from = absolute(&a.from)?;
     let target = absolute(&a.out)?;
+    let existing_list_target = a.existing_list.as_deref().map(absolute).transpose()?;
     let bytes =
         std::fs::read(&from).map_err(|e| Failure::Input(format!("{}: {e}", a.from.display())))?;
     let text = std::str::from_utf8(&bytes).map_err(|e| {
@@ -1365,6 +1524,13 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
         Ok(lines) => lines,
         Err(e) => return Ok(line_error(&e, err)),
     };
+    let has_enumerate = lines.iter().any(|(_, l)| matches!(l, Line::Enumerate));
+    if a.existing_list.is_some() && !has_enumerate {
+        return Err(Failure::Usage("`--existing-list` needs an `enumerate` line".to_owned()));
+    }
+    if a.members_only && !has_enumerate {
+        return Err(Failure::Usage("`--members-only` needs an `enumerate` line".to_owned()));
+    }
     // The run's files (`spec/verify.md` §2.1, §2.3): a rule renames owned
     // entities only, so a `relocate` line needs them, and there is no
     // default (knowing less never accepts more; "the roots" by default
@@ -1422,13 +1588,44 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     if let Some(files) = files.as_ref() {
         warn_uncovered(files, &read, err);
     }
-    let resolved = match resolve_with(&lines, &pre.records, &post.records, &facts) {
+    let (mut resolved, meta) = match resolve_with_meta(&lines, &pre.records, &post.records, &facts)
+    {
         Ok(r) => r,
         Err(e) => return Ok(line_error(&e, err)),
     };
     for n in &resolved.unwritten {
         let _ = writeln!(err, "slip: note: {}:{n}: {UNWRITTEN}", a.from.display());
     }
+
+    // WP-172: when `enumerate` is present, read every observer's round-0 map
+    // shard from the store and enumerate existing entries BEFORE resolving
+    // `created` / `kept` in `post_mapped`. On any error nothing is written.
+    let enumerated_run: Option<EnumeratedRun> = if resolved.enumerate {
+        let Some(ref own) = files else {
+            unreachable!("enumerate requires a namespace rule, which requires --owned");
+        };
+        let mut effective_members: BTreeSet<Digest> = resolved.members.iter().copied().collect();
+        effective_members.extend(&meta.unlisted_parents);
+        let members_vec: Vec<Digest> = effective_members.into_iter().collect();
+        let erun = crate::enumerate::run(
+            &run.store,
+            &run.plan,
+            &run.plan_id,
+            own,
+            &resolved.rules,
+            &resolved.existing,
+            &resolved.existing_local,
+            &members_vec,
+            &resolved.unlisted,
+            a.members_only,
+            a.jobs,
+        )?;
+        resolved.existing.clone_from(&erun.result.existing);
+        resolved.existing_local.clone_from(&erun.result.existing_local);
+        Some(erun)
+    } else {
+        None
+    };
 
     // The post-images under the rules (and `existing` lists) the file gives,
     // for `created` and `kept` lines.
@@ -1462,7 +1659,25 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     // §2 rule 6: a second encoding of the empty table is refused). Without
     // a rule the options were checked above and are not written.
     let files = if declared.rules().rules().is_empty() { None } else { files };
-    write_declared(&declared.with_files(files), &target, &a.out, out)?;
+    let declared = declared.with_files(files);
+    let decl_bytes = declared.to_bytes();
+    let decl_id = content_id(&decl_bytes)
+        .unwrap_or_else(|e| unreachable!("a Declared encodes as a valid DECL: {e}"));
+
+    if let (Some(list_path), Some(shown_list), Some(erun)) =
+        (&existing_list_target, &a.existing_list, &enumerated_run)
+    {
+        let text = erun.format_review(&meta.given_names);
+        write_beside(list_path, text.as_bytes())
+            .map_err(|e| Failure::Input(format!("{}: {e}", shown_list.display())))?;
+    }
+    if let Some(erun) = &enumerated_run {
+        let rec = erun.record();
+        run.store
+            .publish_existing(&decl_id, &rec.to_bytes())
+            .map_err(|e| commands::store_failure(run.store.root(), &e))?;
+    }
+    write_declared(&declared, &decl_bytes, decl_id, enumerated_run.as_ref(), &target, &a.out, out)?;
     Ok(status::OK)
 }
 
@@ -1470,15 +1685,14 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
 /// summary lines of `spec/exec.md` §8.8 on `out`.
 fn write_declared(
     declared: &Declared,
+    bytes: &[u8],
+    id: Digest,
+    enumerated: Option<&EnumeratedRun>,
     target: &Path,
     shown: &Path,
     out: &mut dyn Write,
 ) -> commands::Result<()> {
-    let bytes = declared.to_bytes();
-    let id = content_id(&bytes)
-        .unwrap_or_else(|e| unreachable!("a Declared encodes as a valid DECL: {e}"));
-    write_beside(target, &bytes)
-        .map_err(|e| Failure::Input(format!("{}: {e}", shown.display())))?;
+    write_beside(target, bytes).map_err(|e| Failure::Input(format!("{}: {e}", shown.display())))?;
     let _ = writeln!(out, "declared {id}");
     let _ = writeln!(out, "rules {} {}", declared.rules_id(), declared.rules().rules().len());
     let _ = writeln!(out, "changed {}", declared.changed().len());
@@ -1488,6 +1702,14 @@ fn write_declared(
     if !declared.existing().is_empty() || !declared.existing_local().is_empty() {
         let _ = writeln!(out, "existing {}", declared.existing().len());
         let _ = writeln!(out, "existing_local {}", declared.existing_local().len());
+    }
+    if let Some(erun) = enumerated {
+        let rec = erun.record();
+        let _ = writeln!(
+            out,
+            "enumerated {} {} {} from {} lists of {} observers, {} without an ok map shard",
+            rec.whole, rec.keys, rec.local, rec.lists, rec.observers, rec.skipped
+        );
     }
     Ok(())
 }

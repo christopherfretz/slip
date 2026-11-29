@@ -856,12 +856,12 @@ moves a key away from the pre-image's (a finding):
   an entry for one matches nothing and is reported unused, §9.2). Unless
   a namespace around it is listed (below), it is **existing iff, for
   every declaration of it, the class that declaration was instantiated
-  in is existing**: climbing from the
-  declaration's lexical class, out of each class specialisation to its
-  template and out of each member class to the class around it, the
-  first class or class template keyed directly under a namespace
-  (`Walk::instantiating_class`: `S` for `S<int>`; `Outer` for
-  `Outer<int>::Inner` and `Outer<int>::Inner<long>`; `C` for
+  in is existing**: starting from the declaration's lexical class and
+  climbing semantic contexts (`ctx()`), out of each class specialisation
+  to its template and out of each member class to its semantically
+  enclosing class, the first class or class template keyed directly
+  under a namespace (`Walk::instantiating_class`: `S` for `S<int>`;
+  `Outer` for `Outer<int>::Inner` and `Outer<int>::Inner<long>`; `C` for
   `C::N<int>`). Its members are keyed under its key at any depth, so a
   rule reaches the class it was instantiated in only through that
   class, and the friend is in that class's namespace. A friend of a moved
@@ -906,6 +906,18 @@ moves a key away from the pre-image's (a finding):
   members also exist in it, it gets a view unit in the mapped view,
   named `legacy (the moved part of acme)` (`digest.md` §3.4; provisional
   wording).
+- **Enclosing-namespace rows follow the entity's view** (WP-209). Any
+  row of a unit's stream that writes an enclosing namespace scope
+  (`ColdDeclData::lexical_ctx`, for an out-of-line definition written
+  inside a namespace opening) writes that namespace in the same view —
+  mapped or unmapped — as the entity's semantic parent chain uses for
+  its enclosing namespaces (`Walk::key_namespace_view`), never in the
+  namespace's own view. When a moved class defines a member inside an
+  opening of a staying namespace (`acme` holding an existing entity),
+  `lexical_ctx` writes the mapped view (`legacy`), matching the
+  pre-image; when an existing or dependency class does, it writes the
+  unmapped view (`acme`); any real lexical change (moving to file scope,
+  to another opening, or into an unmoved namespace) still differs.
 - **Who may write stays `owned`.** `mapped(e) := owned(e) && !existing(e)`
   governs rule 1, rule 2, `ns_table`'s member view, and R1's `route`.
   Everything about who may write (`decide_owned`, `only_by_inclusion`,
@@ -935,9 +947,27 @@ moves a key away from the pre-image's (a finding):
 6. A reference from existing code that now names more than it did
    (`using namespace acme;` where `acme` gained moved members, under the
    key's other reading): WP-143's, unchanged.
-7. Enumeration at scale: listing every owned pre-image member of a shared
-   namespace across 10^5 observers requires map-phase enumeration or a
-   full parse (a separate package).
+7. **Closed by WP-172 (map-phase enumeration).** `slip parse --owned`
+   records per-file `OwnedList` blobs in section 43 of every `ok` map shard
+   (`spec/model.md` §8.12), and `slip declare` with an `enumerate` line
+   (§2.3, `spec/exec.md` §8.8) enumerates `Declared.existing` and
+   `Declared.existing_local` over every observer of the plan via two
+   order-independent passes (`slip_reduce::existing`), collapsing born-new
+   target namespaces to whole entries (W1–W6) while expanding shared or
+   amended namespaces to per-member entries.
+   - **What a generated list is:** a deterministic, complete enumeration of
+     every owned pre-image candidate that a namespace rule of the `DECL`
+     would otherwise rename, computed from the set of distinct `OwnedList`
+     blobs of the plan's round-0 `ok` map shards (with `v > 1` multi-blob
+     unions per file), plus any `existing` lines and minus any `unlisted`
+     amendments, in normal form.
+   - **What a generated list is not:** it is not in the trusted base of
+     verification (the keys remain a function of the post-image and the
+     `DECL`, identical in every observer, and a stale list is caught by
+     `<store>/existing/<declared id>` before verify starts and still fails
+     closed if run); it does not weaken limits 1–6 or 8; and an observer
+     without an `ok` map shard contributes nothing (counted in `skipped` and
+     reported on stdout and in `--existing-list`).
 8. A local existing entity whose file is renamed in the same run: its
    `Declared.existing_local` entry carries the pre-image subject path, so
    the post-image's new path does not match and the entity is keyed as
@@ -992,6 +1022,9 @@ created  <entity>
 removed  <entity>
 kept     <entity>
 existing <entity>
+enumerate
+members  <entity>
+unlisted <entity>
 ```
 
 - The first word is the keyword; blanks (spaces and tabs) separate it from
@@ -1021,8 +1054,8 @@ the one `KeyId` that every unit of that name (and kind, if given) has.
 |---|---|---|
 | `relocate`, its `<entity>` | the pre-images | none |
 | `relocate`, a non-empty `<parent>` | the post-images | none |
-| `changed`, `removed`, `existing` | the pre-images | none |
-| `created`, `kept` | the post-images | the rules (and `existing` lists) this file gives |
+| `changed`, `removed`, `existing`, `members`, `unlisted` | the pre-images | none |
+| `created`, `kept` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
 
 **The `existing` line** (WP-144). Names an owned entity or whole named
 namespace that was already in a target namespace before the edit (§2.1,
@@ -1053,6 +1086,30 @@ declaration in no file (or a non-canonical path), and any `existing` line
 in a file without a namespace rule (`existing without a namespace rule`)
 are `Refused`. A second `existing` line for one entity is `Duplicate`.
 Line order between `existing` and `relocate` does not matter.
+
+**The `enumerate`, `members`, and `unlisted` lines** (WP-172 Stage 2).
+
+- `enumerate` takes nothing after the keyword and may appear at most once
+  (`Duplicate`). A file with `enumerate` and no `relocate` line that gives
+  a namespace rule is `Refused` (`enumerate without a namespace rule`).
+  When present, `slip declare` enumerates `Declared.existing` and
+  `Declared.existing_local` from the plan's round-0 map shards
+  (`spec/exec.md` §8.8, `slip_reduce::existing`) and unions them with any
+  explicit `existing` lines in normal form (dropping entries covered by a
+  whole-namespace entry) **before** resolving `created` and `kept` in
+  post-images.
+- `members <entity>` names a namespace (resolved in the pre-images with no
+  rules) that `enumerate` must not list whole (W5), enumerating its members
+  instead. Without `enumerate` it is `Syntax` (`members without enumerate`);
+  naming a non-namespace is `Refused`; a second line for one namespace is
+  `Duplicate`.
+- `unlisted <entity>` names an entity or a namespace (resolved in the
+  pre-images with no rules) that `enumerate` omits (for a namespace,
+  climbing to all spaces and entries beneath it; for a non-namespace entity
+  inside a namespace that would otherwise be listed whole, expanding its
+  enclosing namespace to members so only the named entity is omitted).
+  Without `enumerate` it is `Syntax` (`unlisted without enumerate`); a
+  second line for one entity is `Duplicate`.
 
 **The rule of a `relocate` line.** Let `K = (parent, kind, name, disc)` be
 the `Key` of `<entity>`, and `P'` the new parent: `root` for an empty

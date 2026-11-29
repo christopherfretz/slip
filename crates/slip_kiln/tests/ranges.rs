@@ -1849,12 +1849,52 @@ fn pair_sides(dir: &Path, support: &[(String, String)]) -> Vec<Source> {
     sides
 }
 
-/// Test 4 (and 6) over every expression of every snippet of the digest's
-/// pair tests, both sides. `SLIP_TEST_THREADS` threads (at most 4 by
-/// default), as the pair runners.
-#[test]
-fn s5_4_test4_property_over_digest_pair_tests() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../slip_digest/tests");
+/// Number of shards into which the digest pair-test property check is split
+/// (`docs/wp/WP-206.md` item 2).
+const PAIR_SHARDS: usize = 16;
+
+/// 64-bit FNV-1a hash: stable across processes and Rust versions.
+fn stable_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn digest_tests_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../slip_digest/tests")
+}
+
+/// Every pair-test directory under `tests`, paired with its `/`-separated
+/// path relative to `tests`, sorted.
+fn digest_pair_dirs(tests: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = PAIR_ROOTS
+        .iter()
+        .flat_map(|r| pair_dirs(&tests.join(r)))
+        .map(|dir| {
+            let rel = dir.strip_prefix(tests).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
+            (rel, dir)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn pair_shard_of(rel: &str) -> usize {
+    (stable_hash(rel.as_bytes()) as usize) % PAIR_SHARDS
+}
+
+fn pair_shard_dirs(tests: &Path, shard: usize) -> Vec<(String, PathBuf)> {
+    digest_pair_dirs(tests).into_iter().filter(|(rel, _)| pair_shard_of(rel) == shard).collect()
+}
+
+/// Test 4 (and 6) over every expression of every snippet in `shard` of the
+/// digest's pair tests, both sides. Libtest's threads run the 16 shards in
+/// parallel.
+fn run_digest_pair_shard(shard: usize) {
+    let tests = digest_tests_dir();
     let mut support: Vec<(String, String)> = Vec::new();
     for e in std::fs::read_dir(tests.join("support")).into_iter().flatten().flatten() {
         if let (Some(n), Ok(t)) =
@@ -1864,40 +1904,73 @@ fn s5_4_test4_property_over_digest_pair_tests() {
         }
     }
     support.sort();
-    let dirs: Vec<PathBuf> = PAIR_ROOTS.iter().flat_map(|r| pair_dirs(&tests.join(r))).collect();
-    assert!(dirs.len() > 1000, "found only {} pair-test directories", dirs.len());
-    let threads = test_threads();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let tallies: Vec<Tally> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut t = Tally::default();
-                    loop {
-                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(dir) = dirs.get(k) else { break };
-                        let label = dir.strip_prefix(&tests).unwrap_or(dir).display().to_string();
-                        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
-                            t.add(property(side, &format!("{label} side {n}")));
-                        }
-                    }
-                    t
-                })
-            })
-            .collect();
-        workers.into_iter().map(|w| w.join().unwrap()).collect()
-    });
+    let dirs = pair_shard_dirs(&tests, shard);
     let mut tally = Tally::default();
-    for t in tallies {
-        tally.add(t);
+    for (label, dir) in &dirs {
+        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+            tally.add(property(side, &format!("{label} side {n}")));
+        }
     }
     tally.failures.sort();
-    eprintln!("{} pair-test directories", dirs.len());
+    eprintln!("shard {shard:02}: {} pair-test directories", dirs.len());
     for n in &tally.notes {
         eprintln!("{n}");
     }
     eprint!("{}", tally.report());
     assert!(tally.failures.is_empty(), "{}\n{}", tally.failures.join("\n"), tally.report());
+}
+
+macro_rules! digest_pair_shards {
+    ($($name:ident => $idx:expr),+ $(,)?) => {
+        const ACTIVE_PAIR_SHARDS: &[usize] = &[$($idx),+];
+        $(
+            #[test]
+            fn $name() {
+                run_digest_pair_shard($idx);
+            }
+        )+
+    };
+}
+
+digest_pair_shards! {
+    s5_4_test4_property_over_digest_pair_tests_shard_00 => 0,
+    s5_4_test4_property_over_digest_pair_tests_shard_01 => 1,
+    s5_4_test4_property_over_digest_pair_tests_shard_02 => 2,
+    s5_4_test4_property_over_digest_pair_tests_shard_03 => 3,
+    s5_4_test4_property_over_digest_pair_tests_shard_04 => 4,
+    s5_4_test4_property_over_digest_pair_tests_shard_05 => 5,
+    s5_4_test4_property_over_digest_pair_tests_shard_06 => 6,
+    s5_4_test4_property_over_digest_pair_tests_shard_07 => 7,
+    s5_4_test4_property_over_digest_pair_tests_shard_08 => 8,
+    s5_4_test4_property_over_digest_pair_tests_shard_09 => 9,
+    s5_4_test4_property_over_digest_pair_tests_shard_10 => 10,
+    s5_4_test4_property_over_digest_pair_tests_shard_11 => 11,
+    s5_4_test4_property_over_digest_pair_tests_shard_12 => 12,
+    s5_4_test4_property_over_digest_pair_tests_shard_13 => 13,
+    s5_4_test4_property_over_digest_pair_tests_shard_14 => 14,
+    s5_4_test4_property_over_digest_pair_tests_shard_15 => 15,
+}
+
+/// WP-206 item 2: the union of all digest pair-test shards covers every
+/// snippet of the unsharded walk exactly once.
+#[test]
+fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
+    let tests = digest_tests_dir();
+    let all = digest_pair_dirs(&tests);
+    assert!(all.len() > 1000, "found only {} pair-test directories", all.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut total = 0usize;
+    for &shard in ACTIVE_PAIR_SHARDS {
+        let part = pair_shard_dirs(&tests, shard);
+        assert!(!part.is_empty(), "shard {shard} is empty");
+        total += part.len();
+        for (rel, _) in part {
+            assert!(seen.insert(rel.clone()), "snippet `{rel}` landed in more than one shard");
+        }
+    }
+    assert_eq!(total, all.len(), "sum of shard counts must equal unsharded walk");
+    let expected: HashSet<String> = all.into_iter().map(|(rel, _)| rel).collect();
+    assert_eq!(seen, expected, "union of shards must equal unsharded walk");
 }
 
 // ---------------------------------------------------------------------

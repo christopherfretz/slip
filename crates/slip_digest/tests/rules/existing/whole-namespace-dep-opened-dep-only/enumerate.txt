@@ -1,0 +1,2 @@
+differs: acme::newlib is opened only in read-only dep.h with no owned opening or owned members
+-extra-key acme::newlib

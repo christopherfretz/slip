@@ -1,0 +1,4 @@
+changed S
+changed S::friend Bx::g(int)
+added S::<friend Bx::g(int)>
+removed S::<friend Bx::g(int)>

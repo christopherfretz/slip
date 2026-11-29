@@ -348,7 +348,7 @@ pub(crate) struct OwnedState {
     pub(crate) cutters: BTreeSet<FileId>,
     /// Cycles met (an entity asked again while its ownership is being
     /// decided): what is decided while one is met is not memoised.
-    cycles: u64,
+    pub(crate) cycles: u64,
     /// Set by `records::facts` (`slip declare`), which asks ownership
     /// after a walk under the empty table: ownership does not depend on
     /// the table, and that walk's keys are not read for it.

@@ -1,0 +1,2 @@
+differs: chained rule acme => modern moves acme::m() while keeping acme::x() in target acme
++wide acme::m()

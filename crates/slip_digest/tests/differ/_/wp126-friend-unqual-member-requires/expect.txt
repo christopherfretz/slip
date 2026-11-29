@@ -1,0 +1,5 @@
+# pending
+# needs: kiln (act_on_friend_class_template discards the friend's own template-head and requires-clause unchecked in the enclosing-member branch, kiln_sema/src/decl.rs:11301,11315-11331)
+changed O::S
+added O::S::<friend O::In>
+removed O::S::<friend O::In>

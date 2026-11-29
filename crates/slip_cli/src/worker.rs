@@ -10,13 +10,13 @@
 //! (`Job.store` is, §2 "Path"). Its standard output carries protocol
 //! messages only: nothing here prints there.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::BuildHasher;
 use std::io::Write;
 use std::process::ExitCode;
 
-use slip_digest::map::{counters, map_unit, map_unit_owned, with_input};
-use slip_digest::{Detail, Options};
+use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
+use slip_digest::{Cause, Detail, Options};
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, Post, PostImage, ServeOptions, Task, serve};
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -117,16 +117,50 @@ fn owned_for_map<'a>(
     }
 }
 
+/// Counter name for a cause raised while forming owned lists
+/// (`spec/model.md` §8.12, WP-172 Stage 2).
+fn owned_cause_counter(cause: Cause) -> String {
+    match cause {
+        Cause::Unsupported(text) | Cause::Unaccounted(text) => {
+            format!("map.owned.cause.{}.{}", cause.name(), cause_word(text))
+        }
+        Cause::Pending(area) => format!("map.owned.cause.pending.{}", area.name()),
+        _ => format!("map.owned.cause.{}", cause.name()),
+    }
+}
+
 /// Encodes each `OwnedList`, publishes it via [`Store::publish_blob`] unless
 /// its content id is already in `published`, and returns section 43 with its
-/// six `map.owned.*` counters (`spec/model.md` §8.10, WP-172).
+/// `map.owned.*` counters (`spec/model.md` §8.12, WP-172).
+///
+/// Fail-closed: if `unkeyed > 0` or `owned_causes` is non-empty, no partial or
+/// tainted list blob is published (`lists` is empty), `map.owned.incomplete`
+/// is set to `1`, and each cause is counted under `map.owned.cause.<...>`.
 fn publish_owned_lists<S: BuildHasher>(
     store: &Store,
     files_id: Digest,
     lists: &[OwnedList],
     unkeyed: u64,
+    owned_causes: &[Cause],
     published: &mut HashSet<Digest, S>,
 ) -> Result<(OwnedLists, Vec<Counter>), String> {
+    if unkeyed > 0 || !owned_causes.is_empty() {
+        let mut by_name: BTreeMap<String, u64> = BTreeMap::from([
+            ("map.owned.bytes".to_owned(), 0),
+            ("map.owned.incomplete".to_owned(), 1),
+            ("map.owned.lists".to_owned(), 0),
+            ("map.owned.local".to_owned(), 0),
+            ("map.owned.spaces".to_owned(), 0),
+            ("map.owned.unkeyed".to_owned(), unkeyed),
+            ("map.owned.wide".to_owned(), 0),
+        ]);
+        for &cause in owned_causes {
+            *by_name.entry(owned_cause_counter(cause)).or_default() += 1;
+        }
+        let counters = by_name.into_iter().map(|(name, value)| Counter { name, value }).collect();
+        return Ok((OwnedLists { files: files_id, lists: Vec::new() }, counters));
+    }
+
     let mut ids: Vec<Digest> = Vec::with_capacity(lists.len());
     let mut spaces_total: u64 = 0;
     let mut wide_total: u64 = 0;
@@ -157,7 +191,7 @@ fn publish_owned_lists<S: BuildHasher>(
         ("map.owned.lists", ids.len() as u64),
         ("map.owned.local", local_total),
         ("map.owned.spaces", spaces_total),
-        ("map.owned.unkeyed", unkeyed),
+        ("map.owned.unkeyed", 0),
         ("map.owned.wide", wide_total),
     ]
     .iter()
@@ -371,6 +405,7 @@ fn map_shard(
                 files_id,
                 &output.owned_lists,
                 output.owned_unkeyed,
+                &output.owned_causes,
                 published,
             )?;
             shard.counters.extend(owned_counters);
@@ -823,6 +858,7 @@ mod tests {
             Digest([7; 32]),
             std::slice::from_ref(&list),
             0,
+            &[],
             &mut published,
         )
         .unwrap_err();
@@ -835,7 +871,8 @@ mod tests {
             &store,
             Digest([7; 32]),
             std::slice::from_ref(&list),
-            2,
+            0,
+            &[],
             &mut published,
         )
         .unwrap();
@@ -843,7 +880,47 @@ mod tests {
         assert!(published.contains(&sec.lists[0]));
         assert!(store.read_blob(&sec.lists[0]).unwrap().is_some());
         assert_eq!(counters.len(), 6);
-        assert_eq!(counters.iter().find(|c| c.name == "map.owned.unkeyed").unwrap().value, 2);
+        assert_eq!(counters.iter().find(|c| c.name == "map.owned.unkeyed").unwrap().value, 0);
+
+        // WP-172 Stage 2 / WP-180 fail-closed: incomplete lists (unkeyed > 0 or
+        // any owned_causes) must NOT publish blobs and must emit
+        // `map.owned.incomplete = 1` + `map.owned.cause.*`.
+        let mut pub_inc = std::collections::HashSet::new();
+        let (sec_inc, counters_inc) = super::publish_owned_lists(
+            &store,
+            Digest([7; 32]),
+            std::slice::from_ref(&list),
+            2,
+            &[
+                slip_digest::Cause::Unaccounted("owned/missing-inclusions"),
+                slip_digest::Cause::Unaccounted("owned/skipped-group"),
+            ],
+            &mut pub_inc,
+        )
+        .unwrap();
+        assert!(sec_inc.lists.is_empty(), "incomplete owned lists must not publish partial blobs");
+        assert!(pub_inc.is_empty());
+        assert_eq!(
+            counters_inc.iter().find(|c| c.name == "map.owned.incomplete").unwrap().value,
+            1
+        );
+        assert_eq!(counters_inc.iter().find(|c| c.name == "map.owned.unkeyed").unwrap().value, 2);
+        assert_eq!(
+            counters_inc
+                .iter()
+                .find(|c| c.name == "map.owned.cause.unaccounted.owned.missing_inclusions")
+                .unwrap()
+                .value,
+            1
+        );
+        assert_eq!(
+            counters_inc
+                .iter()
+                .find(|c| c.name == "map.owned.cause.unaccounted.owned.skipped_group")
+                .unwrap()
+                .value,
+            1
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
