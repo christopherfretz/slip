@@ -1477,7 +1477,7 @@ path**; shared #3)
 
 ### 17.4 Wave 2
 
-**M4-S0. The survey** (M; **critical path**; **early value**; shared
+**M4-S0 (WP-192). The survey** (M; **critical path**; **early value**; shared
 #1)
 - Does: round 0 and §11.1: the remaining raw facts (signatures,
   adl-uses, names, root-entities, shadows, directives with the
@@ -1496,7 +1496,7 @@ path**; shared #3)
 - STOP: fact blobs over 2 MB in total for any rung 1 observer.
 - Cost: within 10% of the census parse; rung 3 survey under 28 min.
 
-**M4-M1a. Moving declarations: dispositions and renames** (M;
+**M4-M1a (WP-193). Moving declarations: dispositions and renames** (M;
 **critical path**)
 - Does: M1, M2, M5, M6; the block dispositions from the fold;
   `macro_body` and `crossing` for block names; pin sets.
@@ -1512,7 +1512,7 @@ path**; shared #3)
   same bytes.
 - Cost: map within 10% of rename's on `lib/Support`.
 
-**M4-M1b. Wraps: the shared wrap and header-copy routine** (M;
+**M4-M1b (WP-194). Wraps: the shared wrap and header-copy routine** (M;
 **critical path**; shared #9)
 - Does: M3, M4, runs, the wrap across openings, header copies,
   `#include` at member level, macro-invocation members, the refusals
@@ -1536,7 +1536,7 @@ path**; shared #3)
   root's opening.
 - STOP: as M1a.
 
-**M4-R1a. The rule engine: R1 to R4, R7, R12** (M; **critical path**;
+**M4-R1a (WP-195). The rule engine: R1 to R4, R7, R12** (M; **critical path**;
 shared #6)
 - Does: the engine's interface and §6 for names found by ordinary
   lookup: the scope exemption R2(0), R2(a) to (d), R3, R4 with its
@@ -1559,7 +1559,7 @@ shared #6)
 - STOP: a rule that would have to guess what lookup does.
 - Cost: under 1 s per unit for 300,000 references.
 
-**M4-R1b. Capture: R5, R10, R11** (M; **critical path**; shared #6)
+**M4-R1b (WP-196). Capture: R5, R10, R11** (M; **critical path**; shared #6)
 - Does: `capture(F)`, `opcapture(F)` and `opcapture_all(F)` (R6b's
   interims) in the fold from the names, root-entities and shadows
   facts; their use by R2 to R4; S5, hidden friends' names and the
@@ -1583,7 +1583,7 @@ shared #6)
   rule is then too coarse for a populated destination: return the
   list).
 
-**M4-V1. The declared writer** (M; **TB**; **critical path**; shared
+**M4-V1 (WP-197). The declared writer** (M; **TB**; **critical path**; shared
 #7)
 - Does: §12.1: `rules`, `files`, `kept`, `existing`, `existing_local`
   from the basis, as `slip declare` lines; an interface 08's
