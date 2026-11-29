@@ -144,6 +144,16 @@ pub(crate) const DEPENDENT_BODY: Cause = Cause::Unsupported("operands/dependent-
 pub(crate) const PLACEHOLDER_CONSTRAINT: Cause =
     Cause::Unsupported("kiln/placeholder-constraint-spec-rows");
 
+/// A declaration instantiated from a pattern with a dependent type or
+/// template in its template-head (a non-type parameter's type, its
+/// placeholder's type-constraint: `template <C<typename T::X> auto V>`,
+/// `template <decltype(mk(T{})) *P>`) or in a deduction guide's
+/// explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
+/// round 7, WA-1): Kiln records no per-specialisation row for that name
+/// (`ledger::Ledger::gaps`), so what it binds to in the specialisation is
+/// not known. Kiln's K1 (rows for these entries) closes it.
+pub(crate) const TEMPLATE_HEAD: Cause = Cause::Unsupported("kiln/template-head-spec-rows");
+
 /// One operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
@@ -1536,8 +1546,10 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     } else {
         Triggers::default()
     };
-    if part.is_none() && book.gaps.contains(&e) {
-        out.push(Op::Unkept(PLACEHOLDER_CONSTRAINT));
+    if part.is_none()
+        && let Some(&cause) = book.gaps.get(&e)
+    {
+        out.push(Op::Unkept(cause));
     }
     let ledger::Ledger { rows, ranges, .. } = &mut book;
     for i in range {

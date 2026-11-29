@@ -18,6 +18,7 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType};
 use slip_kiln::kiln::source::Loc;
 
+use crate::Cause;
 use crate::walk::Walk;
 
 /// The part of a unit an entry is deferred to (L3): the part's stream,
@@ -84,7 +85,8 @@ pub(crate) struct Row {
 
 /// The index of the translation unit, built once ([`build`]): its rows
 /// sorted by unit, then entry (table order); L4's ranges per holder; the
-/// units that fail closed for [`super::PLACEHOLDER_CONSTRAINT`].
+/// units that fail closed, with their cause ([`super::PLACEHOLDER_CONSTRAINT`],
+/// [`super::TEMPLATE_HEAD`]).
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     pub rows: Vec<Row>,
@@ -94,11 +96,12 @@ pub(crate) struct Ledger {
     /// table, so that a specialisation's own row is decided on its pattern
     /// entry's holder (WP-156 fix round 5, the coordinator's ruling 2).
     pub ranges: HashMap<DeclId, Range>,
-    /// The units of the declarations instantiated from a pattern whose
-    /// placeholder's type-constraint names a dependent type or template
-    /// that has no per-specialisation row (the gap holders of [`holder_ranges`]): each fails
-    /// closed.
-    pub gaps: HashSet<DeclId>,
+    /// The units of the declarations instantiated from a gap holder of
+    /// [`holder_ranges`] (a pattern whose placeholder's type-constraint,
+    /// template-head or explicit-specifier names a dependent type or
+    /// template that has no per-specialisation row): each fails closed,
+    /// for the cause given.
+    pub gaps: HashMap<DeclId, Cause>,
 }
 
 /// One of L4's ranges: the first and last table index it covers, and the
@@ -335,11 +338,23 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     }
     rows.sort_by_key(|r| (r.unit, r.entry, r.spec));
     rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
-    let (ranges, gap) = holder_ranges(ast, &with_rows);
-    let mut gaps = HashSet::new();
-    for d in instances(ast, &gap) {
-        if let Some(u) = unit_of(w, d) {
-            gaps.insert(u);
+    let (ranges, gap, head_gap) = holder_ranges(ast, &with_rows);
+    let mut gaps = HashMap::new();
+    for (set, cause) in [(&gap, super::PLACEHOLDER_CONSTRAINT), (&head_gap, super::TEMPLATE_HEAD)] {
+        for d in instances(ast, set) {
+            if let Some(u) = unit_of(w, d) {
+                gaps.entry(u).or_insert(cause);
+            }
+        }
+    }
+    // An alias template has no instances (its uses are substituted): its
+    // own unit, where the rows of its uses are written, fails closed.
+    for &h in &head_gap {
+        let alias = |d: DeclId| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate;
+        if (alias(h) || ast.described_template(h).is_some_and(alias))
+            && let Some(u) = unit_of(w, h)
+        {
+            gaps.entry(u).or_insert(super::TEMPLATE_HEAD);
         }
     }
     Ledger { rows, ranges, gaps }
@@ -358,10 +373,19 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
 /// (`DeclArena::written_decl_type`, KT1 2.1), which a later package
 /// reads. Until then the declarations instantiated from a gap holder
 /// fail closed ([`super::PLACEHOLDER_CONSTRAINT`]).
+///
+/// And the head-gap holders, deduced or not (WP-156 fix round 7, the
+/// coordinator's ruling on WA-1): a holder with an entry that is
+/// `DEPENDENT` and has no per-specialisation row in its own
+/// template-head (a non-type parameter's type, its placeholder's
+/// type-constraint: [`head_spans`]) or, for a deduction guide, in its
+/// explicit-specifier (before its name). Kiln records no row for those
+/// either; the declarations instantiated from such a holder fail closed
+/// ([`super::TEMPLATE_HEAD`]).
 fn holder_ranges(
     ast: &Ast,
     with_rows: &HashSet<WrittenRefId>,
-) -> (HashMap<DeclId, Range>, HashSet<DeclId>) {
+) -> (HashMap<DeclId, Range>, HashSet<DeclId>, HashSet<DeclId>) {
     let refs = &ast.written_refs;
     let mut first: HashMap<DeclId, usize> = HashMap::new();
     let mut concepts: HashMap<DeclId, usize> = HashMap::new();
@@ -370,12 +394,28 @@ fn holder_ranges(
     // A deduced holder's `DEPENDENT` entries with no per-specialisation
     // row.
     let mut bare: HashMap<DeclId, Vec<usize>> = HashMap::new();
+    let mut spans: HashMap<DeclId, Vec<(Loc, Loc)>> = HashMap::new();
+    let mut head_gap = HashSet::new();
     for (id, r) in refs.iter() {
         let unrowed = r.flags & REF_DEPENDENT != 0 && !with_rows.contains(&id);
         for &h in refs.holders(id) {
             first.entry(h).or_insert(id.index());
             if unrowed && *deduced.entry(h).or_insert_with(|| deduced_holder(ast, h)) {
                 bare.entry(h).or_default().push(id.index());
+            }
+            if unrowed && !head_gap.contains(&h) {
+                let lo = r.range.lo;
+                let guide = ast.decls.get(h).kind() == DeclKind::CXXDeductionGuide
+                    && lo < ast.decls.get(h).loc();
+                if guide
+                    || spans
+                        .entry(h)
+                        .or_insert_with(|| head_spans(ast, h))
+                        .iter()
+                        .any(|&(a, b)| a <= lo && lo <= b)
+                {
+                    head_gap.insert(h);
+                }
             }
             match r.role {
                 RefRole::Concept => {
@@ -418,7 +458,29 @@ fn holder_ranges(
             ranges.insert(h, (lo, hi, which));
         }
     }
-    (ranges, gap)
+    (ranges, gap, head_gap)
+}
+
+/// The spans, `<` through `>`, of the template-heads of declaration `h`:
+/// the head of the template it is the pattern of, of the template it is,
+/// or of the partial specialisation it is.
+fn head_spans(ast: &Ast, h: DeclId) -> Vec<(Loc, Loc)> {
+    let mut lists = Vec::new();
+    for t in [Some(h), ast.described_template(h)].into_iter().flatten() {
+        if let Some(i) = ast.template_info(t) {
+            lists.push(i.params);
+        }
+    }
+    if let Some((_, pi)) = ast.partial_spec_info(h) {
+        lists.push(pi.params);
+    }
+    lists
+        .into_iter()
+        .map(|l| {
+            let l = ast.templates.param_list(l);
+            (l.l_angle, l.r_angle)
+        })
+        .collect()
 }
 
 /// Whether a placeholder deduced the type of declaration `h` (L4's T4).

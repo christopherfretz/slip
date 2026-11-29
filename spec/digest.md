@@ -730,6 +730,25 @@ indeterminate for `kiln/placeholder-constraint-spec-rows`
 (`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
 R27).
 
+Kiln records no specialisation's row either for a dependent name in a
+template-head (a non-type parameter's type, its placeholder's
+type-constraint: `template <class T, C<typename T::X> auto V>`,
+`template <class T, decltype(mk(T{})) *P>`) or in a deduction guide's
+explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
+round 7, the sixth review's WA-1). A holder with such an entry,
+`DEPENDENT` and with no row, within one of its own template-heads
+(`<` through `>`: the head of the template it is the pattern of, of
+the template it is, or of the partial specialisation it is) or, for a
+deduction guide, before its name, is a gap holder whether or not a
+placeholder deduced its type. Every declaration instantiated from it
+fails closed as above, for `kiln/template-head-spec-rows`; an alias
+template, which has no instances, fails closed in its own operand
+unit, where the rows of its uses are written
+(`tests/indeterminate/_/operands-template-head-*`, the control
+`tests/differ/_/operands-template-head-not-dependent-control`;
+pitfall R29). Kiln's K1 (rows for these entries) closes it. A unit
+that is a gap of both kinds takes the placeholder's cause.
+
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided
 (its unit was never written, or it is a specialisation's own row
@@ -743,7 +762,8 @@ the digest's tests (§13 item 9).
 
 **Named limits that fail closed:** `kiln/written-refs-not-recorded`
 (the table is off or not whole: `<order>`'s operand unit);
-`kiln/placeholder-constraint-spec-rows` (above);
+`kiln/placeholder-constraint-spec-rows` and
+`kiln/template-head-spec-rows` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile); `operands/splice`;
