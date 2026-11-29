@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use slip_cli::declare::readback::Readback;
 use slip_cli::image::{Image, RootMap, Side};
 use slip_cli::ownership_fold::OwnershipFolder;
 use slip_cli::verify_job::{Params, verify};
@@ -26,15 +27,17 @@ use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, Task};
 use slip_kiln::ParseOptions;
 use slip_model::declared::Declared;
+use slip_model::declared::ExistingLocal;
 use slip_model::formats::content_id;
-use slip_model::keys::RuleTable;
+use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::{MigrateRule, Policy};
 use slip_model::transform::Ownership;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::Shards;
 use slip_reduce::declare_writer::{
-    Basis, Collisions, Declaration, DeclaredLines, EntityNames, EntityRef, WriteError,
-    entity_names, write,
+    Basis, CheckedCollisions, Collision, Collisions, Declaration, DeclaredLines, EntityNames,
+    EntityRef, LineEntity, LineResolver, LineSet, ReadBack, ReadBackError, WriteError,
+    entity_names, undoing_rule, write,
 };
 use slip_reduce::fold::{FoldOptions, FoldOutput, fold};
 use slip_refactor::relocate::{extract_facts, publish_facts};
@@ -225,6 +228,16 @@ impl Run {
         found[0]
     }
 
+    /// The key of the one pre-image record whose §6.1 name is `name`.
+    fn record_key(&self, name: &str) -> Digest {
+        let pre = self.records(Side::Pre, &RuleTable::empty(), (&[], &[]), None);
+        let mut found: Vec<Digest> = pre.iter().filter(|r| r.name == name).map(|r| r.id).collect();
+        found.sort();
+        found.dedup();
+        assert_eq!(found.len(), 1, "{name}");
+        found[0]
+    }
+
     fn path(&self, rel: &str) -> Vec<u8> {
         bytes(&self.subject.join(rel))
     }
@@ -233,12 +246,47 @@ impl Run {
         entity_names(&self.shards, &self.blobs).expect("names")
     }
 
+    /// The images the writer's resolver reads for the basis of `out`: the
+    /// pre-images' records (no rules) and facts, and the post-images'
+    /// records under the undoing rule and the basis's `existing` lists
+    /// (`slip declare`'s `post_mapped` for the writer's `Declared`). The
+    /// `relocate` line of `legacy => :: acme` needs no unmapped post-images.
+    fn images(&self, out: &FoldOutput) -> Images {
+        let none = RuleTable::empty();
+        let mut facts = RecordFacts::default();
+        let pre = self.records(Side::Pre, &none, (&[], &[]), Some(&mut facts));
+        let rules = RuleTable::new(vec![undoing_rule(&rule())]).unwrap();
+        let local: Vec<ExistingLocal> = out
+            .residents
+            .existing_local
+            .iter()
+            .map(|l| ExistingLocal { key: l.key, file: l.file.clone() })
+            .collect();
+        let mapped = self.records(Side::Post, &rules, (&out.residents.existing, &local), None);
+        Images { pre, mapped, facts }
+    }
+
+    /// The writer's lines for `out`, through `slip declare`'s resolver.
     fn lines(
         &self,
         out: &FoldOutput,
         collisions: Collisions<'_>,
     ) -> Result<DeclaredLines, WriteError> {
-        write(Basis::of(out), &self.names(), &self.files, collisions)
+        self.lines_via(out, collisions, &BTreeMap::new())
+    }
+
+    /// As [`Run::lines`], with the texts of `instead` given for their keys
+    /// in place of the resolver's (each line still read back through it).
+    fn lines_via(
+        &self,
+        out: &FoldOutput,
+        collisions: Collisions<'_>,
+        instead: &BTreeMap<Digest, String>,
+    ) -> Result<DeclaredLines, WriteError> {
+        let im = self.images(out);
+        let real = Readback::new(&im.pre, &[], &im.mapped, &im.facts);
+        let via = Instead { real: &real, instead };
+        write(Basis::of(out), &self.names(), &self.files, collisions, &via)
     }
 
     fn image(&self) -> Image {
@@ -253,7 +301,7 @@ impl Run {
         &self,
         side: Side,
         rules: &RuleTable,
-        existing: (&[Digest], &[slip_model::declared::ExistingLocal]),
+        existing: (&[Digest], &[ExistingLocal]),
         facts: Option<&mut RecordFacts>,
     ) -> Vec<Record> {
         let image = self.image();
@@ -416,11 +464,44 @@ impl Run {
     fn written(&self, policy: &str, collisions: Collisions<'_>) -> (FoldOutput, DeclaredLines) {
         let out = self.fold_with(policy);
         let lines = self.lines(&out, collisions).unwrap_or_else(|e| panic!("{e}"));
-        let back = self.read_back(&lines.text).unwrap_or_else(|e| panic!("{}\n{e}", lines.text));
-        assert_eq!(back, lines.declared, "{}", lines.text);
-        eprintln!("--- lines\n{}", lines.text);
+        let text = lines.checked_text();
+        let back = self.read_back(text).unwrap_or_else(|e| panic!("{text}\n{e}"));
+        assert_eq!(&back, lines.declared(), "{text}");
+        eprintln!("--- lines\n{text}");
         (out, lines)
     }
+}
+
+/// See [`Run::images`].
+struct Images {
+    pre: Vec<Record>,
+    mapped: Vec<Record>,
+    facts: RecordFacts,
+}
+
+/// `slip declare`'s resolver, with some keys' texts replaced (a resolver
+/// that names an entity wrongly, as `display_name` did): the read-back is
+/// the real one.
+struct Instead<'a> {
+    real: &'a Readback<'a>,
+    instead: &'a BTreeMap<Digest, String>,
+}
+
+impl LineResolver for Instead<'_> {
+    fn entity(&self, set: LineSet, key: Digest, kind: KeyKind) -> Result<LineEntity, String> {
+        match self.instead.get(&key) {
+            Some(text) => Ok(LineEntity { kind, with_kind: false, text: text.clone() }),
+            None => self.real.entity(set, key, kind),
+        }
+    }
+    fn read_back(&self, text: &str) -> Result<ReadBack, ReadBackError> {
+        self.real.read_back(text)
+    }
+}
+
+/// S5's list, as a test gives it (no fold proves it yet).
+fn checked(list: &[Collision]) -> Collisions<'_> {
+    Collisions::Checked(CheckedCollisions::unproven_for_tests(list))
 }
 
 /// The text without its first line (the basis's digest).
@@ -432,7 +513,7 @@ fn body(text: &str) -> String {
 
 /// `lines.declared` with `kept` replaced.
 fn with_kept(lines: &DeclaredLines, kept: Vec<Digest>) -> Declared {
-    lines.declared.clone().with_kept(kept).unwrap()
+    lines.declared().clone().with_kept(kept).unwrap()
 }
 
 // ---------------------------------------------------------------------------
@@ -457,9 +538,12 @@ fn s2_run(name: &str) -> Run {
 fn kept_s2() {
     let run = s2_run("kept-s2");
     let (out, lines) = run.written("", Collisions::NotChecked);
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nkept legacy::declared_only(int)\n");
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nkept legacy::declared_only(int)\n"
+    );
     assert_eq!(out.stay_set.kept.len(), 1);
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }
 
@@ -485,7 +569,7 @@ fn kept_entry_for_a_mover_is_stale() {
         run.names().entities.iter().find(|(_, n)| n.name == "legacy::M").map(|(k, _)| *k).unwrap();
     assert!(!out.stay_set.contains(&m));
     assert_eq!(lines.declared_as(EntityRef::Key(m)).unwrap().declaration, Declaration::Relocated);
-    let mut kept = lines.declared.kept().to_vec();
+    let mut kept = lines.declared().kept().to_vec();
     kept.push(m);
     kept.sort();
     let (summary, verdict) = run.verify(&with_kept(&lines, kept));
@@ -518,13 +602,13 @@ fn declared_lines_round_trip() {
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     // `written` asserts the read-back equals the writer's `Declared`.
-    let (out, lines) = run.written("", Collisions::Checked(&[]));
+    let (out, lines) = run.written("", checked(&[]));
     assert_eq!(
-        body(&lines.text),
+        body(lines.checked_text()),
         "relocate legacy => :: acme\nkept legacy::declared_only(int)\n\
          existing acme::R\nexisting acme::s()\n"
     );
-    assert_eq!(lines.declared.files(), Some(&run.files));
+    assert_eq!(lines.declared().files(), Some(&run.files));
     let mut want_args = Vec::new();
     for (opt, list) in [
         ("--owned", &run.files.owned),
@@ -561,7 +645,7 @@ fn declared_lines_round_trip() {
         Some((Declaration::Relocated, 2, "relocate legacy => :: acme"))
     );
     assert!(out.stay_set.contains(&dro));
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }
 
@@ -587,10 +671,10 @@ fn kept_s7() {
     let bx = run.key("legacy::Box");
     assert_eq!(out.stay_set.get(&bx), Some(&[slip_model::migrate::StayReason::S7Primary][..]));
     assert_eq!(
-        body(&lines.text),
+        body(lines.checked_text()),
         "relocate legacy => :: acme\nkept legacy::Box\nkept legacy::Box<int>\n"
     );
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
     // Without `Box` kept, the observer that left it is stale.
     let spec = run.key("legacy::Box<int>");
@@ -623,9 +707,9 @@ fn kept_pin() {
     let out = run.fold_opts("", vec![p], Vec::new());
     assert_eq!(out.stay_set.get(&p), Some(&[slip_model::migrate::StayReason::S6Pin][..]));
     let lines = run.lines(&out, Collisions::NotChecked).unwrap();
-    assert_eq!(lines.declared, run.read_back(&lines.text).unwrap());
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nkept legacy::P\n");
-    let (summary, verdict) = run.verify(&lines.declared);
+    assert_eq!(lines.declared(), &run.read_back(lines.checked_text()).unwrap());
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nkept legacy::P\n");
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }
 
@@ -653,8 +737,8 @@ fn kept_dependency_in_other_observer() {
     let (out, lines) = run.written("", Collisions::NotChecked);
     let dep = run.key("legacy::Dep");
     assert_eq!(out.stay_set.get(&dep), Some(&[slip_model::migrate::StayReason::S1Dependency][..]));
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nkept legacy::Dep\n");
-    let (summary, verdict) = run.verify(&lines.declared);
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nkept legacy::Dep\n");
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
     // Mutation 2 (an S1 entity seen as owned in one observer left out): the
     // observer that sees `Dep` through owned code is stale.
@@ -679,9 +763,9 @@ fn kept_not_listed_when_dependency_everywhere() {
     let (out, lines) = run.written("", Collisions::NotChecked);
     let dep = run.key("legacy::Dep");
     assert!(out.stay_set.contains(&dep));
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\n");
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\n");
     assert_eq!(lines.declared_as(EntityRef::Key(dep)), None);
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }
 
@@ -706,8 +790,8 @@ fn kept_only_by_inclusion_verifies() {
         &[("a.cpp", &[])],
     );
     let (_, lines) = run.written("", Collisions::NotChecked);
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nkept legacy::ByInc\n");
-    let (summary, verdict) = run.verify(&lines.declared);
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nkept legacy::ByInc\n");
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
     let (summary, verdict) = run.verify(&with_kept(&lines, vec![]));
     assert_eq!(verdict, RunVerdict::NotVerified, "{summary}");
@@ -726,14 +810,14 @@ fn existing_program_wide() {
     let out = run.fold_with("");
     let err = run.lines(&out, Collisions::NotChecked).unwrap_err();
     assert!(matches!(err, WriteError::CollisionsNotChecked { movers: 1, .. }), "{err}");
-    let (_, lines) = run.written("", Collisions::Checked(&[]));
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nexisting acme::R\n");
-    assert_eq!(lines.declared.existing(), &[run.key("acme::R")]);
-    assert!(lines.declared.existing_local().is_empty());
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (_, lines) = run.written("", checked(&[]));
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nexisting acme::R\n");
+    assert_eq!(lines.declared().existing(), &[run.key("acme::R")]);
+    assert!(lines.declared().existing_local().is_empty());
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
     // Without it, `acme::R` is mapped by the rule and differs.
-    let none = lines.declared.clone().with_existing(vec![], vec![]).unwrap();
+    let none = lines.declared().clone().with_existing(vec![], vec![]).unwrap();
     let (summary, verdict) = run.verify(&none);
     assert_eq!(verdict, RunVerdict::NotVerified, "{summary}");
 }
@@ -754,17 +838,17 @@ fn existing_local_by_file() {
         &[("a.cpp", a_post)],
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
-    let (_, lines) = run.written("", Collisions::Checked(&[]));
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nexisting acme::s()\n");
+    let (_, lines) = run.written("", checked(&[]));
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nexisting acme::s()\n");
     let s = run.key("acme::s()");
-    assert!(lines.declared.existing().is_empty());
+    assert!(lines.declared().existing().is_empty());
     let local: Vec<(Digest, Vec<u8>)> =
-        lines.declared.existing_local().iter().map(|e| (e.key, e.file.clone())).collect();
+        lines.declared().existing_local().iter().map(|e| (e.key, e.file.clone())).collect();
     assert_eq!(local, vec![(s, run.path("a.cpp")), (s, run.path("b.cpp"))]);
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
     // Mutation 3 (a local resident listed program-wide): not verified.
-    let pw = lines.declared.clone().with_existing(vec![s], vec![]).unwrap();
+    let pw = lines.declared().clone().with_existing(vec![s], vec![]).unwrap();
     let (summary, verdict) = run.verify(&pw);
     assert_eq!(verdict, RunVerdict::NotVerified, "{summary}");
 }
@@ -790,9 +874,9 @@ fn probe_abort_indeterminate() {
         &[("a.cpp", a_post), ("b.cpp", b_post)],
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
-    let (_, lines) = run.written("", Collisions::Checked(&[]));
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nexisting acme::r()\n");
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (_, lines) = run.written("", checked(&[]));
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nexisting acme::r()\n");
+    let (summary, verdict) = run.verify(lines.declared());
     assert_ne!(verdict, RunVerdict::Verified, "{summary}");
     // The unit whose probe aborts is indeterminate, never verified.
     assert!(summary.contains("a.cpp: Mismatch [Indeterminate "), "{summary}");
@@ -823,17 +907,17 @@ fn one_file(name: &str, pre: &str, post: &str, policy: &str, pins: &[&str]) -> V
         Ok(o) => o,
         Err(e) => return Variant { back: Err(format!("fold: {e}")), run: String::new() },
     };
-    let lines = match run.lines(&out, Collisions::Checked(&[])) {
+    let lines = match run.lines(&out, checked(&[])) {
         Ok(l) => l,
         Err(e) => return Variant { back: Err(format!("writer: {e}")), run: String::new() },
     };
-    eprintln!("--- lines {name}\n{}", lines.text);
-    let back = match run.read_back(&lines.text) {
-        Ok(d) if d == lines.declared => Ok(body(&lines.text)),
+    eprintln!("--- lines {name}\n{}", lines.checked_text());
+    let back = match run.read_back(lines.checked_text()) {
+        Ok(d) if &d == lines.declared() => Ok(body(lines.checked_text())),
         Ok(d) => Err(format!("read back to another Declared: {d:?}")),
         Err(e) => Err(format!("read back: {e}")),
     };
-    let (summary, _) = run.verify(&lines.declared);
+    let (summary, _) = run.verify(lines.declared());
     Variant { back, run: summary.lines().last().unwrap_or("").to_owned() }
 }
 
@@ -908,11 +992,10 @@ fn variant_names_operators_udl_template_ids_anonymous() {
 }
 
 #[test]
-fn variant_function_template_name_does_not_read_back() {
-    // A pinned function template: the fact's display name (`legacy::tf`)
-    // lacks the head, return type and parameters that `slip declare`'s records
-    // name it by (spec/verify.md §6.1). The reader refuses the line (no unit of that name); it never
-    // resolves it to another key. The writer's `Declared` verifies.
+fn variant_function_templates_read_back() {
+    // SF3 (FR1): a function template is named as the records name it
+    // (`spec/verify.md` §6.1), with its head and parameters; the fact's
+    // display name `legacy::tf` names no unit.
     let v = one_file(
         "names-function-template",
         "namespace legacy { template <class T> int tf(T) { return 0; } struct Mv {}; }\n",
@@ -920,10 +1003,14 @@ fn variant_function_template_name_does_not_read_back() {
         "",
         &["legacy::tf"],
     );
-    let back = v.back.unwrap_err();
-    assert!(back.contains("no unit") && back.contains("template <class> int legacy::tf"), "{back}");
+    assert_eq!(
+        v.back.as_deref(),
+        Ok(
+            "relocate legacy => :: acme\nkept template <class> int legacy::tf(type-parameter-0-0)\n"
+        )
+    );
     assert_eq!(v.run, VERIFIED);
-    // Two overloads have one fact name: the writer refuses (`ambiguous_name`).
+    // Two overloads of one display name, both kept: one line each.
     let v = one_file(
         "names-function-template-overloads",
         "namespace legacy { template <class T> int tf(T) { return 0; }\n\
@@ -933,16 +1020,43 @@ fn variant_function_template_name_does_not_read_back() {
         "stay legacy::tf\n",
         &[],
     );
-    let back = v.back.unwrap_err();
-    assert!(back.contains("ambiguous_name"), "{back}");
+    assert_eq!(
+        v.back.as_deref(),
+        Ok(
+            "relocate legacy => :: acme\nkept template <class> int legacy::tf(type-parameter-0-0 *)\n\
+            kept template <class> int legacy::tf(type-parameter-0-0)\n"
+        )
+    );
+    assert_eq!(v.run, VERIFIED);
 }
 
 #[test]
-fn variant_kept_signature_names_a_mover_does_not_read_back() {
-    // A kept function whose parameter type moves: its name in the facts is
-    // the pre-image's, `legacy::takes(legacy::Mv)`; `kept` is resolved in the
-    // post-images, where it is `legacy::takes(acme::Mv)`. The reader refuses
-    // the line; the writer's `Declared` verifies.
+fn variant_function_template_overloads_one_stayer() {
+    // An overload set of function templates with one stayer (pinned by its
+    // key): the stayer's line names it alone; the other overload moves.
+    let pre = "namespace legacy { template <class T> int tf(T) { return 0; }\n\
+               template <class T> int tf(T *) { return 1; } struct Mv {}; }\n";
+    let post = "namespace legacy { template <class T> int tf(T *) { return 1; } }\n\
+                namespace acme { template <class T> int tf(T) { return 0; } struct Mv {}; }\n";
+    let run = Run::new("ft-one-stayer", &[("a.cpp", pre)], &[("a.cpp", post)], &[("a.cpp", &[])]);
+    let stays = run.record_key("template <class> int legacy::tf(type-parameter-0-0 *)");
+    let out = run.fold_opts("", vec![stays], Vec::new());
+    let lines = run.lines(&out, Collisions::NotChecked).unwrap();
+    assert_eq!(&run.read_back(lines.checked_text()).unwrap(), lines.declared());
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nkept template <class> int legacy::tf(type-parameter-0-0 *)\n"
+    );
+    assert_eq!(lines.declared().kept(), &[stays]);
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+}
+
+#[test]
+fn variant_kept_signature_names_a_mover_reads_back() {
+    // SF3 (FR1): a kept function whose parameter type moves. `kept` is
+    // resolved in the post-images under the rules, where its name is
+    // `legacy::takes(acme::Mv)`, and that is the text.
     let v = one_file(
         "names-kept-signature-mover",
         "namespace legacy { struct Mv {}; int takes(Mv); }\n",
@@ -950,11 +1064,7 @@ fn variant_kept_signature_names_a_mover_does_not_read_back() {
         "",
         &[],
     );
-    let back = v.back.unwrap_err();
-    assert!(
-        back.contains("no unit of the post-images is named `legacy::takes(legacy::Mv)`"),
-        "{back}"
-    );
+    assert_eq!(v.back.as_deref(), Ok("relocate legacy => :: acme\nkept legacy::takes(acme::Mv)\n"));
     assert_eq!(v.run, VERIFIED);
 }
 
@@ -993,15 +1103,18 @@ fn variant_alias_and_using_declaration_declared_relocated() {
         seen.iter().any(|s| s.starts_with("type_alias ") || s.starts_with("alias ")),
         "{seen:?}"
     );
-    let (summary, verdict) = run.verify(&lines.declared);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }
 
 #[test]
 fn variant_resident_in_header_included_by_owned_and_readonly() {
     // `to.h` (owned) declares a local resident; `a.cpp` includes it, `b.cpp`
-    // only through read-only `dep/d.h`, where it is a dependency's by the
-    // per-inclusion rule and not a resident.
+    // only through read-only `dep/d.h`. Kind 5 lists it (local @`to.h`);
+    // `slip declare` refuses its `existing` line (a declaration of it is in
+    // a read-only file's inclusion): the writer refuses at that line
+    // (`text_reads_back_wrong`) rather than write a text that does not
+    // read back.
     let to = "#pragma once\nnamespace acme { static int hs() { return 1; } }\n";
     let d = "#include \"../to.h\"\n";
     let a =
@@ -1016,18 +1129,315 @@ fn variant_resident_in_header_included_by_owned_and_readonly() {
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let out = run.fold_with("");
-    let lines = run.lines(&out, Collisions::Checked(&[])).unwrap();
-    eprintln!("--- lines\n{}", lines.text);
     let hs = run.key("acme::hs()");
     let local: Vec<(Digest, Vec<u8>)> =
-        lines.declared.existing_local().iter().map(|e| (e.key, e.file.clone())).collect();
+        out.residents.existing_local.iter().map(|e| (e.key, e.file.clone())).collect();
     assert_eq!(local, vec![(hs, run.path("to.h"))]);
-    let back = run.read_back(&lines.text);
-    eprintln!("read back: {back:?}");
-    let (summary, verdict) = run.verify(&lines.declared);
+    let err = run.lines(&out, checked(&[])).unwrap_err();
+    let WriteError::TextReadsBackWrong { line, text, detail } = &err else { panic!("{err}") };
+    assert_eq!((*line, text.as_str()), (Some(3), "existing acme::hs()"), "{err}");
+    assert!(detail.contains("dependency entity"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// MF1 (FR1): every line is read back through `slip declare`'s resolver
+
+/// The review's tree: `legacy::tf` is a function template that stays, and
+/// a dependency declares the namespace `legacy::tf`.
+fn tf_run(name: &str) -> Run {
+    let a = "namespace legacy { template <class T> int tf(T) { return 0; } struct Mv {}; }\n\
+             int ua() { return legacy::tf(1); }\n";
+    let a_post = "namespace legacy { template <class T> int tf(T) { return 0; } }\n\
+                  namespace acme { struct Mv {}; }\nint ua() { return legacy::tf(1); }\n";
+    let d = "#pragma once\nnamespace legacy { namespace tf { struct Z {}; } }\n";
+    let b = "#include \"dep/d.h\"\nint ub() { return sizeof(legacy::tf::Z); }\n";
+    Run::new(
+        name,
+        &[("a.cpp", a), ("b.cpp", b), ("dep/d.h", d)],
+        &[("a.cpp", a_post)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    )
+}
+
+#[test]
+fn text_naming_a_dependency_namespace_refused() {
+    // The review's MF1: `kept legacy::tf` (the fact's display name) reads
+    // back to the dependency's namespace. Given that text, the writer
+    // refuses at the line, naming both keys.
+    let run = tf_run("mf1-tf-display");
+    let out = run.fold_with("stay legacy::tf\n");
+    let tf = run.key("legacy::tf");
+    let instead = BTreeMap::from([(tf, "legacy::tf".to_owned())]);
+    let err = run.lines_via(&out, Collisions::NotChecked, &instead).unwrap_err();
+    let WriteError::TextReadsBackWrong { line, text, detail } = &err else { panic!("{err}") };
+    assert_eq!((*line, text.as_str()), (Some(3), "kept legacy::tf"), "{err}");
+    let ns = run.record_key("legacy::tf");
+    assert!(detail.contains(&format!("{ns}")) && detail.contains(&format!("{tf}")), "{err}");
+    assert!(err.to_string().contains("text_reads_back_wrong"), "{err}");
+}
+
+#[test]
+fn text_from_the_records_reads_back_and_verifies() {
+    // The same tree through the resolver: the records' name, which reads
+    // back to the template alone, and the run verifies.
+    let run = tf_run("mf1-tf-records");
+    let (_, lines) = run.written("stay legacy::tf\n", Collisions::NotChecked);
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nkept template <class> int legacy::tf(type-parameter-0-0)\n"
+    );
+    assert_eq!(lines.declared().kept(), &[run.key("legacy::tf")]);
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
-    let err = back.unwrap_err();
-    assert!(err.contains("dependency entity"), "{err}");
+}
+
+#[test]
+fn text_naming_no_unit_refused() {
+    // A text no unit has: `slip declare` refuses the line, and so does the
+    // writer, at that line.
+    let run = tf_run("mf1-no-unit");
+    let out = run.fold_with("stay legacy::tf\n");
+    let instead = BTreeMap::from([(run.key("legacy::tf"), "legacy::no_such".to_owned())]);
+    let err = run.lines_via(&out, Collisions::NotChecked, &instead).unwrap_err();
+    assert!(
+        matches!(&err, WriteError::TextReadsBackWrong { line: Some(3), text, .. } if text == "kept legacy::no_such"),
+        "{err}"
+    );
+}
+
+#[test]
+fn text_naming_another_entity_of_the_same_kind_refused_at_its_line() {
+    // The kept `legacy::k1(int)` given the text of the mover `m(int)` as the
+    // post-images name it (`acme::m(int)`, a function too): the line reads
+    // back to the mover. Refused at that line, not only as a whole.
+    let a = "namespace legacy { int k1(int); int m(int) { return 1; } }\n";
+    let a_post = "namespace legacy { int k1(int); }\nnamespace acme { int m(int) { return 1; } }\n";
+    let run = Run::new("mf1-same-kind", &[("a.cpp", a)], &[("a.cpp", a_post)], &[("a.cpp", &[])]);
+    let out = run.fold_with("");
+    let k1 = run.key("legacy::k1(int)");
+    let instead = BTreeMap::from([(k1, "acme::m(int)".to_owned())]);
+    let err = run.lines_via(&out, Collisions::NotChecked, &instead).unwrap_err();
+    let WriteError::TextReadsBackWrong { line, text, detail } = &err else { panic!("{err}") };
+    assert_eq!((*line, text.as_str()), (Some(3), "kept acme::m(int)"), "{err}");
+    let m = run.key("legacy::m(int)");
+    assert!(detail.contains(&format!("{m}")) && detail.contains(&format!("{k1}")), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// SF3 (FR1): names under inline namespaces
+
+#[test]
+fn variant_std_inline_namespace_names() {
+    // libc++'s shape: every entity under `inline namespace __1`, in both
+    // roots. The records name the inline namespace; each line reads back.
+    let a = "namespace legacy { inline namespace __1 { struct K {}; int kf(int); struct Mv {};\n\
+             template <class T> int kt(T) { return 0; } } }\n\
+             int ua() { return sizeof(legacy::K) + legacy::kf(1) + legacy::kt(1); }\n";
+    let a_post = "namespace legacy { inline namespace __1 { struct K {}; int kf(int);\n\
+                  template <class T> int kt(T) { return 0; } } }\n\
+                  namespace acme { inline namespace __1 { struct Mv {}; } }\n\
+                  int ua() { return sizeof(legacy::K) + legacy::kf(1) + legacy::kt(1); }\n";
+    let r = "namespace acme { inline namespace __1 { struct R {}; int rf(int) { return 1; } } }\n\
+             int ur() { return sizeof(acme::R) + acme::rf(1); }\n";
+    let run = Run::new(
+        "std-inline",
+        &[("a.cpp", a), ("r.cpp", r)],
+        &[("a.cpp", a_post)],
+        &[("a.cpp", &[]), ("r.cpp", &[])],
+    );
+    let (_, lines) = run.written("stay legacy::K\nstay legacy::kt\n", checked(&[]));
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nkept legacy::__1::K\nkept legacy::__1::kf(int)\n\
+         kept template <class> int legacy::__1::kt(type-parameter-0-0)\n\
+         existing acme::__1::R\nexisting acme::__1::rf(int)\n"
+    );
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+}
+
+#[test]
+fn variant_inline_namespace_kept_beside_dependency_same_text() {
+    // Owned `legacy::v1::k(int)` (declared only: S2) beside a dependency's
+    // `legacy::k(int)`: one display text, two records' names.
+    let d = "#pragma once\nnamespace legacy { int k(int); }\n";
+    let a = "#include \"dep/d.h\"\nnamespace legacy { inline namespace v1 { int k(int); } struct Mv {}; }\n";
+    let a_post = "#include \"dep/d.h\"\nnamespace legacy { inline namespace v1 { int k(int); } }\n\
+                  namespace acme { struct Mv {}; }\n";
+    let run = Run::new(
+        "inline-beside-dep",
+        &[("dep/d.h", d), ("a.cpp", a)],
+        &[("a.cpp", a_post)],
+        &[("a.cpp", &[])],
+    );
+    let (_, lines) = run.written("", Collisions::NotChecked);
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nkept legacy::v1::k(int)\n");
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+}
+
+#[test]
+fn variant_shared_text_across_tus() {
+    // A dependency's namespace, a class, a variable and a function template,
+    // one text `legacy::st` across four TUs; the three owned ones stay.
+    let run = Run::new(
+        "shared-text",
+        &[
+            ("dep/d.h", "#pragma once\nnamespace legacy { namespace st { struct Z {}; } }\n"),
+            ("a.cpp", "#include \"dep/d.h\"\nint ua() { return sizeof(legacy::st::Z); }\n"),
+            (
+                "b.cpp",
+                "namespace legacy { struct st { int b; }; }\nint ub() { return sizeof(legacy::st); }\n",
+            ),
+            ("c.cpp", "namespace legacy { int st = 1; }\nint uc() { return legacy::st; }\n"),
+            (
+                "d.cpp",
+                "namespace legacy { template <class T> int st(T) { return 0; } }\nint ud() { return legacy::st(1); }\n",
+            ),
+            ("mv.cpp", "namespace legacy { struct Mv {}; }\nlegacy::Mv mv;\n"),
+        ],
+        &[("mv.cpp", "namespace acme { struct Mv {}; }\nacme::Mv mv;\n")],
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("c.cpp", &[]), ("d.cpp", &[]), ("mv.cpp", &[])],
+    );
+    let (_, lines) = run.written("stay legacy::st\n", Collisions::NotChecked);
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nkept [class] legacy::st\nkept [variable] legacy::st\n\
+         kept template <class> int legacy::st(type-parameter-0-0)\n"
+    );
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+}
+
+#[test]
+fn kept_two_local_stayers_of_one_key() {
+    // WP-175's case 5 with both `static int helper()` pinned (moved here from
+    // `relocate_fold`'s `writer_refuses_local_kept_beside_mover_case5`, whose
+    // refusal half stays there): one `kept` line for the raw key, read back.
+    let a = "namespace legacy {\nstatic int helper() { return 1; }\nstruct A {};\n}\n";
+    let b = "namespace legacy {\nstatic int helper() { return 2; }\nstruct B {};\n}\n";
+    let a_post = "namespace legacy {\nstatic int helper() { return 1; }\n}\nnamespace acme {\nstruct A {};\n}\n";
+    let b_post = "namespace legacy {\nstatic int helper() { return 2; }\n}\nnamespace acme {\nstruct B {};\n}\n";
+    let run = Run::new(
+        "case5-both-pinned",
+        &[("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", a_post), ("b.cpp", b_post)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let raw = run.key("legacy::helper()");
+    let mut pins: Vec<Digest> = ["a.cpp", "b.cpp"]
+        .iter()
+        .map(|f| slip_model::migrate::local_unit_key(&raw, &run.path(f)))
+        .collect();
+    pins.sort();
+    let out = run.fold_opts("", pins, Vec::new());
+    let lines = run.lines(&out, Collisions::NotChecked).unwrap();
+    assert_eq!(&run.read_back(lines.checked_text()).unwrap(), lines.declared());
+    assert_eq!(lines.declared().kept(), &[raw]);
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\nkept legacy::helper()\n");
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+}
+
+// ---------------------------------------------------------------------------
+// MF2 and SF6 (FR1): residents
+
+#[test]
+fn resident_program_wide_and_local_by_configuration_refused() {
+    // The review's r2-q3k: `-DLOCAL` makes `acme::pl` static in one
+    // observer. The fold lists it in both classes; the writer refuses
+    // (`resident_in_two_classes`).
+    let h =
+        "#pragma once\nnamespace acme {\n#ifdef LOCAL\nstatic\n#endif\nint pl() { return 1; }\n}\n";
+    let run = Run::new(
+        "two-classes",
+        &[
+            ("h.h", h),
+            ("a.cpp", "#include \"h.h\"\nint ua() { return acme::pl(); }\n"),
+            ("mv.cpp", "namespace legacy { struct Mv {}; }\nlegacy::Mv mv;\n"),
+        ],
+        &[("mv.cpp", "namespace acme { struct Mv {}; }\nacme::Mv mv;\n")],
+        &[("a.cpp", &["-DLOCAL"]), ("a.cpp", &[]), ("mv.cpp", &[])],
+    );
+    let out = run.fold_with("");
+    let pl = run.key("acme::pl()");
+    assert_eq!(out.residents.existing, vec![pl]);
+    let local: Vec<(Digest, Vec<u8>)> =
+        out.residents.existing_local.iter().map(|e| (e.key, e.file.clone())).collect();
+    assert_eq!(local, vec![(pl, run.path("h.h"))]);
+    let err = run.lines(&out, checked(&[])).unwrap_err();
+    assert_eq!(err, WriteError::ResidentInTwoClasses { key: pl });
+}
+
+#[test]
+fn resident_in_inline_namespace_verifies() {
+    // Residents under `acme::v1` (inline): listed, named with `v1`, and the
+    // run verifies (without them it is a finding).
+    let run = Run::new(
+        "inline-resident",
+        &[
+            (
+                "a.cpp",
+                "namespace acme { inline namespace v1 { struct X { int x; }; int fx() { return 1; } } }\n\
+                 int ua() { return acme::fx() + sizeof(acme::X); }\n",
+            ),
+            ("mv.cpp", "namespace legacy { struct Mv {}; }\nlegacy::Mv mv;\n"),
+        ],
+        &[("mv.cpp", "namespace acme { struct Mv {}; }\nacme::Mv mv;\n")],
+        &[("a.cpp", &[]), ("mv.cpp", &[])],
+    );
+    let (_, lines) = run.written("", checked(&[]));
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nexisting acme::v1::X\nexisting acme::v1::fx()\n"
+    );
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+    let none = lines.declared().clone().with_existing(vec![], vec![]).unwrap();
+    let (summary, verdict) = run.verify(&none);
+    assert_ne!(verdict, RunVerdict::Verified, "{summary}");
+}
+
+// ---------------------------------------------------------------------------
+// SF4 (FR1): `declared_as` of what the facts do not list is unknown
+
+#[test]
+fn declared_as_unknown_for_what_the_facts_do_not_list() {
+    // Under `from`: a nested namespace, a using-declaration (and its
+    // shadow), a using-enum, a namespace alias and a using-directive. The
+    // `relocate` line relocates them all, but no fact lists them: the
+    // answer is `None` (unknown: the consumer refuses), program-wide and
+    // local alike. The listed entities are `Relocated`; the run verifies.
+    let d = "#pragma once\nnamespace dep { struct DX {}; enum class DE { da }; }\n";
+    let a = "#include \"dep/d.h\"\nnamespace legacy { namespace nest { struct N {}; } using dep::DX;\n\
+             using enum dep::DE; namespace NA = nest; using namespace dep; struct Mv {}; }\n\
+             int ua() { return sizeof(legacy::DX) + sizeof(legacy::NA::N) + (int)legacy::da; }\n";
+    let a_post = "#include \"dep/d.h\"\nnamespace acme { namespace nest { struct N {}; } using dep::DX;\n\
+                  using enum dep::DE; namespace NA = nest; using namespace dep; struct Mv {}; }\n\
+                  int ua() { return sizeof(acme::DX) + sizeof(acme::NA::N) + (int)acme::da; }\n";
+    let run =
+        Run::new("sf4", &[("dep/d.h", d), ("a.cpp", a)], &[("a.cpp", a_post)], &[("a.cpp", &[])]);
+    let (_, lines) = run.written("", Collisions::NotChecked);
+    assert_eq!(body(lines.checked_text()), "relocate legacy => :: acme\n");
+    let file = run.path("a.cpp");
+    for name in [
+        "legacy::nest",
+        "legacy::<using dep::DX>",
+        "legacy::<shadow dep::DX>",
+        "legacy::<using_enum dep::DE>",
+        "legacy::NA",
+        "legacy::<using_directive dep>",
+    ] {
+        let k = run.record_key(name);
+        assert_eq!(lines.declared_as(EntityRef::Key(k)), None, "{name}");
+        assert_eq!(lines.declared_as(EntityRef::Local { key: k, file: &file }), None, "{name}");
+    }
+    for name in ["legacy::nest::N", "legacy::Mv"] {
+        let at = lines.declared_as(EntityRef::Key(run.key(name))).unwrap();
+        assert_eq!((at.declaration, at.line), (Declaration::Relocated, 2), "{name}");
+    }
+    let (summary, verdict) = run.verify(lines.declared());
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }
 
 #[test]
@@ -1048,9 +1458,9 @@ fn variant_resident_collides_with_mover_in_one_view() {
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let (m, r) = (run.key("legacy::W"), run.key("acme::W"));
-    let col = [slip_reduce::declare_writer::Collision { mover: m, resident: r }];
+    let col = [Collision { mover: m, resident: r }];
     let out = run.fold_with("");
-    let err = run.lines(&out, Collisions::Checked(&col)).unwrap_err();
+    let err = run.lines(&out, checked(&col)).unwrap_err();
     assert_eq!(err, WriteError::ResidentCollidesWithMover { mover: m, resident: r });
 
     let b_post_kept = src_b;
@@ -1061,9 +1471,12 @@ fn variant_resident_collides_with_mover_in_one_view() {
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let out = run.fold_opts("", vec![m], Vec::new());
-    let lines = run.lines(&out, Collisions::Checked(&col)).unwrap();
-    assert_eq!(lines.declared, run.read_back(&lines.text).unwrap());
-    assert_eq!(body(&lines.text), "relocate legacy => :: acme\nkept legacy::W\nexisting acme::W\n");
-    let (summary, verdict) = run.verify(&lines.declared);
+    let lines = run.lines(&out, checked(&col)).unwrap();
+    assert_eq!(lines.declared(), &run.read_back(lines.checked_text()).unwrap());
+    assert_eq!(
+        body(lines.checked_text()),
+        "relocate legacy => :: acme\nkept legacy::W\nexisting acme::W\n"
+    );
+    let (summary, verdict) = run.verify(lines.declared());
     assert_eq!(verdict, RunVerdict::Verified, "{summary}");
 }

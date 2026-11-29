@@ -10,5 +10,15 @@ publish.workspace = true
 [dependencies]
 slip_model.workspace = true
 
+[features]
+# `declare_writer::CheckedCollisions::unproven_for_tests`: a collision list
+# no fold proved, for tests (this crate's, enabled below, and the
+# pipeline's), never for the product (WP-197 FR1, SF7).
+testing = []
+
+[dev-dependencies]
+# Itself with `testing`, so that `cargo test -p slip_reduce` needs no flag.
+slip_reduce = { path = ".", features = ["testing"] }
+
 [lints]
 workspace = true

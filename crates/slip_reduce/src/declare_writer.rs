@@ -1,7 +1,7 @@
 //! The declared writer (WP-197, M4-V1; **trusted base**;
 //! `spec/migrate.md` §8, `docs/design/09-namespace-migration.md` §12.1).
 //!
-//! From a basis (its root, its stay set and its residents), the names of its
+//! From a basis (its root, its stay set and its residents), the keys of its
 //! entities read from the same fact blobs, and the run's files, the one
 //! writer of a migration's declared changes: the rule that undoes
 //! `relocate <from> => <to>` (`spec/verify.md` §2.1), the run's files,
@@ -9,20 +9,25 @@
 //! `existing` and `existing_local` (the residents, WP-144's two classes).
 //! It gives them twice, as one value: the [`Declared`] it means, built from
 //! keys, and the `slip declare` lines (`spec/verify.md` §2.3) that render it
-//! for a person to read and run again. [`DeclaredLines::declared_as`] is the
-//! interface 08's `expect_relocated`, `expect_kept` and `expect_existing`
-//! call (API-R1a).
+//! for a person to read and run again. The lines name entities by the
+//! records' §6.1 names, which `slip declare`'s resolver ([`LineResolver`])
+//! gives, and every line is read back through that resolver before the
+//! text is given out ([`DeclaredLines::checked_text`]): a line that names
+//! anything but the writer's entity is refused. [`DeclaredLines::declared_as`]
+//! is the interface 08's `expect_relocated`, `expect_kept` and
+//! `expect_existing` call (API-R1a).
 //!
 //! It refuses, naming the cause, every basis for which the lines would
 //! not mean what the basis says: a key kept beside a mover of the same key
 //! (`spec/verify.md` §9.2, "TU-local entities of one name"), a resident
 //! beside a mover it collides with (09 §12.1, S5), residents and movers
-//! with no collision check, a name that cannot be written or that two
-//! entities share, and parts that are not the root's.
+//! with no collision check, an entity no text names alone, a text that
+//! reads back wrong, and parts that are not the root's.
 //!
 //! Linear in the stay set, the residents and the ownership entries; one
 //! pass over the shards and one read of each distinct fact blob for the
-//! names. Pure over model types (no Kiln, no transform host).
+//! keys; one read-back of the text. Pure over model types (no Kiln, no
+//! transform host): the resolver is the caller's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -45,7 +50,9 @@ use crate::fold::{BlobStore, FoldOutput};
 // The names reader
 
 /// An entity's kind and display name, as its fact row gives them
-/// (`OwnershipEntry` or `ExistingEntry`: `slip_digest::display_name`).
+/// (`OwnershipEntry` or `ExistingEntry`: `slip_digest::display_name`). The
+/// writer uses the kind; the name is for diagnostics and for the
+/// `two_names` check, never for a line (lines use the records' §6.1 names).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NameOf {
     pub kind: KeyKind,
@@ -264,15 +271,98 @@ pub struct Collision {
     pub resident: Digest,
 }
 
+/// S5's complete list of destination collisions for one basis, as the fold
+/// that made the basis proves it. Only this crate builds one (WP-196's fold,
+/// when S5 lands); tests build one with
+/// [`CheckedCollisions::unproven_for_tests`] (feature `testing`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckedCollisions<'a> {
+    list: &'a [Collision],
+}
+
+impl<'a> CheckedCollisions<'a> {
+    /// The collisions (empty: S5 ran and found none).
+    pub fn list(&self) -> &'a [Collision] {
+        self.list
+    }
+
+    /// A list no fold proved, for tests only (`testing`; never the product).
+    #[cfg(feature = "testing")]
+    pub fn unproven_for_tests(list: &'a [Collision]) -> CheckedCollisions<'a> {
+        CheckedCollisions { list }
+    }
+}
+
 /// Whether the basis's movers were checked against its residents (S5,
 /// WP-196). Not in the fold yet: until it is, a basis with both residents
-/// and movers is refused unless the caller gives S5's complete list from
-/// the fold that made the basis.
+/// and movers is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Collisions<'a> {
     NotChecked,
-    /// S5's complete list for this basis (empty: S5 ran and found none).
-    Checked(&'a [Collision]),
+    /// S5's complete list for this basis, from the fold that made it.
+    Checked(CheckedCollisions<'a>),
+}
+
+// ---------------------------------------------------------------------------
+// The resolver the lines are read back through
+
+/// The images a line's text is resolved in (`spec/verify.md` §2.3): an
+/// `existing` line in the pre-images, a `kept` line in the post-images
+/// under the rules and `existing` lists the lines give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LineSet {
+    PreImages,
+    PostMapped,
+}
+
+/// How a line names an entity: `[<kind>] <text>` when `with_kind`, else
+/// `<text>` (`slip declare`'s `Entity`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineEntity {
+    /// The kind of the unit the text names.
+    pub kind: KeyKind,
+    /// Whether the line must give the kind (the text names units of other
+    /// kinds too).
+    pub with_kind: bool,
+    /// A unit's name as `spec/verify.md` §6.1 renders it.
+    pub text: String,
+}
+
+/// What one `kept` or `existing` line read back to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LineKeys {
+    /// The entities the line names, with their kinds.
+    pub keys: Vec<(Digest, KeyKind)>,
+    /// For an `existing` line of a local entity, the `(key, file)` entries
+    /// it gives `Declared.existing_local`, ascending.
+    pub local: Vec<(Digest, Vec<u8>)>,
+}
+
+/// A text as `slip declare` reads it: the `Declared` (without its files),
+/// and what each `kept` and `existing` line names, by line number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadBack {
+    pub declared: Declared,
+    pub lines: BTreeMap<u64, LineKeys>,
+}
+
+/// `slip declare` refused a text: the first line it refused and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadBackError {
+    pub line: u64,
+    pub detail: String,
+}
+
+/// `slip declare`'s resolver over the run's images (`spec/migrate.md` §8.4):
+/// the records' §6.1 names, and the reading of a text. The product's is
+/// `slip_cli::declare::readback::Readback`; the writer reads back every line
+/// it writes through it and refuses a line that names anything else.
+pub trait LineResolver {
+    /// A text that names the entity `key` (of `kind`, as the facts give it)
+    /// in `set` and no other unit; `Err` says why there is none.
+    fn entity(&self, set: LineSet, key: Digest, kind: KeyKind) -> Result<LineEntity, String>;
+    /// The text read as `slip declare` reads it.
+    fn read_back(&self, text: &str) -> Result<ReadBack, ReadBackError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -303,22 +393,19 @@ pub enum EntityRef<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclaredAs<'a> {
     pub declaration: Declaration,
-    /// The line's number in [`DeclaredLines::text`], from 1.
+    /// The line's number in [`DeclaredLines::checked_text`], from 1.
     pub line: u64,
     /// The line, without its end of line.
     pub text: &'a str,
 }
 
-/// The declared changes the writer means, and their `slip declare` text.
+/// The declared changes the writer means, and their `slip declare` text,
+/// read back. Only [`write`] makes one.
 #[derive(Clone, Debug)]
 pub struct DeclaredLines {
-    /// The declared changes, with the run's files: what verification uses.
-    pub declared: Declared,
-    /// The `slip declare` text (`spec/verify.md` §2.3) of `declared` but
-    /// its files, which the command takes as [`DeclaredLines::args`].
-    pub text: String,
-    /// The run's files.
-    pub files: Ownership,
+    declared: Declared,
+    text: String,
+    files: Ownership,
     lines: Vec<String>,
     relocate_line: usize,
     from_key: Digest,
@@ -330,6 +417,26 @@ pub struct DeclaredLines {
 }
 
 impl DeclaredLines {
+    /// The declared changes, with the run's files: what verification uses.
+    /// Authoritative.
+    pub fn declared(&self) -> &Declared {
+        &self.declared
+    }
+
+    /// The `slip declare` text (`spec/verify.md` §2.3) of
+    /// [`DeclaredLines::declared`] but its files (the command takes them as
+    /// [`DeclaredLines::args`]). Every entity line of it was read back
+    /// through the resolver and named the writer's entity, and the whole
+    /// text read back to `declared`.
+    pub fn checked_text(&self) -> &str {
+        &self.text
+    }
+
+    /// The run's files.
+    pub fn files(&self) -> &Ownership {
+        &self.files
+    }
+
     /// The options that give `slip declare` the run's files: `--owned`,
     /// `--readonly` and `--rebuilt`, each followed by one path, in that
     /// order and each list's order. One argument per element, unquoted.
@@ -349,9 +456,11 @@ impl DeclaredLines {
     }
 
     /// Whether `entity` is declared relocated, kept or existing, and by
-    /// which line (`spec/migrate.md` §8.4). `None`: no line declares it (a
-    /// dependency's entity in every observer that declares it, which stays
-    /// and is not listed; or an entity the basis does not have).
+    /// which line (`spec/migrate.md` §8.5). `None` means **unknown**, and a
+    /// consumer must refuse: no line is known to declare the entity (a
+    /// dependency's entity in every observer that declares it, an entity the
+    /// basis does not have, or one the facts do not list, such as a nested
+    /// namespace or a using-declaration under `from`).
     pub fn declared_as(&self, entity: EntityRef<'_>) -> Option<DeclaredAs<'_>> {
         let at = |declaration, i: usize| DeclaredAs {
             declaration,
@@ -399,12 +508,18 @@ pub enum WriteError {
     NamesMismatch(String),
     /// A key to be written has no name in the facts (`no_name`).
     NoName { key: Digest, file: Option<Vec<u8>> },
-    /// A name that `slip declare` cannot read back as written
-    /// (`name_not_writable`).
+    /// A text that cannot be one line (`name_not_writable`).
     NameNotWritable { key: Digest, name: String, why: &'static str },
-    /// One text and kind name two keys that lines would write
-    /// (`ambiguous_name`): `slip declare` resolves a name to one key.
-    AmbiguousName { name: String, kind: KeyKind, first: Digest, second: Digest },
+    /// The resolver has no text that names the key alone in the images its
+    /// line is resolved in (`no_text`): no unit of that key, or every name
+    /// of it names another unit too.
+    NoText { key: Digest, file: Option<Vec<u8>>, why: String },
+    /// A line, read back through `slip declare`'s resolver, is refused or
+    /// names something other than the writer's entity, or the whole text
+    /// reads back to another `Declared` (`text_reads_back_wrong`; `line`
+    /// `None`). The writer never writes a line that resolves to anything
+    /// else (`spec/migrate.md` §8.4).
+    TextReadsBackWrong { line: Option<u64>, text: String, detail: String },
     /// A kept key that is also the key of a mover (`kept_beside_mover`):
     /// a local stayer and a mover of the same key in another file, or a
     /// stayer and a mover of one key. `spec/verify.md` §9.2 "A stated
@@ -444,11 +559,17 @@ impl fmt::Display for WriteError {
             WriteError::NameNotWritable { key, name, why } => {
                 write!(f, "declared writer: name_not_writable: `{name}` ({key}): {why}")
             }
-            WriteError::AmbiguousName { name, kind, first, second } => write!(
+            WriteError::NoText { key, file, why } => write!(
                 f,
-                "declared writer: ambiguous_name: `[{}] {name}` names {first} and {second}",
-                kind.name()
+                "declared writer: no_text: no line can name the key {key} ({}): {why}",
+                path(file)
             ),
+            WriteError::TextReadsBackWrong { line, text, detail } => match line {
+                Some(n) => {
+                    write!(f, "declared writer: text_reads_back_wrong: line {n} `{text}`: {detail}")
+                }
+                None => write!(f, "declared writer: text_reads_back_wrong: {detail}"),
+            },
             WriteError::KeptBesideMover { key, kept_file, mover_file } => write!(
                 f,
                 "declared writer: kept_beside_mover: the key {key} stays ({}) and moves ({}); \
@@ -514,35 +635,32 @@ fn check_writable(key: Digest, name: &str) -> Result<(), WriteError> {
     if name.starts_with([' ', '\t']) || name.ends_with([' ', '\t']) {
         return refuse("starts or ends with a blank, which `slip declare` trims");
     }
-    if name == format!("{key}") {
-        return refuse("the facts have no display name for it, only its key");
-    }
-    if name.contains("(unnamed)") {
-        return refuse(
-            "a display name of an unnamed entity, which `slip declare`'s records name otherwise",
-        );
-    }
     Ok(())
 }
 
-/// One entity line to write: its keyword, its name and the keys it stands
-/// for.
+/// One entity line to write: its keyword, the key and kind it names, and
+/// for a local resident the `(key, file)` entries it stands for.
 struct Pending {
     keyword: &'static str,
-    name: NameOf,
     key: Digest,
+    kind: KeyKind,
+    file: Option<Vec<u8>>,
+    local: Vec<(Digest, Vec<u8>)>,
 }
 
 /// The lines of the basis (`spec/migrate.md` §8.2, §8.3).
 ///
 /// `files` are the run's files (the ones the basis's shards were made
-/// under). `collisions` is S5's result for this basis.
+/// under). `collisions` is S5's result for this basis. `resolver` is
+/// `slip declare`'s over the run's images: it names each entity, and every
+/// line written is read back through it (`spec/migrate.md` §8.4).
 #[allow(clippy::too_many_lines, reason = "one writer: each check is a named refusal")]
 pub fn write(
     basis: Basis<'_>,
     names: &EntityNames,
     files: &Ownership,
     collisions: Collisions<'_>,
+    resolver: &dyn LineResolver,
 ) -> Result<DeclaredLines, WriteError> {
     let root = basis.root;
     let rule = &root.rule;
@@ -676,8 +794,8 @@ pub fn write(
                 });
             }
         }
-        Collisions::Checked(list) => {
-            for c in list {
+        Collisions::Checked(checked) => {
+            for c in checked.list() {
                 let listed = existing_names.contains_key(&c.resident)
                     || local_existing_names.contains_key(&c.resident);
                 if listed && !stays(&c.mover) {
@@ -690,50 +808,50 @@ pub fn write(
         }
     }
 
-    // The names: each writable, and one key per (text, kind) among every
-    // name the facts give (the lines' entities are resolved by name).
-    let mut by_text: BTreeMap<&str, BTreeMap<KeyKind, BTreeSet<Digest>>> = BTreeMap::new();
-    for (k, n) in names
-        .entities
-        .iter()
-        .chain(names.residents.iter())
-        .chain(names.local.iter().map(|((k, _), n)| (k, n)))
-        .chain(names.local_residents.iter().map(|((k, _), n)| (k, n)))
-    {
-        by_text.entry(n.name.as_str()).or_default().entry(n.kind).or_default().insert(*k);
-    }
+    // The lines' entities, each named by the resolver in the images its line
+    // is resolved in (the records' §6.1 names).
     let mut pending: Vec<Pending> = Vec::new();
     for (k, n) in &kept_names {
-        pending.push(Pending { keyword: "kept", name: n.clone(), key: *k });
+        pending.push(Pending { keyword: "kept", key: *k, kind: n.kind, file: None, local: vec![] });
     }
-    for (k, n) in existing_names.iter().chain(local_existing_names.iter()) {
-        pending.push(Pending { keyword: "existing", name: n.clone(), key: *k });
+    for (k, n) in &existing_names {
+        pending.push(Pending {
+            keyword: "existing",
+            key: *k,
+            kind: n.kind,
+            file: None,
+            local: vec![],
+        });
     }
-    let mut rendered: Vec<(String, &'static str, Digest)> = Vec::with_capacity(pending.len());
+    for (k, n) in &local_existing_names {
+        let local: Vec<(Digest, Vec<u8>)> = basis
+            .residents
+            .existing_local
+            .iter()
+            .filter(|lr| lr.key == *k)
+            .map(|lr| (lr.key, lr.file.clone()))
+            .collect();
+        let file = local.first().map(|(_, f)| f.clone());
+        pending.push(Pending { keyword: "existing", key: *k, kind: n.kind, file, local });
+    }
+    let mut rendered: Vec<(String, &Pending, KeyKind)> = Vec::with_capacity(pending.len());
     for p in &pending {
-        check_writable(p.key, &p.name.name)?;
-        let kinds = by_text.get(p.name.name.as_str()).expect("every pending name is a fact's");
-        let same_kind = &kinds[&p.name.kind];
-        if same_kind.len() > 1 {
-            let mut it = same_kind.iter();
-            let (a, b) = (*it.next().unwrap(), *it.next().unwrap());
-            return Err(WriteError::AmbiguousName {
-                name: p.name.name.clone(),
-                kind: p.name.kind,
-                first: a,
-                second: b,
-            });
-        }
-        let needs_kind = kinds.len() > 1 || p.name.name.starts_with('[');
-        let entity = if needs_kind {
-            format!("[{}] {}", p.name.kind.name(), p.name.name)
+        let set = if p.keyword == "kept" { LineSet::PostMapped } else { LineSet::PreImages };
+        let e = resolver.entity(set, p.key, p.kind).map_err(|why| WriteError::NoText {
+            key: p.key,
+            file: p.file.clone(),
+            why,
+        })?;
+        check_writable(p.key, &e.text)?;
+        let entity = if e.with_kind || e.text.starts_with('[') {
+            format!("[{}] {}", e.kind.name(), e.text)
         } else {
-            p.name.name.clone()
+            e.text.clone()
         };
-        rendered.push((format!("{} {entity}", p.keyword), p.keyword, p.key));
+        rendered.push((format!("{} {entity}", p.keyword), p, e.kind));
     }
     // Order: `relocate`, then `kept`, then `existing`; within each, by text.
-    rendered.sort_by(|a, b| (a.1 != "kept", &a.0).cmp(&(b.1 != "kept", &b.0)));
+    rendered.sort_by(|a, b| (a.1.keyword != "kept", &a.0).cmp(&(b.1.keyword != "kept", &b.0)));
 
     let (to_leaf, to_prefix) = rule.to.split_last().expect("validated rule");
     let mut lines: Vec<String> = vec![
@@ -759,26 +877,22 @@ pub fn write(
     ];
     let relocate_line = 1;
     let mut kept_line = BTreeMap::new();
-    let mut existing_line = BTreeMap::new();
-    for (text, keyword, key) in rendered {
+    let mut existing_pw_line = BTreeMap::new();
+    let mut existing_local_line = BTreeMap::new();
+    // What each entity line must read back to: its line number, the key and
+    // kind, and the local entries.
+    let mut expect: Vec<(u64, LineKeys)> = Vec::with_capacity(rendered.len());
+    for (text, p, kind) in rendered {
         let i = lines.len();
         lines.push(text);
-        if keyword == "kept" {
-            kept_line.insert(key, i);
+        expect.push((i as u64 + 1, LineKeys { keys: vec![(p.key, kind)], local: p.local.clone() }));
+        if p.keyword == "kept" {
+            kept_line.insert(p.key, i);
+        } else if p.local.is_empty() {
+            existing_pw_line.insert(p.key, i);
         } else {
-            existing_line.insert(key, i);
-        }
-    }
-    let mut existing_local_line = BTreeMap::new();
-    let mut existing_pw_line = BTreeMap::new();
-    for (k, i) in existing_line {
-        if existing_names.contains_key(&k) {
-            existing_pw_line.insert(k, i);
-        } else {
-            for lr in &basis.residents.existing_local {
-                if lr.key == k {
-                    existing_local_line.insert((lr.key, lr.file.clone()), i);
-                }
+            for pair in &p.local {
+                existing_local_line.insert(pair.clone(), i);
             }
         }
     }
@@ -804,6 +918,7 @@ pub fn write(
         text.push_str(l);
         text.push('\n');
     }
+    read_back(resolver, &text, &lines, &expect, &declared)?;
     Ok(DeclaredLines {
         declared,
         text,
@@ -817,4 +932,53 @@ pub fn write(
         movers,
         local_movers,
     })
+}
+
+/// Reads `text` back through `resolver` (`spec/migrate.md` §8.4): every
+/// entity line must name exactly the key (and kind) and the local entries
+/// the writer wrote it for, and the whole text must read back to `declared`.
+fn read_back(
+    resolver: &dyn LineResolver,
+    text: &str,
+    lines: &[String],
+    expect: &[(u64, LineKeys)],
+    declared: &Declared,
+) -> Result<(), WriteError> {
+    let line_text = |n: u64| {
+        usize::try_from(n)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| lines.get(i))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let back = resolver.read_back(text).map_err(|e| WriteError::TextReadsBackWrong {
+        line: Some(e.line),
+        text: line_text(e.line),
+        detail: format!("`slip declare` refuses it: {}", e.detail),
+    })?;
+    for (n, want) in expect {
+        let got = back.lines.get(n).cloned().unwrap_or_default();
+        if got != *want {
+            let show = |k: &LineKeys| {
+                let keys: Vec<String> =
+                    k.keys.iter().map(|(d, kind)| format!("{d} ({})", kind.name())).collect();
+                format!("[{}] with {} local entries", keys.join(", "), k.local.len())
+            };
+            return Err(WriteError::TextReadsBackWrong {
+                line: Some(*n),
+                text: line_text(*n),
+                detail: format!("it names {}, not {}", show(&got), show(want)),
+            });
+        }
+    }
+    let back = back.declared.with_files(declared.files().cloned());
+    if back != *declared {
+        return Err(WriteError::TextReadsBackWrong {
+            line: None,
+            text: String::new(),
+            detail: "the text reads back to another `Declared` than the writer's".to_owned(),
+        });
+    }
+    Ok(())
 }

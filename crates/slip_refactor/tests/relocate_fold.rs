@@ -3177,7 +3177,24 @@ fn kept_only_by_inclusion_variants() {
 
 #[test]
 fn writer_refuses_local_kept_beside_mover_case5() {
-    use slip_reduce::declare_writer::{Basis, Collisions, WriteError, entity_names, write};
+    use slip_model::keys::KeyKind;
+    use slip_reduce::declare_writer::{
+        Basis, Collisions, LineEntity, LineResolver, LineSet, ReadBack, ReadBackError, WriteError,
+        entity_names, write,
+    };
+    /// The refusal comes before any line is named: a resolver that names
+    /// nothing. (Both pinned, the lines are written and read back through
+    /// `slip declare`'s resolver in `slip_cli`'s `declared_writer`
+    /// `kept_two_local_stayers_of_one_key`.)
+    struct NoLines;
+    impl LineResolver for NoLines {
+        fn entity(&self, _: LineSet, _: Digest, _: KeyKind) -> Result<LineEntity, String> {
+            Err("no resolver here".to_owned())
+        }
+        fn read_back(&self, _: &str) -> Result<ReadBack, ReadBackError> {
+            Err(ReadBackError { line: 1, detail: "no resolver here".to_owned() })
+        }
+    }
     let fx = Fixture::build(
         "wp197_case5_local_kept_beside_mover",
         &[
@@ -3197,7 +3214,7 @@ fn writer_refuses_local_kept_beside_mover_case5() {
         readonly: vec![fx.path("dep")],
         rebuilt: Vec::new(),
     };
-    let err = write(Basis::of(&out), &names, &files, Collisions::NotChecked).unwrap_err();
+    let err = write(Basis::of(&out), &names, &files, Collisions::NotChecked, &NoLines).unwrap_err();
     assert_eq!(
         err,
         WriteError::KeptBesideMover {
@@ -3208,18 +3225,4 @@ fn writer_refuses_local_kept_beside_mover_case5() {
     );
     assert!(err.to_string().contains("kept_beside_mover"), "{err}");
     assert!(err.to_string().contains("spec/verify.md §9.2"), "{err}");
-
-    // Both pinned: one `kept` line for the raw key, accepted.
-    let (_, scoped_b) = fx.local_key_in("legacy::helper", "b.cpp");
-    let mut opts_both = FoldOptions::new(rule());
-    opts_both.pins = vec![scoped_a, scoped_b];
-    opts_both.pins.sort();
-    let out = fx.fold_with(&mut opts_both).unwrap();
-    let lines = write(Basis::of(&out), &names, &files, Collisions::NotChecked).unwrap();
-    assert_eq!(lines.declared.kept(), &[raw_a]);
-    assert!(
-        lines.text.ends_with("relocate legacy => :: acme\nkept legacy::helper()\n"),
-        "{}",
-        lines.text
-    );
 }

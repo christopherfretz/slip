@@ -12,6 +12,8 @@
 //! resolves only when every unit of that name (and kind) has one `KeyId`:
 //! nothing is chosen among candidates.
 
+pub mod readback;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;

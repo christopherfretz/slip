@@ -723,18 +723,25 @@ is the one section 40 names. From kind 1 rows it takes each entry's
 `(raw key, file)`), and from kind 5 rows each resident's, in the same two
 classes. **A key (or `(key, file)`) given two different `(kind, name)` by two
 rows fails closed**: `names: two_names: <key> [in <file>] is `<a>` and `<b>``
-(`NamesError::TwoNames`). The names are `slip_digest::display_name`'s, not the
-records' §6.1 names.
+(`NamesError::TwoNames`). These are `slip_digest::display_name`'s names: the
+writer uses them for the `two_names` check and its diagnostics only. **No line
+is written from them**: a line's text is the records' §6.1 name the resolver
+gives (§8.4).
 
 ### 8.2 Input and refusals (`write`)
 
-`write(basis, names, files, collisions) -> Result<DeclaredLines, WriteError>`
-takes `Basis { root, stay_set, residents }` (`Basis::of(&FoldOutput)`), the
-names of §8.1, the run's `Ownership`, and `Collisions`:
-`Checked(&[Collision { mover, resident }])` is S5's complete list for this
-basis (`mover` in the stay set's key space, `resident` a raw key; empty: S5
-ran and found none), `NotChecked` says S5 did not run (WP-196: S5 is not in
-the fold yet).
+`write(basis, names, files, collisions, resolver) -> Result<DeclaredLines,
+WriteError>` takes `Basis { root, stay_set, residents }`
+(`Basis::of(&FoldOutput)`), the names of §8.1, the run's `Ownership`,
+`Collisions`, and the `LineResolver` of §8.4. `Collisions::Checked(
+CheckedCollisions)` is S5's complete list for this basis (`list()`:
+`Collision { mover, resident }`, `mover` in the stay set's key space,
+`resident` a raw key; empty: S5 ran and found none). **Only `slip_reduce`
+builds a `CheckedCollisions`** (its field is private): WP-196's fold produces
+it when S5 lands; until then no product code can, and the writer refuses every
+basis with both residents and movers (`collisions_not_checked`). Tests build
+one with `CheckedCollisions::unproven_for_tests` (cargo feature `testing` of
+`slip_reduce`, a dev-dependency only). `NotChecked` says S5 did not run.
 
 The **movers** are every ownership entry of the names not in the stay set
 (program-wide by key, local by `local_unit_key(key, file)`). `kept` is the
@@ -752,9 +759,10 @@ writes nothing, and names the cause, when:
 | `collisions_not_checked` | the basis has residents and movers and `collisions` is `NotChecked` |
 | `resident_collides_with_mover` | a `Checked` collision whose resident is listed and whose mover is not in the stay set (09 §12.1: the mover stays) |
 | `resident_in_two_classes` | a resident key is in both `existing` and `existing_local` |
-| `name_not_writable` | a name is empty, has an end of line, leading or trailing blanks, is the key's hex, or holds `(unnamed)` |
-| `ambiguous_name` | two keys of the facts share one `(text, kind)` (the lines resolve by name) |
+| `no_text` | the resolver has no text that names the key alone in the images its line is resolved in (§8.4): no unit of that key and kind there, or every name of it is also another unit's of the same kind, or a fallback key's |
+| `name_not_writable` | the resolver's text is empty, has an end of line, or has leading or trailing blanks |
 | `declared` | `Declared`'s own validation fails |
+| `text_reads_back_wrong` | the text, read back through `slip declare`'s resolver (§8.4), is refused at a line, a `kept` or `existing` line names another key or kind or other local entries than the writer's, or the whole text reads back to another `Declared` (no line) |
 
 ### 8.3 The lines and their order
 
@@ -765,43 +773,75 @@ kept <name>                                        one per kept raw key, by text
 existing <name>                                    one per resident raw key, by text
 ```
 
-A name is written `[<kind>] <name>` when the facts give the same text for
-several kinds, or the text starts with `[`. The run's files are not lines: they
-are `DeclaredLines::args()`, `--owned p`, `--readonly p`, `--rebuilt p` in that
-order. `DeclaredLines.declared` is the `Declared` built from keys: the rule
+Each `<name>` is the resolver's text for the key (§8.4): a record's
+`spec/verify.md` §6.1 name in the images the line is resolved in, the
+post-images under the rules for `kept` (so a kept function whose parameter
+moves is `legacy::takes(acme::Mv)`), the pre-images for `existing`. It is
+written `[<kind>] <name>` when units of other keys or kinds have the same name,
+or the text starts with `[`. The run's files are not lines: they are
+`DeclaredLines::args()`, `--owned p`, `--readonly p`, `--rebuilt p` in that
+order. `DeclaredLines::declared()` is the `Declared` built from keys: the rule
 `undoing_rule(rule)` (`spec/verify.md` §2.1: the post-image key `acme` to the
 pre-image `legacy`), `kept`, `existing`, `existing_local`, and the files;
-`changed`, `created` and `removed` empty. **`declared` is authoritative.** The
-text, read back through `slip declare`, gives a `Declared` equal to it for
-every basis whose names read back (the round trip is tested); two kinds of
-fact name do not read back, and for both `slip declare` refuses (`no unit ...
-is named`) and never resolves to another entity:
+`changed`, `created` and `removed` empty. **`declared` is authoritative.**
+`DeclaredLines`'s fields are private: `declared()`, `checked_text()`,
+`files()`, `args()` and `declared_as()` read it, and only `write` makes one.
 
-- a function template's fact name is its qualified name only (`legacy::tf`),
-  which `slip declare` does not take for a function; overloads of one name are
-  refused by the writer as `ambiguous_name`;
-- a kept entity whose signature names a mover (`legacy::takes(legacy::Mv)`):
-  `kept` is resolved in the post-images, where the parameter is
-  `acme::Mv`.
+### 8.4 The resolver, and every line read back
 
-A consumer of the text reads it back and compares it to `declared`.
+`LineResolver` is `slip declare`'s resolver over the run's images:
+`entity(set, key, kind) -> Result<LineEntity { kind, with_kind, text }, _>`
+names an entity (`set`: `PreImages` for `existing`, `PostMapped` for `kept`),
+and `read_back(text) -> Result<ReadBack { declared, lines }, ReadBackError {
+line, detail }>` reads a text as `slip declare` does. The product's is
+`slip_cli::declare::readback::Readback::new(pre, post, post_mapped, facts)`,
+over the records and facts `slip declare` reads (`spec/exec.md` §8.8; `post`
+only when a `relocate` line names a parent, `post_mapped` under the rule and
+the basis's `existing` lists). It uses `slip declare`'s own functions:
+`entity` takes the least §6.1 name of a record of that key and kind that no
+record of another key and the same kind has (and no record of it with a
+fallback key), with the kind when records of other kinds have it too;
+`read_back` is `read`, `resolve_with` and `finish`, and each `kept` and
+`existing` line resolved alone as those functions resolve it (`kept` in the
+post-images under the rules, `existing` in the pre-images, with its local
+entries).
 
-### 8.4 The interface for 08 (`declared_as`)
+**The writer reads back every line it writes.** After the text is built, it is
+read through `resolver.read_back`; every `kept` and `existing` line must name
+exactly the key and kind it was written for (and, for a local resident, its
+`(key, file)` entries), and the whole text must read back to `declared`
+(files aside). Any difference refuses the basis with `text_reads_back_wrong`,
+naming the line. So the writer never returns a text that resolves to anything
+other than the writer's entities: `checked_text()` has been read back. A name
+that cannot be written so (no record names the key alone, or `slip declare`
+refuses the line, as it refuses an `existing` line for an entity a read-only
+file declares) is refused, never written.
+
+The read-back needs the records of every observer at once, as `slip declare`
+does (which takes at most 64 observers): for M4-C1 at scale it is to be run
+over the basis's observers in bounded groups or by a merged index (open).
+
+### 8.5 The interface for 08 (`declared_as`)
 
 `DeclaredLines::declared_as(EntityRef) -> Option<DeclaredAs { declaration,
 line, text }>` says whether an entity is declared `Relocated`, `Kept` or
-`Existing`, and by which line of `text` (from 1). `EntityRef::Key(k)` takes a
-pre-image key: `Kept` if `k` is in `kept`, else `Existing` if in `existing`,
-else `Relocated` (the `relocate` line) if `k` is a mover or the key of `from`
-itself, else `None`. `EntityRef::Local { key, file }` takes a raw key and a
-file: `Existing` if `(key, file)` is in `existing_local`, else `Relocated` if
-it is a local mover, else `Kept` if the raw key is kept, else `None`. `None`
-means no line declares the entity: a dependency's entity in every observer
-that declares it (it stays and is not listed), or an entity the basis does not
-have. API-R1a's `expect_relocated`, `expect_kept` and `expect_existing` call
-it; the answer is a function of the `DeclaredLines` alone.
+`Existing`, and by which line of `checked_text()` (from 1).
+`EntityRef::Key(k)` takes a pre-image key: `Kept` if `k` is in `kept`, else
+`Existing` if in `existing`, else `Relocated` (the `relocate` line) if `k` is a
+mover or the key of `from` itself, else `None`. `EntityRef::Local { key, file
+}` takes a raw key and a file: `Existing` if `(key, file)` is in
+`existing_local`, else `Relocated` if it is a local mover, else `Kept` if the
+raw key is kept, else `None`. **`None` means unknown, and the consumer must
+refuse**: no line is known to declare the entity. That covers a dependency's
+entity in every observer that declares it, an entity the basis does not have,
+and entities the facts do not list though the `relocate` line relocates them:
+nested namespaces under `from`, using-declarations and their shadows,
+using-enums, namespace aliases and using-directives
+(`declared_as_unknown_for_what_the_facts_do_not_list`). API-R1a's
+`expect_relocated`, `expect_kept` and `expect_existing` call it; the answer is
+a function of the `DeclaredLines` alone.
 
-### 8.5 Indeterminate units
+### 8.6 Indeterminate units
 
 The writer has no input from the verify job and passes the existing lists
 through unchanged: when either is non-empty and the existing probe aborts for
@@ -824,10 +864,11 @@ aborts, the other verifies).
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
 - `crates/slip_reduce/tests/declare_writer.rs` — the writer over synthetic
-  bases (S4 and S5 reasons, refusals, names, order).
+  bases (S4 and S5 reasons, refusals, names, order, and the read-back's
+  refusals through a fake resolver).
 - `crates/slip_cli/tests/declared_writer.rs` — WP-197's named tests over real
-  sources: facts, fold, names, writer, the lines read back through `slip
-  declare`, and the run's `slip verify`.
+  sources: facts, fold, names, writer (through `slip declare`'s resolver),
+  the lines read back through `slip declare`, and the run's `slip verify`.
 
 ## Open questions
 

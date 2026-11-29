@@ -20,6 +20,10 @@ slip_digest.workspace = true
 slip_script.workspace = true
 slip_refactor.workspace = true
 
+[dev-dependencies]
+# `CheckedCollisions::unproven_for_tests` (tests only; never the product).
+slip_reduce = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true
 
