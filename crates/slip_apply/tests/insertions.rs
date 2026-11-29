@@ -3187,6 +3187,9 @@ fn fr4_refused(
 const FR4_CLAMP: &str = "not only spaces and tabs outside comments and literals";
 const FR4_TOKEN: &str = "a token lies between the insertion offset and its bound token";
 const FR4_INSIDE: &str = "inside a comment, a literal or a token";
+/// The cause of a run refused right after a leading `>` of a post-image
+/// `>>`, `>=` or `>>=` (fix round 8, rule (A)).
+const FR8_SPLIT: &str = "where a Kiln split is never honoured";
 const FR4_LINE: &str = "would start a line with text that then begins a directive";
 
 /// FR4 MF-1, the review's WA-1: a `before` insertion at 10 and an `after`
@@ -4022,8 +4025,10 @@ fn fr5_root_run_after_a_directive_line_refused() {
 /// read maximally, through a splice and as trigraphs) cuts the
 /// punctuator: refused at every inner offset, `before` and `after`, at the
 /// root and through an identity copy; so is an edge inside an alternative
-/// token or a UCN. The review's cases by name. Kiln's splits of a leading
-/// `>` (`>>`, `>=`, `>>=` closing a template) stay accepted.
+/// token or a UCN. The review's cases by name. A cut right after a leading
+/// `>` (`>>`, `>=`, `>>=`, where Kiln splits one closing a template) passes
+/// the source check, and the run there is refused by the post-image's
+/// (fix round 8: a split is never honoured), with its own cause.
 #[test]
 fn fr5_bound_token_edge_inside_a_punctuator_refused() {
     let a: &[u8] = b"/src/a.cc";
@@ -4046,8 +4051,7 @@ fn fr5_bound_token_edge_inside_a_punctuator_refused() {
                 let inss = vec![ins(s + k, side, 0, tok, lit("int s = 0;"))];
                 for edits in [vec![], fr3_nest(0, &[(0, pre.len() as u64 - 1)])] {
                     if split {
-                        fr3_image(f, edits, inss.clone(), 0)
-                            .unwrap_or_else(|e| panic!("{name}: a Kiln split: {e:?}"));
+                        fr4_refused(&name, f, edits, inss.clone(), 0, FR8_SPLIT);
                     } else {
                         fr4_refused(&name, f, edits, inss.clone(), 0, FR4_INSIDE);
                         cuts += 1;
@@ -4096,25 +4100,20 @@ fn fr5_bound_token_edge_inside_a_punctuator_refused() {
         let inss = vec![ins(at, Side::Before, 0, (eq, eq + 1), lit("/*INS*/"))];
         fr4_refused(&format!("ucn-at-{n}"), f, vec![], inss, 0, FR4_INSIDE);
     }
-    // The control: Kiln's split of `>>` closing two templates.
+    // Kiln's split of `>>` closing two templates: accepted by the source
+    // check, refused by the post-image's (fix round 8; FR5 to FR7
+    // accepted it), at the root and through copies.
     let pre = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
     let g = fr3_find(pre, ">> x");
     for (side, at, tok) in [(Side::After, g + 1, (g, g + 1)), (Side::Before, g + 1, (g + 1, g + 2))]
     {
         let inss = vec![ins(at, side, 0, tok, lit("#define Q 1"))];
-        let root = fr3_same(
-            "kiln-split",
-            pre.as_bytes(),
-            &inss,
-            // (FR6, WA-1: a copy edge at the cut is a piece boundary there,
-            // refused in `fr6_greater_formed_by_the_edit_refused`.)
-            &[fr3_nest(0, &[(0, pre.len() as u64 - 1)]), fr3_nest(0, &[(g - 5, g + 2)])],
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&root),
-            "template <class T> struct A {};\nA<A<int>\n#define Q 1\n> x;\n"
-        );
-        fr5_clang_e("kiln-split", &root, &["-std=c++20"], "A<A<int> > x;");
+        for edits in
+            [vec![], fr3_nest(0, &[(0, pre.len() as u64 - 1)]), fr3_nest(0, &[(g - 5, g + 2)])]
+        {
+            fr4_refused(&format!("kiln-split-{side:?}"), f, edits, inss.clone(), 0, FR8_SPLIT);
+        }
     }
 }
 
@@ -4304,7 +4303,8 @@ type Fr6Shape<'s> = (&'s str, (u64, u64), (u64, u64), (u64, u64));
 /// either side of the cut, two copies, adjacent in the source or not, a
 /// nested copy), the run would split a token no source has split, and the
 /// set is refused: `>>`, `>=` and `>>=` (cut after either `>`), `before`
-/// and `after` wherever a run can land at the cut.
+/// and `after` wherever a run can land at the cut. Fix round 8: refused
+/// with the split's own cause, as every run there is.
 #[test]
 fn fr6_greater_formed_by_the_edit_refused() {
     let path: &[u8] = b"/src/a.cc";
@@ -4351,7 +4351,7 @@ fn fr6_greater_formed_by_the_edit_refused() {
             let want = format!("int v = 8 {} 1;\n", p.split(' ').next().unwrap());
             assert!(String::from_utf8_lossy(&img).ends_with(&want), "{p} {name}");
             edits.push(rep(q, q + 1, pieces));
-            fr4_refused(&format!("{p} {name}"), f, edits, vec![ie], 0, FR6_POST);
+            fr4_refused(&format!("{p} {name}"), f, edits, vec![ie], 0, FR8_SPLIT);
             refused += 1;
         }
     }
@@ -4362,10 +4362,10 @@ fn fr6_greater_formed_by_the_edit_refused() {
     let (gt, q) = (fr3_find(pre, ">"), fr3_find(pre, "Q"));
     let gg = vec![rep(q, q + 1, vec![fr5_lit(">"), fr5_cp(0, gt, gt + 1)])];
     let b4 = vec![ins(gt, Side::Before, 0, (gt, gt + 1), lit("/*INS*/"))];
-    fr4_refused("recheck-gg", f, gg, b4, 0, FR6_POST);
+    fr4_refused("recheck-gg", f, gg, b4, 0, FR8_SPLIT);
     let ge = vec![rep(q, q + 1, vec![fr5_cp(0, gt, gt + 1), fr5_lit("=")])];
     let af = vec![ins(gt + 1, Side::After, 0, (gt, gt + 1), lit("/*INS*/"))];
-    fr4_refused("recheck-ge", f, ge, af, 0, FR6_POST);
+    fr4_refused("recheck-ge", f, ge, af, 0, FR8_SPLIT);
     // One piece, its bytes apart: a deletion joins `>` and `>` (or `=`)
     // of the file's own text, with the run at the join, at the root and
     // through an identity copy of the line.
@@ -4385,69 +4385,72 @@ fn fr6_greater_formed_by_the_edit_refused() {
             for wrap in [vec![], fr3_nest(0, &[line])] {
                 let mut edits = wrap;
                 edits.push(del.clone());
-                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR6_POST);
+                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
             }
         }
     }
 }
 
-/// FR6 WA-1, the controls: Kiln's split of a `>>` closing two template
-/// argument lists, with a run between the two `>`, `before` and `after`,
-/// is accepted and lands alike at the root, through a copy holding the
-/// whole `>>` and through an identity copy in a macro's argument; clang
-/// reads each. FR7 R1: a copy edge at the cut (an identity copy that ends
-/// or starts there, two copies) writes the source's bytes at consecutive
-/// offsets of one file, and lands as the root does (FR6 refused it). FR7
-/// R3: a copy of a header into its includer, whole or in two pieces, is a
-/// copy an edit makes: the header's run builds alone, the set with the
-/// copy is refused (a named over-refusal).
+/// FR6 WA-1's controls, refused from fix round 8 (rule (A)): Kiln's split
+/// of a `>>` closing two template argument lists, with a run between the
+/// two `>`, `before` and `after`. FR6 and FR7 accepted it at the root,
+/// through a copy holding the whole `>>`, through identity copies with an
+/// edge at the cut, and through an identity copy in a macro's argument.
+/// Whether the `>` closes a template argument list depends on a parse of
+/// the post-image, which any edit or insertion of the set can change
+/// (the re-check's WA-h1), so each is refused with the split's cause.
+/// Without the run each set builds and clang reads it. A header copied
+/// into its includer (FR7's named over-refusal) is refused the same way,
+/// and so is the header's own run.
 #[test]
-fn fr6_kiln_split_accepted_from_one_text() {
+fn fr6_kiln_split_refused_from_one_text() {
     let pre = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
     let g = fr3_find(pre, ">> x");
     let end = pre.len() as u64 - 1;
     let sides = [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))];
+    let layouts = [
+        vec![],
+        fr3_nest(0, &[(0, end)]),
+        fr3_nest(0, &[(g - 5, g + 2)]),
+        fr3_nest(0, &[(0, end), (g - 5, g + 2)]),
+        fr3_nest(0, &[(g - 5, g + 1)]),
+        fr3_nest(0, &[(g + 1, end)]),
+        fr3_nest(0, &[(g - 5, g + 1), (g + 1, end)]),
+        vec![rep(g - 5, end, vec![fr5_cp(0, g - 5, g + 1), fr5_cp(0, g + 1, end)])],
+        vec![rep(g, g + 2, vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)])],
+    ];
     for (side, tok) in sides {
         let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
-        let root = fr3_same(
-            &format!("split-{side:?}"),
-            pre.as_bytes(),
-            &inss,
-            &[
-                fr3_nest(0, &[(0, end)]),
-                fr3_nest(0, &[(g - 5, g + 2)]),
-                fr3_nest(0, &[(0, end), (g - 5, g + 2)]),
-                fr3_nest(0, &[(g - 5, g + 1)]),
-                fr3_nest(0, &[(g + 1, end)]),
-                fr3_nest(0, &[(g - 5, g + 1), (g + 1, end)]),
-                vec![rep(g - 5, end, vec![fr5_cp(0, g - 5, g + 1), fr5_cp(0, g + 1, end)])],
-                vec![rep(g, g + 2, vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)])],
-            ],
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&root),
-            "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\n"
-        );
-        fr5_clang_e("split-root", &root, &["-std=c++20"], "A<A<int> > x;");
+        for (k, edits) in layouts.iter().enumerate() {
+            if !edits.is_empty() {
+                let (plain, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
+                assert_eq!(plain, pre.as_bytes(), "split-{side:?}-{k}");
+            }
+            fr4_refused(
+                &format!("split-{side:?}-{k}"),
+                f,
+                edits.clone(),
+                inss.clone(),
+                0,
+                FR8_SPLIT,
+            );
+        }
     }
+    fr5_clang_e("split-root", pre.as_bytes(), &["-std=c++20"], "A<A<int>> x;");
     // A copy in a macro's argument.
     let pre = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
     let g = fr3_find(pre, ">>)");
     let arg = fr3_find(pre, "A<A<");
     for (side, tok) in [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))] {
         let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
-        let root = fr3_same(
-            &format!("split-macro-{side:?}"),
-            pre.as_bytes(),
-            &inss,
-            &[fr3_nest(0, &[(arg, g + 2)]), fr3_nest(0, &[(arg - 3, g + 3), (arg, g + 2)])],
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&root),
-            pre.replace(">>)", ">\n/*INS*/\n>)"),
-            "split-macro-{side:?}"
-        );
-        fr5_clang_e("split-macro", &root, &["-std=c++20"], "A<A<int> > x;");
+        for edits in
+            [vec![], fr3_nest(0, &[(arg, g + 2)]), fr3_nest(0, &[(arg - 3, g + 3), (arg, g + 2)])]
+        {
+            let name = format!("split-macro-{side:?}");
+            fr4_refused(&name, f, edits, inss.clone(), 0, FR8_SPLIT);
+        }
     }
     // A copy of a header into its includer.
     let h = "A<A<int>> x;\n";
@@ -4460,14 +4463,20 @@ fn fr6_kiln_split_accepted_from_one_text() {
     for (side, tok) in [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))] {
         let inss = vec![ins_in(0, g + 1, side, 0, tok, lit("/*INS*/"))];
         let whole = vec![rep_in(1, slot, slot + 4, vec![fr5_cp(0, 0, hl)])];
-        let (hpost, _) = fr3_image(&files[..1], vec![], inss.clone(), 0).unwrap();
-        assert_eq!(String::from_utf8_lossy(&hpost), "A<A<int>\n/*INS*/\n> x;\n");
+        fr4_refused(
+            &format!("split-header-{side:?}"),
+            &files[..1],
+            vec![],
+            inss.clone(),
+            0,
+            FR8_SPLIT,
+        );
         let (plain, _) = fr3_image(files, whole.clone(), vec![], 1).unwrap();
         assert!(String::from_utf8_lossy(&plain).ends_with("\nA<A<int>> x;\n\n"));
         let halves =
             vec![rep_in(1, slot, slot + 4, vec![fr5_cp(0, 0, g + 1), fr5_cp(0, g + 1, hl)])];
         for (name, edits) in [("split-include", whole), ("split-include-cut", halves)] {
-            fr4_refused(&format!("{name}-{side:?}"), files, edits, inss.clone(), 1, FR7_DISPLACED);
+            fr4_refused(&format!("{name}-{side:?}"), files, edits, inss.clone(), 1, FR8_SPLIT);
         }
     }
 }
@@ -4681,16 +4690,13 @@ fn fr7_sides(g: u64) -> [(Side, (u64, u64)); 2] {
     [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))]
 }
 
-/// The cause of a refused split written through a copy an edit makes (FR7 R3).
-const FR7_DISPLACED: &str = "split of the source written through a copy an edit makes";
-
-/// FR7 R1 (the re-check's Q2): the bytes of a split `>>` written from one
-/// file at consecutive offsets, from any pieces of identity copies, keep
-/// Kiln's split: copy edges at the split in a macro's argument land as the
-/// root does, and clang reads each. FR7 R3 (fail closed): the requalifying
-/// wrap `[l("::"), copy(A<int>)]` of the inner template-id, whose copy ends
-/// at the split, is a copy an edit makes: without the run it writes
-/// `A<::A<int>> x;`, with it the set is refused (a named over-refusal).
+/// FR7 R1, refused from fix round 8: the bytes of a split `>>` written
+/// from one file at consecutive offsets, from any pieces of identity
+/// copies (copy edges at the split in a macro's argument), landed as the
+/// root does; the requalifying wrap `[l("::"), copy(A<int>)]` of the inner
+/// template-id, whose copy ends at the split, was refused as a copy an
+/// edit makes. Every one is now refused with the split's cause; without
+/// the run the wrap writes `A<::A<int>> x;`.
 #[test]
 fn fr7_split_written_through_identity_copies() {
     let pre = "template <class T> struct A {};\nA<A<int>> x;\n";
@@ -4702,36 +4708,33 @@ fn fr7_split_written_through_identity_copies() {
         let wrap = vec![rep(inner, g + 1, vec![fr5_lit("::"), fr5_cp(0, inner, g + 1)])];
         let (plain, _) = fr3_image(f, wrap.clone(), vec![], 0).unwrap();
         assert!(String::from_utf8_lossy(&plain).ends_with("A<::A<int>> x;\n"));
-        fr4_refused(&format!("wrap-{side:?}"), f, wrap, inss, 0, FR7_DISPLACED);
+        fr4_refused(&format!("wrap-{side:?}"), f, wrap, inss, 0, FR8_SPLIT);
     }
     let pre = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
     let g = fr3_find(pre, ">>)");
     let arg = fr3_find(pre, "A<A<");
     for (side, tok) in fr7_sides(g) {
         let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
-        let root = fr3_same(
-            &format!("fr7-macro-{side:?}"),
-            pre.as_bytes(),
-            &inss,
-            &[
-                fr3_nest(0, &[(arg, g + 1)]),
-                fr3_nest(0, &[(g + 1, g + 3)]),
-                vec![rep(arg, g + 2, vec![fr5_cp(0, arg, g + 1), fr5_cp(0, g + 1, g + 2)])],
-            ],
-        );
-        fr5_clang_e("fr7-macro", &root, &["-std=c++20"], "A<A<int> > x;");
+        for edits in [
+            fr3_nest(0, &[(arg, g + 1)]),
+            fr3_nest(0, &[(g + 1, g + 3)]),
+            vec![rep(arg, g + 2, vec![fr5_cp(0, arg, g + 1), fr5_cp(0, g + 1, g + 2)])],
+        ] {
+            fr4_refused(&format!("fr7-macro-{side:?}"), f, edits, inss.clone(), 0, FR8_SPLIT);
+        }
     }
 }
 
-/// FR7 R2 (the re-check's WA-g2 and SF-g1): a split is the source's only
-/// when the source lexing of its file has the punctuator at those offsets,
-/// whole, with an insertion bound at the cut (Kiln's split). An edit that
-/// cuts the punctuator, or the token before it so that the post-image
-/// reads a `>>` the source does not have, is refused, at the root and
-/// through a copy of the line: `operator->>` with `-` deleted, `a<:0:>>1`
-/// with `<:0:` rewritten `[0]`, a copy of a `>>` followed by a literal
-/// `=`, ` 0 ` deleted in `v > 0 >= 1`, and the `=` of a split `>>=`
-/// deleted. Without the edit (or the run) each set builds.
+/// FR7 R2 (the re-check's WA-g2 and SF-g1): an edit that cuts a
+/// punctuator, or the token before it, so that the post-image reads a
+/// `>>` the source does not have, is refused, at the root and through a
+/// copy of the line: `operator->>` with `-` deleted, `a<:0:>>1` with
+/// `<:0:` rewritten `[0]`, a copy of a `>>` followed by a literal `=`,
+/// ` 0 ` deleted in `v > 0 >= 1`, and the `=` of a split `>>=` deleted.
+/// Without the edit each set builds when the run is between two tokens of
+/// the source (`->` `>`, `:>` `>`); fix round 8: the roots whose run is at
+/// a source split are refused too. Each refusal has the split's cause.
 #[test]
 fn fr7_split_must_be_the_sources() {
     let path: &[u8] = b"/src/a.cc";
@@ -4740,59 +4743,67 @@ fn fr7_split_must_be_the_sources() {
         let hi = pre[at as usize..].find('\n').map_or(pre.len(), |i| at as usize + i) as u64;
         fr3_nest(0, &[(lo, hi)])
     };
-    // (name, source, the run's cut, the insertion's side, the edits)
-    let mut cases: Vec<(&str, String, u64, Side, Vec<Edit>)> = Vec::new();
+    // (name, source, the run's cut, the insertion's side, the edits,
+    // whether the root builds)
+    let mut cases: Vec<(&str, String, u64, Side, Vec<Edit>, bool)> = Vec::new();
     let pre = "struct S { int* operator->(); bool operator>>(int); };\n\
                template <auto F> struct X {};\nX<&S::operator->> x;\n"
         .to_string();
     let arrow = fr3_find(&pre, "->>");
     let del = vec![rep(arrow, arrow + 1, vec![])];
-    cases.push(("arrow-cut", pre.clone(), arrow + 2, Side::Before, del));
+    cases.push(("arrow-cut", pre.clone(), arrow + 2, Side::Before, del, true));
     let pre = "int a[1] = {4};\nbool b = a<:0:>>1;\n".to_string();
     let close = fr3_find(&pre, ":>>");
     let open = fr3_find(&pre, "<:");
     let bracket = vec![rep(open, close + 1, lit("[0]"))];
-    cases.push(("digraph-cut", pre.clone(), close + 2, Side::Before, bracket));
+    cases.push(("digraph-cut", pre.clone(), close + 2, Side::Before, bracket, true));
     let pre = "template <class T> struct A {};\nA<A<int>> x;\nint v = 8;\nvoid f() { v Q 1; }\n"
         .to_string();
     let g = fr3_find(&pre, ">>");
     let q = fr3_find(&pre, "Q");
     let joined = vec![rep(q, q + 1, vec![fr5_cp(0, g, g + 2), fr5_lit("=")])];
-    cases.push(("copy-then-eq", pre.clone(), g + 1, Side::Before, joined));
+    cases.push(("copy-then-eq", pre.clone(), g + 1, Side::Before, joined, false));
     let pre = "int v = 8;\nvoid f() { v > 0 >= 1; }\n".to_string();
     let g2 = fr3_find(&pre, ">=");
     let g1 = fr3_find(&pre, "> 0");
-    cases.push(("del-join", pre.clone(), g2 + 1, Side::After, vec![rep(g1 + 1, g2, vec![])]));
+    let del = vec![rep(g1 + 1, g2, vec![])];
+    cases.push(("del-join", pre.clone(), g2 + 1, Side::After, del, false));
     let pre = "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\n".to_string();
     let g = fr3_find(&pre, ">>=");
-    cases.push(("eq-deleted", pre.clone(), g + 1, Side::After, vec![rep(g + 2, g + 3, vec![])]));
-    for (name, pre, cut, side, edits) in cases {
+    let del = vec![rep(g + 2, g + 3, vec![])];
+    cases.push(("eq-deleted", pre.clone(), g + 1, Side::After, del, false));
+    for (name, pre, cut, side, edits, root_builds) in cases {
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let tok = match side {
             Side::Before => (cut, cut + 1),
             Side::After => (cut - 1, cut),
         };
         let ie = ins(cut, side, 0, tok, lit("/*INS*/"));
-        fr3_image(f, vec![], vec![ie.clone()], 0).unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+        if root_builds {
+            fr3_image(f, vec![], vec![ie.clone()], 0)
+                .unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+        } else {
+            fr4_refused(&format!("{name}-root"), f, vec![], vec![ie.clone()], 0, FR8_SPLIT);
+        }
         fr3_image(f, edits.clone(), vec![], 0).unwrap_or_else(|e| panic!("{name}: edit: {e:?}"));
         for wrap in [vec![], line_of(&pre, cut)] {
             let mut all = wrap;
             all.extend(edits.iter().cloned());
-            fr4_refused(name, f, all, vec![ie.clone()], 0, FR6_POST);
+            fr4_refused(name, f, all, vec![ie.clone()], 0, FR8_SPLIT);
         }
     }
 }
 
 /// FR7 R2 (the re-check's WA-g1, the shapes that do not carry the token
-/// before the split): the token just before a split punctuator must be
-/// the source's, written with the punctuator from the same consecutive
-/// source bytes. A copy of a split `>>`, `>>=` or `>=` alone, or of its
-/// two halves, placed in an expression (and inside an insertion's own
+/// before the split): a copy of a split `>>`, `>>=` or `>=` alone, or of
+/// its two halves, placed in an expression (and inside an insertion's own
 /// text), is refused, `before` and `after`; so is an edit that deletes,
 /// replaces or cuts the token before the split (`int`, a `)`), at the root
-/// and through a copy of the line. SF-g2 (the re-check's J4): two renames
-/// around a real split that leave the token before it alone land alike
-/// at the root and through a copy, and clang reads them.
+/// and through a copy of the line. FR7 accepted the roots, and SF-g2's two
+/// renames around a real split that leave the token before it alone,
+/// alike at the root and through a copy. Fix round 8: every one is
+/// refused with the split's cause; the renames alone build and clang
+/// reads them.
 #[test]
 fn fr7_split_keeps_the_token_before() {
     let path: &[u8] = b"/src/a.cc";
@@ -4808,7 +4819,7 @@ fn fr7_split_keeps_the_token_before() {
             let edits = vec![rep(q, q + 1, pieces)];
             let (img, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
             assert!(String::from_utf8_lossy(&img).ends_with("int v = 8 >> 1;\n"));
-            fr4_refused(&format!("copy-gg-{side:?}"), f, edits, vec![ie.clone()], 0, FR6_POST);
+            fr4_refused(&format!("copy-gg-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
         }
         // Inside an insertion's own text.
         let iv = fr3_find(pre, "int v");
@@ -4819,7 +4830,7 @@ fn fr7_split_keeps_the_token_before() {
             (iv, iv + 3),
             vec![fr5_lit("int w = 8 "), fr5_cp(0, g, g + 2), fr5_lit(" 1;")],
         );
-        fr4_refused(&format!("in-text-{side:?}"), f, vec![], vec![ie.clone(), own], 0, FR6_POST);
+        fr4_refused(&format!("in-text-{side:?}"), f, vec![], vec![ie.clone(), own], 0, FR8_SPLIT);
     }
     // `>>=` and `>=`, split in the source, copied into an expression.
     for (pre, punct) in [
@@ -4833,9 +4844,9 @@ fn fr7_split_keeps_the_token_before() {
         let g = fr3_find(pre, punct);
         let q = fr3_find(pre, "Q");
         let ie = ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/"));
-        fr3_image(f, vec![], vec![ie.clone()], 0).unwrap();
+        fr4_refused(&format!("root-{punct}"), f, vec![], vec![ie.clone()], 0, FR8_SPLIT);
         let edits = vec![rep(q, q + 1, vec![fr5_cp(0, g, g + punct.len() as u64)])];
-        fr4_refused(&format!("copy-{punct}"), f, edits, vec![ie], 0, FR6_POST);
+        fr4_refused(&format!("copy-{punct}"), f, edits, vec![ie], 0, FR8_SPLIT);
     }
     // The token before the split deleted, replaced or cut.
     let pre = "template <class T> struct A {};\nint f();\nA<A<int>> x;\nA<A<decltype(f())>> y;\n";
@@ -4857,11 +4868,18 @@ fn fr7_split_keeps_the_token_before() {
     for (name, at, edit) in shapes {
         for (side, tok) in fr7_sides(at) {
             let ie = ins(at + 1, side, 0, tok, lit("/*INS*/"));
-            fr3_image(f, vec![], vec![ie.clone()], 0).unwrap();
+            fr4_refused(
+                &format!("{name}-root-{side:?}"),
+                f,
+                vec![],
+                vec![ie.clone()],
+                0,
+                FR8_SPLIT,
+            );
             for wrap in [vec![], line(at)] {
                 let mut edits = wrap;
                 edits.push(edit.clone());
-                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR6_POST);
+                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
             }
         }
     }
@@ -4873,22 +4891,23 @@ fn fr7_split_keeps_the_token_before() {
     let line = (outer, pre.len() as u64 - 1);
     let renames = vec![rep(outer, outer + 1, lit("B")), rep(x, x + 1, lit("y"))];
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let (plain, _) = fr3_image(f, renames.clone(), vec![], 0).unwrap();
+    assert!(String::from_utf8_lossy(&plain).ends_with("\nB<A<int>> y;\n"));
+    fr5_clang_e("fr7-renames", &plain, &["-std=c++20"], "B<A<int>> y;");
     for (side, tok) in fr7_sides(g) {
         let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
-        let (root, _) = fr3_image(f, renames.clone(), inss.clone(), 0).unwrap();
-        assert!(String::from_utf8_lossy(&root).ends_with("\nB<A<int>\n/*INS*/\n> y;\n"));
+        fr4_refused(&format!("renames-{side:?}"), f, renames.clone(), inss.clone(), 0, FR8_SPLIT);
         let mut copied = renames.clone();
         copied.extend(fr3_nest(0, &[line]));
-        let (img, _) = fr3_image(f, copied, inss, 0).unwrap();
-        assert_eq!(String::from_utf8_lossy(&img), String::from_utf8_lossy(&root), "{side:?}");
-        fr5_clang_e("fr7-renames", &img, &["-std=c++20"], "B<A<int> > y;");
+        fr4_refused(&format!("renames-copied-{side:?}"), f, copied, inss, 0, FR8_SPLIT);
     }
 }
 
 /// FR7 SF-g3 (the re-check's J3): a split `>>=` whose middle `>` is copied
 /// from another file at the same offset, in one edit with copies of the
-/// rest, writes the source's bytes but not from one file: refused. The
-/// same three copies from the file itself land as the root does (R1).
+/// rest, writes the source's bytes but not from one file: refused. FR7
+/// accepted the root and the same three copies from the file itself; fix
+/// round 8 refuses all three with the split's cause.
 #[test]
 fn fr7_split_from_two_files_refused() {
     let a = "template <class T> int t = 0;\ntemplate <class T> struct A {};\n\
@@ -4905,22 +4924,19 @@ fn fr7_split_from_two_files_refused() {
             vec![fr5_cp(0, g, g + 1), fr5_cp(mid, g + 1, g + 2), fr5_cp(0, g + 2, g + 3)],
         )]
     };
-    let (root, _) = fr3_image(&files[..1], vec![], inss.clone(), 0).unwrap();
-    assert!(String::from_utf8_lossy(&root).contains("t<A<int>>\n/*INS*/\n=1;"));
-    let (same, _) = fr3_image(&files[..1], three(0), inss.clone(), 0).unwrap();
-    assert_eq!(same, root);
+    fr4_refused("root", &files[..1], vec![], inss.clone(), 0, FR8_SPLIT);
+    fr4_refused("same-file", &files[..1], three(0), inss.clone(), 0, FR8_SPLIT);
     let (plain, _) = fr3_image(files, three(1), vec![], 0).unwrap();
     assert_eq!(String::from_utf8_lossy(&plain), a);
-    fr4_refused("two-files", files, three(1), inss, 0, FR6_POST);
+    fr4_refused("two-files", files, three(1), inss, 0, FR8_SPLIT);
 }
 
-/// FR7 R1 and R2 (the round's I3 and J1 mutants): the token before a
-/// split and the punctuator must be written from the source's bytes at
-/// consecutive offsets, every byte, not only the two at the cut. The
-/// split's second `>` replaced by a copy of another `>` of the same file,
-/// and `int` before it replaced by the literal `int` or by a copy of
-/// another `int`, write the source's text but not its bytes: refused.
-/// Each replaced by a copy of itself lands as the root does.
+/// FR7 R1 and R2 (the round's I3 and J1 mutants): the split's second `>`
+/// replaced by a copy of another `>` of the same file, and `int` before
+/// it replaced by the literal `int` or by a copy of another `int`, write
+/// the source's text but not its bytes: refused. FR7 accepted the root
+/// and each replaced by a copy of itself; fix round 8 refuses every one
+/// with the split's cause, and each edit alone writes the source.
 #[test]
 fn fr7_split_bytes_consecutive() {
     let path: &[u8] = b"/src/a.cc";
@@ -4931,8 +4947,7 @@ fn fr7_split_bytes_consecutive() {
     let int = fr3_find(pre, "int>>");
     let other = fr3_find(pre, "int w");
     let ie = ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/"));
-    let (root, _) = fr3_image(f, vec![], vec![ie.clone()], 0).unwrap();
-    assert!(String::from_utf8_lossy(&root).contains("\nA<A<int>\n/*INS*/\n> x;\n"));
+    fr4_refused("root", f, vec![], vec![ie.clone()], 0, FR8_SPLIT);
     for (name, lo, hi, own, foreign) in [
         ("second-gt", g + 1, g + 2, vec![fr5_cp(0, g + 1, g + 2)], vec![fr5_cp(0, gt, gt + 1)]),
         ("int-literal", int, int + 3, vec![fr5_cp(0, int, int + 3)], lit("int")),
@@ -4944,33 +4959,29 @@ fn fr7_split_bytes_consecutive() {
             vec![fr5_cp(0, other, other + 3)],
         ),
     ] {
-        let (same, _) = fr3_image(f, vec![rep(lo, hi, own)], vec![ie.clone()], 0)
-            .unwrap_or_else(|e| panic!("{name}: own copy: {e:?}"));
-        assert_eq!(same, root, "{name}");
+        let own = vec![rep(lo, hi, own)];
+        fr4_refused(&format!("{name}-own"), f, own, vec![ie.clone()], 0, FR8_SPLIT);
         let edits = vec![rep(lo, hi, foreign)];
         let (plain, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
         assert_eq!(String::from_utf8_lossy(&plain), pre, "{name}");
-        fr4_refused(name, f, edits, vec![ie.clone()], 0, FR6_POST);
+        fr4_refused(name, f, edits, vec![ie.clone()], 0, FR8_SPLIT);
     }
 }
 
-/// FR7 SF-g4 (the re-check's splice shapes, named over-refusals): a split
-/// `>>` spelled across a splice, `>\⏎>` or `>??/⏎>`. A run at the splice's
-/// ends, `after` the first `>` at its end and `before` the second `>` at
-/// its start, is the source's split: accepted at the root and through a
-/// copy of the line, alike, and clang reads it. A run inside the splice,
-/// or `after` the first `>` at the second's start, is refused before the
-/// context check ("a token lies between"); the rule is not widened.
+/// FR7 SF-g4 (the re-check's splice shapes): a split `>>` spelled across
+/// a splice, `>\⏎>` or `>??/⏎>`. A run at the splice's ends, `after` the
+/// first `>` at its end and `before` the second `>` at its start, was
+/// accepted as the source's split; fix round 8 refuses it, at the root and
+/// through a copy of the line, with the split's cause (the post-image
+/// reads one `>>` through the splice). A run inside the splice, or `after`
+/// the first `>` at the second's start, is refused before the context
+/// check ("a token lies between").
 #[test]
 fn fr7_split_through_a_splice() {
     let path: &[u8] = b"/src/a.cc";
-    for (pre, gap, args) in [
-        ("template <class T> struct A {};\nA<A<int>\\\n> x;\n", 2u64, &["-std=c++20"][..]),
-        (
-            "template <class T> struct A {};\nA<A<int>??/\n> x;\n",
-            4,
-            &["-std=c++14", "-trigraphs"][..],
-        ),
+    for (pre, gap) in [
+        ("template <class T> struct A {};\nA<A<int>\\\n> x;\n", 2u64),
+        ("template <class T> struct A {};\nA<A<int>??/\n> x;\n", 4),
     ] {
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let g = fr3_find(pre, "int>") + 3;
@@ -4980,11 +4991,9 @@ fn fr7_split_through_a_splice() {
         let before = (far, far + 1);
         for (at, side, tok) in [(g + 1, Side::After, after), (far, Side::Before, before)] {
             let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
-            let (root, _) = fr3_image(f, vec![], inss.clone(), 0)
-                .unwrap_or_else(|e| panic!("{pre:?} {side:?}: {e:?}"));
-            let (img, _) = fr3_image(f, line.clone(), inss, 0).unwrap();
-            assert_eq!(img, root, "{pre:?} {side:?}");
-            fr5_clang_e("fr7-splice", &img, args, "A<A<int> > x;");
+            for edits in [vec![], line.clone()] {
+                fr4_refused(&format!("{pre:?} {side:?}"), f, edits, inss.clone(), 0, FR8_SPLIT);
+            }
         }
         for (at, side, tok) in [(g + 1, Side::Before, before), (far, Side::After, after)] {
             let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
@@ -4995,14 +5004,12 @@ fn fr7_split_through_a_splice() {
     }
 }
 
-/// FR7 R3: "in place" is the file's own text or identity copies at every
-/// level, and nothing else. Refused with R3's cause, `before` and `after`:
-/// an identity copy of `n>>` carried inside a copy of `c<n>>` an edit
-/// makes elsewhere (the outer copy displaces it); an edit of `c<n>>` whose copies of its
-/// own file end where it ends but do not start where they should (one
-/// `<` written twice); an edit of `>> ` written by a copy of `>>` alone,
-/// which does not reach the edit's end (and whose token before, `n`, is in
-/// place: the flag holds for every byte, not the first).
+/// FR7 R3's shapes, refused with R3's cause in FR7 and with the split's
+/// cause from fix round 8, `before` and `after`: an identity copy of
+/// `n>>` carried inside a copy of `c<n>>` an edit makes elsewhere; an
+/// edit of `c<n>>` whose copies of its own file end where it ends but do
+/// not start where they should (one `<` written twice); an edit of `>> `
+/// written by a copy of `>>` alone, which does not reach the edit's end.
 #[test]
 fn fr7_in_place_means_identity_copies() {
     let path: &[u8] = b"/src/a.cc";
@@ -5034,19 +5041,18 @@ fn fr7_in_place_means_identity_copies() {
         for (name, edits) in &shapes {
             fr3_image(f, edits.clone(), vec![], 0).unwrap();
             let name = format!("{name} {side:?}");
-            fr4_refused(&name, f, edits.clone(), inss.clone(), 0, FR7_DISPLACED);
+            fr4_refused(&name, f, edits.clone(), inss.clone(), 0, FR8_SPLIT);
         }
     }
 }
 
-/// FR7 R3 (the re-check's WA-g1, fail closed): a split of the source kept
-/// whole with its token before, but written through a copy an edit makes,
-/// is refused with its own cause, `before` and `after`, wherever the copy
-/// lands: copies of `n>>` and `<n>>` (wrong in an expression: the edit
-/// alone reads a shift) and of `c<n>>` and a whole `B<c<n>>` (named
-/// over-refusals), into an expression and into a template argument list.
-/// The same bytes in place,
-/// at the root and through an identity copy of the line, build.
+/// FR7 R3 (the re-check's WA-g1): a split of the source kept whole with
+/// its token before, written through a copy an edit makes, `before` and
+/// `after`, wherever the copy lands: copies of `n>>`, `<n>>`, `c<n>>` and
+/// a whole `B<c<n>>`, into an expression and into a template argument
+/// list. FR7 accepted the same bytes in place, at the root and through an
+/// identity copy of the line; fix round 8 refuses those too. Every one has
+/// the split's cause, and every edit alone builds.
 #[test]
 fn fr7_split_through_a_copy_refused() {
     let path: &[u8] = b"/src/a.cc";
@@ -5058,15 +5064,17 @@ fn fr7_split_through_a_copy_refused() {
     let (q, r) = (fr3_find(pre, "Q"), fr3_find(pre, "R"));
     for (side, tok) in fr7_sides(g) {
         let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
-        fr3_image(f, vec![], inss.clone(), 0).unwrap();
-        fr3_image(f, fr3_nest(0, &[(line, g + 4)]), inss.clone(), 0).unwrap();
+        fr4_refused(&format!("root-{side:?}"), f, vec![], inss.clone(), 0, FR8_SPLIT);
+        let id = fr3_nest(0, &[(line, g + 4)]);
+        fr4_refused(&format!("id-line-{side:?}"), f, id, inss.clone(), 0, FR8_SPLIT);
         for (name, lo) in [("n", g - 1), ("lt-n", g - 2), ("c-n", g - 3), ("whole", line)] {
             for (ctx, at) in [("expr", q), ("tmpl", r)] {
                 let edits = vec![rep(at, at + 1, vec![fr5_cp(0, lo, g + 2)])];
                 fr3_image(f, edits.clone(), vec![], 0).unwrap();
                 let name = format!("{name}-{ctx}-{side:?}");
-                fr4_refused(&name, f, edits, inss.clone(), 0, FR7_DISPLACED);
+                fr4_refused(&name, f, edits, inss.clone(), 0, FR8_SPLIT);
             }
         }
     }
 }
+
