@@ -1358,33 +1358,26 @@ which says what is compared instead
 pins the first two refusals and the `differ` pair the third, so a change
 to them is made on purpose).
 
-**Named limit (WP-156 fix round 7, the sixth review's WA-2 and its
-should-fix 3; closed in part by WP-207).** The other way round, a wrong
-transform is verified: a member of a class specialisation both images
-have whose signature is changed by the transform (`g(typename T::X *)`
-in `VS<n::S>`, once `T::X` finds `Base::X`) has a different key on each
-side, so each side's member is a derived unit on that side only, its
-operand unit goes with it (above), and the pair is counted in
-`verify.derived.only_pre` and `only_post`, no finding. An instantiated
-class's `<definition>` lists no derived members (`digest-kinds.md`), so
-no unit both images have differs.
-
-- **Virtual** (WA-2): the member overrides a virtual function on one
-  side only (`VS<n::S>::g(Base::X *)` overrides `I::g(Base::X *)`), so a
-  call through the base dispatches to another function and the program
-  changes (`call(vs)` is 1, then 2), without the member's name at the
-  call. WP-207 writes into the instantiated class's `<definition>` each
-  virtual member and what it overrides, which closes it; its pair is
-  `crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`
-  (pending until WP-207).
-- **Not virtual** (should-fix 3): a member nothing names whose
-  signature changes on one side only (a conversion function's type, a
-  member function's parameter type, `conv-value`, `conversion-op`,
-  `member-fn-unused-sig` in the review). Only dispatch reaches a
-  member without a reference to it: a use, named or implicit (a
-  conversion), refers to its key, so the using unit, which both sides
-  have, differs. It stays a limit after WP-207, harmless while nothing
-  uses the member.
+**Named limit (WP-156 fix round 7, should-fix 3; the virtual half WA-2
+is closed by WP-207).** A wrong transform can still verify for a
+non-virtual member of a class specialisation both images have when
+nothing uses that member: if the transform changes its signature (a
+conversion function's type, a member function's parameter type:
+`conv-value`, `conversion-op`, `member-fn-unused-sig` in the sixth
+review), its key differs between the sides, so each side's member is a
+derived unit on that side only, its operand unit goes with it (above),
+and the pair is counted in `verify.derived.only_pre` and `only_post`,
+no finding. An instantiated class's `<definition>` lists no non-virtual
+derived members other than member templates (`digest-kinds.md` §5.5),
+so no unit both images have differs. Only virtual dispatch reaches a
+member without a reference to it, and WP-207 closes the virtual half
+(WA-2) by writing every virtual member and what it directly overrides
+into the class's `<definition>` (`digest-kinds.md` §5.5, §11.9;
+`crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`).
+Any use of a non-virtual member, named or implicit (a conversion),
+refers to its key, so the using unit, which both sides have, differs;
+this remaining non-virtual limit is harmless while nothing uses the
+member.
 
 ### 4.1 Through groups
 
