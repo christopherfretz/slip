@@ -1,0 +1,2 @@
+# S1 variant: the existing template two namespaces deep -> equal.
+use 1 via 1 direct 0

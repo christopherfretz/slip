@@ -1,0 +1,2 @@
+# Guard G4: moved legacy::M instantiated inside existing acme::C and as an argument of existing acme::E: M<int>'s friend moves with M, E<M<long>>'s stays with E -> equal.
+use 1 via 1 direct 0
