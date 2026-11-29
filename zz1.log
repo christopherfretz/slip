@@ -1,0 +1,56 @@
+    Finished `test` profile [unoptimized] target(s) in 0.31s
+     Running tests/zz_r188.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188-bd6dd1be07bd31c9)
+
+running 17 tests
+test zz_a1_ws_before_marked_run_apply ... ZZ a1: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+test zz_a2_ws_after_marked_run_apply ... ZZ a2: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+test zz_a3_ws_insert_before_marked_run_apply ... 
+thread 'zz_a3_ws_insert_before_marked_run_apply' (50826) panicked at crates/slip_cli/tests/zz_r188.rs:323:24:
+called `Result::unwrap()` on an `Err` value: "sections.set.edits[1]: an edit's range is empty"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test zz_a4_control ... ZZ a4: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+test zz_a5_ws_between_unmarked ... ZZ a5: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_b1_post_range_parens ... ZZ b1: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_b2_post_range_extra_code ... ZZ b2: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_c1_va_args ... ZZ c1: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([2])
+ok
+test zz_c2_twice_concat ... ZZ c2: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_c3_expect_eq_same ... 
+thread 'zz_c3_expect_eq_same' (50887) panicked at crates/slip_cli/tests/zz_r188.rs:442:32:
+called `Option::unwrap()` on a `None` value
+FAILED
+test zz_c4_other_arg ... ZZ c4: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_c5_xstr_macro_name ... ZZ c5: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_c6_hash_and_paste ... 
+thread 'zz_c6_hash_and_paste' (50984) panicked at crates/slip_cli/tests/zz_r188.rs:442:32:
+called `Option::unwrap()` on a `None` value
+FAILED
+test zz_c7_raw_string_arg ... ZZ c7: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([2])
+ok
+test zz_c8_splice_in_token ... ZZ c8: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_d1_binding_two_copies ... ZZ d1: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_d2_adl ... ZZ d2: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+
+failures:
+
+failures:
+    zz_a3_ws_insert_before_marked_run_apply
+    zz_c3_expect_eq_same
+    zz_c6_hash_and_paste
+
+test result: FAILED. 14 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_r188`

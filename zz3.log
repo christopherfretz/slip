@@ -1,0 +1,16 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 15.42s
+     Running tests/zz_r188.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188-bd6dd1be07bd31c9)
+
+running 2 tests
+test zz_g4_misaligned_unmarked ... ZZ g4: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ok
+test zz_q3c_spans ... ZZ q3c-tid: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q3c-tname: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ q3c-op: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ q3c-glob-inner: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q3c-glob-whole: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.35s
+

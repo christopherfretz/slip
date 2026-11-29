@@ -1,0 +1,66 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 11.27s
+     Running tests/zz_r188.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188-bd6dd1be07bd31c9)
+
+running 3 tests
+test zz_c6_hash_and_paste ... ZZ c6: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+test zz_q3_dump_stringised ... ZZ q3 errors=0
+KILN "a + b"	AST=Some("a + b")
+KILN "a"	AST=Some("a")
+KILN "a b"	AST=Some("a b")
+KILN "a +b"	AST=Some("a +b")
+KILN "\"q\\\"x\\\\y\""	AST=Some("\"q\\\"x\\\\y\"")
+KILN "'\\''"	AST=Some("'\\''")
+KILN "'\"'"	AST=Some("'\"'")
+KILN "R\"(a\\b\"c)\""	AST=Some("R\"(a\\b\"c)\"")
+KILN "u8\"x\\n\""	AST=Some("u8\"x\\n\"")
+KILN "L'x'"	AST=Some("L'x'")
+KILN "a b"	AST=Some("a b")
+KILN "f(1, 2)"	AST=Some("f(1, 2)")
+KILN "a->b"	AST=Some("a->b")
+KILN "x<y<int>>"	AST=Some("x<y<int>>")
+KILN "::legacy::f"	AST=Some("::legacy::f")
+KILN "operator=="	AST=Some("operator==")
+KILN "1.0e+10"	AST=Some("1.0e+10")
+KILN "0x1p-3"	AST=Some("0x1p-3")
+KILN "a ## b"	AST=Some("a ## b")
+KILN "a b"	AST=Some("a b")
+KILN "legacy"	AST=Some("legacy")
+KILN "\"a\" \"b\""	AST=Some("\"a\" \"b\"")
+KILN ""	AST=Some("")
+KILN ""	AST=Some("")
+KILN "a b"	AST=Some("a b")
+KILN "\"é\""	AST=Some("\"é\"")
+KILN "<:"	AST=Some("<:")
+KILN "%:"	AST=Some("%:")
+KILN "OBJ"	AST=Some("OBJ")
+KILN "legacy::f"	AST=Some("legacy::f")
+KILN "a + b"	AST=Some("a + b")
+KILN "a,b , c"	AST=Some("a,b , c")
+KILN ""	AST=Some("")
+KILN "R\"x(q)\" )x\""	AST=Some("R\"x(q)\" )x\"")
+KILN ""	AST=Some("")
+KILN "a ? b : c"	AST=Some("a ? b : c")
+KILN "\"\\\\\""	AST=Some("\"\\\\\"")
+KILN "\"\\u00e9\""	AST=Some("\"\\u00e9\"")
+KILN "caf\u00e9"	AST=Some("café")
+KILN "a + b"	AST=Some("a + b")
+KILN "\"x\""	AST=Some("\"x\"")
+KILN "a +b"	AST=Some("a +b")
+ok
+test zz_q4_forged ... ZZ q4 honest: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ q4 missing-span: verdict=Unverifiable findings=[] reason=Some("overlay: spans do not match the contents") relaxed_strings=None
+ZZ q4 shifted: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q4 whole: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q4 trunc 1: Err("Corrupt at byte 260: integrity trailer does not match")
+ZZ q4 trunc 8: Err("Corrupt at byte 253: integrity trailer does not match")
+ZZ q4 trunc 40: Err("Corrupt at byte 221: integrity trailer does not match")
+ZZ q4 trunc 146: Err("Corrupt at byte 115: integrity trailer does not match")
+ZZ q4 trunc 292: Err("Truncated at byte 1: shorter than a header, end byte and trailer")
+ZZ q4 overlap validate: Err("sections.overlay.files[0].spans[1]: spans are not strictly ascending and disjoint in both coordinates")
+ZZ q4 oob validate: Err("sections.overlay.files[0].spans[0]: a span's pre range is inverted or past pre.size")
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.35s
+

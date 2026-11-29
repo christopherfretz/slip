@@ -1,0 +1,13 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_script)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 24.48s
+     Running tests/zz_r188.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188-bd6dd1be07bd31c9)
+
+running 1 test
+test zz_g4_misaligned_unmarked ... ZZ g4: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.10s
+

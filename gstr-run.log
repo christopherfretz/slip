@@ -1,0 +1,57 @@
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_snap_derive)
+   Compiling hashbrown v0.15.5
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_diag)
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_snap)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_model)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_source)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_spelling)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_driver)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_llvm)
+   Compiling libc v0.2.191
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_kiln)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_pp)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cdb)
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-registry v1.4.8
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_apply)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_exec)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_abi)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_oven)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_reduce)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_verify)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_script)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 1m 14s
+     Running tests/gstr.rs (/build/slip-helper/target-rev-188/debug/deps/gstr-62b72d7c02ea1496)
+
+running 18 tests
+test gstr_double_expansion ... ok
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_expect_eq_both ... ok
+test gstr_never_substituted ... ok
+test gstr_obligation_fails ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_outside_range ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_whitespace_outside ... ok
+test gstr_stop_condition_probe ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_adversarial_matrix ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... ok
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+EXIT 0
