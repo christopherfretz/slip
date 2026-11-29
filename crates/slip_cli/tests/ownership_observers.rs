@@ -1222,6 +1222,29 @@ fn s17_cross_tu_skip_tainted_stage3() {
         "expected W1 cause in cross-TU skipped-group report:\n{}",
         out.text
     );
+
+    // Reverse observer order (`u1` skip-tainted BEFORE `u0` owned-only):
+    // Stage 3 ownership merge conflict must be completely order-independent.
+    let u1_u0: &[(&str, &[&str])] = &[("u1.cpp", &[]), ("u0.cpp", &[])];
+    let shape_rev = Shape {
+        name: "s17-cross-tu-reverse",
+        pre: &[
+            ("own/user_types.h", pre_types),
+            ("dep/dep.h", dep),
+            ("u0.cpp", u0_pre),
+            ("u1.cpp", u1_pre),
+        ],
+        post: &[("own/user_types.h", post_types), ("u0.cpp", u0_post), ("u1.cpp", u1_post)],
+        declared: None,
+        readonly: RO,
+        observers: u1_u0,
+    };
+    ownership_finding(
+        shape_rev,
+        "merge",
+        "fresh::UserData",
+        &["own/user_types.h", "u0.cpp", "u1.cpp"],
+    );
 }
 
 // ---------------------------------------------------------------------------

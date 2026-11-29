@@ -1454,3 +1454,43 @@ fn wp180_fr2_wa1_located_cause_reports_opener_file_line() {
         ran.text
     );
 }
+
+/// WP-180 FR2 sweep: owned `#undef` suppressing a read-only macro before a
+/// read-only `#ifdef` triggers `ownership/skipped-group-reads-owned-macro`
+/// localized to the read-only header's opener `file:line`.
+#[test]
+fn wp180_sweep_undef_located_cause_reports_opener_file_line() {
+    let y_pre = "#pragma once\nnamespace old { struct CondY { int v; }; }\n";
+    let y_post = "#pragma once\nnamespace fresh { struct CondY { int v; }; }\n";
+    let dep_cfg = "#define DEP_WANTS_Y 1\n";
+    let dep_h =
+        "\n#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\nnamespace dep_ns { void take(int); }\n";
+    let main_pre = "#include \"y.h\"\n#include \"dep_cfg.h\"\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(old::CondY* p) { return p->v; }\n";
+    let main_post = "#include \"y.h\"\n#include \"dep_cfg.h\"\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(fresh::CondY* p) { return p->v; }\n";
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/d"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "s")];
+    let pre =
+        [("s/y.h", y_pre), ("s/main.cpp", main_pre), ("d/dep_cfg.h", dep_cfg), ("d/dep.h", dep_h)];
+    let post = [("s/y.h", y_post), ("s/main.cpp", main_post)];
+    let t = Tree::new("wp180-sweep-undef-locate", &pre, &post);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&["d/dep_cfg.h", "d/dep.h"], &[]),
+        &Form::SubjectRoot,
+        observers,
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    let dp = t.path("d/dep.h").display().to_string();
+    assert!(
+        ran.text.contains("ownership/skipped-group-reads-owned-macro"),
+        "expected WA1 cause in report:\n{}",
+        ran.text
+    );
+    assert!(
+        ran.text.contains(&format!("{dp}:2")),
+        "expected opener {dp}:2 in report:\n{}",
+        ran.text
+    );
+}

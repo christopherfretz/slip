@@ -374,11 +374,14 @@ is a **dependency entity** if
   `ownership/skipped-group-in-tainted-file` (naming `file:line` of the
   group's opener; `tests/rules/owned/skipped-group-in-tainted-file`);
   (2) in every instance whose site is on a read-only chain and in every
-  instance of a read-only file, if a skipped conditional group (excluding
-  a tainted file's own `reads_earlier_self` guard skip) has a condition
-  — or an earlier branch of the same conditional — that read a macro
-  definition located in a non-read-only file, `<order>` is marked
-  indeterminate with cause `ownership/skipped-group-reads-owned-macro`
+  instance of a read-only file, if a skipped conditional group has a
+  condition — or an earlier branch of the same conditional — that read a
+  macro definition located in a non-read-only file (excluding only a
+  tainted file's own file under a `reads_earlier_self` guard skip) or
+  tested an undefined macro most recently cleared by a non-read-only
+  `#undef` / `pop_macro` that ended a read-only, command-line, or
+  predefined definition, `<order>` is marked indeterminate with cause
+  `ownership/skipped-group-reads-owned-macro`
   (naming `file:line` of the group's opener;
   `tests/rules/owned/skipped-external-guard-ro`,
   `skipped-dispatch-no-decls`, `skipped-foreign-guard-tail-decl`). Once
@@ -3535,12 +3538,15 @@ determinate, the walk applies two fail-closed checks (including
 2. *Read-only files and read-only chains reading an owned macro
    (`ownership/skipped-group-reads-owned-macro`)*: in every instance
    whose site is on a read-only chain, and in every instance of a
-   read-only file, if a skipped conditional group (excluding a tainted
-   file's own `reads_earlier_self` guard skip) has a condition — or an
-   earlier branch of the same conditional — that read a macro definition
-   located in a non-read-only file, `<order>` is marked indeterminate
-   with cause `ownership/skipped-group-reads-owned-macro` and the
-   opener's `file:line`. This refuses external Lakos guards in read-only
+   read-only file, if a skipped conditional group has a condition — or
+   an earlier branch of the same conditional — that read a macro
+   definition located in a non-read-only file (excluding only a tainted
+   file's own file under a `reads_earlier_self` guard skip) or tested an
+   undefined macro most recently cleared by a non-read-only `#undef` /
+   `pop_macro` that ended a read-only, command-line, or predefined
+   definition, `<order>` is marked indeterminate with cause
+   `ownership/skipped-group-reads-owned-macro` and the opener's
+   `file:line`. This refuses external Lakos guards in read-only
    files (`tests/rules/owned/skipped-external-guard-ro`), unguarded
    dispatch headers on read-only chains
    (`tests/rules/owned/skipped-dispatch-no-decls`), and foreign-macro

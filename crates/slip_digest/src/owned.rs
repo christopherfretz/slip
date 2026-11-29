@@ -1230,9 +1230,8 @@ impl Walk<'_> {
         if opener.is_none() {
             for ic in &inc.imported_skipped_conds {
                 let in_tainted = ic.file.is_some_and(|f| tainted.contains_key(&f));
-                let ro_imported_non_ro =
-                    matches!(self.site_chain_of_loc(ic.import_at), SiteChain::ReadOnly(_))
-                        && ic.file.is_none_or(|f| self.file_class(f) != Class::ReadOnly);
+                let ro_imported_non_ro = self.import_site_is_ro(ic.import_at, tainted)
+                    && ic.file.is_none_or(|f| self.file_class(f) != Class::ReadOnly);
                 if in_tainted || ro_imported_non_ro {
                     opener = Some(ic.hash);
                     break;
@@ -1248,8 +1247,9 @@ impl Walk<'_> {
     /// WP-180 fix round 2 (WA1, WA2, WA3): in every instance whose site is on
     /// a read-only chain, and in every instance of a read-only file, a skipped
     /// group whose condition — or an earlier branch of the same conditional —
-    /// read a macro definition located in a non-read-only file makes `<order>`
-    /// indeterminate with `ownership/skipped-group-reads-owned-macro`.
+    /// read a macro definition located in a non-read-only file (or was cleared
+    /// by a non-read-only `#undef` / `pop_macro` of a non-owned macro) makes
+    /// `<order>` indeterminate with `ownership/skipped-group-reads-owned-macro`.
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1259,7 +1259,7 @@ impl Walk<'_> {
         let mut opener: Option<Loc> = None;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
-                if cond.read_def_files.iter().any(|&df| self.file_class(df) != Class::ReadOnly) {
+                if self.cond_reads_owned_macro(&cond.read_def_files, &cond.read_undefs, None) {
                     opener = Some(cond.hash);
                     break;
                 }
@@ -1278,13 +1278,17 @@ impl Walk<'_> {
                 let row_tainted = row.file.is_some_and(|f| tainted.contains_key(&f));
                 for cond in &row.skipped_conds {
                     // A non-MI own-macro guard skip (`reads_earlier_self`)
-                    // already seeded its file into `tainted`, so it is not a
-                    // foreign-macro skip hiding an un-tainted inclusion.
-                    if cond.reads_earlier_self && row_tainted {
-                        continue;
-                    }
-                    if cond.read_def_files.iter().any(|&df| self.file_class(df) != Class::ReadOnly)
-                    {
+                    // already seeded its file into `tainted`, so reading its
+                    // own file's macro is not a foreign-macro skip — but any
+                    // OTHER non-read-only file's macro (or owned `#undef` of a
+                    // non-owned macro) in the same condition still triggers.
+                    let exempt_self =
+                        if cond.reads_earlier_self && row_tainted { row.file } else { None };
+                    if self.cond_reads_owned_macro(
+                        &cond.read_def_files,
+                        &cond.read_undefs,
+                        exempt_self,
+                    ) {
                         opener = Some(cond.hash);
                         break 'rows;
                     }
@@ -1294,10 +1298,9 @@ impl Walk<'_> {
         if opener.is_none() {
             for ic in &inc.imported_skipped_conds {
                 let is_ro_file = ic.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
-                let on_ro_chain =
-                    matches!(self.site_chain_of_loc(ic.import_at), SiteChain::ReadOnly(_));
+                let on_ro_chain = self.import_site_is_ro(ic.import_at, tainted);
                 if (is_ro_file || on_ro_chain)
-                    && ic.read_def_files.iter().any(|&df| self.file_class(df) != Class::ReadOnly)
+                    && self.cond_reads_owned_macro(&ic.read_def_files, &ic.read_undefs, None)
                 {
                     opener = Some(ic.hash);
                     break;
@@ -1308,6 +1311,42 @@ impl Walk<'_> {
             self.taints.push((None, SKIPPED_GROUP_READS_OWNED_MACRO));
             self.record_skipped_group_opener(loc);
         }
+    }
+
+    /// Whether a skipped conditional read a macro defined in a non-read-only
+    /// file (other than `exempt_self`), or read an undefined macro most
+    /// recently cleared by a non-read-only `#undef` / `pop_macro` that ended a
+    /// read-only / command-line / predefined macro.
+    fn cond_reads_owned_macro(
+        &mut self,
+        read_def_files: &[FileId],
+        read_undefs: &[slip_kiln::inclusions::SkippedUndefRead],
+        exempt_self: Option<FileId>,
+    ) -> bool {
+        let def_hit = read_def_files
+            .iter()
+            .any(|&df| self.file_class(df) != Class::ReadOnly && exempt_self != Some(df));
+        let undef_hit = read_undefs.iter().any(|u| {
+            self.file_class(u.undef_file) != Class::ReadOnly
+                && u.ended_file.is_none_or(|ef| self.file_class(ef) == Class::ReadOnly)
+        });
+        def_hit || undef_hit
+    }
+
+    /// Whether an import site `import_at` lies on a read-only chain or in a
+    /// skip-tainted file.
+    fn import_site_is_ro(
+        &mut self,
+        import_at: Loc,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> bool {
+        if matches!(self.site_chain_of_loc(import_at), SiteChain::ReadOnly(_)) {
+            return true;
+        }
+        import_at.is_valid()
+            && self
+                .buffer_of(self.sm.expansion_loc(import_at))
+                .is_some_and(|f| tainted.contains_key(&f))
     }
 
     fn record_skipped_group_opener(&mut self, loc: Loc) {

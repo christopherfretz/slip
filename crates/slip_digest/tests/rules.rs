@@ -3678,6 +3678,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         file,
                         import_at,
                         read_def_files,
+                        read_undefs: Vec::new(),
                     });
                     let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                     let opts = Options {
@@ -3925,4 +3926,784 @@ fn wp180_fr2_m1_q14_and_e1_e2_probes() {
         |_| {},
     );
     assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "E1+E2");
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 1 (another file / transitive nesting):
+/// - V1a: owned macro in transitive owned header controlling skipped group in
+///   transitive read-only header -> WA1 with opener in inner RO header.
+/// - V1b: control — RO macro in transitive RO header controlling skipped group
+///   in another RO header -> determinate, `acme::Ok` made.
+/// - V1c: transitive owned intermediate on RO chain (`dep -> mid1 -> mid2`)
+///   reading owned macro -> WA1 with opener in `mid2.h`.
+/// - V1d: `-include own/pre.h` defining owned macro read by RO `dep/dep.h` -> WA1.
+#[test]
+fn wp180_sweep_axis1_transitive_files() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V1a: main.cpp -> own_outer.h -> own_inner.h (#define DEEP_OWN_M 1);
+    // dep_outer.h (RO) -> dep_inner.h (RO) skips #else reading DEEP_OWN_M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", "#pragma once\nnamespace acme { struct Y { int v; }; }\n"),
+            ("own_inner.h", "#pragma once\n#define DEEP_OWN_M 1\n"),
+            ("own_outer.h", "#pragma once\n#include \"own_inner.h\"\n"),
+            (
+                "dep_inner.h",
+                "#pragma once\n#ifdef DEEP_OWN_M\nnamespace dep_ns { int ok(); }\n#else\n#include \"y.h\"\n#endif\n",
+            ),
+            ("dep_outer.h", "#pragma once\n#include \"dep_inner.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"own_outer.h\"\n#include \"y.h\"\n#include \"dep_outer.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_outer.h", "dep_inner.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V1a: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep_inner.h".to_vec(), 4, 1)), "V1a opener");
+
+    // V1b (control): RO macro in transitive RO header controlling skipped group
+    // in another RO header -> determinate, acme::Ok made.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg_inner.h", "#pragma once\n#define DEP_DEEP_M 1\n"),
+            ("dep_cfg_outer.h", "#pragma once\n#include \"dep_cfg_inner.h\"\n"),
+            (
+                "dep_use.h",
+                "#pragma once\n#ifdef DEP_DEEP_M\nnamespace dep_ns { int ok(); }\n#else\n#include \"never.h\"\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep_cfg_outer.h\"\n#include \"dep_use.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v + dep_ns::ok(); }\n",
+            ),
+        ],
+        &["dep_cfg_inner.h", "dep_cfg_outer.h", "dep_use.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V1b control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V1b made: {:?}", out.made);
+
+    // V1c: transitive owned intermediate on RO chain (dep.h -> mid1.h -> mid2.h)
+    // where mid2.h skips #ifndef Y_H reading owned y.h's macro.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", "#ifndef Y_H\n#define Y_H\nnamespace acme { struct Y { int v; }; }\n#endif\n"),
+            ("mid2.h", "#ifndef Y_H\n#include \"y.h\"\n#endif\n"),
+            ("mid1.h", "#include \"mid2.h\"\n"),
+            ("dep.h", "#include \"mid1.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V1c: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/mid2.h".to_vec(), 1, 1)), "V1c opener");
+
+    // V1d: `-include own/pre.h` defining owned macro read by RO `dep/dep.h`.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v1d");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(root.join("own/pre.h"), "#define PRE_OWN 1\n").unwrap();
+    std::fs::write(root.join("own/y.h"), "#pragma once\nnamespace acme { struct Y { int v; }; }\n")
+        .unwrap();
+    std::fs::write(
+        root.join("dep/dep.h"),
+        "#ifndef PRE_OWN\n#include \"../own/y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"own/y.h\"\n#include \"dep/dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-include", b"own/pre.h"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "V1d: {:?}", out.causes);
+    let dep_real = std::fs::canonicalize(root.join("dep/dep.h"))
+        .unwrap()
+        .as_os_str()
+        .as_encoded_bytes()
+        .to_vec();
+    assert_eq!(out.skipped_group_opener, Some((dep_real, 1, 1)), "V1d opener");
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 2 (macro expansion):
+/// - V2a: function-like owned macro in RO `#if`.
+/// - V2b/V2c: indirect macros (`DEP_M -> OWN_M` and `OWN_M -> DEP_M`).
+/// - V2d: `#undef` / `pop_macro` of RO or command-line macro in owned file
+///   plus negative controls (owned-only define+undef, RO undef, undef after).
+/// - V2e: `#elif` chains (earlier taken owned, earlier false owned, unevaluated
+///   `#elif OWN_M` control, earlier RO false + `#elif OWN_ZERO`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "comprehensive Axis 2 macro-expansion variant matrix")]
+fn wp180_sweep_axis2_macro_expansion() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let y_h = "#pragma once\nnamespace acme { struct Y { int v; }; }\n";
+
+    // V2a: function-like owned macro.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#if OWN_FN(1)\n#include \"y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n"),
+            (
+                "main.cpp",
+                "#define OWN_FN(x) ((x) == 0)\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2a function-like: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)), "V2a opener");
+
+    // V2b: indirect macro DEP_M -> OWN_M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            (
+                "dep.h",
+                "#define DEP_M OWN_M\n#if DEP_M\n#include \"y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 0\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2b DEP_M->OWN_M: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)), "V2b opener");
+
+    // V2c: indirect macro OWN_M -> DEP_M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep_cfg.h", "#define DEP_M 0\n"),
+            ("dep.h", "#if OWN_M\n#include \"y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n"),
+            (
+                "main.cpp",
+                "#include \"dep_cfg.h\"\n#define OWN_M DEP_M\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2c OWN_M->DEP_M: {:?}", out.causes);
+
+    // V2d_ro: owned `#undef DEP_WANTS_Y` suppressing RO `dep_cfg.h`'s `#define`
+    // across `#ifdef`, `#if defined(...)`, `#if DEP_WANTS_Y`, and `#ifndef ... #else`.
+    for (label, dep_h, want_line) in [
+        ("ifdef", "#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\n", 1u64),
+        ("if-defined", "#if defined(DEP_WANTS_Y)\n#include \"y.h\"\n#endif\n", 1u64),
+        ("if-left", "#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n", 1u64),
+        ("ifndef-else", "#ifndef DEP_WANTS_Y\nint ok();\n#else\n#include \"y.h\"\n#endif\n", 3u64),
+    ] {
+        let (out, ok) = wp180_snippet_digest(
+            &[
+                ("y.h", y_h),
+                ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+                ("dep.h", dep_h),
+                (
+                    "main.cpp",
+                    "#include \"y.h\"\n#include \"dep_cfg.h\"\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+                ),
+            ],
+            &["dep_cfg.h", "dep.h"],
+        );
+        assert_eq!(cause(&out, ok), wa1, "V2d_ro ({label}): {:?}", out.causes);
+        assert_eq!(
+            out.skipped_group_opener,
+            Some((b"/case/dep.h".to_vec(), want_line, 1)),
+            "V2d_ro ({label}) opener"
+        );
+    }
+
+    // V2d_redef_undef: RO defines DEP_WANTS_Y, owned redefines it then #undefs it.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+            ("dep.h", "#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"dep_cfg.h\"\n#define DEP_WANTS_Y 2\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2d_redef_undef: {:?}", out.causes);
+
+    // V2d_cmd: `-DDEP_WANTS_Y=1` on command line, owned `#undef DEP_WANTS_Y`.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v2d-cmd");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(root.join("own/y.h"), y_h).unwrap();
+    std::fs::write(root.join("dep/dep.h"), "#ifdef DEP_WANTS_Y\n#include \"../own/y.h\"\n#endif\n")
+        .unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"own/y.h\"\n#undef DEP_WANTS_Y\n#include \"dep/dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANTS_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "V2d_cmd: {:?}", out.causes);
+
+    // V2d_pop_macro: owned push_macro before RO define + pop_macro restores undefined.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+            ("dep.h", "#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#pragma push_macro(\"DEP_WANTS_Y\")\n#include \"dep_cfg.h\"\n#pragma pop_macro(\"DEP_WANTS_Y\")\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2d_pop_macro: {:?}", out.causes);
+
+    // V2d_own_ctrl: owned define + owned undef of a macro never defined by RO/cmdline -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#ifdef OWN_TMP\n#include \"never.h\"\n#endif\n#if defined(OWN_TMP)\n#include \"never2.h\"\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_TMP 1\n#undef OWN_TMP\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2d_own_ctrl: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V2d_own_ctrl made");
+
+    // V2d_ro_undef_ctrl: RO define + RO undef -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+            ("dep_off.h", "#undef DEP_WANTS_Y\n"),
+            ("dep.h", "#ifdef DEP_WANTS_Y\n#include \"never.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"dep_cfg.h\"\n#include \"dep_off.h\"\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep_off.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2d_ro_undef_ctrl: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V2d_ro_undef_ctrl made");
+
+    // V2d_undef_after_ctrl: owned #undef happens AFTER dep.h already tested DEP_LATE -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg.h", "#define DEP_LATE 1\n"),
+            ("dep.h", "#ifdef DEP_LATE\n#include \"never.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\n#include \"dep_cfg.h\"\n#undef DEP_LATE\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2d_undef_after_ctrl: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V2d_undef_after_ctrl made");
+
+    // V2e: #elif chains.
+    // 1. Earlier taken branch read owned macro -> skipped #elif DEP_M (NotEvaluated) triggers WA1.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            (
+                "dep.h",
+                "#define DEP_M 1\n#if 0\nint a();\n#elif OWN_M\nint b();\n#elif DEP_M\n#include \"y.h\"\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2e earlier taken owned: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 6, 1)));
+
+    // 2. Earlier false branch read owned macro -> skipped #if OWN_ZERO triggers WA1.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#if OWN_ZERO\n#include \"y.h\"\n#elif 1\nint b();\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_ZERO 0\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2e earlier false owned: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
+
+    // 3. Control: earlier taken branch is constant `#if 1`; skipped `#elif OWN_M` was NEVER evaluated -> determinate!
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#if 1\nint b();\n#elif OWN_M\n#include \"never.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2e unevaluated #elif OWN_M control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+
+    // 4. Earlier false RO branch `#if DEP_ZERO`, second `#elif OWN_ZERO` false, `#else` taken -> WA1 at line 3.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            (
+                "dep.h",
+                "#define DEP_ZERO 0\n#if DEP_ZERO\nint a();\n#elif OWN_ZERO\n#include \"y.h\"\n#else\nint c();\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_ZERO 0\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2e RO false + owned #elif: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 4, 1)));
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 3 (templates / instantiation):
+/// - V3a: skipped template specialization in RO header controlled by owned macro -> WA1.
+/// - V3b: control — skipped template specialization in RO header controlled by RO macro,
+///   instantiated from owned TU with owned type -> determinate, owned type made.
+/// - V3c: MF1 X-macro `.def` generating template specializations in both RO and owned
+///   code -> determinate, owned specialization made.
+#[test]
+fn wp180_sweep_axis3_templates() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V3a: owned macro suppresses a template specialization in RO dep.h.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Box { T v; };\n#ifndef OWN_NO_SPEC\ntemplate <> struct Box<int> { int v; int tag; };\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_NO_SPEC 1\n#include \"dep.h\"\nnamespace acme { struct Own { int v; }; }\nint u(dep_ns::Box<int>* a, dep_ns::Box<acme::Own>* b) { return a->v + b->v.v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V3a template spec: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 3, 1)));
+
+    // V3b (control): RO macro controls template specialization in RO dep.h,
+    // instantiated from owned TU with owned acme::Own.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg.h", "#define DEP_SPEC 1\n"),
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Box { T v; };\n#ifdef DEP_SPEC\ntemplate <> struct Box<double> { double v; };\n#else\ntemplate <> struct Box<float> { float v; };\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep_cfg.h\"\n#include \"dep.h\"\nnamespace acme { struct Own { int v; }; }\nint u(dep_ns::Box<acme::Own>* b) { return b->v.v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V3b control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Own"), "V3b made: {:?}", out.made);
+
+    // V3c (MF1): X-macro .def with default `#ifndef DECL` generating template
+    // specializations in both RO dep.h and owned main.cpp.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("traits.def", "#ifndef DECL\n#define DECL(T)\n#endif\nDECL(int)\n#undef DECL\n"),
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Trait { static constexpr int k = 0; };\n#define DECL(T) template <> struct Trait<T> { static constexpr int k = 1; };\n#include \"traits.def\"\n}\n",
+            ),
+            (
+                "main.cpp",
+                "namespace acme {\ntemplate <class T> struct Trait { static constexpr int k = 0; };\n#define DECL(T) template <> struct Trait<T> { static constexpr int k = 2; };\n#include \"traits.def\"\n}\n#include \"dep.h\"\nint u() { return acme::Trait<int>::k + dep_ns::Trait<int>::k; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V3c MF1 template xmacro: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name.contains("acme::Trait")), "V3c made: {:?}", out.made);
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 4 (unnamed and inline namespaces):
+/// - V4a: skipped group in anonymous namespace in RO header controlled by owned macro -> WA1.
+/// - V4b: skipped group in inline namespace in RO header controlled by owned macro -> WA1.
+/// - V4c: control — anonymous & inline namespaces in RO header controlled by RO/foreign macro -> determinate.
+#[test]
+fn wp180_sweep_axis4_unnamed_and_inline_scopes() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V4a: anonymous namespace in RO header with owned-macro skipped group.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "namespace {\n#ifndef OWN_ANON\nint hidden() { return 1; }\n#endif\n}\n"),
+            (
+                "main.cpp",
+                "#define OWN_ANON 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V4a anon ns: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)));
+
+    // V4b: inline namespace in RO header with owned-macro `#ifdef ... #else`.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", "#pragma once\nnamespace acme { struct Y { int v; }; }\n"),
+            (
+                "dep.h",
+                "inline namespace v1 {\n#ifdef OWN_V1\nint f();\n#else\n#include \"y.h\"\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_V1 1\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V4b inline ns: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 4, 1)));
+
+    // V4c (control): anonymous + inline namespaces in RO header controlled by RO/undefined macros.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#define DEP_V1 1\nnamespace {\n#ifdef _WIN32\nint win();\n#endif\n}\ninline namespace v1 {\n#if DEP_V1\nint f();\n#else\nint g();\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V4c control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 5 (nesting):
+/// - V5a: control — nested `#ifdef OWN_M` inside skipped `#if 0` and `#ifdef _WIN32`
+///   (`Dead`, never evaluated) must NOT spuriously trigger WA1.
+/// - V5b: outer active owned macro with inner skipped owned macro (WA1 at inner),
+///   outer active owned macro with `#else` (WA1 at outer `#else`), and outer active
+///   owned macro (no `#else`) with inner `#if 0` (determinate control).
+/// - V5c: compound `reads_earlier_self` + foreign owned macro `Y_H` on RO chain -> WA1.
+/// - V5d: W1 + nested `#include "z.h"` inside taken branch beside skipped `#else` in
+///   tainted `x.h` -> `z.h` is `fixed M` AND W1 triggers at `#else`.
+#[test]
+fn wp180_sweep_axis5_nesting() {
+    use slip_digest::FixedAs;
+
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V5a (control): nested `#ifdef OWN_M` inside `#if 0` and `#ifdef _WIN32` (Dead).
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#if 0\n#ifdef OWN_M\n#include \"never.h\"\n#endif\n#endif\n#ifdef _WIN32\n#ifdef OWN_M\n#include \"never2.h\"\n#endif\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V5a dead inner control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+
+    // V5b.1: outer active owned macro + inner skipped owned macro -> WA1 at inner line 2.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#ifdef OWN_OUTER\n#ifndef OWN_INNER\nint skipped();\n#endif\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_OUTER 1\n#define OWN_INNER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V5b.1 inner owned: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)));
+
+    // V5b.2: outer active owned macro with taken inner `#if 1` and outer skipped `#else` -> WA1 at `#else`.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_sub.h", "int sub_ok();\n"),
+            (
+                "dep.h",
+                "#ifdef OWN_OUTER\n#if 1\n#include \"dep_sub.h\"\n#endif\n#else\nint never();\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_OUTER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h", "dep_sub.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V5b.2 outer #else: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 5, 1)));
+
+    // V5b.3 (control): outer active owned macro (no `#else`) with inner `#if 0` -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#ifdef OWN_OUTER\n#if 0\nint never();\n#endif\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_OUTER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V5b.3 outer active + inner #if 0: {:?}", out.causes);
+
+    // V5c: compound `reads_earlier_self` + foreign owned macro `Y_H` on RO chain.
+    // Instance 0 of own.h has NO skipped conds (enters empty.h); Instance 1 from
+    // dep.h skips `#if !defined(OWN_G) || !defined(Y_H)` reading BOTH own.h's OWN_G
+    // and y.h's Y_H, hiding `#include M` ("y.h"). Must trigger WA1!
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("empty.h", "\n"),
+            ("y.h", "#pragma once\n#define Y_H 1\nnamespace acme { struct Y { int v; }; }\n"),
+            (
+                "own.h",
+                "#if !defined(OWN_G) || !defined(Y_H)\n#include M\n#endif\n#define OWN_G 1\n",
+            ),
+            ("dep.h", "#undef M\n#define M \"y.h\"\n#include \"own.h\"\n"),
+            (
+                "main.cpp",
+                "#define M \"empty.h\"\n#include \"own.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V5c compound self+foreign owned macro: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/own.h".to_vec(), 1, 1)));
+
+    // V5d: W1 + nested `#include "z.h"` inside taken branch beside skipped `#else` in tainted x.h.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("z.h", "#pragma once\nnamespace acme { struct Z { int v; }; }\n"),
+            ("y.h", "#pragma once\nnamespace acme { struct Y { int v; }; }\n"),
+            ("x.h", "#pragma once\n#if 1\n#include \"z.h\"\n#else\n#include \"y.h\"\n#endif\n"),
+            ("dep.h", "#include \"x.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Z* z, acme::Y* y) { return z->v + y->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), w1, "V5d W1: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/x.h".to_vec(), 4, 1)));
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Z"),
+        "V5d: z.h included in taken branch of tainted x.h must be fixed M: {:?}",
+        out.fixed
+    );
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 6 (both orders & MF2 import-only):
+/// - V6a: `#include "dep.h"` BEFORE vs AFTER `#define OWN_M`.
+/// - V6b: `#if OWN_M ... #else ... #endif` with `OWN_M=1` (skipped `#else`) vs
+///   `OWN_M=0` (skipped `#if`).
+/// - V6c.1: MF2 header-unit `import` WITHOUT prior direct `#include`.
+#[test]
+fn wp180_sweep_axis6_both_orders_and_mf2() {
+    use slip_digest::FixedAs;
+
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let y_h = "#pragma once\nnamespace acme { struct Y { int v; }; }\n";
+
+    // V6a.1: #include "dep.h" BEFORE #define OWN_M -> #ifndef OWN_M is Taken -> determinate, Y fixed M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#ifndef OWN_M\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\n#define OWN_M 1\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V6a before #define: {:?}", out.causes);
+    assert!(out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Y"));
+    assert!(out.made.is_empty());
+
+    // V6a.2: #include "dep.h" AFTER #define OWN_M -> #ifndef OWN_M is NotTaken -> WA1.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#ifndef OWN_M\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#define OWN_M 1\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V6a after #define: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
+
+    // V6b: #if taken / #else skipped vs #if skipped / #else taken.
+    for (val, want_line) in [(1, 3u64), (0, 1u64)] {
+        let main_cpp = format!(
+            "#define OWN_M {val}\n#include \"dep.h\"\nnamespace acme {{ struct Ok {{ int v; }}; }}\nint u(acme::Ok* p) {{ return p->v; }}\n"
+        );
+        let (out, ok) = wp180_snippet_digest(
+            &[("dep.h", "#if OWN_M\nint a();\n#else\nint b();\n#endif\n"), ("main.cpp", &main_cpp)],
+            &["dep.h"],
+        );
+        assert_eq!(cause(&out, ok), wa1, "V6b OWN_M={val}: {:?}", out.causes);
+        assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), want_line, 1)));
+    }
+
+    // V6c.1 (MF2): header-unit import ONLY from dep/dep.h (no direct #include in main.cpp).
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v6c-import-only");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(
+        root.join("own/own.h"),
+        "#pragma once\nnamespace acme { struct ImpOnly { int v; }; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("dep/dep.h"), "import \"../own/own.h\";\n").unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"dep/dep.h\"\nint use(acme::ImpOnly* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, _) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert!(out.made.is_empty(), "V6c.1 must not be made: {:?}", out.made);
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::ImpOnly"),
+        "V6c.1 must be fixed M: {:?}",
+        out.fixed
+    );
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 6 / MF2 (`V6c.2`):
+/// `imported_skipped_conds` with `import_at` inside a skip-tainted owned file
+/// `x.h` must still trigger W1 (`ownership/skipped-group-in-tainted-file`).
+#[test]
+fn wp180_sweep_axis6_mf2_tainted_import_site() {
+    use slip_kiln::inclusions::ImportedSkippedCond;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let table = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let files = [
+                ("x.h", "#pragma once\nnamespace acme { struct X { int v; }; }\n"),
+                ("other.h", "#pragma once\nnamespace acme { struct O { int v; }; }\n"),
+                ("dep.h", "#include \"x.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"x.h\"\n#include \"other.h\"\n#include \"dep.h\"\nint u(acme::X* x, acme::O* o) { return x->v + o->v; }\n",
+                ),
+            ];
+            let snip = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse_with_tables(&snip, &Extra::default(), |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let find =
+                    |want: &str| p.sm.file_ids().find(|&f| p.sm.file_name(f) == want).unwrap();
+                let (x_file, other_file) = (find("x.h"), find("other.h"));
+                let mut inc = p.inclusions().clone();
+                // import_at is in x.h (owned by path, clear include chain, but tainted by dep.h!).
+                inc.imported_skipped_conds.push(ImportedSkippedCond {
+                    hash: p.sm.loc(other_file, 0),
+                    file: Some(other_file),
+                    import_at: p.sm.loc(x_file, 0),
+                    read_def_files: Vec::new(),
+                    read_undefs: Vec::new(),
+                });
+                let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                let opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                };
+                let out = slip_digest::digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(&inc),
+                    },
+                    &opts,
+                );
+                assert_eq!(
+                    out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c),
+                    w1,
+                    "V6c.2 imported_skipped_conds from tainted x.h must trigger W1: {:?}",
+                    out.causes
+                );
+            })
+            .expect("snippet parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
