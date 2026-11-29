@@ -65,7 +65,7 @@ pub(super) fn violation(p: &Pending, phase: Phase, status: Status) -> Option<(Lo
     if p.causes.is_empty() {
         return Some((Loc::Section, "an ownership_pending section with no cause"));
     }
-    if let Some(i) = p.causes.iter().position(|c| c.is_empty()) {
+    if let Some(i) = p.causes.iter().position(String::is_empty) {
         return Some((Loc::Cause(i), "an empty cause"));
     }
     if let Some(i) = p.causes.iter().position(|c| c.len() > MESSAGE_MAX) {

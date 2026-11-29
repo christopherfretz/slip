@@ -672,9 +672,10 @@ undefined, by any build's command line or predefines (`-DDEP_BUILD` of
 the dependency's build, `-D` / `-U` of the observer's), not refused and
 wrong where the builds differ; (iv) a read-only definition taken as
 present in the dependency's build wherever it is made; (v) header
-units, kept safe only by `UnitInfo/imports`; and the interim
+units, kept safe only by `UnitInfo/imports`; the interim
 over-refusals `skipped-t01` and `skipped-t02` until Kiln WP-3728's
-narrowing.
+narrowing; and the accepted over-refusals `skipped-d04` and
+`skipped-d04c` (§9.2 (f)).
 
 - **A dependency header no observer includes (S15).** The dependency
   declares the entity only in a header that **no** observer of the run
@@ -3271,8 +3272,9 @@ empty message.
   build's command line or predefines (`-DDEP_BUILD`, `-D`, `-U`), a
   read-only definition taken as present in the dependency's build
   wherever it is made, header units kept safe only by
-  `UnitInfo/imports`, and the interim over-refusals `skipped-t01` and
-  `skipped-t02`.)
+  `UnitInfo/imports`, the interim over-refusals `skipped-t01` and
+  `skipped-t02`, and the accepted over-refusals `skipped-d04` and
+  `skipped-d04c`.)
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
@@ -3804,7 +3806,16 @@ read-only header (`skipped-t02-owned-feature-macro`, the
 read-only header whose `#ifndef` group is skipped) are refused although
 the skipped group holds no inclusion, because at the Kiln pin the
 record does not say what a skipped group holds; Kiln WP-3728's
-narrowing removes both.
+narrowing removes both;
+(f) *accepted over-refusals of a guarded first inclusion*: a read-only
+header whose first inclusion is influenced (made under a read-only
+group that read an owned guard) and which the dependency's own header
+includes again unconditionally (`skipped-d04-guarded-infl-first`, and
+its `#pragma once` form in one header, `skipped-d04c-once-infl-first`)
+is refused, although the dependency's own build makes the same
+definition: the observer's translation unit does not re-enter the
+header, so what that second inclusion would define is not shown, and
+the walk keeps the first inclusion influenced throughout.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and

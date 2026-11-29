@@ -2098,6 +2098,13 @@ fn wp180_fr4_variant_where_the_macro_is_defined() {
     const BARE: &[(&str, &str)] =
         &[("u2.cpp", "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n")];
     const D: &[(&str, &[&str])] = &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"])];
+    const HDR: &[(&str, &str)] = &[
+        ("own/cfg.h", "#define DEP_NO_Y 1\n"),
+        (
+            "u2.cpp",
+            "#include \"own/cfg.h\"\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n",
+        ),
+    ];
     let at = "dep/dep.h:1:1";
     let v = Fr4Variant { name: "fr4_cmdline", ro: RO_FILES, owned: BARE, observers: D };
     // `-D` is not an owned definition: named limit (iii) of §2.1
@@ -2108,13 +2115,6 @@ fn wp180_fr4_variant_where_the_macro_is_defined() {
         assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
         assert!(!ran.summary.contains("[pending"), "\n{}", ran.summary);
     }
-    const HDR: &[(&str, &str)] = &[
-        ("own/cfg.h", "#define DEP_NO_Y 1\n"),
-        (
-            "u2.cpp",
-            "#include \"own/cfg.h\"\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n",
-        ),
-    ];
     let v = Fr4Variant { name: "fr4_ownhdr", ro: RO_FILES, owned: HDR, observers: U0_U2 };
     v.check(&[FR4_U0, &fr4_pending_line("u2.cpp", at)], 1, at);
 }
