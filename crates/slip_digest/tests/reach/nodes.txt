@@ -2291,6 +2291,8 @@ read_elsewhere sema_resolved_lookup rules/views/h-read-only-specialisation-of-ow
 read_elsewhere sema_resolved_lookup rules/views/h-read-only-specialisation-of-owned-template (B) main.cpp:11:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/k1-tu-directive-refused (A) main.cpp:5:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/k1-tu-directive-refused (B) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/k9-tu-directive-refused (A) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/k9-tu-directive-refused (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/n1-nested-directive-owned-only (A) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/n1-nested-directive-owned-only (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/n2-nested-directive-both (A) main.cpp:4:18 UnresolvedLookupExpr
