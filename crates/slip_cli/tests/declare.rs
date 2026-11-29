@@ -1536,6 +1536,206 @@ fn wp144_existing_resolution_and_errors() {
     }
 }
 
+fn pr2c_fixture() -> (Vec<Record>, Vec<Record>, Key, Key, Key) {
+    let legacy = key(KeyKind::Namespace, Parent::Root, ident("legacy"), None);
+    let legacy2 = key(KeyKind::Namespace, Parent::Root, ident("legacy2"), None);
+    let other = key(KeyKind::Namespace, Parent::Root, ident("other"), None);
+    let acme = key(KeyKind::Namespace, Parent::Root, ident("acme"), None);
+    let mid = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("mid"), None);
+    let newlib = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("newlib"), None);
+    let sub = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("sub"), None);
+    let old_sub = key(KeyKind::Namespace, Parent::Root, ident("old_sub"), None);
+    let x = key(KeyKind::Function, Parent::Unit(acme.id()), ident("x"), Some(Digest([1; 32])));
+    let cls = key(KeyKind::Class, Parent::Unit(acme.id()), ident("C"), None);
+    let method = key(KeyKind::Function, Parent::Unit(cls.id()), ident("m"), Some(Digest([2; 32])));
+    let field = key(KeyKind::Field, Parent::Unit(cls.id()), ident("v"), None);
+    let inner_cls = key(KeyKind::Class, Parent::Unit(cls.id()), ident("Inner"), None);
+    let enum_t = key(KeyKind::Enumeration, Parent::Unit(acme.id()), ident("E"), None);
+    let enumerator = key(KeyKind::Enumerator, Parent::Unit(enum_t.id()), ident("A"), None);
+    let anon_union_field = key(KeyKind::Field, Parent::Unit(acme.id()), ident("au"), None);
+    let glob = key(KeyKind::Function, Parent::Root, ident("glob"), Some(Digest([5; 32])));
+    let c_fn = key(KeyKind::Function, Parent::CLinkage, ident("cf"), None);
+    let builtin = key(KeyKind::Alias, Parent::Builtin, ident("__builtin_va_list"), None);
+    let order = key(KeyKind::Order, Parent::Root, Name::Order, None);
+    let mixed =
+        key(KeyKind::Function, Parent::Unit(acme.id()), ident("mixed"), Some(Digest([3; 32])));
+    let later_no_file = key(
+        KeyKind::Function,
+        Parent::Unit(acme.id()),
+        ident("later_no_file"),
+        Some(Digest([4; 32])),
+    );
+    let acme_old = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("old"), None);
+    let pre = vec![
+        rec(&legacy, "legacy"),
+        rec(&legacy2, "legacy2"),
+        rec(&other, "other"),
+        rec(&acme, "acme"),
+        rec(&mid, "acme::mid"),
+        rec(&newlib, "acme::newlib"),
+        rec(&sub, "acme::sub"),
+        rec(&old_sub, "old_sub"),
+        rec(&acme_old, "acme::old"),
+        rec(&x, "acme::x(int)"),
+        rec(&cls, "acme::C"),
+        rec(&method, "acme::C::m()"),
+        rec(&field, "acme::C::v"),
+        rec(&inner_cls, "acme::C::Inner"),
+        rec(&enum_t, "acme::E"),
+        rec(&enumerator, "acme::E::A"),
+        rec(&anon_union_field, "acme::au"),
+        rec(&glob, "glob()"),
+        rec(&c_fn, "acme::cf()"),
+        rec(&builtin, "__builtin_va_list"),
+        rec(&order, "<order>"),
+        // S-C: mixed local + program-wide records with one key.
+        local_rec(&mixed, "acme::mixed()", &["/s/a.cpp"]),
+        rec(&mixed, "acme::mixed()"),
+        // D10: first local record has valid file, later local record has empty `files`.
+        local_rec(&later_no_file, "acme::later_no_file()", &["/s/a.cpp"]),
+        local_rec(&later_no_file, "acme::later_no_file()", &[]),
+    ];
+    let post_only_mid = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("post_mid"), None);
+    let post = vec![
+        rec(&acme, "acme"),
+        rec(&mid, "acme::mid"),
+        rec(&newlib, "acme::newlib"),
+        rec(&post_only_mid, "acme::post_mid"),
+        rec(&sub, "acme::sub"),
+        rec(&other, "other"),
+    ];
+    (pre, post, cls, enum_t, anon_union_field)
+}
+
+// WP-144 (PR 2c + FR1): S-A (ancestor of rule target refused, rule moving OUT
+// of listed namespace accepted), S-B (first error in file order), S-C (mixed
+// local / program-wide key across units), D10 (empty `files` on a later local
+// record), MF1 (namespace-scope anonymous union field accepted), P5/R5/SF1
+// (`existing` refused on class members, enumerators, Root, CLinkage, Builtin).
+#[test]
+fn wp144_pr2c_existing_followups() {
+    let (pre, post, cls, enum_t, anon_union_field) = pr2c_fixture();
+    let go = |text: &str| resolve(&read(text).unwrap(), &pre, &post);
+
+    // S-A: refuse `existing` when a rule's target (or its target parent chain)
+    // lands in the listed namespace, in either line order (including SA4).
+    for (text, line) in [
+        ("relocate legacy => acme :: inner\nexisting acme\n", 2),
+        ("existing acme\nrelocate legacy => acme :: inner\n", 1),
+        ("relocate legacy => acme::mid :: inner\nexisting acme\n", 2),
+        ("relocate legacy => acme::mid :: inner\nexisting acme::mid\n", 2),
+        ("relocate legacy => acme::post_mid :: inner\nexisting acme\n", 2),
+        (
+            "relocate legacy => :: acme\nrelocate legacy2 => acme::newlib :: sub\nexisting acme::newlib\n",
+            3,
+        ),
+        (
+            "existing acme::newlib\nrelocate legacy => :: acme\nrelocate legacy2 => acme::newlib :: sub\n",
+            1,
+        ),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "S-A: {text}: {e}");
+        assert!(e.detail.contains("encloses a rule's target"), "S-A message: {e}");
+    }
+    // Sibling, unrelated, and MF2 (rule moving OUT of listed namespace, SA5b)
+    // are accepted.
+    for text in [
+        "relocate legacy => acme :: inner\nexisting acme::newlib\n",
+        "relocate legacy => acme :: inner\nexisting other\n",
+        "relocate legacy => :: other\nrelocate acme::old => :: moved\nexisting acme\n",
+        "existing acme\nrelocate legacy => :: other\nrelocate acme::old => :: moved\n",
+    ] {
+        let r = go(text).unwrap_or_else(|e| panic!("S-A accepted: {text}: {e}"));
+        assert_eq!(r.existing.len(), 1, "{text}");
+    }
+
+    // S-B: errors are reported first in file order across all checks.
+    for (text, line, kind) in [
+        // Line 1 `existing acme` fails via line 3, beating line 2 `NoUnit`.
+        ("existing acme\nchanged nothing\nrelocate legacy => :: acme\n", 1, ErrorKind::Refused),
+        // Line 1 `existing` without a namespace rule beats line 2 `NoUnit`.
+        ("existing acme::x(int)\nchanged nothing\n", 1, ErrorKind::Refused),
+        // Line 1 `existing acme::sub` fails via line 4, beating line 2 `existing acme` via line 3.
+        (
+            "existing acme::sub\nexisting acme\nrelocate legacy => :: acme\nrelocate old_sub => acme :: sub\n",
+            1,
+            ErrorKind::Refused,
+        ),
+        // Earlier `NoUnit` on line 1 still beats line 2 `Refused`.
+        ("changed nothing\nexisting acme\nrelocate legacy => :: acme\n", 1, ErrorKind::NoUnit),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, kind), "S-B: {text}: {e}");
+    }
+
+    // S-C: mixed local / program-wide key is refused with the true reason
+    // (not the untrue "in no file" message), in either record order.
+    let e = go("relocate legacy => :: acme\nexisting acme::mixed()\n").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "S-C: {e}");
+    assert!(
+        e.detail.contains("local")
+            && e.detail.contains("program-wide")
+            && !e.detail.contains("in no file"),
+        "S-C untrue message: {e}"
+    );
+    let mut rev_pre = pre.clone();
+    rev_pre.reverse();
+    let e_rev = resolve(
+        &read("relocate legacy => :: acme\nexisting acme::mixed()\n").unwrap(),
+        &rev_pre,
+        &post,
+    )
+    .unwrap_err();
+    assert_eq!((e_rev.line, e_rev.kind), (2, ErrorKind::Refused), "S-C rev: {e_rev}");
+    assert!(
+        e_rev.detail.contains("local") && e_rev.detail.contains("program-wide"),
+        "S-C rev message: {e_rev}"
+    );
+
+    // D10: empty `files` on a later local record (not the first) is refused.
+    let e = go("relocate legacy => :: acme\nexisting acme::later_no_file()\n").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "D10: {e}");
+    assert!(e.detail.contains("in no file"), "D10 message: {e}");
+
+    // P5 / R5: `existing` on a non-namespace parent (class member or
+    // enumerator) is refused; the enclosing class/enum and a namespace-scope
+    // anonymous union field (MF1) are accepted.
+    for text in [
+        "relocate legacy => :: acme\nexisting acme::C::m()\n",
+        "relocate legacy => :: acme\nexisting acme::C::v\n",
+        "relocate legacy => :: acme\nexisting acme::C::Inner\n",
+        "relocate legacy => :: acme\nexisting acme::E::A\n",
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "P5/R5: {text}: {e}");
+        assert!(e.detail.contains("not a direct member of a namespace"), "P5/R5 msg: {e}");
+    }
+    let ok_cls = go("relocate legacy => :: acme\nexisting acme::C\n").expect("class in ns allowed");
+    assert_eq!(ok_cls.existing, vec![cls.id()]);
+    let ok_enum = go("relocate legacy => :: acme\nexisting acme::E\n").expect("enum in ns allowed");
+    assert_eq!(ok_enum.existing, vec![enum_t.id()]);
+    let ok_au =
+        go("relocate legacy => :: acme\nexisting acme::au\n").expect("anon union field allowed");
+    assert_eq!(ok_au.existing, vec![anon_union_field.id()]);
+
+    // SF1: `Root`, `CLinkage`, and `Builtin` parents are refused with
+    // truthful messages (the walk never asks `existing` about them).
+    for (text, want) in [
+        ("relocate legacy => :: acme\nexisting glob()\n", "global scope"),
+        ("relocate legacy => :: acme\nexisting <order>\n", "global scope"),
+        ("relocate legacy => :: acme\nexisting acme::cf()\n", "C language linkage"),
+        ("relocate legacy => :: acme\nexisting __builtin_va_list\n", "builtin"),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "SF1: {text}: {e}");
+        assert!(
+            e.detail.contains(want) && !e.detail.contains("enclosing namespace member"),
+            "SF1 message ({want}): {e}"
+        );
+    }
+}
+
 /// Parses multi-file snippet with canonical absolute `/case/<name>` subject
 /// paths and runs `f` on the walk stack.
 fn with_files<R: Send>(
@@ -1692,4 +1892,202 @@ fn loop_existing_program_wide_local_and_whole_namespace() {
     }
     assert_eq!(matched_existing.into_iter().collect::<Vec<_>>(), vec![0, 1]);
     assert_eq!(matched_local.into_iter().collect::<Vec<_>>(), vec![0, 1]);
+}
+
+// WP-144 PR 2c FR1 (MF1 + SF1 + R5): members of a namespace-scope anonymous
+// union (`KeyKind::Field` with namespace parent `acme`) are accepted by
+// `declare` and verify EQUAL end-to-end with every declared entry used,
+// whereas class fields, enumerators, global-scope entities, `<order>`, and
+// owned `extern "C"` functions are refused with truthful messages.
+#[test]
+fn existing_anon_union_member_accepted_and_verifies_equal() {
+    let pre_src = "namespace acme {\n\
+                     static union { int au; int bu; };\n\
+                     int a() { return au; }\n\
+                     struct C { int v; };\n\
+                     enum class E { A };\n\
+                     extern \"C\" int cf();\n\
+                   }\n\
+                   int glob();\n\
+                   namespace legacy { int g() { return 1; } }\n\
+                   int u() { return legacy::g() + acme::a(); }\n";
+    let post_src = "namespace acme {\n\
+                      static union { int au; int bu; };\n\
+                      int a() { return au; }\n\
+                      struct C { int v; };\n\
+                      enum class E { A };\n\
+                      extern \"C\" int cf();\n\
+                      int g() { return 1; }\n\
+                    }\n\
+                    int glob();\n\
+                    int u() { return acme::g() + acme::a(); }\n";
+    let pre_files = [("t.cpp", pre_src)];
+    let post_files = [("t.cpp", post_src)];
+    let empty = RuleTable::empty();
+    let (pre_recs, pre_facts) = with_files(&pre_files, "t.cpp", |i| {
+        (
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+            facts(i, slip_digest::ReadOnly::NO_FILE),
+        )
+    });
+    let post_recs = with_files(&post_files, "t.cpp", |i| {
+        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+    });
+
+    // MF1: listing `acme::au` and `acme::bu` alongside the union, object,
+    // class, enum, and `a()` is accepted and verifies EQUAL with all entries used.
+    let base = "relocate legacy => :: acme\n\
+                existing acme::a()\n\
+                existing acme::C\n\
+                existing acme::E\n\
+                existing acme::(anonymous union for au)\n\
+                existing acme::(object of (anonymous union for au))\n";
+    let full = format!("{base}existing acme::au\nexisting acme::bu\n");
+    let lines = read(&full).unwrap();
+    let resolved = resolve_with(&lines, &pre_recs, &post_recs, &pre_facts)
+        .unwrap_or_else(|e| panic!("MF1 declare failed: {e}"));
+    let declared = finish(&lines, resolved, &[]).unwrap();
+    let pre_out = digest_files(&pre_files, "t.cpp", &empty, &[], &[], false);
+    let post_out = digest_files(
+        &post_files,
+        "t.cpp",
+        declared.rules(),
+        declared.existing(),
+        declared.existing_local(),
+        true,
+    );
+    let findings = named_findings(&pre_out, &post_out, &Exemptions::from_declared(&declared));
+    assert!(findings.is_empty(), "MF1 should verify EQUAL: {findings:?}");
+    assert_eq!(post_out.existing_use.existing.len(), declared.existing().len());
+    assert_eq!(post_out.existing_use.local.len(), declared.existing_local().len());
+
+    // Control: without `acme::au` and `acme::bu`, real findings remain.
+    let base_lines = read(base).unwrap();
+    let base_res = resolve_with(&base_lines, &pre_recs, &post_recs, &pre_facts).unwrap();
+    let base_decl = finish(&base_lines, base_res, &[]).unwrap();
+    let post_base = digest_files(
+        &post_files,
+        "t.cpp",
+        base_decl.rules(),
+        base_decl.existing(),
+        base_decl.existing_local(),
+        true,
+    );
+    let base_findings =
+        named_findings(&pre_out, &post_base, &Exemptions::from_declared(&base_decl));
+    assert!(base_findings.iter().any(|(k, _)| real(*k)), "control should fail: {base_findings:?}");
+
+    // Real C++ checks for P5 (class field), R5 (enumerator), SF1 (Root / CLinkage).
+    for (line_text, want) in [
+        ("existing acme::C::v", "not a direct member of a namespace"),
+        ("existing acme::E::A", "not a direct member of a namespace"),
+        ("existing glob()", "global scope"),
+        ("existing <order>", "global scope"),
+        ("existing acme::cf()", "C language linkage"),
+    ] {
+        let txt = format!("relocate legacy => :: acme\n{line_text}\n");
+        let e = resolve_with(&read(&txt).unwrap(), &pre_recs, &post_recs, &pre_facts).unwrap_err();
+        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "{line_text}: {e}");
+        assert!(e.detail.contains(want), "{line_text} msg ({want}): {e}");
+    }
+}
+
+// WP-144 PR 2c FR1 (MF2): a rule whose matched entity lies under a listed
+// `existing` namespace and moves OUT (SA5 and SA5b) is accepted and verifies
+// EQUAL end-to-end, while a rule whose target moves INTO the listed namespace
+// (SA4) remains refused in both line orders.
+#[test]
+fn existing_namespace_with_member_moved_out_verifies_equal() {
+    let empty = RuleTable::empty();
+    let run_equal = |tag: &str, pre_src: &str, post_src: &str, rules_only: &str, ex_line: &str| {
+        let pre_files = [("t.cpp", pre_src)];
+        let post_files = [("t.cpp", post_src)];
+        let (pre_recs, pre_facts) = with_files(&pre_files, "t.cpp", |i| {
+            (
+                records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+                facts(i, slip_digest::ReadOnly::NO_FILE),
+            )
+        });
+        let post_recs = with_files(&post_files, "t.cpp", |i| {
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+        });
+        for full in [format!("{rules_only}{ex_line}\n"), format!("{ex_line}\n{rules_only}")] {
+            let lines = read(&full).unwrap();
+            let resolved = resolve_with(&lines, &pre_recs, &post_recs, &pre_facts)
+                .unwrap_or_else(|e| panic!("{tag} declare failed ({full:?}): {e}"));
+            let declared = finish(&lines, resolved, &[]).unwrap();
+            let pre_out = digest_files(&pre_files, "t.cpp", &empty, &[], &[], false);
+            let post_out = digest_files(
+                &post_files,
+                "t.cpp",
+                declared.rules(),
+                declared.existing(),
+                declared.existing_local(),
+                true,
+            );
+            let findings =
+                named_findings(&pre_out, &post_out, &Exemptions::from_declared(&declared));
+            assert!(findings.is_empty(), "{tag} should verify EQUAL: {findings:?}");
+            assert_eq!(post_out.existing_use.existing.len(), declared.existing().len(), "{tag}");
+        }
+    };
+
+    // SA5: `relocate legacy => :: acme`, `relocate acme::newlib::old => :: moved`,
+    // `existing acme::newlib`.
+    run_equal(
+        "SA5",
+        "namespace acme { namespace newlib { int x() { return 1; } namespace old { int h() { return 3; } } } }\n\
+         namespace legacy { int g() { return 2; } }\n\
+         int u() { return acme::newlib::x() + acme::newlib::old::h() + legacy::g(); }\n",
+        "namespace acme { namespace newlib { int x() { return 1; } } int g() { return 2; } }\n\
+         namespace moved { int h() { return 3; } }\n\
+         int u() { return acme::newlib::x() + moved::h() + acme::g(); }\n",
+        "relocate legacy => :: acme\nrelocate acme::newlib::old => :: moved\n",
+        "existing acme::newlib",
+    );
+
+    // SA5b: `relocate legacy => :: other`, `relocate acme::old => :: moved`,
+    // `existing acme`.
+    run_equal(
+        "SA5b",
+        "namespace acme { int a() { return 0; } namespace old { int h() { return 3; } } }\n\
+         namespace legacy { int g() { return 2; } }\n\
+         int u() { return acme::a() + acme::old::h() + legacy::g(); }\n",
+        "namespace acme { int a() { return 0; } }\n\
+         namespace other { int g() { return 2; } }\n\
+         namespace moved { int h() { return 3; } }\n\
+         int u() { return acme::a() + moved::h() + other::g(); }\n",
+        "relocate legacy => :: other\nrelocate acme::old => :: moved\n",
+        "existing acme",
+    );
+
+    // SA4: target moves INTO `acme::newlib` -> refused in both line orders.
+    let pre_sa4 = "namespace acme { namespace newlib { int x() { return 1; } } }\n\
+                   namespace legacy { int g() { return 2; } }\n\
+                   namespace legacy2 { int h() { return 3; } }\n\
+                   int u() { return acme::newlib::x() + legacy::g() + legacy2::h(); }\n";
+    let post_sa4 = "namespace acme { namespace newlib { int x() { return 1; } namespace sub { int h() { return 3; } } } int g() { return 2; } }\n\
+                    int u() { return acme::newlib::x() + acme::g() + acme::newlib::sub::h(); }\n";
+    let (pre_recs, pre_facts) = with_files(&[("t.cpp", pre_sa4)], "t.cpp", |i| {
+        (
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+            facts(i, slip_digest::ReadOnly::NO_FILE),
+        )
+    });
+    let post_recs = with_files(&[("t.cpp", post_sa4)], "t.cpp", |i| {
+        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+    });
+    for (text, line) in [
+        (
+            "relocate legacy => :: acme\nrelocate legacy2 => acme::newlib :: sub\nexisting acme::newlib\n",
+            3,
+        ),
+        (
+            "existing acme::newlib\nrelocate legacy => :: acme\nrelocate legacy2 => acme::newlib :: sub\n",
+            1,
+        ),
+    ] {
+        let e = resolve_with(&read(text).unwrap(), &pre_recs, &post_recs, &pre_facts).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "SA4: {text}: {e}");
+    }
 }
