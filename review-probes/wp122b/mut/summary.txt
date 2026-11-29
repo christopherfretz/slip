@@ -1,0 +1,18 @@
+FM1a rc=101 0ok 1err killed=0 fails:     reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net     reach::tests::net_catches_hole_1_when_rule_13_disabled     reach::tests::unaccounted_hole_fails_closed_and_net_catches_it 
+FM1b rc=101 0ok 1err killed=0 fails:     reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net     reach::tests::must_fix_c_non_dependent_evaluated_drops_lookup_kinds_and_none_owner     reach::tests::r13_recovery_parent_accounts_error_node 
+FM2 rc=101 0ok 1err killed=0 fails:     reach::tests::must_fix_a_sema_resolved_lookup_does_not_hide_live_lookup     reach::tests::must_fix_b_pattern_copy_same_loc_requires_larger_expr_id 
+FM3 rc=101 0ok 1err killed=0 fails:     reach::tests::must_fix_b_pattern_copy_same_loc_requires_larger_expr_id 
+FM4b rc=101 0ok 1err killed=0 fails:     reach::tests::must_fix_c_non_dependent_evaluated_drops_lookup_kinds_and_none_owner 
+RB1 rc=0 2ok 0err killed=0 fails: 
+RB2 rc=0 2ok 0err killed=0 fails: 
+RB3 rc=101 1ok 1err killed=0 fails:     reach_gate_all_pairs 
+RB4 rc=101 1ok 1err killed=0 fails:     reach_stdlib_units 
+RB5 rc=101 0ok 1err killed=0 fails:     reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net 
+RB6 rc=101 1ok 1err killed=0 fails:     reach_gate_all_pairs 
+RB7 rc=0 2ok 0err killed=0 fails: 
+RB8 rc=0 2ok 0err killed=0 fails: 
+RB9 rc=0 2ok 0err killed=0 fails: 
+RB10 rc=0 2ok 0err killed=0 fails: 
+RB11 rc=101 1ok 1err killed=0 fails:     reach_gate_all_pairs     reach_stdlib_units 
+RB12 rc=101 0ok 1err killed=0 fails:     reach::tests::r10_net_checks_templated_stream_predicate 
+DONE

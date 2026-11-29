@@ -1,0 +1,27 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.31s
+     Running tests/zz_net.rs (/build/slip-helper/target-rev-122b/debug/deps/zz_net-e7946710ad1a2001)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test zz_net_pairs ... ZZNET tables=false sides=7996 refusals=0 tu_wide_sides=0 unowned=0 refusing_sides=0
+ZZNET tables=true sides=7996 refusals=0 tu_wide_sides=0 unowned=0 refusing_sides=0
+ok
+test zz_net_stdlib ... ZZNETSTD small written=false: refused=1/12886 tu_wide=0 unowned=0 unaccounted=1
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="std::iterator_traits", parents=orphan)
+ZZNETSTD small written=true: refused=1/12886 tu_wide=0 unowned=0 unaccounted=1
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+ZZNETSTD broad written=false: refused=1/25362 tu_wide=0 unowned=0 unaccounted=1
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="std::iterator_traits", parents=orphan)
+ZZNETSTD broad written=true: refused=1/25362 tu_wide=0 unowned=0 unaccounted=1
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 68.58s
+
+rc=0

@@ -1,0 +1,219 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.26s
+     Running tests/zz_probe.rs (/build/slip-helper/target-rev-122b/debug/deps/zz_probe-39f7384e79593a02)
+
+running 1 test
+-- q2_explinst_ns.cpp side=A tables=false net=false extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+-- q2_explinst_ns.cpp side=B tables=false net=false extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   VERDICT q2_explinst_ns.cpp tables=false net=false: <order> => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: f(int) => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: f(long) => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq::g() => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<4> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<4>::<definition> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<4>::g() => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<4>::g()::<definition> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<8> => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<8>::<definition> => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<8>::g() => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=false net=false: ns::Bq<8>::g()::<definition> => added flags=0
+-- q2_explinst_ns.cpp side=A tables=false net=true extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   cause ns::Bq<4>::g(): Unaccounted("spelling/unreached")
+   cause ns::Bq<4>::g()::<definition>: Unaccounted("spelling/unreached")
+   cause <order>: Unaccounted("spelling/unreached")
+   cause ns::Bq<4>: Unaccounted("spelling/unreached")
+   cause ns::Bq::g(): Unaccounted("spelling/unreached")
+   cause ns::Bq<4>::<definition>: Unaccounted("spelling/unreached")
+   cause f(int): Unaccounted("spelling/unreached")
+   cause ns::Bq: Unaccounted("spelling/unreached")
+   cause ns: Unaccounted("spelling/unreached")
+   counter digest.reach.unowned_unaccounted=1
+   counter digest.reach.tu_wide_triggers=1
+-- q2_explinst_ns.cpp side=B tables=false net=true extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   cause ns::Bq<8>: Unaccounted("spelling/unreached")
+   cause f(long): Unaccounted("spelling/unreached")
+   cause ns::Bq<8>::<definition>: Unaccounted("spelling/unreached")
+   cause ns::Bq<8>::g()::<definition>: Unaccounted("spelling/unreached")
+   cause <order>: Unaccounted("spelling/unreached")
+   cause ns::Bq::g(): Unaccounted("spelling/unreached")
+   cause f(int): Unaccounted("spelling/unreached")
+   cause ns::Bq: Unaccounted("spelling/unreached")
+   cause ns: Unaccounted("spelling/unreached")
+   cause ns::Bq<8>::g(): Unaccounted("spelling/unreached")
+   counter digest.reach.unowned_unaccounted=1
+   counter digest.reach.tu_wide_triggers=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: <order> => equal flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: f(int) => equal flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: f(long) => added flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns => equal flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq => equal flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq::g() => equal flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<4> => removed flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<4>::<definition> => removed flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<4>::g() => removed flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<4>::g()::<definition> => removed flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<8> => added flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<8>::<definition> => added flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<8>::g() => added flags=1
+   VERDICT q2_explinst_ns.cpp tables=false net=true: ns::Bq<8>::g()::<definition> => added flags=1
+-- q2_explinst_ns.cpp side=A tables=true net=false extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns", parents=orphan)
+-- q2_explinst_ns.cpp side=B tables=true net=false extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns", parents=orphan)
+   VERDICT q2_explinst_ns.cpp tables=true net=false: <order> => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: f(int) => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: f(long) => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq::g() => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<4> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<4>::<definition> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<4>::g() => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<4>::g()::<definition> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<8> => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<8>::<definition> => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<8>::g() => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=false: ns::Bq<8>::g()::<definition> => added flags=0
+-- q2_explinst_ns.cpp side=A tables=true net=true extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns", parents=orphan)
+   counter digest.reach.unowned_unaccounted=0
+   counter digest.reach.tu_wide_triggers=0
+-- q2_explinst_ns.cpp side=B tables=true net=true extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:9:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns", parents=orphan)
+   counter digest.reach.unowned_unaccounted=0
+   counter digest.reach.tu_wide_triggers=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: <order> => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: f(int) => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: f(long) => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq::g() => equal flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<4> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<4>::<definition> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<4>::g() => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<4>::g()::<definition> => removed flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<8> => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<8>::<definition> => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<8>::g() => added flags=0
+   VERDICT q2_explinst_ns.cpp tables=true net=true: ns::Bq<8>::g()::<definition> => added flags=0
+-- q2_explinst_tu.cpp side=A tables=false net=false extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+-- q2_explinst_tu.cpp side=B tables=false net=false extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   VERDICT q2_explinst_tu.cpp tables=false net=false: <order> => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq::g() => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<4> => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<4>::<definition> => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<4>::g() => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<4>::g()::<definition> => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<8> => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<8>::<definition> => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<8>::g() => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: Bq<8>::g()::<definition> => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: f(int) => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=false net=false: f(long) => added flags=0
+-- q2_explinst_tu.cpp side=A tables=false net=true extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   cause Bq<4>::g(): Unaccounted("spelling/unreached")
+   cause <order>: Unaccounted("spelling/unreached")
+   cause Bq<4>: Unaccounted("spelling/unreached")
+   cause f(int): Unaccounted("spelling/unreached")
+   cause Bq<4>::g()::<definition>: Unaccounted("spelling/unreached")
+   cause Bq<4>::<definition>: Unaccounted("spelling/unreached")
+   cause Bq: Unaccounted("spelling/unreached")
+   cause Bq::g(): Unaccounted("spelling/unreached")
+   counter digest.reach.unowned_unaccounted=1
+   counter digest.reach.tu_wide_triggers=1
+-- q2_explinst_tu.cpp side=B tables=false net=true extents_on=false audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   cause f(long): Unaccounted("spelling/unreached")
+   cause Bq<8>::g()::<definition>: Unaccounted("spelling/unreached")
+   cause Bq<8>: Unaccounted("spelling/unreached")
+   cause Bq<8>::g(): Unaccounted("spelling/unreached")
+   cause <order>: Unaccounted("spelling/unreached")
+   cause Bq<8>::<definition>: Unaccounted("spelling/unreached")
+   cause f(int): Unaccounted("spelling/unreached")
+   cause Bq: Unaccounted("spelling/unreached")
+   cause Bq::g(): Unaccounted("spelling/unreached")
+   counter digest.reach.unowned_unaccounted=1
+   counter digest.reach.tu_wide_triggers=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: <order> => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq::g() => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<4> => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<4>::<definition> => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<4>::g() => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<4>::g()::<definition> => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<8> => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<8>::<definition> => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<8>::g() => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: Bq<8>::g()::<definition> => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: f(int) => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=false net=true: f(long) => added flags=1
+-- q2_explinst_tu.cpp side=A tables=true net=false extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+-- q2_explinst_tu.cpp side=B tables=true net=false extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   VERDICT q2_explinst_tu.cpp tables=true net=false: <order> => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq::g() => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<4> => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<4>::<definition> => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<4>::g() => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<4>::g()::<definition> => removed flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<8> => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<8>::<definition> => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<8>::g() => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: Bq<8>::g()::<definition> => added flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: f(int) => equal flags=0
+   VERDICT q2_explinst_tu.cpp tables=true net=false: f(long) => added flags=0
+-- q2_explinst_tu.cpp side=A tables=true net=true extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   cause Bq<4>::g(): Unaccounted("spelling/unreached")
+   cause <order>: Unaccounted("spelling/unreached")
+   cause Bq<4>: Unaccounted("spelling/unreached")
+   cause f(int): Unaccounted("spelling/unreached")
+   cause Bq<4>::g()::<definition>: Unaccounted("spelling/unreached")
+   cause Bq<4>::<definition>: Unaccounted("spelling/unreached")
+   cause Bq: Unaccounted("spelling/unreached")
+   cause Bq::g(): Unaccounted("spelling/unreached")
+   counter digest.reach.unowned_unaccounted=1
+   counter digest.reach.tu_wide_triggers=1
+-- q2_explinst_tu.cpp side=B tables=true net=true extents_on=true audited=1 unreached=1 unaccounted=1
+   main.cpp:8:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+   cause f(long): Unaccounted("spelling/unreached")
+   cause Bq<8>::g()::<definition>: Unaccounted("spelling/unreached")
+   cause Bq<8>: Unaccounted("spelling/unreached")
+   cause Bq<8>::g(): Unaccounted("spelling/unreached")
+   cause <order>: Unaccounted("spelling/unreached")
+   cause Bq<8>::<definition>: Unaccounted("spelling/unreached")
+   cause f(int): Unaccounted("spelling/unreached")
+   cause Bq: Unaccounted("spelling/unreached")
+   cause Bq::g(): Unaccounted("spelling/unreached")
+   counter digest.reach.unowned_unaccounted=1
+   counter digest.reach.tu_wide_triggers=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: <order> => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq::g() => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<4> => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<4>::<definition> => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<4>::g() => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<4>::g()::<definition> => removed flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<8> => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<8>::<definition> => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<8>::g() => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: Bq<8>::g()::<definition> => added flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: f(int) => equal flags=1
+   VERDICT q2_explinst_tu.cpp tables=true net=true: f(long) => added flags=1
+test zz_inline ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.17s
+
+rc=0

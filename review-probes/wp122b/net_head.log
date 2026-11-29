@@ -1,0 +1,85 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.58s
+     Running tests/zz_net.rs (/build/slip-helper/target-rev-122b/debug/deps/zz_net-e7946710ad1a2001)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test zz_net_pairs ... ZZNET tables=false sides=7996 refusals=1493 tu_wide_sides=112 unowned=205 refusing_sides=112
+   differ/_/subst-failed-closure-default-arg A: refused 5/6 tu_wide=1 unowned=2
+   differ/_/subst-failed-closure-default-arg B: refused 5/6 tu_wide=1 unowned=1
+   indeterminate/_/mem-initializer-base-in-template A: refused 10/11 tu_wide=1 unowned=2
+   indeterminate/_/mem-initializer-base-in-template B: refused 11/12 tu_wide=1 unowned=2
+   indeterminate/_/mem-initializer-operand-in-template A: refused 7/8 tu_wide=1 unowned=2
+   indeterminate/_/mem-initializer-operand-in-template B: refused 8/9 tu_wide=1 unowned=2
+   indeterminate/_/spelling-bit-int-first-spelling A: refused 2/4 tu_wide=1 unowned=4
+   indeterminate/_/spelling-bit-int-first-spelling B: refused 3/5 tu_wide=1 unowned=4
+   indeterminate/_/spelling-conversion-name-body A: refused 2/3 tu_wide=1 unowned=2
+   indeterminate/_/spelling-conversion-name-body B: refused 3/4 tu_wide=1 unowned=2
+   indeterminate/_/spelling-conversion-name-decltype A: refused 5/6 tu_wide=1 unowned=2
+   indeterminate/_/spelling-conversion-name-decltype B: refused 6/7 tu_wide=1 unowned=2
+   indeterminate/_/spelling-conversion-name-qualified A: refused 2/3 tu_wide=1 unowned=2
+   indeterminate/_/spelling-conversion-name-qualified B: refused 3/4 tu_wide=1 unowned=2
+   indeterminate/_/spelling-destructor-name-default-template-argument A: refused 12/13 tu_wide=1 unowned=2
+   indeterminate/_/spelling-destructor-name-default-template-argument B: refused 13/14 tu_wide=1 unowned=2
+   indeterminate/_/spelling-destructor-name-noexcept A: refused 12/13 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-noexcept B: refused 13/14 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-parameter-decltype A: refused 12/13 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-parameter-decltype B: refused 13/14 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-qualified A: refused 12/13 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-qualified B: refused 13/14 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-specialisation A: refused 6/7 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-specialisation B: refused 7/8 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-trailing-return A: refused 12/13 tu_wide=1 unowned=1
+   indeterminate/_/spelling-destructor-name-trailing-return B: refused 13/14 tu_wide=1 unowned=1
+   indeterminate/_/spelling-friend-in-local-class A: refused 25/26 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-in-local-class B: refused 26/27 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-member-template-arguments A: refused 26/28 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-member-template-arguments B: refused 27/29 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-qualified-function A: refused 25/27 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-qualified-function B: refused 26/28 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-template-arguments A: refused 15/17 tu_wide=1 unowned=2
+   indeterminate/_/spelling-friend-template-arguments B: refused 16/18 tu_wide=1 unowned=2
+   indeterminate/_/spelling-pseudo-destructor-qualifier A: refused 9/10 tu_wide=1 unowned=1
+   indeterminate/_/spelling-pseudo-destructor-qualifier B: refused 9/10 tu_wide=1 unowned=1
+   indeterminate/_/spelling-pseudo-destructor-qualifier-generic-lambda A: refused 9/10 tu_wide=1 unowned=1
+   indeterminate/_/spelling-pseudo-destructor-qualifier-generic-lambda B: refused 9/10 tu_wide=1 unowned=1
+   indeterminate/_/spelling-pseudo-destructor-qualifier-signature A: refused 7/8 tu_wide=1 unowned=1
+   indeterminate/_/spelling-pseudo-destructor-qualifier-signature B: refused 8/9 tu_wide=1 unowned=1
+ZZNET tables=true sides=7996 refusals=0 tu_wide_sides=0 unowned=0 refusing_sides=0
+ok
+test zz_net_stdlib ... ZZNETSTD small written=false: refused=12654/12886 tu_wide=1 unowned=239 unaccounted=239
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:15 UnresolvedLookupExpr (expr=3816, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:15 UnresolvedLookupExpr (expr=3817, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:47 UnresolvedLookupExpr (expr=3820, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:47 UnresolvedLookupExpr (expr=3821, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:463:14 CXXDependentScopeMemberExpr (expr=3825, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:463:33 CXXDependentScopeMemberExpr (expr=3827, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:478:15 UnresolvedLookupExpr (expr=3828, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:478:15 UnresolvedLookupExpr (expr=3829, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:478:32 CXXDependentScopeMemberExpr (expr=3831, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:479:16 UnresolvedLookupExpr (expr=3833, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+ZZNETSTD small written=true: refused=1/12886 tu_wide=0 unowned=0 unaccounted=1
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+ZZNETSTD broad written=false: refused=24819/25362 tu_wide=1 unowned=451 unaccounted=451
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:15 UnresolvedLookupExpr (expr=3817, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:47 UnresolvedLookupExpr (expr=3821, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:463:14 CXXDependentScopeMemberExpr (expr=3825, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:463:33 CXXDependentScopeMemberExpr (expr=3827, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:478:15 UnresolvedLookupExpr (expr=3828, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:478:15 UnresolvedLookupExpr (expr=3829, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:478:32 CXXDependentScopeMemberExpr (expr=3831, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:479:16 UnresolvedLookupExpr (expr=3833, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:479:16 UnresolvedLookupExpr (expr=3834, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:479:33 CXXDependentScopeMemberExpr (expr=3836, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached))
+ZZNETSTD broad written=true: refused=1/25362 tu_wide=0 unowned=0 unaccounted=1
+    /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 68.24s
+
+rc=0
