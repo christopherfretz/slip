@@ -4954,22 +4954,28 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
 #[test]
 fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
     let bound = std::time::Duration::from_secs(3);
-    // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of it.
-    let n = 4000;
-    let mut g = String::new();
-    for _ in 0..n {
-        g += "#define ZZX 1\n#undef ZZX\n";
+    // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of
+    // it; at n = 4000 (the review's probe) and at n = 12000, where even a
+    // light quadratic term passes the bound.
+    for n in [4000, 12000] {
+        let mut g = String::new();
+        for _ in 0..n {
+            g += "#define ZZX 1\n#undef ZZX\n";
+        }
+        for i in 0..n {
+            g += &format!("#ifdef ZZX\nint zz_{i};\n#endif\n");
+        }
+        let root = wp180_fr3_case(
+            &format!("wp180-fr3-g2-{n}"),
+            &[("dep/gen.h", &g), ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n")],
+        );
+        let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
+        eprintln!("G2 n={n}: from_record {from:?}, digest {digest:?}");
+        assert!(
+            from < bound && digest < bound,
+            "G2 n={n}: from_record {from:?}, digest {digest:?}"
+        );
     }
-    for i in 0..n {
-        g += &format!("#ifdef ZZX\nint zz_{i};\n#endif\n");
-    }
-    let root = wp180_fr3_case(
-        "wp180-fr3-g2",
-        &[("dep/gen.h", &g), ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n")],
-    );
-    let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
-    eprintln!("G2 n={n}: from_record {from:?}, digest {digest:?}");
-    assert!(from < bound && digest < bound, "G2: from_record {from:?}, digest {digest:?}");
 
     // G3: an X-macro .def included 1000 times, alternately with an
     // optional macro defined.
