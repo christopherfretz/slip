@@ -1,0 +1,3 @@
+#include "x.h"
+int fs(legacy::S &s) { return s.v; }
+int ft(legacy::T &t) { return t.v; }

@@ -1,0 +1,29 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 4.47s
+     Running tests/migrate.rs (/build/slip-helper/target-rev-175c/debug/deps/migrate-30207e9e5d2960c1)
+
+running 6 tests
+test policy_parse_canonical_and_errors ... ok
+test fact_blob_round_trip_and_unknown_future_kind_admitted ... ok
+test basis_lookup_records_negative_and_loads_only_queried_files ... ok
+test fact_blob_and_payload_reader_guards ... FAILED
+test shard_facts_and_consulted_round_trip_and_guards ... ok
+test basis_root_and_parts_round_trip_and_guards ... ok
+
+failures:
+
+---- fact_blob_and_payload_reader_guards stdout ----
+
+thread 'fact_blob_and_payload_reader_guards' (4208) panicked at crates/slip_model/tests/migrate.rs:307:9:
+assertion `left == right` failed
+  left: (false, true)
+ right: (false, false)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fact_blob_and_payload_reader_guards
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_model --test migrate`

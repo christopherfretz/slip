@@ -1,0 +1,8 @@
+files 7555 unbalanced 7
+1 src/clang/test/Modules/Inputs/malformed/a1.h
+-1 src/clang/test/Modules/Inputs/malformed/a2.h
+1 src/libcxx/include/__exception/exception_ptr.h
+-2 src/libcxx/src/include/ryu/ryu.h
+-1 src/llvm/include/llvm/ProfileData/MemProfData.inc
+1 src/llvm/lib/Support/Unix/Path.inc
+1 src/llvm/test/TableGen/unterminated-code-block-include.inc

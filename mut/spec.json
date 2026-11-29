@@ -1,0 +1,146 @@
+{
+ "M1_mfg1_foreign_namespaces_only": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "        foreign.push((raw_d, ext.full));\n    }\n",
+    "        let _ = raw_d;\n    }\n"
+   ]
+  ]
+ },
+ "M2_mfg2_views_other_file_enclosers_only": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "        let ns_path = ns_cache.path_with_anon(ast, d);\n        if ns_path.is_empty() {",
+    "        if !under_from && !enclosing_namespace_in_other_file(ast, sm, d) {\n            continue;\n        }\n        let ns_path = ns_cache.path_with_anon(ast, d);\n        if ns_path.is_empty() {"
+   ],
+   [
+    "/// The parent of `d` in its lexical chain",
+    "fn enclosing_namespace_in_other_file(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {\n    let Some((file, _)) = loc_offset(sm, ast.decls.get(d).loc()) else { return false };\n    let mut cur = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());\n    for _ in 0..256 {\n        let Some(c) = cur else { return false };\n        match ast.decls.get(c).kind() {\n            DeclKind::TranslationUnit => return false,\n            DeclKind::Namespace => {\n                if loc_offset(sm, ast.decls.get(c).loc()).is_some_and(|(f, _)| f != file) {\n                    return true;\n                }\n            }\n            _ => {}\n        }\n        cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());\n    }\n    false\n}\n\n/// The parent of `d` in its lexical chain"
+   ]
+  ]
+ },
+ "M3_sfg1_linkage_units_dropped": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "                // MF-G1: a block whose text spans inclusions is recorded at its home (3b).\n                if foreign_set.contains(&m) {",
+    "                // MF-G1: a block whose text spans inclusions is recorded at its home (3b).\n                if true || foreign_set.contains(&m) {"
+   ]
+  ]
+ },
+ "M4_sfg2_completeness_check_off": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "    check_complete(ast, sm, keys, ns_cache, file_cache, &recorded)?;",
+    "    let _ = &recorded;"
+   ]
+  ]
+ },
+ "G2_merge_drops_skipped_group": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "op.has_skipped_group |= has_skipped_group;",
+    "let _ = has_skipped_group;"
+   ]
+  ]
+ },
+ "G3_tie_template_pattern_not_mapped": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "let target = ast.described_template(d).unwrap_or(d);",
+    "let target = d;"
+   ]
+  ]
+ },
+ "H2_span_check_all_readings_stay": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "render,reduce,refactor",
+  "edits": [
+   [
+    "            e.1 |= st;\n",
+    "            e.1 = if e.0.len() == 1 { st } else { e.1 && st };\n"
+   ]
+  ]
+ },
+ "R2_foreign_check_extent_only": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "edits": [
+   [
+    "        if under_from && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body)) {",
+    "        if under_from && spans_inclusions(sm, ext.full) {"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "X1_check_complete_skips_functions": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "                | DeclKind::UsingDirective\n        ) || is_synthetic_or_invalid(ast, d)",
+    "                | DeclKind::UsingDirective\n                | DeclKind::Function\n        ) || is_synthetic_or_invalid(ast, d)"
+   ]
+  ]
+ },
+ "X2_is_unit_decoded_always_true": {
+  "file": "crates/slip_model/src/migrate.rs",
+  "tests": "model,reduce,render,refactor",
+  "edits": [
+   [
+    "        let is_unit = flags & 2 == 0;",
+    "        let is_unit = flags & 2 == 0 || true;"
+   ]
+  ]
+ },
+ "X3_in_included_root_never_set": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "            {\n                in_included_root = true;\n                break;\n            }",
+    "            {\n                break;\n            }"
+   ]
+  ]
+ },
+ "X4_included_linkage_block_dropped": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "                    Some(_) => {\n                        include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)\n                    }",
+    "                    Some(_) => None,"
+   ]
+  ]
+ },
+ "X5_in_linkage_block_off": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "        if under_from && in_linkage_block(ast, sm, ns_cache, d, file) {",
+    "        if false && under_from && in_linkage_block(ast, sm, ns_cache, d, file) {"
+   ]
+  ]
+ },
+ "X6_views_disagree_off": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "                let views_disagree = acc.views.len() > 1;",
+    "                let views_disagree = false && acc.views.len() > 1;"
+   ]
+  ]
+ }
+}

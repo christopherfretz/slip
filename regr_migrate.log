@@ -1,0 +1,14 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 1.60s
+     Running tests/migrate.rs (/build/slip-helper/target-rev-175c/debug/deps/migrate-30207e9e5d2960c1)
+
+running 6 tests
+test fact_blob_and_payload_reader_guards ... ok
+test policy_parse_canonical_and_errors ... ok
+test fact_blob_round_trip_and_unknown_future_kind_admitted ... ok
+test basis_lookup_records_negative_and_loads_only_queried_files ... ok
+test shard_facts_and_consulted_round_trip_and_guards ... ok
+test basis_root_and_parts_round_trip_and_guards ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

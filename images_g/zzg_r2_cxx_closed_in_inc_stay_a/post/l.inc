@@ -1,0 +1,2 @@
+struct Q { int v; };
+}

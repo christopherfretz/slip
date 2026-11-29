@@ -1,0 +1,77 @@
+warning: variable does not need to be mutable
+   --> crates/slip_refactor/src/relocate/members.rs:203:13
+    |
+203 |         let mut in_included_root = !under_from;
+    |             ----^^^^^^^^^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_refactor` (lib) generated 1 warning (run `cargo fix --lib -p slip_refactor` to apply 1 suggestion)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 3.47s
+     Running tests/relocate_fold.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_fold-299eb1af21590855)
+
+running 37 tests
+test fold_declared_only ... ok
+test fold_existing_excludes_readonly_dep_entities ... ok
+test facts_blob_written_once ... ok
+test fold_adversarial_w3_variants ... ok
+test fold_existing_two_classes ... ok
+test fold_adversarial_w2_variants ... ok
+test fold_adversarial_w4_variants ... ok
+test fold_kept_excludes_spec_of_dependency_template_and_readonly_decls ... ok
+test fold_fr3_wa5_hidden_friends_all_shapes ... ok
+test fold_fr3_wa1_all_explicit_instantiation_forms ... ok
+test fold_adversarial_w1_variants ... ok
+test fold_members_disposition_all_stayers ... ok
+test fold_members_disposition_all_movers ... ok
+test fold_members_disposition_mixed ... ok
+test fold_members_all_stayers_with_skipped_group_is_mixed ... ok
+test fold_members_out_of_line_dependency_member ... ok
+test fold_adversarial_sf2_and_order_variants ... ok
+test fold_fr3_wa3_wa4_all_template_kinds_and_s7_iff ... ok
+test fold_policy_change_no_new_facts ... ok
+test fold_policy_entry_names_nothing ... ok
+test fold_policy_stay ... ok
+test fold_members_nested_stayer ... ok
+test fold_policy_wildcard_and_normalised_signature_cxx ... ok
+test fold_fr3_wa2_mfb_sfa_multi_observer_shapes ... FAILED
+test fold_ownership_two_observers ... ok
+test fold_s1_deduction_guide_of_dependency_template ... ok
+test fold_runs_by_file_bytes ... ok
+test fold_sf2_cxx_observer_with_errors_fails ... ok
+test fold_s2_class_members_cxx_rules ... ok
+test mf2_perf_benchmark_std_headers_and_openings ... ignored, MF2 performance benchmark; run in --release with --ignored --nocapture
+test fold_s7_primary_stays ... ok
+test fold_s4_cxx_kills_o2_o3_o5_o6_o7 ... ok
+test fold_w3_unnamed_nested_namespace_and_ro_internal_s1 ... ok
+test fold_w2_n3_macro_openings_and_braces ... ok
+test fold_w4_class_template_instantiation_units ... ok
+test fold_w1_n2_member_level_includes ... FAILED
+test fold_mf2_openings_linear_growth_1600_vs_6400 ... ok
+
+failures:
+
+---- fold_fr3_wa2_mfb_sfa_multi_observer_shapes stdout ----
+
+thread 'fold_fr3_wa2_mfb_sfa_multi_observer_shapes' (23327) panicked at crates/slip_refactor/tests/relocate_fold.rs:2925:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fold_w1_n2_member_level_includes stdout ----
+
+thread 'fold_w1_n2_member_level_includes' (23473) panicked at crates/slip_refactor/tests/relocate_fold.rs:1227:5:
+assertion failed: fp_n2_in.blocks[0].runs.is_empty()
+
+
+failures:
+    fold_fr3_wa2_mfb_sfa_multi_observer_shapes
+    fold_w1_n2_member_level_includes
+
+test result: FAILED. 34 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.49s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_fold`

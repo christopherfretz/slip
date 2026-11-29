@@ -1,0 +1,5 @@
+namespace legacy {
+struct A { int v; };
+struct Y { int v; };
+int w();
+}

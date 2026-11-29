@@ -1,0 +1,398 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175h.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/h/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/h/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/h/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175h") generated 1 warning (run `cargo fix --test "zz_probe_175h" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.73s
+     Running tests/zz_probe_175h.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175h-fb365005ef065d50)
+
+running 1 test
+render zzh_r2_a4_stay_x: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_a4_stay_x: OK
+stay x [S3Policy]
+round 1: []
+x.h@0 AllMovers runs=[]
+g.cpp@15 AllMovers runs=[]
+d.cpp@15 Mixed runs=[(34, 44)]
+
+RAW zzh_r2_a4_stay_x:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+stay x [S3Policy]
+block d.cpp@15 Mixed runs=[(34, 44)] refusals=[]
+block g.cpp@15 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_r2_a4_stay_x OK
+
+thread 'zzh_round2' (14930) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_r2_a4_stay_h: fold: policy: stay legacy::h names no entity
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzh_r2_a4_stay_h: FAILCLOSED
+zzh_r2_a4_stay_h: fold: policy: stay legacy::h names no entity
+RAW zzh_r2_a4_stay_h:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+FOLD ERROR policy: stay legacy::h names no entity
+
+VERDICT zzh_r2_a4_stay_h FAILCLOSED
+
+thread 'zzh_round2' (14930) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_r2_a4_stay_x_bare: fold: policy: stay x names no entity
+PROBE zzh_r2_a4_stay_x_bare: FAILCLOSED
+zzh_r2_a4_stay_x_bare: fold: policy: stay x names no entity
+RAW zzh_r2_a4_stay_x_bare:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+FOLD ERROR policy: stay x names no entity
+
+VERDICT zzh_r2_a4_stay_x_bare FAILCLOSED
+render zzh_r2_blockfn_stay_g2: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_blockfn_stay_g2: OK
+stay legacy::g2() [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(40, 98)]
+a.cpp@111 AllMovers runs=[]
+
+RAW zzh_r2_blockfn_stay_g2:
+names: ["hh()", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g2()"]
+obs0 members a.cpp@111..147 body=129..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@130..145"] barriers=[]
+obs0 members x.h@0..121 body=18..120 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::g2()@40..75", "legacy::g2()@76..98", "legacy::Z@99..119"] barriers=[]
+stay legacy::g2() [S3Policy]
+block a.cpp@111 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(40, 98)] refusals=[]
+
+VERDICT zzh_r2_blockfn_stay_g2 OK
+
+thread 'zzh_round2' (14930) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_r2_blockfn_stay_hh: fold: policy: stay legacy::hh names no entity
+PROBE zzh_r2_blockfn_stay_hh: FAILCLOSED
+zzh_r2_blockfn_stay_hh: fold: policy: stay legacy::hh names no entity
+RAW zzh_r2_blockfn_stay_hh:
+names: ["hh()", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g2()"]
+obs0 members a.cpp@111..147 body=129..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@130..145"] barriers=[]
+obs0 members x.h@0..121 body=18..120 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::g2()@40..75", "legacy::g2()@76..98", "legacy::Z@99..119"] barriers=[]
+FOLD ERROR policy: stay legacy::hh names no entity
+
+VERDICT zzh_r2_blockfn_stay_hh FAILCLOSED
+render zzh_r2_inline_ns_none: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_inline_ns_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@40 AllMovers runs=[]
+a.cpp@91 AllMovers runs=[]
+
+RAW zzh_r2_inline_ns_none:
+names: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..107 body=18..106 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::Z@85..105"] barriers=[]
+obs0 members x.h@40..84 body=61..83 path=["legacy", "v1"] inc=false skipped=false ["legacy::I@62..82"] barriers=[]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+block x.h@40 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_r2_inline_ns_none OK
+render zzh_r2_inline_ns_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_inline_ns_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+x.h@40 AllMovers runs=[]
+a.cpp@91 AllMovers runs=[]
+
+RAW zzh_r2_inline_ns_stay_y:
+names: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..107 body=18..106 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::Z@85..105"] barriers=[]
+obs0 members x.h@40..84 body=61..83 path=["legacy", "v1"] inc=false skipped=false ["legacy::I@62..82"] barriers=[]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+block x.h@40 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_r2_inline_ns_stay_y OK
+render zzh_r2_inline_ns_stay_i: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_inline_ns_stay_i: OK
+stay legacy::I [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[]
+x.h@40 Mixed runs=[(62, 82)]
+a.cpp@91 AllMovers runs=[]
+
+RAW zzh_r2_inline_ns_stay_i:
+names: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..107 body=18..106 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::Z@85..105"] barriers=[]
+obs0 members x.h@40..84 body=61..83 path=["legacy", "v1"] inc=false skipped=false ["legacy::I@62..82"] barriers=[]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+stay legacy::I [S3Policy]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[]
+block x.h@40 Mixed runs=[(62, 82)] refusals=[]
+
+VERDICT zzh_r2_inline_ns_stay_i OK
+render zzh_r2_cdef_none: 1 round(s), refusals per round [[]]
+
+thread 'zzh_round2' (14930) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:540:9:
+zzh_r2_cdef_none: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_none-14923-25/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_none-14923-25/zz_post/x.h:7:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    7 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_none-14923-25/zz_post/x.h:4:16: note: 'legacy::cf' declared here
+    4 | extern "C" int cf();
+      |                ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" int cf();
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+extern "C" int cf() { return 0; }
+int f(acme::S &s, acme::Z &z) { return s.g() + z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@107 AllMovers runs=[]
+
+PROBE zzh_r2_cdef_none: WRONG
+zzh_r2_cdef_none: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_none-14923-25/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_none-14923-25/zz_post/x.h:7:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    7 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_none-14923-25/zz_post/x.h:4:16: note: 'legacy::cf' declared here
+    4 | extern "C" int cf();
+      |                ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" int cf();
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+extern "C" int cf() { return 0; }
+int f(acme::S &s, acme::Z &z) { return s.g() + z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@107 AllMovers runs=[]
+
+RAW zzh_r2_cdef_none:
+names: ["legacy::Mine", "legacy::S", "legacy::Z"]
+obs0 members a.cpp@107..143 body=125..142 path=["legacy"] inc=false skipped=false ["legacy::Mine@126..141"] barriers=[]
+obs0 outside a.cpp: ["?"]
+obs0 members x.h@0..108 body=18..107 path=["legacy"] inc=false skipped=false ["?@19..39", "legacy::S@40..85", "legacy::Z@86..106"] barriers=[]
+stay ? [S2DeclaredOnly]
+block a.cpp@107 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+
+VERDICT zzh_r2_cdef_none WRONG
+render zzh_r2_cdef_stay_s: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_cdef_stay_s: OK
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 85)]
+a.cpp@107 AllMovers runs=[]
+
+RAW zzh_r2_cdef_stay_s:
+names: ["legacy::Mine", "legacy::S", "legacy::Z"]
+obs0 members a.cpp@107..143 body=125..142 path=["legacy"] inc=false skipped=false ["legacy::Mine@126..141"] barriers=[]
+obs0 outside a.cpp: ["?"]
+obs0 members x.h@0..108 body=18..107 path=["legacy"] inc=false skipped=false ["?@19..39", "legacy::S@40..85", "legacy::Z@86..106"] barriers=[]
+stay ? [S2DeclaredOnly]
+stay legacy::S [S3Policy]
+block a.cpp@107 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 85)] refusals=[]
+
+VERDICT zzh_r2_cdef_stay_s OK
+render zzh_r2_cdef_stay_z: 1 round(s), refusals per round [[]]
+
+thread 'zzh_round2' (14930) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:540:9:
+zzh_r2_cdef_stay_z: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_stay_z-14923-31/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_stay_z-14923-31/zz_post/x.h:7:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    7 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_stay_z-14923-31/zz_post/x.h:4:16: note: 'legacy::cf' declared here
+    4 | extern "C" int cf();
+      |                ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" int cf();
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+
+} namespace legacy { 
+struct Z { int v; };
+} namespace acme { 
+
+}
+
+--- a.cpp
+#include "x.h"
+extern "C" int cf() { return 0; }
+int f(acme::S &s, legacy::Z &z) { return s.g() + z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39), (86, 106)]
+a.cpp@107 AllMovers runs=[]
+
+PROBE zzh_r2_cdef_stay_z: WRONG
+zzh_r2_cdef_stay_z: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_stay_z-14923-31/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_stay_z-14923-31/zz_post/x.h:7:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    7 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.14923.18ec980fcf141cbb/zzh_r2_cdef_stay_z-14923-31/zz_post/x.h:4:16: note: 'legacy::cf' declared here
+    4 | extern "C" int cf();
+      |                ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" int cf();
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+
+} namespace legacy { 
+struct Z { int v; };
+} namespace acme { 
+
+}
+
+--- a.cpp
+#include "x.h"
+extern "C" int cf() { return 0; }
+int f(acme::S &s, legacy::Z &z) { return s.g() + z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39), (86, 106)]
+a.cpp@107 AllMovers runs=[]
+
+RAW zzh_r2_cdef_stay_z:
+names: ["legacy::Mine", "legacy::S", "legacy::Z"]
+obs0 members a.cpp@107..143 body=125..142 path=["legacy"] inc=false skipped=false ["legacy::Mine@126..141"] barriers=[]
+obs0 outside a.cpp: ["?"]
+obs0 members x.h@0..108 body=18..107 path=["legacy"] inc=false skipped=false ["?@19..39", "legacy::S@40..85", "legacy::Z@86..106"] barriers=[]
+stay ? [S2DeclaredOnly]
+stay legacy::Z [S3Policy]
+block a.cpp@107 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39), (86, 106)] refusals=[]
+
+VERDICT zzh_r2_cdef_stay_z WRONG
+render zzh_r2_anon_union_unnamed_none: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_anon_union_unnamed_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@40 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_r2_anon_union_unnamed_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..96 body=18..95 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::Z@74..94"] barriers=[]
+obs0 members x.h@40..73 body=51..72 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@52..71"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+block x.h@40 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_r2_anon_union_unnamed_none OK
+render zzh_r2_anon_union_unnamed_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_r2_anon_union_unnamed_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+x.h@40 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_r2_anon_union_unnamed_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@0..96 body=18..95 path=["legacy"] inc=false skipped=false ["legacy::Y@19..39", "legacy::Z@74..94"] barriers=[]
+obs0 members x.h@40..73 body=51..72 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@52..71"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+block x.h@40 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_r2_anon_union_unnamed_stay_y OK
+test zzh_round2 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.53s
+
+EXIT 0
+ALLDONE

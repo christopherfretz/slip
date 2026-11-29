@@ -1,0 +1,2972 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175h.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/h/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/h/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/h/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175h") generated 1 warning (run `cargo fix --test "zz_probe_175h" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.51s
+     Running tests/zz_probe_175h.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175h-fb365005ef065d50)
+
+running 6 tests
+render zzh_a2_cls_none: 1 round(s), refusals per round [[]]
+render zzh_a3_fwd_in_x: 1 round(s), refusals per round [[]]
+render zzh_q2_hidden_friend_none: 1 round(s), refusals per round [[]]
+render zzh_a4_none: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_cls_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_cls_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..163 body=18..162 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..140", "legacy::Z@141..161"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a2_cls_none OK
+PROBE zzh_a3_fwd_in_x: OK
+stay legacy::Y [S1Dependency]
+stay legacy::w() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+a.cpp@66 AllMovers runs=[]
+
+PROBE zzh_q2_hidden_friend_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@89 AllMovers runs=[]
+
+render zzh_a2_cls_stay_p: 1 round(s), refusals per round [[]]
+RAW zzh_a3_fwd_in_x:
+names: ["legacy::Mine", "legacy::Y", "legacy::w()"]
+obs0 members x.h@0..39 body=18..38 path=["legacy"] inc=false skipped=false ["legacy::Y@19..28", "legacy::w()@29..37"] barriers=[]
+obs0 members a.cpp@66..102 body=84..101 path=["legacy"] inc=false skipped=false ["legacy::Mine@85..100"] barriers=[]
+stay legacy::Y [S1Dependency]
+stay legacy::w() [S2DeclaredOnly]
+block a.cpp@66 AllMovers runs=[] refusals=[]
+block x.h@0 AllStayers runs=[] refusals=[]
+
+VERDICT zzh_a3_fwd_in_x OK
+RAW zzh_q2_hidden_friend_none:
+names: ["legacy::C", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ff(legacy::C)"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..164 body=64..163 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..141", "legacy::ff(legacy::C)@86..141", "legacy::Z@142..162"] barriers=[]
+obs0 members a.cpp@89..125 body=107..124 path=["legacy"] inc=false skipped=false ["legacy::Mine@108..123"] barriers=[]
+block a.cpp@89 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_hidden_friend_none OK
+PROBE zzh_a3_ctl_nofwd: FAILCLOSED extract: unit_unknown: unit legacy::Y under --from is declared in owned file /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_a3_ctl_nofwd_x-9423-13/y.h but is recorded as no member of any opening and not as outside one; its text could not be moved or kept (spec/migrate.md §2.2, kind 3)
+render zzh_q2_hidden_friend_stay_y: 1 round(s), refusals per round [[]]
+render zzh_a3_fwd_in_a: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_cls_stay_p: OK
+stay legacy::P [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 56), (100, 140)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_cls_stay_p:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..163 body=18..162 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..140", "legacy::Z@141..161"] barriers=[]
+stay legacy::P [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 56), (100, 140)] refusals=[]
+
+VERDICT zzh_a2_cls_stay_p OK
+PROBE zzh_q2_hidden_friend_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@89 AllMovers runs=[]
+
+PROBE zzh_a3_fwd_in_a: OK
+stay legacy::Y [S1Dependency]
+round 1: []
+a.cpp@0 AllStayers runs=[]
+a.cpp@82 AllMovers runs=[]
+
+render zzh_a2_cls_stay_ft: 1 round(s), refusals per round [[]]
+RAW zzh_q2_hidden_friend_stay_y:
+names: ["legacy::C", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ff(legacy::C)"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..164 body=64..163 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..141", "legacy::ff(legacy::C)@86..141", "legacy::Z@142..162"] barriers=[]
+obs0 members a.cpp@89..125 body=107..124 path=["legacy"] inc=false skipped=false ["legacy::Mine@108..123"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@89 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_hidden_friend_stay_y OK
+RAW zzh_a3_fwd_in_a:
+names: ["legacy::Mine", "legacy::Y"]
+obs0 members a.cpp@0..30 body=18..29 path=["legacy"] inc=false skipped=false ["legacy::Y@19..28"] barriers=[]
+obs0 members a.cpp@82..118 body=100..117 path=["legacy"] inc=false skipped=false ["legacy::Mine@101..116"] barriers=[]
+stay legacy::Y [S1Dependency]
+block a.cpp@0 AllStayers runs=[] refusals=[]
+block a.cpp@82 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a3_fwd_in_a OK
+render zzh_q2_hidden_friend_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_a4_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+g.cpp@15 AllMovers runs=[]
+d.cpp@15 AllMovers runs=[]
+
+render zzh_a3_two_tus: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_cls_stay_ft: OK
+stay legacy::ft [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(57, 99)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_cls_stay_ft:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..163 body=18..162 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..140", "legacy::Z@141..161"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::ft [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(57, 99)] refusals=[]
+
+VERDICT zzh_a2_cls_stay_ft OK
+RAW zzh_a4_none:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+block d.cpp@15 AllMovers runs=[] refusals=[]
+block g.cpp@15 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a4_none OK
+render zzh_a2_cls_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_hidden_friend_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(142, 162)]
+a.cpp@89 AllMovers runs=[]
+
+RAW zzh_q2_hidden_friend_stay_z:
+names: ["legacy::C", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ff(legacy::C)"]
+obs0 members a.cpp@89..125 body=107..124 path=["legacy"] inc=false skipped=false ["legacy::Mine@108..123"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..164 body=64..163 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..141", "legacy::ff(legacy::C)@86..141", "legacy::Z@142..162"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@89 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(142, 162)] refusals=[]
+
+VERDICT zzh_q2_hidden_friend_stay_z OK
+render zzh_q2_friend_first_none: 1 round(s), refusals per round [[]]
+render zzh_a4_stay_g: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_cls_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(141, 161)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_cls_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..163 body=18..162 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..140", "legacy::Z@141..161"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(141, 161)] refusals=[]
+
+VERDICT zzh_a2_cls_stay_z OK
+PROBE zzh_a3_two_tus: OK
+stay legacy::Y [S1Dependency]
+round 1: []
+y2.h@0 AllStayers runs=[]
+a.cpp@0 AllStayers runs=[]
+a.cpp@82 AllMovers runs=[]
+
+RAW zzh_a3_two_tus:
+names: ["legacy::Mine", "legacy::Y"]
+obs0 members a.cpp@0..30 body=18..29 path=["legacy"] inc=false skipped=false ["legacy::Y@19..28"] barriers=[]
+obs0 members a.cpp@82..118 body=100..117 path=["legacy"] inc=false skipped=false ["legacy::Mine@101..116"] barriers=[]
+obs1 members y2.h@0..35 body=18..34 path=["legacy"] inc=false skipped=false ["legacy::Y@19..33"] barriers=[(19, 33, Include)]
+stay legacy::Y [S1Dependency]
+block a.cpp@0 AllStayers runs=[] refusals=[]
+block a.cpp@82 AllMovers runs=[] refusals=[]
+block y2.h@0 AllStayers runs=[] refusals=[]
+
+VERDICT zzh_a3_two_tus OK
+test zzh_a3_per_key ... ok
+PROBE zzh_q2_friend_first_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@97 AllMovers runs=[]
+
+RAW zzh_q2_friend_first_none:
+names: ["legacy::C", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ff(legacy::C)"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..177 body=64..176 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..126", "legacy::ff(legacy::C)@86..126", "legacy::ff(legacy::C)@127..154", "legacy::Z@155..175"] barriers=[]
+obs0 members a.cpp@97..133 body=115..132 path=["legacy"] inc=false skipped=false ["legacy::Mine@116..131"] barriers=[]
+block a.cpp@97 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_friend_first_none OK
+render zzh_q3a_unrelated_none: 1 round(s), refusals per round [[]]
+render zzh_a2_cls_g_none: 2 round(s), refusals per round [[IncludeSplit], []]
+render zzh_q2_friend_first_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q3a_unrelated_none: OK
+round 1: []
+x.h@41 AllMovers runs=[]
+a.cpp@107 AllMovers runs=[]
+
+PROBE zzh_a2_cls_g_none: OK
+stay legacy::g() [S2DeclaredOnly]
+stay legacy::P [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(f62f5a8265f94b7e42621717df2a573693986cd810c3f76eef5dbb90e0b0a9c4)] }]
+round 2: []
+x.h@0 Mixed runs=[(19, 56), (100, 149)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_q3a_unrelated_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@107..143 body=125..142 path=["legacy"] inc=false skipped=false ["legacy::Mine@126..141"] barriers=[]
+obs0 members x.h@0..40 body=17..39 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@41..103 body=59..102 path=["legacy"] inc=false skipped=false ["legacy::Y@60..80", "legacy::Z@81..101"] barriers=[]
+obs0 members x.h@104..151 body=120..150 path=["std2"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@152..197 body=163..196 path=["(anonymous)"] inc=true skipped=false [] barriers=[]
+block a.cpp@107 AllMovers runs=[] refusals=[]
+block x.h@41 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3a_unrelated_none OK
+PROBE zzh_q2_friend_first_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@97 AllMovers runs=[]
+
+RAW zzh_a2_cls_g_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft", "legacy::g()"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..172 body=18..171 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::g()@100..149", "legacy::P@100..149", "legacy::Z@150..170"] barriers=[]
+stay legacy::g() [S2DeclaredOnly]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 100, 149, ["legacy::P"])]
+
+VERDICT zzh_a2_cls_g_none OK
+RAW zzh_q2_friend_first_stay_y:
+names: ["legacy::C", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ff(legacy::C)"]
+obs0 members a.cpp@97..133 body=115..132 path=["legacy"] inc=false skipped=false ["legacy::Mine@116..131"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..177 body=64..176 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..126", "legacy::ff(legacy::C)@86..126", "legacy::ff(legacy::C)@127..154", "legacy::Z@155..175"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@97 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_friend_first_stay_y OK
+PROBE zzh_a4_stay_g: OK
+stay legacy::g() [S3Policy]
+stay legacy::h2() [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 37)]
+g.cpp@15 AllStayers runs=[]
+d.cpp@15 AllMovers runs=[]
+
+render zzh_q3a_unrelated_stay_y: 1 round(s), refusals per round [[]]
+render zzh_a2_cls_g_stay_p: 1 round(s), refusals per round [[]]
+render zzh_q2_friend_first_stay_z: 1 round(s), refusals per round [[]]
+RAW zzh_a4_stay_g:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+stay legacy::g() [S3Policy]
+stay legacy::h2() [S3Policy]
+block d.cpp@15 AllMovers runs=[] refusals=[]
+block g.cpp@15 AllStayers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 37)] refusals=[]
+
+VERDICT zzh_a4_stay_g OK
+PROBE zzh_q3a_unrelated_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@41 Mixed runs=[(60, 80)]
+a.cpp@107 AllMovers runs=[]
+
+PROBE zzh_a2_cls_g_stay_p: OK
+stay legacy::g() [S2DeclaredOnly]
+stay legacy::P [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 56), (100, 149)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_q3a_unrelated_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@107..143 body=125..142 path=["legacy"] inc=false skipped=false ["legacy::Mine@126..141"] barriers=[]
+obs0 members x.h@0..40 body=17..39 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@41..103 body=59..102 path=["legacy"] inc=false skipped=false ["legacy::Y@60..80", "legacy::Z@81..101"] barriers=[]
+obs0 members x.h@104..151 body=120..150 path=["std2"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@152..197 body=163..196 path=["(anonymous)"] inc=true skipped=false [] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@107 AllMovers runs=[] refusals=[]
+block x.h@41 Mixed runs=[(60, 80)] refusals=[]
+
+VERDICT zzh_q3a_unrelated_stay_y OK
+PROBE zzh_q2_friend_first_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(155, 175)]
+a.cpp@97 AllMovers runs=[]
+
+RAW zzh_a2_cls_g_stay_p:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft", "legacy::g()"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..172 body=18..171 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::g()@100..149", "legacy::P@100..149", "legacy::Z@150..170"] barriers=[]
+stay legacy::g() [S2DeclaredOnly]
+stay legacy::P [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 56), (100, 149)] refusals=[]
+
+VERDICT zzh_a2_cls_g_stay_p OK
+
+thread 'zzh_a4_block_extern' (9430) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_a4_stay_x: fold: policy: stay legacy::h names no entity
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+RAW zzh_q2_friend_first_stay_z:
+names: ["legacy::C", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ff(legacy::C)"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..177 body=64..176 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..126", "legacy::ff(legacy::C)@86..126", "legacy::ff(legacy::C)@127..154", "legacy::Z@155..175"] barriers=[]
+obs0 members a.cpp@97..133 body=115..132 path=["legacy"] inc=false skipped=false ["legacy::Mine@116..131"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@97 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(155, 175)] refusals=[]
+
+VERDICT zzh_q2_friend_first_stay_z OK
+PROBE zzh_a4_stay_x: FAILCLOSED
+zzh_a4_stay_x: fold: policy: stay legacy::h names no entity
+render zzh_q3a_unrelated_stay_z: 1 round(s), refusals per round [[]]
+render zzh_q2_friend_class_first_none: 1 round(s), refusals per round [[]]
+RAW zzh_a4_stay_x:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+FOLD ERROR policy: stay legacy::h names no entity
+
+VERDICT zzh_a4_stay_x FAILCLOSED
+render zzh_a2_cls_g_stay_ft: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_q3a_unrelated_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@41 Mixed runs=[(81, 101)]
+a.cpp@107 AllMovers runs=[]
+
+RAW zzh_q3a_unrelated_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@107..143 body=125..142 path=["legacy"] inc=false skipped=false ["legacy::Mine@126..141"] barriers=[]
+obs0 members x.h@0..40 body=17..39 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@41..103 body=59..102 path=["legacy"] inc=false skipped=false ["legacy::Y@60..80", "legacy::Z@81..101"] barriers=[]
+obs0 members x.h@104..151 body=120..150 path=["std2"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@152..197 body=163..196 path=["(anonymous)"] inc=true skipped=false [] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@107 AllMovers runs=[] refusals=[]
+block x.h@41 Mixed runs=[(81, 101)] refusals=[]
+
+VERDICT zzh_q3a_unrelated_stay_z OK
+render zzh_a4_stay_k: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_friend_class_first_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@104 AllMovers runs=[]
+
+PROBE zzh_a2_cls_g_stay_ft: OK
+stay legacy::g() [S2DeclaredOnly]
+stay legacy::ft [S3Policy]
+stay legacy::P [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(f62f5a8265f94b7e42621717df2a573693986cd810c3f76eef5dbb90e0b0a9c4)] }]
+round 2: []
+x.h@0 Mixed runs=[(19, 149)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_q2_friend_class_first_none:
+names: ["legacy::C", "legacy::FF", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@104..140 body=122..139 path=["legacy"] inc=false skipped=false ["legacy::Mine@123..138"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..169 body=64..168 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..124", "legacy::FF@86..124", "legacy::FF@125..146", "legacy::Z@147..167"] barriers=[]
+block a.cpp@104 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_friend_class_first_none OK
+RAW zzh_a2_cls_g_stay_ft:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft", "legacy::g()"]
+obs0 members x.h@0..172 body=18..171 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::g()@100..149", "legacy::P@100..149", "legacy::Z@150..170"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::g() [S2DeclaredOnly]
+stay legacy::ft [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(57, 99)] refusals=[(IncludeSplit, 100, 149, ["legacy::P"])]
+
+VERDICT zzh_a2_cls_g_stay_ft OK
+render zzh_q3b_other_legacy_none: 1 round(s), refusals per round [[]]
+render zzh_q2_friend_class_first_stay_y: 1 round(s), refusals per round [[]]
+render zzh_a2_cls_g_stay_z: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_q3b_other_legacy_none: OK
+round 1: []
+x.h@62 AllMovers runs=[]
+a.cpp@94 AllMovers runs=[]
+
+RAW zzh_q3b_other_legacy_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..61 body=17..60 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@18..59 body=36..58 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@62..124 body=80..123 path=["legacy"] inc=false skipped=false ["legacy::Y@81..101", "legacy::Z@102..122"] barriers=[]
+obs0 members a.cpp@94..130 body=112..129 path=["legacy"] inc=false skipped=false ["legacy::Mine@113..128"] barriers=[]
+block a.cpp@94 AllMovers runs=[] refusals=[]
+block x.h@62 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3b_other_legacy_none OK
+PROBE zzh_q2_friend_class_first_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@104 AllMovers runs=[]
+
+render zzh_q3b_other_legacy_stay_y: 1 round(s), refusals per round [[]]
+RAW zzh_q2_friend_class_first_stay_y:
+names: ["legacy::C", "legacy::FF", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@104..140 body=122..139 path=["legacy"] inc=false skipped=false ["legacy::Mine@123..138"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..169 body=64..168 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..124", "legacy::FF@86..124", "legacy::FF@125..146", "legacy::Z@147..167"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@104 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_friend_class_first_stay_y OK
+PROBE zzh_a2_cls_g_stay_z: OK
+stay legacy::Z [S3Policy]
+stay legacy::g() [S2DeclaredOnly]
+stay legacy::P [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(f62f5a8265f94b7e42621717df2a573693986cd810c3f76eef5dbb90e0b0a9c4)] }]
+round 2: []
+x.h@0 Mixed runs=[(19, 56), (100, 170)]
+a.cpp@72 AllMovers runs=[]
+
+render zzh_q2_friend_class_first_stay_z: 1 round(s), refusals per round [[]]
+RAW zzh_a2_cls_g_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft", "legacy::g()"]
+obs0 members x.h@0..172 body=18..171 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::g()@100..149", "legacy::P@100..149", "legacy::Z@150..170"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::Z [S3Policy]
+stay legacy::g() [S2DeclaredOnly]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(150, 170)] refusals=[(IncludeSplit, 100, 149, ["legacy::P"])]
+
+VERDICT zzh_a2_cls_g_stay_z OK
+PROBE zzh_a4_stay_k: OK
+stay legacy::K [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(38, 58)]
+g.cpp@15 AllMovers runs=[]
+d.cpp@15 AllMovers runs=[]
+
+render zzh_a2_ext_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q3b_other_legacy_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@62 Mixed runs=[(81, 101)]
+a.cpp@94 AllMovers runs=[]
+
+RAW zzh_q3b_other_legacy_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..61 body=17..60 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@18..59 body=36..58 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@62..124 body=80..123 path=["legacy"] inc=false skipped=false ["legacy::Y@81..101", "legacy::Z@102..122"] barriers=[]
+obs0 members a.cpp@94..130 body=112..129 path=["legacy"] inc=false skipped=false ["legacy::Mine@113..128"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@94 AllMovers runs=[] refusals=[]
+block x.h@62 Mixed runs=[(81, 101)] refusals=[]
+
+VERDICT zzh_q3b_other_legacy_stay_y OK
+PROBE zzh_q2_friend_class_first_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(147, 167)]
+a.cpp@104 AllMovers runs=[]
+
+RAW zzh_a4_stay_k:
+names: ["h()", "legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x", "x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..105 body=33..104 path=["legacy"] inc=false skipped=false ["legacy::g()@34..69", "legacy::h2()@70..103"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+stay legacy::K [S3Policy]
+block d.cpp@15 AllMovers runs=[] refusals=[]
+block g.cpp@15 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(38, 58)] refusals=[]
+
+VERDICT zzh_a4_stay_k OK
+RAW zzh_q2_friend_class_first_stay_z:
+names: ["legacy::C", "legacy::FF", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..169 body=64..168 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::C@86..124", "legacy::FF@86..124", "legacy::FF@125..146", "legacy::Z@147..167"] barriers=[]
+obs0 members a.cpp@104..140 body=122..139 path=["legacy"] inc=false skipped=false ["legacy::Mine@123..138"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@104 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(147, 167)] refusals=[]
+
+VERDICT zzh_q2_friend_class_first_stay_z OK
+render zzh_q2_using_decl_none: 1 round(s), refusals per round [[]]
+render zzh_q3c_inc_two_contexts_none: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_a2_ext_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_ext_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..170 body=18..169 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..147", "legacy::Z@148..168"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a2_ext_none OK
+render zzh_a4_nsfirst_stay_g: 1 round(s), refusals per round [[]]
+render zzh_a2_ext_stay_p: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_using_decl_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_using_decl_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..122 body=64..121 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..99", "legacy::Z@100..120"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_using_decl_none OK
+render zzh_q2_using_decl_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_ext_stay_p: OK
+stay legacy::P [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 56), (100, 147)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_ext_stay_p:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..170 body=18..169 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..147", "legacy::Z@148..168"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::P [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 56), (100, 147)] refusals=[]
+
+VERDICT zzh_a2_ext_stay_p OK
+PROBE zzh_q3c_inc_two_contexts_none: OK
+stay legacy::detail::D [S6Pin]
+round 1: [Seen { file: "v.h", kind: IncludeSplit, pins: [Digest(914b9de2e0ab9e9a1f2f343692f99b42d26007696c3181456d90358aad830dba)] }]
+round 2: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(40, 54)]
+a.cpp@95 AllMovers runs=[]
+
+RAW zzh_q3c_inc_two_contexts_none:
+names: ["legacy::M", "legacy::Mine", "legacy::S", "legacy::detail::D"]
+obs0 members a.cpp@95..131 body=113..130 path=["legacy"] inc=false skipped=false ["legacy::Mine@114..129"] barriers=[]
+obs0 members v.h@0..41 body=18..40 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39"] barriers=[]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::S@19..39", "legacy::detail::D@40..54", "legacy::M@55..75"] barriers=[(40, 54, Include)]
+obs1 members v.h@0..41 body=18..40 path=["detail"] inc=true skipped=false [] barriers=[]
+block a.cpp@95 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 41, ["legacy::detail::D"])]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3c_inc_two_contexts_none OK
+PROBE zzh_q2_using_decl_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+render zzh_a2_ext_stay_ft: 1 round(s), refusals per round [[]]
+RAW zzh_q2_using_decl_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..122 body=64..121 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..99", "legacy::Z@100..120"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_using_decl_stay_y OK
+render zzh_q3c_inc_two_contexts_stay_s: 2 round(s), refusals per round [[IncludeSplit], []]
+render zzh_q2_using_decl_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_a4_nsfirst_stay_g: OK
+stay legacy::g() [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 27)]
+g.cpp@15 Mixed runs=[(48, 83)]
+d.cpp@15 AllMovers runs=[]
+
+PROBE zzh_a2_ext_stay_ft: OK
+stay legacy::ft [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(57, 99)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_ext_stay_ft:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..170 body=18..169 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..147", "legacy::Z@148..168"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::ft [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(57, 99)] refusals=[]
+
+VERDICT zzh_a2_ext_stay_ft OK
+RAW zzh_a4_nsfirst_stay_g:
+names: ["legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..108 body=33..107 path=["legacy"] inc=false skipped=false ["legacy::x@34..47", "legacy::g()@48..83", "legacy::h2()@84..106"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["legacy::x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+stay legacy::g() [S3Policy]
+block d.cpp@15 AllMovers runs=[] refusals=[]
+block g.cpp@15 Mixed runs=[(48, 83)] refusals=[]
+block x.h@0 Mixed runs=[(19, 27)] refusals=[]
+
+VERDICT zzh_a4_nsfirst_stay_g OK
+render zzh_a2_ext_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_using_decl_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(100, 120)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_using_decl_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..122 body=64..121 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..99", "legacy::Z@100..120"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(100, 120)] refusals=[]
+
+VERDICT zzh_q2_using_decl_stay_z OK
+PROBE zzh_a2_ext_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(148, 168)]
+a.cpp@72 AllMovers runs=[]
+
+PROBE zzh_q3c_inc_two_contexts_stay_s: OK
+stay legacy::detail::D [S6Pin]
+stay legacy::S [S3Policy]
+round 1: [Seen { file: "v.h", kind: IncludeSplit, pins: [Digest(914b9de2e0ab9e9a1f2f343692f99b42d26007696c3181456d90358aad830dba)] }]
+round 2: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(19, 39), (40, 54)]
+a.cpp@95 AllMovers runs=[]
+
+render zzh_a4_nsfirst_stay_x: 1 round(s), refusals per round [[]]
+render zzh_q2_using_decl_other_none: 1 round(s), refusals per round [[]]
+RAW zzh_a2_ext_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members x.h@0..170 body=18..169 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::P@100..147", "legacy::Z@148..168"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(148, 168)] refusals=[]
+
+VERDICT zzh_a2_ext_stay_z OK
+RAW zzh_q3c_inc_two_contexts_stay_s:
+names: ["legacy::M", "legacy::Mine", "legacy::S", "legacy::detail::D"]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::S@19..39", "legacy::detail::D@40..54", "legacy::M@55..75"] barriers=[(40, 54, Include)]
+obs0 members v.h@0..41 body=18..40 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39"] barriers=[]
+obs0 members a.cpp@95..131 body=113..130 path=["legacy"] inc=false skipped=false ["legacy::Mine@114..129"] barriers=[]
+obs1 members v.h@0..41 body=18..40 path=["detail"] inc=true skipped=false [] barriers=[]
+stay legacy::S [S3Policy]
+block a.cpp@95 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 41, ["legacy::detail::D"])]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+
+VERDICT zzh_q3c_inc_two_contexts_stay_s OK
+render zzh_a2_fn_none: 1 round(s), refusals per round [[]]
+render zzh_q3c_inc_two_contexts_stay_d: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_using_decl_other_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_using_decl_other_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..125 body=64..124 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..102", "legacy::Z@103..123"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_using_decl_other_none OK
+PROBE zzh_a2_fn_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_fn_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..166 body=18..165 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::ft@100..143", "legacy::Z@144..164"] barriers=[]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a2_fn_none OK
+render zzh_a2_fn_stay_p: 1 round(s), refusals per round [[]]
+render zzh_q2_using_decl_other_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q3c_inc_two_contexts_stay_d: OK
+stay legacy::detail::D [S3Policy]
+round 1: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(40, 54)]
+a.cpp@95 AllMovers runs=[]
+
+RAW zzh_q3c_inc_two_contexts_stay_d:
+names: ["legacy::M", "legacy::Mine", "legacy::S", "legacy::detail::D"]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::S@19..39", "legacy::detail::D@40..54", "legacy::M@55..75"] barriers=[(40, 54, Include)]
+obs0 members a.cpp@95..131 body=113..130 path=["legacy"] inc=false skipped=false ["legacy::Mine@114..129"] barriers=[]
+obs0 members v.h@0..41 body=18..40 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39"] barriers=[]
+obs1 members v.h@0..41 body=18..40 path=["detail"] inc=true skipped=false [] barriers=[]
+stay legacy::detail::D [S3Policy]
+block a.cpp@95 AllMovers runs=[] refusals=[]
+block v.h@0 AllStayers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(40, 54)] refusals=[]
+
+VERDICT zzh_q3c_inc_two_contexts_stay_d OK
+PROBE zzh_a4_nsfirst_stay_x: OK
+stay legacy::x [S3Policy]
+round 1: []
+x.h@0 AllMovers runs=[]
+g.cpp@15 Mixed runs=[(34, 47)]
+d.cpp@15 Mixed runs=[(34, 44)]
+
+PROBE zzh_a2_fn_stay_p: OK
+stay legacy::P [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 56)]
+a.cpp@72 AllMovers runs=[]
+
+render zzh_q3c_ctl_one_tu_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_using_decl_other_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_a2_fn_stay_p:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..166 body=18..165 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::ft@100..143", "legacy::Z@144..164"] barriers=[]
+stay legacy::P [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 56)] refusals=[]
+
+VERDICT zzh_a2_fn_stay_p OK
+RAW zzh_a4_nsfirst_stay_x:
+names: ["legacy::K", "legacy::g()", "legacy::h()", "legacy::h2()", "legacy::x"]
+obs0 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs0 members g.cpp@15..108 body=33..107 path=["legacy"] inc=false skipped=false ["legacy::x@34..47", "legacy::g()@48..83", "legacy::h2()@84..106"] barriers=[]
+obs1 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+obs1 members d.cpp@15..68 body=33..67 path=["legacy"] inc=false skipped=false ["legacy::x@34..44", "legacy::h()@45..66"] barriers=[]
+obs2 members x.h@0..60 body=18..59 path=["legacy"] inc=false skipped=false ["legacy::g()@19..27", "legacy::h2()@28..37", "legacy::K@38..58"] barriers=[]
+stay legacy::x [S3Policy]
+block d.cpp@15 Mixed runs=[(34, 44)] refusals=[]
+block g.cpp@15 Mixed runs=[(34, 47)] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a4_nsfirst_stay_x OK
+RAW zzh_q2_using_decl_other_stay_ytest zzh_a4_block_extern ... ok
+:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..125 body=64..124 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..102", "legacy::Z@103..123"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_using_decl_other_stay_y OK
+render zzh_a2_fn_stay_ft: 1 round(s), refusals per round [[]]
+render zzh_q4a_block_none: 1 round(s), refusals per round [[]]
+render zzh_q2_using_decl_other_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q3c_ctl_one_tu_none: OK
+round 1: []
+v.h@0 AllMovers runs=[]
+x.h@0 AllMovers runs=[]
+a.cpp@95 AllMovers runs=[]
+
+RAW zzh_q3c_ctl_one_tu_none:
+names: ["legacy::M", "legacy::Mine", "legacy::S", "legacy::detail::D"]
+obs0 members a.cpp@95..131 body=113..130 path=["legacy"] inc=false skipped=false ["legacy::Mine@114..129"] barriers=[]
+obs0 members v.h@0..41 body=18..40 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39"] barriers=[]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::S@19..39", "legacy::detail::D@40..54", "legacy::M@55..75"] barriers=[(40, 54, Include)]
+block a.cpp@95 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3c_ctl_one_tu_none OK
+PROBE zzh_a2_fn_stay_ft: OK
+stay legacy::ft [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(57, 143)]
+a.cpp@72 AllMovers runs=[]
+
+PROBE zzh_q4a_block_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+a.cpp@111 AllMovers runs=[]
+
+PROBE zzh_q2_using_decl_other_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(103, 123)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_a2_fn_stay_ft:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..166 body=18..165 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::ft@100..143", "legacy::Z@144..164"] barriers=[]
+stay legacy::ft [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(57, 143)] refusals=[]
+
+VERDICT zzh_a2_fn_stay_ft OK
+render zzh_q3c_ctl_one_tu_stay_s: 1 round(s), refusals per round [[]]
+RAW zzh_q2_using_decl_other_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..125 body=64..124 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..102", "legacy::Z@103..123"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(103, 123)] refusals=[]
+
+VERDICT zzh_q2_using_decl_other_stay_z OK
+RAW zzh_q4a_block_none:
+names: ["legacy::A", "legacy::Mine", "legacy::Q", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@111..147 body=129..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@130..145"] barriers=[]
+obs0 members x.h@0..121 body=18..120 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::Y@40..98", "legacy::Q@40..98", "legacy::Z@99..119"] barriers=[]
+block a.cpp@111 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q4a_block_none OK
+render zzh_a2_fn_stay_z: 1 round(s), refusals per round [[]]
+render zzh_q2_using_dir_none: 1 round(s), refusals per round [[]]
+render zzh_q4a_block_stay_q: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_q3c_ctl_one_tu_stay_s: OK
+stay legacy::S [S3Policy]
+round 1: []
+v.h@0 AllMovers runs=[]
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@95 AllMovers runs=[]
+
+PROBE zzh_a2_fn_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(144, 164)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_q3c_ctl_one_tu_stay_s:
+names: ["legacy::M", "legacy::Mine", "legacy::S", "legacy::detail::D"]
+obs0 members a.cpp@95..131 body=113..130 path=["legacy"] inc=false skipped=false ["legacy::Mine@114..129"] barriers=[]
+obs0 members v.h@0..41 body=18..40 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39"] barriers=[]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::S@19..39", "legacy::detail::D@40..54", "legacy::M@55..75"] barriers=[(40, 54, Include)]
+stay legacy::S [S3Policy]
+block a.cpp@95 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+
+VERDICT zzh_q3c_ctl_one_tu_stay_s OK
+RAW zzh_a2_fn_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Z", "legacy::ft"]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@0..166 body=18..165 path=["legacy"] inc=false skipped=false ["legacy::P@19..56", "legacy::ft@57..99", "legacy::ft@100..143", "legacy::Z@144..164"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(144, 164)] refusals=[]
+
+VERDICT zzh_a2_fn_stay_z OK
+render zzh_a2_other_file_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q4a_block_stay_q: OK
+stay legacy::Y [S6Pin]
+stay legacy::Q [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 Mixed runs=[(40, 98)]
+a.cpp@111 AllMovers runs=[]
+
+PROBE zzh_q2_using_dir_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q4a_block_stay_q:
+names: ["legacy::A", "legacy::Mine", "legacy::Q", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@111..147 body=129..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@130..145"] barriers=[]
+obs0 members x.h@0..121 body=18..120 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::Y@40..98", "legacy::Q@40..98", "legacy::Z@99..119"] barriers=[]
+stay legacy::Q [S3Policy]
+block a.cpp@111 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 40, 98, ["legacy::Y"])]
+
+VERDICT zzh_q4a_block_stay_q OK
+RAW zzh_q2_using_dir_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..131 body=64..130 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@109..129"] barriers=[(86, 108, Unrecognised)]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_using_dir_none OK
+render zzh_q3d_root_one_reading_none: 2 round(s), refusals per round [[IncludeSplit], []]
+render zzh_q4a_block_stay_a: 1 round(s), refusals per round [[]]
+render zzh_q2_using_dir_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_other_file_none: OK
+round 1: []
+p.h@0 AllMovers runs=[]
+x.h@15 AllMovers runs=[]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_other_file_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Z"]
+obs0 members p.h@0..58 body=18..57 path=["legacy"] inc=false skipped=false ["legacy::P@19..56"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@15..97 body=33..96 path=["legacy"] inc=false skipped=false ["legacy::P@34..74", "legacy::Z@75..95"] barriers=[]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block p.h@0 AllMovers runs=[] refusals=[]
+block x.h@15 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a2_other_file_none OK
+render zzh_a2_other_file_stay_p: 1 round(s), refusals per round [[]]
+PROBE zzh_q4a_block_stay_a: OK
+stay legacy::A [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@111 AllMovers runs=[]
+
+PROBE zzh_q2_using_dir_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q4a_block_stay_a:
+names: ["legacy::A", "legacy::Mine", "legacy::Q", "legacy::Y", "legacy::Z"]
+obs0 members x.h@0..121 body=18..120 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::Y@40..98", "legacy::Q@40..98", "legacy::Z@99..119"] barriers=[]
+obs0 members a.cpp@111..147 body=129..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@130..145"] barriers=[]
+stay legacy::A [S3Policy]
+block a.cpp@111 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+
+VERDICT zzh_q4a_block_stay_a OK
+RAW zzh_q2_using_dir_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..131 body=64..130 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@109..129"] barriers=[(86, 108, Unrecognised)]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_using_dir_stay_y OK
+render zzh_a1_block_includes_none: 1 round(s), refusals per round [[]]
+render zzh_q2_using_dir_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q3d_root_one_reading_none: OK
+stay legacy::detail::Q [S6Pin]
+stay legacy::detail::Y [S6Pin]
+stay legacy::detail::w() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(4549b349c7e5bceb854658969483eecce8eddb1d07f04d3df8930554492135c9), Digest(cf787a7d276303938b8a3ff8805edfcef0ac6596e16601bf375a10360b808f56)] }]
+round 2: []
+x.h@9 AllStayers runs=[]
+x.h@35 AllStayers runs=[]
+a.cpp@109 AllMovers runs=[]
+
+PROBE zzh_a2_other_file_stay_p: OK
+stay legacy::P [S3Policy]
+round 1: []
+p.h@0 AllStayers runs=[]
+x.h@15 Mixed runs=[(34, 74)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_other_file_stay_p:
+names: ["legacy::Mine", "legacy::P", "legacy::Z"]
+obs0 members p.h@0..58 body=18..57 path=["legacy"] inc=false skipped=false ["legacy::P@19..56"] barriers=[]
+obs0 members x.h@15..97 body=33..96 path=["legacy"] inc=false skipped=false ["legacy::P@34..74", "legacy::Z@75..95"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::P [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block p.h@0 AllStayers runs=[] refusals=[]
+block x.h@15 Mixed runs=[(34, 74)] refusals=[]
+
+VERDICT zzh_a2_other_file_stay_p OK
+RAW zzh_q3d_root_one_reading_none:
+names: ["legacy::Mine", "legacy::detail::Q", "legacy::detail::Y", "legacy::detail::w()"]
+obs0 members x.h@9..117 body=27..116 path=["legacy"] inc=false skipped=false [] barriers=[(28, 34, Directive), (107, 115, Directive)]
+obs0 members x.h@35..106 body=53..105 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@54..74", "legacy::detail::Q@75..95", "legacy::detail::w()@96..104"] barriers=[]
+obs0 members a.cpp@109..145 body=127..144 path=["legacy"] inc=false skipped=false ["legacy::Mine@128..143"] barriers=[]
+obs1 members x.h@35..106 body=53..105 path=["detail"] inc=true skipped=false [] barriers=[]
+stay legacy::detail::w() [S2DeclaredOnly]
+block a.cpp@109 AllMovers runs=[] refusals=[]
+block x.h@9 Mixed runs=[] refusals=[]
+block x.h@35 Mixed runs=[] refusals=[(IncludeSplit, 35, 106, ["legacy::detail::Q", "legacy::detail::Y"])]
+
+VERDICT zzh_q3d_root_one_reading_none OK
+PROBE zzh_a1_block_includes_none: OK
+round 1: []
+v.h@0 AllMovers runs=[]
+x.h@0 AllMovers runs=[]
+a.cpp@127 AllMovers runs=[]
+
+render zzh_a2_other_file_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_using_dir_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(109, 129)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_using_dir_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..131 body=64..130 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@109..129"] barriers=[(86, 108, Unrecognised)]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(109, 129)] refusals=[]
+
+VERDICT zzh_q2_using_dir_stay_z OK
+RAW zzh_a1_block_includes_none:
+names: ["legacy::A", "legacy::Mine", "legacy::Z", "legacy::detail::D", "legacy::detail::E"]
+obs0 members x.h@0..94 body=18..93 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::detail::E@40..71", "legacy::detail::D@40..71", "legacy::Z@72..92"] barriers=[]
+obs0 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs0 members a.cpp@127..163 body=145..162 path=["legacy"] inc=false skipped=false ["legacy::Mine@146..161"] barriers=[]
+block a.cpp@127 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a1_block_includes_none OK
+render zzh_q3d_root_one_reading_s1: 2 round(s), refusals per round [[IncludeSplit], []]
+render zzh_q2_ns_alias_none: 1 round(s), refusals per round [[]]
+render zzh_a1_block_includes_stay_d: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_a2_other_file_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+p.h@0 AllMovers runs=[]
+x.h@15 Mixed runs=[(75, 95)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_other_file_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Z"]
+obs0 members x.h@15..97 body=33..96 path=["legacy"] inc=false skipped=false ["legacy::P@34..74", "legacy::Z@75..95"] barriers=[]
+obs0 members p.h@0..58 body=18..57 path=["legacy"] inc=false skipped=false ["legacy::P@19..56"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block p.h@0 AllMovers runs=[] refusals=[]
+block x.h@15 Mixed runs=[(75, 95)] refusals=[]
+
+VERDICT zzh_a2_other_file_stay_z OK
+PROBE zzh_q2_ns_alias_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+PROBE zzh_a1_block_includes_stay_d: OK
+stay legacy::detail::E [S6Pin]
+stay legacy::detail::D [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(5caa124d2d9b0e105bb62128d32c08396c76709d48b25a164eacb8db9f4f568b)] }]
+round 2: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(40, 71)]
+a.cpp@127 AllMovers runs=[]
+
+render zzh_a2_ctl_direct_stay_p: 1 round(s), refusals per round [[]]
+RAW zzh_q2_ns_alias_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..130 body=64..129 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..107", "legacy::Z@108..128"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_ns_alias_none OK
+RAW zzh_a1_block_includes_stay_d:
+names: ["legacy::A", "legacy::Mine", "legacy::Z", "legacy::detail::D", "legacy::detail::E"]
+obs0 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs0 members x.h@0..94 body=18..93 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::detail::E@40..71", "legacy::detail::D@40..71", "legacy::Z@72..92"] barriers=[]
+obs0 members a.cpp@127..163 body=145..162 path=["legacy"] inc=false skipped=false ["legacy::Mine@146..161"] barriers=[]
+stay legacy::detail::D [S3Policy]
+block a.cpp@127 AllMovers runs=[] refusals=[]
+block v.h@0 Mixed runs=[(19, 39)] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 40, 71, ["legacy::detail::E"])]
+
+VERDICT zzh_a1_block_includes_stay_d OK
+render zzh_q2_ns_alias_stay_y: 1 round(s), refusals per round [[]]
+render zzh_a1_block_includes_stay_a: 1 round(s), refusals per round [[]]
+PROBE zzh_q3d_root_one_reading_s1: OK
+stay legacy::detail::Q [S6Pin]
+stay legacy::detail::Y [S1Dependency]
+stay legacy::detail::w() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(4549b349c7e5bceb854658969483eecce8eddb1d07f04d3df8930554492135c9)] }]
+round 2: []
+x.h@9 AllStayers runs=[]
+x.h@35 AllStayers runs=[]
+a.cpp@128 AllMovers runs=[]
+
+RAW zzh_q3d_root_one_reading_s1:
+names: ["legacy::Mine", "legacy::detail::Q", "legacy::detail::Y", "legacy::detail::w()"]
+obs0 members x.h@9..117 body=27..116 path=["legacy"] inc=false skipped=false [] barriers=[(28, 34, Directive), (107, 115, Directive)]
+obs0 members x.h@35..106 body=53..105 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@54..74", "legacy::detail::Q@75..95", "legacy::detail::w()@96..104"] barriers=[]
+obs0 members a.cpp@128..164 body=146..163 path=["legacy"] inc=false skipped=false ["legacy::Mine@147..162"] barriers=[]
+obs1 members x.h@35..106 body=53..105 path=["detail"] inc=true skipped=false [] barriers=[]
+stay legacy::detail::Y [S1Dependency]
+stay legacy::detail::w() [S2DeclaredOnly]
+block a.cpp@128 AllMovers runs=[] refusals=[]
+block x.h@9 Mixed runs=[] refusals=[]
+block x.h@35 Mixed runs=[] refusals=[(IncludeSplit, 35, 106, ["legacy::detail::Q"])]
+
+VERDICT zzh_q3d_root_one_reading_s1 OK
+PROBE zzh_a2_ctl_direct_stay_p: OK
+stay legacy::P [S3Policy]
+round 1: []
+p.h@0 AllStayers runs=[]
+x.h@15 Mixed runs=[(34, 57)]
+a.cpp@72 AllMovers runs=[]
+
+RAW zzh_a2_ctl_direct_stay_p:
+names: ["legacy::Mine", "legacy::P", "legacy::Z"]
+obs0 members p.h@0..58 body=18..57 path=["legacy"] inc=false skipped=false ["legacy::P@19..56"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+obs0 members x.h@15..80 body=33..79 path=["legacy"] inc=false skipped=false ["legacy::P@34..57", "legacy::Z@58..78"] barriers=[]
+stay legacy::P [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block p.h@0 AllStayers runs=[] refusals=[]
+block x.h@15 Mixed runs=[(34, 57)] refusals=[]
+
+VERDICT zzh_a2_ctl_direct_stay_p OK
+PROBE zzh_q2_ns_alias_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+PROBE zzh_a1_block_includes_stay_a: OK
+stay legacy::A [S3Policy]
+round 1: []
+v.h@0 AllMovers runs=[]
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@127 AllMovers runs=[]
+
+RAW zzh_q2_ns_alias_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..130 body=64..129 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..107", "legacy::Z@108..128"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_ns_alias_stay_y OK
+render zzh_q3d_root_one_reading_policy: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zzh_a1_block_includes_stay_a:
+names: ["legacy::A", "legacy::Mine", "legacy::Z", "legacy::detail::D", "legacy::detail::E"]
+obs0 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs0 members x.h@0..94 body=18..93 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::detail::E@40..71", "legacy::detail::D@40..71", "legacy::Z@72..92"] barriers=[]
+obs0 members a.cpp@127..163 body=145..162 path=["legacy"] inc=false skipped=false ["legacy::Mine@146..161"] barriers=[]
+stay legacy::A [S3Policy]
+block a.cpp@127 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+
+VERDICT zzh_a1_block_includes_stay_a OK
+render zzh_a2_ctl_direct_stay_z: 1 round(s), refusals per round [[]]
+render zzh_q2_ns_alias_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_a2_ctl_direct_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+p.h@0 AllMovers runs=[]
+x.h@15 Mixed runs=[(58, 78)]
+a.cpp@72 AllMovers runs=[]
+
+PROBE zzh_q2_ns_alias_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(108, 128)]
+a.cpp@71 AllMovers runs=[]
+
+render zzh_a1_two_contexts_none: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zzh_a2_ctl_direct_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Z"]
+obs0 members x.h@15..80 body=33..79 path=["legacy"] inc=false skipped=false ["legacy::P@34..57", "legacy::Z@58..78"] barriers=[]
+obs0 members p.h@0..58 body=18..57 path=["legacy"] inc=false skipped=false ["legacy::P@19..56"] barriers=[]
+obs0 members a.cpp@72..108 body=90..107 path=["legacy"] inc=false skipped=false ["legacy::Mine@91..106"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@72 AllMovers runs=[] refusals=[]
+block p.h@0 AllMovers runs=[] refusals=[]
+block x.h@15 Mixed runs=[(58, 78)] refusals=[]
+
+VERDICT zzh_a2_ctl_direct_stay_z OK
+RAW test zzh_a2_inst_in_linkage_block ... okzzh_q2_ns_alias_stay_z:
+
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..130 body=64..129 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..107", "legacy::Z@108..128"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(108, 128)] refusals=[]
+
+VERDICT zzh_q2_ns_alias_stay_z OK
+render zzh_q2_static_assert_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q3d_root_one_reading_policy: OK
+stay legacy::detail::Q [S3Policy]
+stay legacy::detail::Y [S6Pin]
+stay legacy::detail::w() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(cf787a7d276303938b8a3ff8805edfcef0ac6596e16601bf375a10360b808f56)] }]
+round 2: []
+x.h@9 AllStayers runs=[]
+x.h@35 AllStayers runs=[]
+a.cpp@109 AllMovers runs=[]
+
+RAW zzh_q3d_root_one_reading_policy:
+names: ["legacy::Mine", "legacy::detail::Q", "legacy::detail::Y", "legacy::detail::w()"]
+obs0 members a.cpp@109..145 body=127..144 path=["legacy"] inc=false skipped=false ["legacy::Mine@128..143"] barriers=[]
+obs0 members x.h@9..117 body=27..116 path=["legacy"] inc=false skipped=false [] barriers=[(28, 34, Directive), (107, 115, Directive)]
+obs0 members x.h@35..106 body=53..105 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@54..74", "legacy::detail::Q@75..95", "legacy::detail::w()@96..104"] barriers=[]
+obs1 members x.h@35..106 body=53..105 path=["detail"] inc=true skipped=false [] barriers=[]
+stay legacy::detail::Q [S3Policy]
+stay legacy::detail::w() [S2DeclaredOnly]
+block a.cpp@109 AllMovers runs=[] refusals=[]
+block x.h@9 Mixed runs=[] refusals=[]
+block x.h@35 Mixed runs=[] refusals=[(IncludeSplit, 35, 106, ["legacy::detail::Y"])]
+
+VERDICT zzh_q3d_root_one_reading_policy OK
+render zzh_q3d_root_one_reading_s2: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_q2_static_assert_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_static_assert_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..141 body=64..140 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@119..139"] barriers=[(86, 118, Unrecognised)]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_static_assert_none OK
+render zzh_q2_static_assert_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_a1_two_contexts_none: OK
+stay legacy::detail::E [S6Pin]
+stay legacy::detail::D [S6Pin]
+round 1: [Seen { file: "v.h", kind: IncludeSplit, pins: [Digest(5caa124d2d9b0e105bb62128d32c08396c76709d48b25a164eacb8db9f4f568b), Digest(914b9de2e0ab9e9a1f2f343692f99b42d26007696c3181456d90358aad830dba)] }]
+round 2: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(40, 71)]
+y.h@0 AllStayers runs=[]
+a.cpp@127 AllMovers runs=[]
+
+RAW zzh_a1_two_contexts_none:
+names: ["legacy::A", "legacy::Mine", "legacy::Z", "legacy::detail::D", "legacy::detail::E"]
+obs0 members x.h@0..94 body=18..93 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::detail::E@40..71", "legacy::detail::D@40..71", "legacy::Z@72..92"] barriers=[]
+obs0 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs0 members a.cpp@127..163 body=145..162 path=["legacy"] inc=false skipped=false ["legacy::Mine@146..161"] barriers=[]
+obs1 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs1 members y.h@0..35 body=18..34 path=["legacy"] inc=false skipped=false ["legacy::detail::E@19..33", "legacy::detail::D@19..33"] barriers=[(19, 33, Include)]
+block a.cpp@127 AllMovers runs=[] refusals=[]
+block v.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 62, ["legacy::detail::E", "legacy::detail::D"])]
+block x.h@0 AllMovers runs=[] refusals=[]
+block y.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_a1_two_contexts_none OK
+PROBE zzh_q2_static_assert_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_static_assert_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..141 body=64..140 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@119..139"] barriers=[(86, 118, Unrecognised)]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_static_assert_stay_y OK
+render zzh_a1_two_contexts_stay_d: 2 round(s), refusals per round [[IncludeSplit, IncludeSplit, IncludeSplit], []]
+render zzh_q2_static_assert_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q3d_root_one_reading_s2: OK
+stay legacy::detail::Q [S6Pin]
+stay legacy::detail::Y [S6Pin]
+stay legacy::detail::w() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(4549b349c7e5bceb854658969483eecce8eddb1d07f04d3df8930554492135c9), Digest(cf787a7d276303938b8a3ff8805edfcef0ac6596e16601bf375a10360b808f56)] }]
+round 2: []
+x.h@9 AllStayers runs=[]
+x.h@35 AllStayers runs=[]
+a.cpp@109 AllMovers runs=[]
+
+RAW zzh_q3d_root_one_reading_s2:
+names: ["legacy::Mine", "legacy::detail::Q", "legacy::detail::Y", "legacy::detail::w()"]
+obs0 members a.cpp@109..145 body=127..144 path=["legacy"] inc=false skipped=false ["legacy::Mine@128..143"] barriers=[]
+obs0 members x.h@9..117 body=27..116 path=["legacy"] inc=false skipped=false [] barriers=[(28, 34, Directive), (107, 115, Directive)]
+obs0 members x.h@35..106 body=53..105 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@54..74", "legacy::detail::Q@75..95", "legacy::detail::w()@96..104"] barriers=[]
+obs1 members x.h@35..106 body=53..105 path=["detail"] inc=true skipped=false [] barriers=[]
+stay legacy::detail::w() [S2DeclaredOnly]
+block a.cpp@109 AllMovers runs=[] refusals=[]
+block x.h@9 Mixed runs=[] refusals=[]
+block x.h@35 Mixed runs=[] refusals=[(IncludeSplit, 35, 106, ["legacy::detail::Q", "legacy::detail::Y"])]
+
+VERDICT zzh_q3d_root_one_reading_s2 OK
+PROBE zzh_q2_static_assert_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(119, 139)]
+a.cpp@71 AllMovers runs=[]
+
+render zzh_q3e_mixed_root_one_reading_none: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zzh_q2_static_assert_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..141 body=64..140 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@119..139"] barriers=[(86, 118, Unrecognised)]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(119, 139)] refusals=[]
+
+VERDICT zzh_q2_static_assert_stay_z OK
+render zzh_q2_asm_none: 1 round(s), refusals per round [[]]
+PROBE zzh_a1_two_contexts_stay_d: OK
+stay legacy::detail::E [S6Pin]
+stay legacy::detail::D [S3Policy]
+round 1: [Seen { file: "v.h", kind: IncludeSplit, pins: [Digest(5caa124d2d9b0e105bb62128d32c08396c76709d48b25a164eacb8db9f4f568b)] }, Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(5caa124d2d9b0e105bb62128d32c08396c76709d48b25a164eacb8db9f4f568b)] }, Seen { file: "y.h", kind: IncludeSplit, pins: [Digest(5caa124d2d9b0e105bb62128d32c08396c76709d48b25a164eacb8db9f4f568b)] }]
+round 2: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(40, 71)]
+y.h@0 AllStayers runs=[]
+a.cpp@127 AllMovers runs=[]
+
+RAW zzh_a1_two_contexts_stay_d:
+names: ["legacy::A", "legacy::Mine", "legacy::Z", "legacy::detail::D", "legacy::detail::E"]
+obs0 members a.cpp@127..163 body=145..162 path=["legacy"] inc=false skipped=false ["legacy::Mine@146..161"] barriers=[]
+obs0 members x.h@0..94 body=18..93 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::detail::E@40..71", "legacy::detail::D@40..71", "legacy::Z@72..92"] barriers=[]
+obs0 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs1 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs1 members y.h@0..35 body=18..34 path=["legacy"] inc=false skipped=false ["legacy::detail::E@19..33", "legacy::detail::D@19..33"] barriers=[(19, 33, Include)]
+stay legacy::detail::D [S3Policy]
+block a.cpp@127 AllMovers runs=[] refusals=[]
+block v.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 62, ["legacy::detail::E"])]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 40, 71, ["legacy::detail::E"])]
+block y.h@0 Mixed runs=[] refusals=[(IncludeSplit, 19, 33, ["legacy::detail::E"])]
+
+VERDICT zzh_a1_two_contexts_stay_d OK
+render zzh_a1_two_contexts_stay_e: 2 round(s), refusals per round [[IncludeSplit, IncludeSplit, IncludeSplit], []]
+PROBE zzh_q2_asm_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_asm_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..117 body=64..116 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@95..115"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_asm_none OK
+PROBE zzh_q3e_mixed_root_one_reading_none: OK
+stay legacy::detail::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(cf787a7d276303938b8a3ff8805edfcef0ac6596e16601bf375a10360b808f56)] }]
+round 2: []
+x.h@0 AllMovers runs=[]
+x.h@51 AllStayers runs=[]
+x.h@77 AllStayers runs=[]
+x.h@137 AllMovers runs=[]
+a.cpp@99 AllMovers runs=[]
+
+render zzh_q2_asm_stay_y: 1 round(s), refusals per round [[]]
+RAW zzh_q3e_mixed_root_one_reading_none:
+names: ["legacy::A", "legacy::B", "legacy::Mine", "legacy::detail::Y"]
+obs0 members x.h@0..41 body=18..40 path=["legacy"] inc=false skipped=false ["legacy::A@19..39"] barriers=[]
+obs0 members x.h@51..129 body=69..128 path=["legacy"] inc=false skipped=false [] barriers=[(70, 76, Directive), (119, 127, Directive)]
+obs0 members x.h@77..118 body=95..117 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@96..116"] barriers=[]
+obs0 members x.h@137..178 body=155..177 path=["legacy"] inc=false skipped=false ["legacy::B@156..176"] barriers=[]
+obs0 members a.cpp@99..135 body=117..134 path=["legacy"] inc=false skipped=false ["legacy::Mine@118..133"] barriers=[]
+obs1 members x.h@0..41 body=18..40 path=["legacy"] inc=false skipped=false ["legacy::A@19..39"] barriers=[]
+obs1 members x.h@77..118 body=95..117 path=["detail"] inc=true skipped=false [] barriers=[]
+obs1 members x.h@137..178 body=155..177 path=["legacy"] inc=false skipped=false ["legacy::B@156..176"] barriers=[]
+block a.cpp@99 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+block x.h@51 AllMovers runs=[] refusals=[]
+block x.h@77 AllMovers runs=[] refusals=[(IncludeSplit, 77, 118, ["legacy::detail::Y"])]
+block x.h@137 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3e_mixed_root_one_reading_none OK
+render zzh_q3e_mixed_root_one_reading_stay_a: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzh_q2_asm_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+PROBE zzh_a1_two_contexts_stay_e: OK
+stay legacy::detail::E [S3Policy]
+stay legacy::detail::D [S6Pin]
+round 1: [Seen { file: "v.h", kind: IncludeSplit, pins: [Digest(914b9de2e0ab9e9a1f2f343692f99b42d26007696c3181456d90358aad830dba)] }, Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(914b9de2e0ab9e9a1f2f343692f99b42d26007696c3181456d90358aad830dba)] }, Seen { file: "y.h", kind: IncludeSplit, pins: [Digest(914b9de2e0ab9e9a1f2f343692f99b42d26007696c3181456d90358aad830dba)] }]
+round 2: []
+v.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(40, 71)]
+y.h@0 AllStayers runs=[]
+a.cpp@127 AllMovers runs=[]
+
+RAW zzh_q2_asm_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..117 body=64..116 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@95..115"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_asm_stay_y OK
+RAW zzh_a1_two_contexts_stay_e:
+names: ["legacy::A", "legacy::Mine", "legacy::Z", "legacy::detail::D", "legacy::detail::E"]
+obs0 members x.h@0..94 body=18..93 path=["legacy"] inc=false skipped=false ["legacy::A@19..39", "legacy::detail::E@40..71", "legacy::detail::D@40..71", "legacy::Z@72..92"] barriers=[]
+obs0 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs0 members a.cpp@127..163 body=145..162 path=["legacy"] inc=false skipped=false ["legacy::Mine@146..161"] barriers=[]
+obs1 members v.h@0..62 body=18..61 path=["legacy", "detail"] inc=true skipped=false ["legacy::detail::D@19..39", "legacy::detail::E@40..60"] barriers=[]
+obs1 members y.h@0..35 body=18..34 path=["legacy"] inc=false skipped=false ["legacy::detail::E@19..33", "legacy::detail::D@19..33"] barriers=[(19, 33, Include)]
+stay legacy::detail::E [S3Policy]
+block a.cpp@127 AllMovers runs=[] refusals=[]
+block v.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 62, ["legacy::detail::D"])]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 40, 71, ["legacy::detail::D"])]
+block y.h@0 Mixed runs=[] refusals=[(IncludeSplit, 19, 33, ["legacy::detail::D"])]
+
+VERDICT zzh_a1_two_contexts_stay_e OK
+render zzh_q2_asm_stay_z: 1 round(s), refusals per round [[]]
+render zzh_q4b_c_linkage_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_asm_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(95, 115)]
+a.cpp@71 AllMovers runs=[]
+
+
+thread 'zzh_q4_linkageRAW zzh_q2_asm_stay_z' (9985:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..117 body=64..116 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@95..115"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(95, 115)] refusals=[]
+) panicked at crates/slip_refactor/tests/zz_probe_175h.rs
+VERDICT :540zzh_q2_asm_stay_z :9OK
+:
+zzh_q4b_c_linkage_none: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_linkage_none-9423-246/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_linkage_none-9423-246/zz_post/x.h:7:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    7 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_linkage_none-9423-246/zz_post/x.h:4:16: note: 'legacy::cf' declared here
+    4 | extern "C" int cf();
+      |                ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" int cf();
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::S &s, acme::Z &z) { return s.g() + z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@73 AllMovers runs=[]
+
+PROBE zzh_q4b_c_linkage_none: WRONG
+zzh_q4b_c_linkage_none: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_linkage_none-9423-246/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_linkage_none-9423-246/zz_post/x.h:7:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    7 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_linkage_none-9423-246/zz_post/x.h:4:16: note: 'legacy::cf' declared here
+    4 | extern "C" int cf();
+      |                ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" int cf();
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::S &s, acme::Z &z) { return s.g() + z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 39)]
+a.cpp@73 AllMovers runs=[]
+
+RAW zzh_q4b_c_linkage_none:
+names: ["legacy::Mine", "legacy::S", "legacy::Z"]
+obs0 members a.cpp@73..109 body=91..108 path=["legacy"] inc=false skipped=false ["legacy::Mine@92..107"] barriers=[]
+obs0 members x.h@0..108 body=18..107 path=["legacy"] inc=false skipped=false ["?@19..39", "legacy::S@40..85", "legacy::Z@86..106"] barriers=[]
+stay ? [S2DeclaredOnly]
+block a.cpp@73 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 39)] refusals=[]
+
+VERDICT zzh_q4b_c_linkage_none WRONG
+PROBE zzh_q3e_mixed_root_one_reading_stay_a: OK
+stay legacy::A [S3Policy]
+stay legacy::detail::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(cf787a7d276303938b8a3ff8805edfcef0ac6596e16601bf375a10360b808f56)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@51 AllStayers runs=[]
+x.h@77 AllStayers runs=[]
+x.h@137 AllMovers runs=[]
+a.cpp@99 AllMovers runs=[]
+
+render zzh_q2_explicit_inst_none: 1 round(s), refusals per round [[]]
+render zzh_q4b_c_linkage_stay_s: 1 round(s), refusals per round [[]]
+RAW zzh_q3e_mixed_root_one_reading_stay_a:
+names: ["legacy::A", "legacy::B", "legacy::Mine", "legacy::detail::Y"]
+obs0 members a.cpp@99..135 body=117..134 path=["legacy"] inc=false skipped=false ["legacy::Mine@118..133"] barriers=[]
+obs0 members x.h@0..41 body=18..40 path=["legacy"] inc=false skipped=false ["legacy::A@19..39"] barriers=[]
+obs0 members x.h@51..129 body=69..128 path=["legacy"] inc=false skipped=false [] barriers=[(70, 76, Directive), (119, 127, Directive)]
+obs0 members x.h@77..118 body=95..117 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@96..116"] barriers=[]
+obs0 members x.h@137..178 body=155..177 path=["legacy"] inc=false skipped=false ["legacy::B@156..176"] barriers=[]
+obs1 members x.h@0..41 body=18..40 path=["legacy"] inc=false skipped=false ["legacy::A@19..39"] barriers=[]
+obs1 members x.h@77..118 body=95..117 path=["detail"] inc=true skipped=false [] barriers=[]
+obs1 members x.h@137..178 body=155..177 path=["legacy"] inc=false skipped=false ["legacy::B@156..176"] barriers=[]
+stay legacy::A [S3Policy]
+block a.cpp@99 AllMovers runs=[] refusals=[]
+block x.h@0 AllStayers runs=[] refusals=[]
+block x.h@51 AllMovers runs=[] refusals=[]
+block x.h@77 AllMovers runs=[] refusals=[(IncludeSplit, 77, 118, ["legacy::detail::Y"])]
+block x.h@137 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3e_mixed_root_one_reading_stay_a OK
+render zzh_q3e_mixed_root_one_reading_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_explicit_inst_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@92 AllMovers runs=[]
+
+PROBE zzh_q4b_c_linkage_stay_s: OK
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 85)]
+a.cpp@73 AllMovers runs=[]
+
+RAW zzh_q2_explicit_inst_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..182 body=64..181 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..135", "legacy::P@136..159", "legacy::Z@160..180"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_explicit_inst_none OK
+RAW zzh_q4b_c_linkage_stay_s:
+names: ["legacy::Mine", "legacy::S", "legacy::Z"]
+obs0 members a.cpp@73..109 body=91..108 path=["legacy"] inc=false skipped=false ["legacy::Mine@92..107"] barriers=[]
+obs0 members x.h@0..108 body=18..107 path=["legacy"] inc=false skipped=false ["?@19..39", "legacy::S@40..85", "legacy::Z@86..106"] barriers=[]
+stay ? [S2DeclaredOnly]
+stay legacy::S [S3Policy]
+block a.cpp@73 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 85)] refusals=[]
+
+VERDICT zzh_q4b_c_linkage_stay_s OK
+render zzh_q4b_c_braced_none: 1 round(s), refusals per round [[]]
+render zzh_q2_explicit_inst_stay_y: 1 round(s), refusals per round [[]]
+
+thread 'zzh_q4_linkage' (PROBE zzh_q3e_mixed_root_one_reading_stay_y9985) panicked at : OK
+stay legacy::detail::Y [S3Policy]
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@51 AllStayers runs=[]
+x.h@77 AllStayers runs=[]
+x.h@137 AllMovers runs=[]
+a.cpp@99 AllMovers runs=[]
+crates/slip_refactor/tests/zz_probe_175h.rs:
+540:PROBE zzh_q2_explicit_inst_stay_y9:
+: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@92 AllMovers runs=[]
+zzh_q4b_c_braced_none: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_braced_none-9423-261/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_braced_none-9423-261/zz_post/x.h:9:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    9 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_braced_none-9423-261/zz_post/x.h:5:5: note: 'legacy::cf' declared here
+    5 | int cf();
+      |     ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" {
+int cf();
+}
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::S &s) { return s.g(); }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 43)]
+a.cpp@53 AllMovers runs=[]
+
+
+PROBE zzh_q4b_c_braced_none: WRONG
+zzh_q4b_c_braced_none: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_braced_none-9423-261/zz_post/a.cpp:1:
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_braced_none-9423-261/zz_post/x.h:9:36: error: use of undeclared identifier 'cf'; did you mean 'legacy::cf'?
+    9 | struct S { int v; int g() { return cf(); } };
+      |                                    ^~
+      |                                    legacy::cf
+/build/slip-helper/zz-175h/slip_refactor/zz_probe_175h.9423.18ec97ee2417592c/zzh_q4b_c_braced_none-9423-261/zz_post/x.h:5:5: note: 'legacy::cf' declared here
+    5 | int cf();
+      |     ^
+1 error generated.
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+extern "C" {
+int cf();
+}
+} namespace acme { 
+
+struct S { int v; int g() { return cf(); } };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::S &s) { return s.g(); }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 43)]
+a.cpp@53 AllMovers runs=[]
+
+RAW zzh_q2_explicit_inst_stay_y:
+names: ["legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..182 body=64..181 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..135", "legacy::P@136..159", "legacy::Z@160..180"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_explicit_inst_stay_y OK
+RAW zzh_q4b_c_braced_none:
+names: ["legacy::Mine", "legacy::S"]
+obs0 members x.h@0..91 body=18..90 path=["legacy"] inc=false skipped=false ["?@19..43", "legacy::S@44..89"] barriers=[]
+obs0 members a.cpp@53..89 body=71..88 path=["legacy"] inc=false skipped=false ["legacy::Mine@72..87"] barriers=[]
+stay ? [S2DeclaredOnly]
+block a.cpp@53 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 43)] refusals=[]
+
+VERDICT zzh_q4b_c_braced_none WRONG
+RAW zzh_q3e_mixed_root_one_reading_stay_y:
+names: ["legacy::A", "legacy::B", "legacy::Mine", "legacy::detail::Y"]
+obs0 members a.cpp@99..135 body=117..134 path=["legacy"] inc=false skipped=false ["legacy::Mine@118..133"] barriers=[]
+obs0 members x.h@0..41 body=18..40 path=["legacy"] inc=false skipped=false ["legacy::A@19..39"] barriers=[]
+obs0 members x.h@51..129 body=69..128 path=["legacy"] inc=false skipped=false [] barriers=[(70, 76, Directive), (119, 127, Directive)]
+obs0 members x.h@77..118 body=95..117 path=["legacy", "detail"] inc=false skipped=false ["legacy::detail::Y@96..116"] barriers=[]
+obs0 members x.h@137..178 body=155..177 path=["legacy"] inc=false skipped=false ["legacy::B@156..176"] barriers=[]
+obs1 members x.h@0..41 body=18..40 path=["legacy"] inc=false skipped=false ["legacy::A@19..39"] barriers=[]
+obs1 members x.h@77..118 body=95..117 path=["detail"] inc=true skipped=false [] barriers=[]
+obs1 members x.h@137..178 body=155..177 path=["legacy"] inc=false skipped=false ["legacy::B@156..176"] barriers=[]
+stay legacy::detail::Y [S3Policy]
+block a.cpp@99 AllMovers runs=[] refusals=[]
+block x.h@0 AllMovers runs=[] refusals=[]
+block x.h@51 AllStayers runs=[] refusals=[]
+block x.h@77 AllStayers runs=[] refusals=[]
+block x.h@137 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q3e_mixed_root_one_reading_stay_y OK
+test zzh_q3_views ... ok
+render zzh_q2_explicit_inst_stay_z: 1 round(s), refusals per round [[]]
+render zzh_q4b_c_braced_stay_s: 1 round(s), refusals per round [[]]
+PROBE zzh_q4b_c_braced_stay_s: OK
+stay 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 [S2DeclaredOnly]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@0 AllStayers runs=[]
+a.cpp@53 AllMovers runs=[]
+
+PROBE zzh_q2_explicit_inst_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(160, 180)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q4b_c_braced_stay_s:
+names: ["legacy::Mine", "legacy::S"]
+obs0 members a.cpp@53..89 body=71..88 path=["legacy"] inc=false skipped=false ["legacy::Mine@72..87"] barriers=[]
+obs0 members x.h@0..91 body=18..90 path=["legacy"] inc=false skipped=false ["?@19..43", "legacy::S@44..89"] barriers=[]
+stay ? [S2DeclaredOnly]
+stay legacy::S [S3Policy]
+block a.cpp@53 AllMovers runs=[] refusals=[]
+block x.h@0 AllStayers runs=[] refusals=[]
+
+VERDICT zzh_q4b_c_braced_stay_s OK
+RAW zzh_q2_explicit_inst_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..182 body=64..181 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..135", "legacy::P@136..159", "legacy::Z@160..180"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(160, 180)] refusals=[]
+
+VERDICT zzh_q2_explicit_inst_stay_z OK
+render zzh_q4c_cxa_none: 1 round(s), refusals per round [[]]
+render zzh_q2_member_spec_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q4c_cxa_none: OK
+round 1: []
+x.cpp@0 AllMovers runs=[]
+x.cpp@19 AllMovers runs=[]
+
+PROBE zzh_q2_member_spec_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_member_spec_none:
+names: ["legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..188 body=64..187 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..133", "legacy::P@134..165", "legacy::Z@166..186"] barriers=[]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_member_spec_none OK
+render zzh_q2_member_spec_stay_y: 1 round(s), refusals per round [[]]
+RAW zzh_q4c_cxa_none:
+names: ["legacy::After", "legacy::Keep"]
+obs0 members x.cpp@0..212 body=18..211 path=["legacy"] inc=false skipped=false ["legacy::Keep@60..83", "?@84..185", "?@84..185", "legacy::After@186..210"] barriers=[]
+obs0 members x.cpp@19..59 body=30..58 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@31..57"] barriers=[]
+block x.cpp@0 AllMovers runs=[] refusals=[]
+block x.cpp@19 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q4c_cxa_none OK
+render zzh_q4c_cxa_stay_keep: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_member_spec_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_member_spec_stay_y:
+names: ["legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..188 body=64..187 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..133", "legacy::P@134..165", "legacy::Z@166..186"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_member_spec_stay_y OK
+PROBE zzh_q4c_cxa_stay_keep: OK
+stay legacy::Keep [S3Policy]
+round 1: []
+x.cpp@0 Mixed runs=[(60, 83)]
+x.cpp@19 AllMovers runs=[]
+
+render zzh_q2_member_spec_stay_z: 1 round(s), refusals per round [[]]
+RAW zzh_q4c_cxa_stay_keep:
+names: ["legacy::After", "legacy::Keep"]
+obs0 members x.cpp@0..212 body=18..211 path=["legacy"] inc=false skipped=false ["legacy::Keep@60..83", "?@84..185", "?@84..185", "legacy::After@186..210"] barriers=[]
+obs0 members x.cpp@19..59 body=30..58 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@31..57"] barriers=[]
+stay legacy::Keep [S3Policy]
+block x.cpp@0 Mixed runs=[(60, 83)] refusals=[]
+block x.cpp@19 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q4c_cxa_stay_keep OK
+render zzh_q4c_cxa_stay_after: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_member_spec_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(166, 186)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_member_spec_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..188 body=64..187 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..133", "legacy::P@134..165", "legacy::Z@166..186"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(166, 186)] refusals=[]
+
+VERDICT zzh_q2_member_spec_stay_z OK
+render zzh_q2_enum_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q4c_cxa_stay_after: OK
+stay legacy::After [S3Policy]
+round 1: []
+x.cpp@0 Mixed runs=[(186, 210)]
+x.cpp@19 AllMovers runs=[]
+
+RAW zzh_q4c_cxa_stay_after:
+names: ["legacy::After", "legacy::Keep"]
+obs0 members x.cpp@0..212 body=18..211 path=["legacy"] inc=false skipped=false ["legacy::Keep@60..83", "?@84..185", "?@84..185", "legacy::After@186..210"] barriers=[]
+obs0 members x.cpp@19..59 body=30..58 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@31..57"] barriers=[]
+stay legacy::After [S3Policy]
+block x.cpp@0 Mixed runs=[(186, 210)] refusals=[]
+block x.cpp@19 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q4c_cxa_stay_after OK
+test zzh_q4_linkage ... ok
+PROBE zzh_q2_enum_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@114 AllMovers runs=[]
+
+RAW zzh_q2_enum_none:
+names: ["legacy::E", "legacy::EC", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@114..150 body=132..149 path=["legacy"] inc=false skipped=false ["legacy::Mine@133..148"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..149 body=64..148 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::E@86..104", "legacy::EC@105..126", "legacy::Z@127..147"] barriers=[]
+block a.cpp@114 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_enum_none OK
+render zzh_q2_enum_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_enum_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@114 AllMovers runs=[]
+
+RAW zzh_q2_enum_stay_y:
+names: ["legacy::E", "legacy::EC", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..149 body=64..148 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::E@86..104", "legacy::EC@105..126", "legacy::Z@127..147"] barriers=[]
+obs0 members a.cpp@114..150 body=132..149 path=["legacy"] inc=false skipped=false ["legacy::Mine@133..148"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@114 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_enum_stay_y OK
+render zzh_q2_enum_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_enum_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(127, 147)]
+a.cpp@114 AllMovers runs=[]
+
+RAW zzh_q2_enum_stay_z:
+names: ["legacy::E", "legacy::EC", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..149 body=64..148 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::E@86..104", "legacy::EC@105..126", "legacy::Z@127..147"] barriers=[]
+obs0 members a.cpp@114..150 body=132..149 path=["legacy"] inc=false skipped=false ["legacy::Mine@133..148"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@114 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(127, 147)] refusals=[]
+
+VERDICT zzh_q2_enum_stay_z OK
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_q2_anon_union_none: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+PROBE zzh_q2_anon_union_none: FAILCLOSED
+zzh_q2_anon_union_none: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+RAW zzh_q2_anon_union_none:
+names: ["legacy::(anonymous union)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::au"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..134 body=64..133 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::(anonymous union)@86..111", "legacy::Z@112..132"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+
+VERDICT zzh_q2_anon_union_none FAILCLOSED
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_q2_anon_union_stay_y: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+PROBE zzh_q2_anon_union_stay_y: FAILCLOSED
+zzh_q2_anon_union_stay_y: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+RAW zzh_q2_anon_union_stay_y:
+names: ["legacy::(anonymous union)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::au"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..134 body=64..133 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::(anonymous union)@86..111", "legacy::Z@112..132"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+
+VERDICT zzh_q2_anon_union_stay_y FAILCLOSED
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_q2_anon_union_stay_z: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+PROBE zzh_q2_anon_union_stay_z: FAILCLOSED
+zzh_q2_anon_union_stay_z: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+RAW zzh_q2_anon_union_stay_z:
+names: ["legacy::(anonymous union)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::au"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..134 body=64..133 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::(anonymous union)@86..111", "legacy::Z@112..132"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+
+VERDICT zzh_q2_anon_union_stay_z FAILCLOSED
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_q2_anon_union_use_none: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+PROBE zzh_q2_anon_union_use_none: FAILCLOSED
+zzh_q2_anon_union_use_none: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+RAW zzh_q2_anon_union_use_none:
+names: ["legacy::(anonymous union)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::au", "legacy::ua()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..165 body=64..164 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::(anonymous union)@86..111", "legacy::ua()@112..142", "legacy::Z@143..163"] barriers=[]
+obs0 members a.cpp@99..135 body=117..134 path=["legacy"] inc=false skipped=false ["legacy::Mine@118..133"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+
+VERDICT zzh_q2_anon_union_use_none FAILCLOSED
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_q2_anon_union_use_stay_y: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+PROBE zzh_q2_anon_union_use_stay_y: FAILCLOSED
+zzh_q2_anon_union_use_stay_y: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+RAW zzh_q2_anon_union_use_stay_y:
+names: ["legacy::(anonymous union)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::au", "legacy::ua()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..165 body=64..164 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::(anonymous union)@86..111", "legacy::ua()@112..142", "legacy::Z@143..163"] barriers=[]
+obs0 members a.cpp@99..135 body=117..134 path=["legacy"] inc=false skipped=false ["legacy::Mine@118..133"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+
+VERDICT zzh_q2_anon_union_use_stay_y FAILCLOSED
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:453:33:
+zzh_q2_anon_union_use_stay_z: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+PROBE zzh_q2_anon_union_use_stay_z: FAILCLOSED
+zzh_q2_anon_union_use_stay_z: fold: fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+RAW zzh_q2_anon_union_use_stay_z:
+names: ["legacy::(anonymous union)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::au", "legacy::ua()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..165 body=64..164 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::(anonymous union)@86..111", "legacy::ua()@112..142", "legacy::Z@143..163"] barriers=[]
+obs0 members a.cpp@99..135 body=117..134 path=["legacy"] inc=false skipped=false ["legacy::Mine@118..133"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::au (6e4bf0894e538af5c892673c0732ee65a8dded8e13020799b48e4998e589d039) is not in any members fact
+
+VERDICT zzh_q2_anon_union_use_stay_z FAILCLOSED
+render zzh_q2_block_fn_decl_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_block_fn_decl_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_block_fn_decl_none:
+names: ["hh()", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g2()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..167 body=64..166 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::g2()@86..121", "legacy::g2()@122..144", "legacy::Z@145..165"] barriers=[]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_block_fn_decl_none OK
+render zzh_q2_block_fn_decl_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_block_fn_decl_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_block_fn_decl_stay_y:
+names: ["hh()", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g2()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..167 body=64..166 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::g2()@86..121", "legacy::g2()@122..144", "legacy::Z@145..165"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_block_fn_decl_stay_y OK
+render zzh_q2_block_fn_decl_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_block_fn_decl_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(145, 165)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_block_fn_decl_stay_z:
+names: ["hh()", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g2()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..167 body=64..166 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::g2()@86..121", "legacy::g2()@122..144", "legacy::Z@145..165"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(145, 165)] refusals=[]
+
+VERDICT zzh_q2_block_fn_decl_stay_z OK
+render zzh_q2_lambda_var_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_var_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_lambda_var_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::lam"]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..151 body=64..150 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::lam@86..128", "legacy::Z@129..149"] barriers=[]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_lambda_var_none OK
+render zzh_q2_lambda_var_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_var_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_lambda_var_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::lam"]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..151 body=64..150 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::lam@86..128", "legacy::Z@129..149"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_lambda_var_stay_y OK
+render zzh_q2_lambda_var_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_var_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(129, 149)]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_lambda_var_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::lam"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..151 body=64..150 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::lam@86..128", "legacy::Z@129..149"] barriers=[]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(129, 149)] refusals=[]
+
+VERDICT zzh_q2_lambda_var_stay_z OK
+render zzh_q2_lambda_static_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_static_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_lambda_static_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ul()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..181 body=64..180 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..129", "legacy::ul()@130..158", "legacy::Z@159..179"] barriers=[]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_lambda_static_none OK
+render zzh_q2_lambda_static_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_static_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_lambda_static_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ul()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..181 body=64..180 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..129", "legacy::ul()@130..158", "legacy::Z@159..179"] barriers=[]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_lambda_static_stay_y OK
+render zzh_q2_lambda_static_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_static_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(159, 179)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_lambda_static_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::ul()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..181 body=64..180 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..129", "legacy::ul()@130..158", "legacy::Z@159..179"] barriers=[]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(159, 179)] refusals=[]
+
+VERDICT zzh_q2_lambda_static_stay_z OK
+render zzh_q2_lambda_default_arg_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_default_arg_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_lambda_default_arg_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::dl(int (*)(int))"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..180 body=64..179 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::dl(int (*)(int))@86..157", "legacy::Z@158..178"] barriers=[]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_lambda_default_arg_none OK
+render zzh_q2_lambda_default_arg_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_default_arg_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_lambda_default_arg_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::dl(int (*)(int))"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..180 body=64..179 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::dl(int (*)(int))@86..157", "legacy::Z@158..178"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_lambda_default_arg_stay_y OK
+render zzh_q2_lambda_default_arg_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_lambda_default_arg_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(158, 178)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_lambda_default_arg_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::dl(int (*)(int))"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..180 body=64..179 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::dl(int (*)(int))@86..157", "legacy::Z@158..178"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(158, 178)] refusals=[]
+
+VERDICT zzh_q2_lambda_default_arg_stay_z OK
+render zzh_q2_typedef_anon_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_typedef_anon_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_typedef_anon_none:
+names: ["legacy::Mine", "legacy::TS", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..138 body=64..137 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..115", "legacy::TS@86..115", "legacy::Z@116..136"] barriers=[]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_typedef_anon_none OK
+render zzh_q2_typedef_anon_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_typedef_anon_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_typedef_anon_stay_y:
+names: ["legacy::Mine", "legacy::TS", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..138 body=64..137 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..115", "legacy::TS@86..115", "legacy::Z@116..136"] barriers=[]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_typedef_anon_stay_y OK
+render zzh_q2_typedef_anon_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_typedef_anon_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(116, 136)]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_typedef_anon_stay_z:
+names: ["legacy::Mine", "legacy::TS", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..138 body=64..137 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "?@86..115", "legacy::TS@86..115", "legacy::Z@116..136"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(116, 136)] refusals=[]
+
+VERDICT zzh_q2_typedef_anon_stay_z OK
+render zzh_q2_anon_struct_var_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_anon_struct_var_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_anon_struct_var_none:
+names: ["legacy::(anonymous struct)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::gs"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..130 body=64..129 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::gs@86..107", "legacy::(anonymous struct)@86..107", "legacy::Z@108..128"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_anon_struct_var_none OK
+render zzh_q2_anon_struct_var_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_anon_struct_var_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_anon_struct_var_stay_y:
+names: ["legacy::(anonymous struct)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::gs"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..130 body=64..129 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::gs@86..107", "legacy::(anonymous struct)@86..107", "legacy::Z@108..128"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_anon_struct_var_stay_y OK
+render zzh_q2_anon_struct_var_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_anon_struct_var_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(108, 128)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_anon_struct_var_stay_z:
+names: ["legacy::(anonymous struct)", "legacy::Mine", "legacy::Y", "legacy::Z", "legacy::gs"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..130 body=64..129 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::gs@86..107", "legacy::(anonymous struct)@86..107", "legacy::Z@108..128"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(108, 128)] refusals=[]
+
+VERDICT zzh_q2_anon_struct_var_stay_z OK
+render zzh_q2_alias_template_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_alias_template_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_alias_template_none:
+names: ["legacy::A", "legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..181 body=64..180 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::A@124..158", "legacy::Z@159..179"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_alias_template_none OK
+render zzh_q2_alias_template_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_alias_template_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_alias_template_stay_y:
+names: ["legacy::A", "legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..181 body=64..180 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::A@124..158", "legacy::Z@159..179"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_alias_template_stay_y OK
+render zzh_q2_alias_template_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_alias_template_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(159, 179)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_alias_template_stay_z:
+names: ["legacy::A", "legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..181 body=64..180 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::A@124..158", "legacy::Z@159..179"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(159, 179)] refusals=[]
+
+VERDICT zzh_q2_alias_template_stay_z OK
+render zzh_q2_concept_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_concept_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_concept_none:
+names: ["legacy::CC", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..146 body=64..145 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::CC@86..123", "legacy::Z@124..144"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_concept_none OK
+render zzh_q2_concept_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_concept_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_concept_stay_y:
+names: ["legacy::CC", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..146 body=64..145 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::CC@86..123", "legacy::Z@124..144"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_concept_stay_y OK
+render zzh_q2_concept_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_concept_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(124, 144)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_concept_stay_z:
+names: ["legacy::CC", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..146 body=64..145 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::CC@86..123", "legacy::Z@124..144"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(124, 144)] refusals=[]
+
+VERDICT zzh_q2_concept_stay_z OK
+render zzh_q2_var_template_spec_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_var_template_spec_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@89 AllMovers runs=[]
+
+RAW zzh_q2_var_template_spec_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::vt"]
+obs0 members a.cpp@89..125 body=107..124 path=["legacy"] inc=false skipped=false ["legacy::Mine@108..123"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..188 body=64..187 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::vt@86..126", "?@127..165", "legacy::Z@166..186"] barriers=[]
+block a.cpp@89 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_var_template_spec_none OK
+render zzh_q2_var_template_spec_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_var_template_spec_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@89 AllMovers runs=[]
+
+RAW zzh_q2_var_template_spec_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::vt"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..188 body=64..187 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::vt@86..126", "?@127..165", "legacy::Z@166..186"] barriers=[]
+obs0 members a.cpp@89..125 body=107..124 path=["legacy"] inc=false skipped=false ["legacy::Mine@108..123"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@89 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_var_template_spec_stay_y OK
+render zzh_q2_var_template_spec_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_var_template_spec_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(166, 186)]
+a.cpp@89 AllMovers runs=[]
+
+RAW zzh_q2_var_template_spec_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::vt"]
+obs0 members a.cpp@89..125 body=107..124 path=["legacy"] inc=false skipped=false ["legacy::Mine@108..123"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..188 body=64..187 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::vt@86..126", "?@127..165", "legacy::Z@166..186"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@89 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(166, 186)] refusals=[]
+
+VERDICT zzh_q2_var_template_spec_stay_z OK
+render zzh_q2_deduction_guide_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_deduction_guide_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_deduction_guide_none:
+names: ["legacy::<deduction guide for P>", "legacy::<deduction guide for P><int>", "legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..179 body=64..178 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::<deduction guide for P>@124..156", "legacy::Z@157..177"] barriers=[]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_deduction_guide_none OK
+render zzh_q2_deduction_guide_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_deduction_guide_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_deduction_guide_stay_y:
+names: ["legacy::<deduction guide for P>", "legacy::<deduction guide for P><int>", "legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..179 body=64..178 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::<deduction guide for P>@124..156", "legacy::Z@157..177"] barriers=[]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_deduction_guide_stay_y OK
+render zzh_q2_deduction_guide_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_deduction_guide_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(157, 177)]
+a.cpp@88 AllMovers runs=[]
+
+RAW zzh_q2_deduction_guide_stay_z:
+names: ["legacy::<deduction guide for P>", "legacy::<deduction guide for P><int>", "legacy::Mine", "legacy::P", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@88..124 body=106..123 path=["legacy"] inc=false skipped=false ["legacy::Mine@107..122"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..179 body=64..178 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::<deduction guide for P>@124..156", "legacy::Z@157..177"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@88 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(157, 177)] refusals=[]
+
+VERDICT zzh_q2_deduction_guide_stay_z OK
+render zzh_q2_inline_ns_none: 1 round(s), refusals per round [[]]
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:234:18:
+no single entity named `legacy::v1::I`; entities: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+PROBE zzh_q2_inline_ns_none: OTHER
+no single entity named `legacy::v1::I`; entities: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+RAW zzh_q2_inline_ns_none:
+names: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..153 body=64..152 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@131..151"] barriers=[]
+obs0 members x.h@86..130 body=107..129 path=["legacy", "v1"] inc=false skipped=false ["legacy::I@108..128"] barriers=[]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+block x.h@86 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_inline_ns_none OTHER
+render zzh_q2_inline_ns_stay_y: 1 round(s), refusals per round [[]]
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:234:18:
+no single entity named `legacy::v1::I`; entities: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+PROBE zzh_q2_inline_ns_stay_y: OTHER
+no single entity named `legacy::v1::I`; entities: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+RAW zzh_q2_inline_ns_stay_y:
+names: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..153 body=64..152 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@131..151"] barriers=[]
+obs0 members x.h@86..130 body=107..129 path=["legacy", "v1"] inc=false skipped=false ["legacy::I@108..128"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+block x.h@86 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_inline_ns_stay_y OTHER
+render zzh_q2_inline_ns_stay_z: 1 round(s), refusals per round [[]]
+
+thread 'zzh_q2_constructs' (9431) panicked at crates/slip_refactor/tests/zz_probe_175h.rs:234:18:
+no single entity named `legacy::v1::I`; entities: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+PROBE zzh_q2_inline_ns_stay_z: OTHER
+no single entity named `legacy::v1::I`; entities: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+RAW zzh_q2_inline_ns_stay_z:
+names: ["legacy::I", "legacy::Mine", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..153 body=64..152 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Z@131..151"] barriers=[]
+obs0 members x.h@86..130 body=107..129 path=["legacy", "v1"] inc=false skipped=false ["legacy::I@108..128"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(131, 151)] refusals=[]
+block x.h@86 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_inline_ns_stay_z OTHER
+render zzh_q2_ool_member_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_ool_member_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@90 AllMovers runs=[]
+
+RAW zzh_q2_ool_member_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Y2", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..158 body=64..157 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Y2@86..109", "legacy::Y2@110..135", "legacy::Z@136..156"] barriers=[]
+obs0 members a.cpp@90..126 body=108..125 path=["legacy"] inc=false skipped=false ["legacy::Mine@109..124"] barriers=[]
+block a.cpp@90 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_ool_member_none OK
+render zzh_q2_ool_member_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_ool_member_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@90 AllMovers runs=[]
+
+RAW zzh_q2_ool_member_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Y2", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..158 body=64..157 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Y2@86..109", "legacy::Y2@110..135", "legacy::Z@136..156"] barriers=[]
+obs0 members a.cpp@90..126 body=108..125 path=["legacy"] inc=false skipped=false ["legacy::Mine@109..124"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@90 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_ool_member_stay_y OK
+render zzh_q2_ool_member_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_ool_member_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(136, 156)]
+a.cpp@90 AllMovers runs=[]
+
+RAW zzh_q2_ool_member_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Y2", "legacy::Z"]
+obs0 members a.cpp@90..126 body=108..125 path=["legacy"] inc=false skipped=false ["legacy::Mine@109..124"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..158 body=64..157 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::Y2@86..109", "legacy::Y2@110..135", "legacy::Z@136..156"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@90 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(136, 156)] refusals=[]
+
+VERDICT zzh_q2_ool_member_stay_z OK
+render zzh_q2_local_class_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_local_class_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_local_class_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g3()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..163 body=64..162 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::g3()@86..140", "legacy::Z@141..161"] barriers=[]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_local_class_none OK
+render zzh_q2_local_class_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_local_class_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_local_class_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g3()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..163 body=64..162 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::g3()@86..140", "legacy::Z@141..161"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_local_class_stay_y OK
+render zzh_q2_local_class_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_local_class_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(141, 161)]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_local_class_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::g3()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..163 body=64..162 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::g3()@86..140", "legacy::Z@141..161"] barriers=[]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(141, 161)] refusals=[]
+
+VERDICT zzh_q2_local_class_stay_z OK
+render zzh_q2_extern_c_unbraced_var_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_extern_c_unbraced_var_none: OK
+stay legacy::cv [S2DeclaredOnly]
+round 1: []
+x.h@46 Mixed runs=[(86, 106)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_extern_c_unbraced_var_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::cv"]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..129 body=64..128 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::cv@86..106", "legacy::Z@107..127"] barriers=[]
+stay legacy::cv [S2DeclaredOnly]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(86, 106)] refusals=[]
+
+VERDICT zzh_q2_extern_c_unbraced_var_none OK
+render zzh_q2_extern_c_unbraced_var_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_extern_c_unbraced_var_stay_y: OK
+stay legacy::Y [S3Policy]
+stay legacy::cv [S2DeclaredOnly]
+round 1: []
+x.h@46 Mixed runs=[(65, 106)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_extern_c_unbraced_var_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::cv"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..129 body=64..128 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::cv@86..106", "legacy::Z@107..127"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Y [S3Policy]
+stay legacy::cv [S2DeclaredOnly]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 106)] refusals=[]
+
+VERDICT zzh_q2_extern_c_unbraced_var_stay_y OK
+render zzh_q2_extern_c_unbraced_var_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_extern_c_unbraced_var_stay_z: OK
+stay legacy::Z [S3Policy]
+stay legacy::cv [S2DeclaredOnly]
+round 1: []
+x.h@46 Mixed runs=[(86, 127)]
+a.cpp@71 AllMovers runs=[]
+
+RAW zzh_q2_extern_c_unbraced_var_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::cv"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..129 body=64..128 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::cv@86..106", "legacy::Z@107..127"] barriers=[]
+obs0 members a.cpp@71..107 body=89..106 path=["legacy"] inc=false skipped=false ["legacy::Mine@90..105"] barriers=[]
+stay legacy::Z [S3Policy]
+stay legacy::cv [S2DeclaredOnly]
+block a.cpp@71 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(86, 127)] refusals=[]
+
+VERDICT zzh_q2_extern_c_unbraced_var_stay_z OK
+render zzh_q2_nested_class_ool_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_nested_class_ool_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@91 AllMovers runs=[]
+
+RAW zzh_q2_nested_class_ool_none:
+names: ["legacy::Mine", "legacy::O", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..158 body=64..157 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::O@86..110", "legacy::O@111..135", "legacy::Z@136..156"] barriers=[]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_nested_class_ool_none OK
+render zzh_q2_nested_class_ool_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_nested_class_ool_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@91 AllMovers runs=[]
+
+RAW zzh_q2_nested_class_ool_stay_y:
+names: ["legacy::Mine", "legacy::O", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..158 body=64..157 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::O@86..110", "legacy::O@111..135", "legacy::Z@136..156"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_nested_class_ool_stay_y OK
+render zzh_q2_nested_class_ool_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_nested_class_ool_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(136, 156)]
+a.cpp@91 AllMovers runs=[]
+
+RAW zzh_q2_nested_class_ool_stay_z:
+names: ["legacy::Mine", "legacy::O", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..158 body=64..157 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::O@86..110", "legacy::O@111..135", "legacy::Z@136..156"] barriers=[]
+obs0 members a.cpp@91..127 body=109..126 path=["legacy"] inc=false skipped=false ["legacy::Mine@110..125"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@91 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(136, 156)] refusals=[]
+
+VERDICT zzh_q2_nested_class_ool_stay_z OK
+render zzh_q2_partial_spec_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_partial_spec_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@94 AllMovers runs=[]
+
+RAW zzh_q2_partial_spec_none:
+names: ["legacy::Mine", "legacy::P", "legacy::P<type-parameter-0-0 *>", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@94..130 body=112..129 path=["legacy"] inc=false skipped=false ["legacy::Mine@113..128"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..189 body=64..188 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::P<type-parameter-0-0 *>@124..166", "legacy::Z@167..187"] barriers=[]
+block a.cpp@94 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_partial_spec_none OK
+render zzh_q2_partial_spec_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_partial_spec_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@94 AllMovers runs=[]
+
+RAW zzh_q2_partial_spec_stay_y:
+names: ["legacy::Mine", "legacy::P", "legacy::P<type-parameter-0-0 *>", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..189 body=64..188 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::P<type-parameter-0-0 *>@124..166", "legacy::Z@167..187"] barriers=[]
+obs0 members a.cpp@94..130 body=112..129 path=["legacy"] inc=false skipped=false ["legacy::Mine@113..128"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@94 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_partial_spec_stay_y OK
+render zzh_q2_partial_spec_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_partial_spec_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(167, 187)]
+a.cpp@94 AllMovers runs=[]
+
+RAW zzh_q2_partial_spec_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::P<type-parameter-0-0 *>", "legacy::Y", "legacy::Z"]
+obs0 members a.cpp@94..130 body=112..129 path=["legacy"] inc=false skipped=false ["legacy::Mine@113..128"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..189 body=64..188 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::P<type-parameter-0-0 *>@124..166", "legacy::Z@167..187"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@94 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(167, 187)] refusals=[]
+
+VERDICT zzh_q2_partial_spec_stay_z OK
+render zzh_q2_class_spec_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_class_spec_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_class_spec_none:
+names: ["legacy::Mine", "legacy::P", "legacy::P<int>", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..184 body=64..183 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::P<int>@124..161", "legacy::Z@162..182"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_class_spec_none OK
+render zzh_q2_class_spec_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_class_spec_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_class_spec_stay_y:
+names: ["legacy::Mine", "legacy::P", "legacy::P<int>", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..184 body=64..183 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::P<int>@124..161", "legacy::Z@162..182"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_class_spec_stay_y OK
+render zzh_q2_class_spec_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_class_spec_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(162, 182)]
+a.cpp@92 AllMovers runs=[]
+
+RAW zzh_q2_class_spec_stay_z:
+names: ["legacy::Mine", "legacy::P", "legacy::P<int>", "legacy::Y", "legacy::Z"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..184 body=64..183 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::P@86..123", "legacy::P<int>@124..161", "legacy::Z@162..182"] barriers=[]
+obs0 members a.cpp@92..128 body=110..127 path=["legacy"] inc=false skipped=false ["legacy::Mine@111..126"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@92 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(162, 182)] refusals=[]
+
+VERDICT zzh_q2_class_spec_stay_z OK
+render zzh_q2_unnamed_ns_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_unnamed_ns_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+x.h@86 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_unnamed_ns_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::cu()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..178 body=64..177 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::cu()@123..155", "legacy::Z@156..176"] barriers=[]
+obs0 members x.h@86..122 body=97..121 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@98..120"] barriers=[]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+block x.h@86 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_unnamed_ns_none OK
+render zzh_q2_unnamed_ns_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_unnamed_ns_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+x.h@86 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_unnamed_ns_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::cu()"]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..178 body=64..177 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::cu()@123..155", "legacy::Z@156..176"] barriers=[]
+obs0 members x.h@86..122 body=97..121 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@98..120"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+block x.h@86 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_unnamed_ns_stay_y OK
+render zzh_q2_unnamed_ns_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_unnamed_ns_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(156, 176)]
+x.h@86 AllMovers runs=[]
+a.cpp@86 AllMovers runs=[]
+
+RAW zzh_q2_unnamed_ns_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::cu()"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..178 body=64..177 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::cu()@123..155", "legacy::Z@156..176"] barriers=[]
+obs0 members x.h@86..122 body=97..121 path=["legacy", "(anonymous)"] inc=false skipped=false ["?@98..120"] barriers=[]
+obs0 members a.cpp@86..122 body=104..121 path=["legacy"] inc=false skipped=false ["legacy::Mine@105..120"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@86 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(156, 176)] refusals=[]
+block x.h@86 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_unnamed_ns_stay_z OK
+render zzh_q2_decltype_var_none: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_decltype_var_none: OK
+round 1: []
+x.h@46 AllMovers runs=[]
+a.cpp@84 AllMovers runs=[]
+
+RAW zzh_q2_decltype_var_none:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::di", "legacy::dj"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..155 body=64..154 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::di@86..104", "legacy::dj@105..132", "legacy::Z@133..153"] barriers=[]
+obs0 members a.cpp@84..120 body=102..119 path=["legacy"] inc=false skipped=false ["legacy::Mine@103..118"] barriers=[]
+block a.cpp@84 AllMovers runs=[] refusals=[]
+block x.h@46 AllMovers runs=[] refusals=[]
+
+VERDICT zzh_q2_decltype_var_none OK
+render zzh_q2_decltype_var_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_decltype_var_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(65, 85)]
+a.cpp@84 AllMovers runs=[]
+
+RAW zzh_q2_decltype_var_stay_y:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::di", "legacy::dj"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..155 body=64..154 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::di@86..104", "legacy::dj@105..132", "legacy::Z@133..153"] barriers=[]
+obs0 members a.cpp@84..120 body=102..119 path=["legacy"] inc=false skipped=false ["legacy::Mine@103..118"] barriers=[]
+stay legacy::Y [S3Policy]
+block a.cpp@84 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(65, 85)] refusals=[]
+
+VERDICT zzh_q2_decltype_var_stay_y OK
+render zzh_q2_decltype_var_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzh_q2_decltype_var_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@46 Mixed runs=[(133, 153)]
+a.cpp@84 AllMovers runs=[]
+
+RAW zzh_q2_decltype_var_stay_z:
+names: ["legacy::Mine", "legacy::Y", "legacy::Z", "legacy::di", "legacy::dj"]
+obs0 members x.h@14..45 body=31..44 path=["other"] inc=true skipped=false [] barriers=[]
+obs0 members x.h@46..155 body=64..154 path=["legacy"] inc=false skipped=false ["legacy::Y@65..85", "legacy::di@86..104", "legacy::dj@105..132", "legacy::Z@133..153"] barriers=[]
+obs0 members a.cpp@84..120 body=102..119 path=["legacy"] inc=false skipped=false ["legacy::Mine@103..118"] barriers=[]
+stay legacy::Z [S3Policy]
+block a.cpp@84 AllMovers runs=[] refusals=[]
+block x.h@46 Mixed runs=[(133, 153)] refusals=[]
+
+VERDICT zzh_q2_decltype_var_stay_z OK
+test zzh_q2_constructs ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.08s
+
+EXIT 0
+ALLDONE
