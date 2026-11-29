@@ -1836,9 +1836,90 @@ set site in order `uv row_count` followed by `row_count` sorted, deduplicated
 length-prefixed rows. A determinate unit (`cause == None`, after collisions
 and taints) with at least one site produces a `RelaxedUnit { class, key,
 digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
-order), returned for the groups the walk gives detail for. In WP-187's
-production configuration the site predicate is `false` for every node, so no
-`RelaxedUnit` is emitted and no verdict changes.
+order), returned for the groups the walk gives detail for.
+
+#### G-pat set sites, the operator join, Option 2 (`non_overloadable`), and Option A (`constraint_spine`) (WP-189)
+
+In production (`Relax::production` for step 1 post-image, `Relax::for_pre` for
+step 4 pre-image carrying step 1's used-namespace-rule `RelaxScope`), G-pat set
+sites are enabled when the declaration contains a namespace rule and that rule
+is used (`rule_use` non-zero) in the observer; when no namespace rule is used,
+no `RelaxedUnit` is emitted.
+
+- **Stage 1 — the join (`PatternNode::Expr` and `PatternNode::Oper`).**
+  - For `UnresolvedLookupExpr.b` and `Fact::Found`: not a site unless `aux & 1 != 0`
+    (ADL enabled), `expr_nns` is absent (unqualified), and no element of the set
+    is a `TemplateTemplateParm`. Joins to `PatternNode::Expr(expr)`.
+  - For `TemplateTables.oper_lookups` and `Fact::Oper`: joins to
+    `PatternNode::Oper(expr, 0)` (and `PatternNode::Oper(expr, 1)` for a binary
+    `CXXFoldExpr`; Kiln `spec/ast.md` §18.13.7).
+  - Every joined entry must carry `REF_DEPENDENT`, have no `entity`, and have a
+    `found_at_definition` set with `FOUND_ADL` whose canonicalized declaration
+    set (`ast.first(ast.strip_shadow(d))`) equals the walk's set. A candidate
+    failing the join or entry-set check stays strict (byte `0`) and increments
+    `digest.relax.sites.not_admitted`.
+- **S6 exclusions (KG3).** No set site is admitted inside a lambda's
+  `requires`-clause (template head or trailing) or inside an unevaluated
+  operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
+  `requires`-expression, `decltype`, `typeof(expr)`) in a generic lambda's body.
+  Candidates there stay strict and increment `digest.relax.sites.not_admitted`.
+- **Option 2 — `non_overloadable` operator expressions (KG2 interim).**
+  An `oper_lookups` candidate (`BinaryOperator`, `CompoundAssignOperator`,
+  `UnaryOperator`, or `CXXFoldExpr`; never `DependentCoawaitExpr`) with no
+  `PatternNode::Oper` is admitted with flag `non_overloadable` (counted
+  separately in `digest.relax.sites.non_overloadable`) iff every operand's
+  type, as written at the definition (unwrapping `ImplicitCastExpr`), after
+  stripping references and cv-qualifiers and desugaring type sugar (unwrapping
+  `Decltype`/`TypeOf` to their underlying type when non-dependent), has a
+  canonical form in the positive allowlist: concrete scalar `Builtin` (NOT
+  `Enum`, NOT `Dependent`, NOT `Void`/`Overload`/`BoundMember`/`Error`),
+  `Pointer`, `MemberPointer`, array (`ConstantArray`, `IncompleteArray`,
+  `VariableArray`, `DependentSizedArray`), or `Function`, whatever the template
+  arguments are (`[over.match.oper]/1`).
+  - Qualify: `T*`, `typename T::type*`, `T*&`, `decltype(sizeof(T))`.
+  - Do NOT qualify (stay strict): `T`, `typename T::type`, `decltype(expr)` of
+    a dependent expression, a placeholder (`auto` / `decltype(auto)` / CTAD),
+    an `Enum`, a class/record (`Record`), and any `Dependent` or unknown type.
+  - For a `CXXFoldExpr`, every written operand (the pattern operand, and the
+    init operand for a binary fold) must qualify.
+  - Admitted `non_overloadable` sites carry an empty `sel`, `rows = 1`
+    (vacuously witnessed), and **still go through conditions 1 and 2 on `elems`**
+    (`verify.md` §4 step 2r).
+- **Option A — `constraint_spine` logical operators (C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).**
+  A `BinaryOperator` with `BinaryOp::LAnd` or `BinaryOp::LOr` is admitted with
+  flag `constraint_spine` (counted separately in
+  `digest.relax.sites.constraint_spine`, distinct from `non_overloadable`) when
+  it lies on the unparenthesized top-level constraint spine — i.e., reached
+  from the root of a non-lambda `requires`-clause (template-head or trailing)
+  or a `concept` definition's `constraint-expression` through `LAnd`/`LOr`
+  nodes only. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
+  `RequiresExpr`) clears/stops the spine immediately. A fold `(T::v && ...)`
+  is an expression and stays strict; a lambda's `requires`-clause stays
+  excluded by S6. Admitted `constraint_spine` sites carry an empty `sel`,
+  `rows = 1`, and **still go through conditions 1 and 2 on `elems`**.
+- **`sel`, `rows`, `scoped`, and `hider`.**
+  - For each `SpecRef` row of a joined pattern site's entries, `sel` writes
+    `ref(spec)`, `kind` (`1` + `ref(strip_shadow(entity))` when `entity` is
+    present; `2` when `SPEC_BUILTIN`; `3` otherwise), and `flags`
+    (`bit 0 = REF_REWRITTEN`, `bit 1 = REF_REVERSED`), never `how` or
+    `found_at_definition`. Rows are sorted and deduplicated; `rows` counts
+    distinct rows of kind `1` or `2`.
+  - `scoped` per element of `elems`: `2` if the entity is a member of a
+    namespace a used namespace rule matches or produces (or nested in one),
+    `1` if it is a member of an enclosing namespace of one (including the
+    global namespace), `0` otherwise.
+  - `hider` is `true` iff some used namespace rule's namespace on the site's
+    lexical chain (stopping at the first scope that declares a visible
+    non-hidden-friend declaration of the site's name before the site in TU
+    order) declares the site's name before the site. Any `using namespace`
+    directive (other than Kiln's compiler-synthesized implicit directive for an
+    unnamed namespace, whose own explicit usings propagate to its parent) on
+    the traversed lexical chain before the site fails closed (`hider = false`).
+- **Strict-walk invariance.** Set-site joins during the walk are strictly
+  read-only; `sel`, `scoped`, `hider`, `stream'`, `list'`, `frame`, and
+  `relaxed` are finalized only after all strict outputs (`digests`, `counters`,
+  `causes`, `names`, `rule_use`, `made`, `fixed`, `rebuilt`, `existing_use`,
+  `owned_lists`) are frozen.
 
 **Proof that the relaxed encoding is one-to-one (node kind by node kind).**
 We show that equal `relaxed(U)` digests imply (up to BLAKE3 collision
@@ -2616,7 +2697,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
-| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187): set sites admitted, string sites admitted, candidates refused by the site predicate, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
+| `digest.relax.sites.sets`, `.non_overloadable`, `.constraint_spine`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted (total), subset admitted via Option 2 `non_overloadable`, subset admitted via Option A `constraint_spine`, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the

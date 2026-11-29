@@ -624,13 +624,9 @@ impl RuleScope {
         match non_inline {
             // The global namespace always encloses every rule's namespace.
             None => 1,
-            Some(ns) => {
-                if namespace_keys(ast, rules, ns).iter().any(|k| self.enclosing_keys.contains(k)) {
-                    1
-                } else {
-                    0
-                }
-            }
+            Some(ns) => u64::from(
+                namespace_keys(ast, rules, ns).iter().any(|k| self.enclosing_keys.contains(k)),
+            ),
         }
     }
 

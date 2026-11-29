@@ -90,11 +90,11 @@ pub(crate) struct UnitState {
     /// non-overloadable G-pat sites without a written-reference entry.
     pub current_decl: Option<DeclId>,
     /// S6 exclusion counters (`m4-trusted-base-gaps.md` §3.1, WP-189):
-    /// > 0 inside a lambda's `requires`-clause.
+    /// non-zero inside a lambda's `requires`-clause.
     pub s6_lambda_requires: u32,
-    /// > 0 inside a generic lambda's body.
+    /// Non-zero inside a generic lambda's body.
     pub s6_generic_lambda_body: u32,
-    /// > 0 inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
+    /// Non-zero inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
     /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
     pub s6_unevaluated: u32,
     /// `BinaryOp::LAnd` / `LOr` nodes on the unparenthesized top-level

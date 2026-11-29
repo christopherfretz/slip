@@ -5031,6 +5031,10 @@ fn wp187_step4_parse_options_and_production_invariance() {
 // - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 42
 //   carrying `rows >= 1`, and folding BOTH observers covers the header pattern!
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end two-observer verify_job, cross-observer witness fold, and conclude test"
+)]
 fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
     let dep = "namespace adl { struct S {}; int f(S) { return 7; } }\n\
                namespace acme { struct D {}; int f(D) { return 9; } }\n";

@@ -1673,7 +1673,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
   (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
+  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
 - The shard's optional sections appear in ascending id order after

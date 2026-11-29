@@ -4,6 +4,12 @@
 //! fold, and `pattern_unwitnessed` residue (`spec/digest.md` §8.1;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §3, §6.2; `docs/wp/WP-189.md`).
 
+#![allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "integration test suite with multi-case C++ fixtures"
+)]
+
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,11 +105,11 @@ struct PairSpec<'a> {
     removed_names: &'a [&'a str],
     /// Whether `post_files` is allowed to have parse errors (e.g. `s12-b-body`).
     allow_post_errors: bool,
-    /// Optional explicit override for RelaxTables (defaults to `from_written_refs`).
+    /// Optional explicit override for `RelaxTables` (defaults to `from_written_refs`).
     tables_override: Option<RelaxTables<'static>>,
 }
 
-impl<'a> PairSpec<'a> {
+impl PairSpec<'_> {
     fn base() -> Self {
         PairSpec {
             pre_files: &[],
@@ -1368,6 +1374,7 @@ fn s6_2_edited_include_shows_global_and_outer_rejected() {
 /// §6.2 `global-hidden-by-destination` AND `name-in-destination-off-chain`:
 /// 1. `::swap` in pre (`scoped == 1`), hidden by `acme::swap` on lexical chain in post -> accepted!
 /// 2. `acme::f` exists off-chain (site is in `stayer`), `::f` newly in set -> `hider == false` -> Changed!
+///
 /// Kills mutations: "`hider` read from the image that has the element" and "`hider` read over whole TU".
 #[test]
 fn s6_2_global_hidden_by_destination_and_off_chain() {
@@ -1916,12 +1923,12 @@ fn opt2_negative_non_overloadable_strict_and_cond12_enforced() {
     //    or `unrelated::operator!=` (scoped == 0) -> MUST be finding `changed`!
     //    Kills mutation: "Skip conditions 1 and 2 for admitted candidates".
     let global_ne_h = "struct G {}; bool operator!=(G, G) { return false; }\n";
-    let pre_c2 = r#"
+    let pre_c2 = r"
         namespace legacy {
             template <class T> bool ptr_ne(T* a, T* b) { return a != b; }
         }
         bool use(int* a, int* b) { return legacy::ptr_ne(a, b); }
-    "#;
+    ";
     let post_c2 = r#"
         #include "global_ne.h"
         namespace acme {
@@ -2095,10 +2102,10 @@ fn adversarial_hider_variants() {
     }
 
     // 5) Hider via macro expansion + `#include` before site -> `hider == true` (accepted)!
-    let macro_h = r#"
+    let macro_h = r"
         #define DECL_SWAP(T) struct T {}; void swap(T&, T&) {}
         namespace acme { DECL_SWAP(MacD) }
-    "#;
+    ";
     let pre_5 = format!("#include \"mac.h\"\n{pre_1a}");
     let post_5 = format!(
         "#include \"mac.h\"\n{}",
@@ -2254,7 +2261,7 @@ fn production_gpat_absent_tables_fail_closed() {
 // ===========================================================================
 
 /// Re-runs Stage 0 after Option 2 on a representative set of templates covering
-/// every §3.1 candidate kind (UnresolvedLookup, OperLookup, FactFound, FactOper,
+/// every §3.1 candidate kind (`UnresolvedLookup`, `OperLookup`, `FactFound`, `FactOper`,
 /// plus all Option 2 non-overloadable patterns) AND checks STOP #2 (zero
 /// accepted pairs without a namespace rule).
 #[test]
@@ -3032,7 +3039,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
         ),
         (
             "stl_ranges.cpp",
-            r#"
+            r"
             #include <ranges>
             #include <vector>
             #include <algorithm>
@@ -3043,7 +3050,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                 return std::accumulate(v.begin(), v.end(), 0);
             }
             namespace acme { void wp189_probe_anchor() {} }
-            "#,
+            ",
         ),
     ];
 
@@ -3151,10 +3158,8 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
 
     let total = total_set_sites + total_not_admitted;
     let joined = total_set_sites.saturating_sub(total_non_overloadable + total_constraint_spine);
-    let miss_pct =
-        if total == 0 { 0.0 } else { (total_not_admitted as f64) * 100.0 / (total as f64) };
     eprintln!(
-        "STAGE0_POST COMBINED_STDLIB: total={total} set_sites={total_set_sites} (joined={joined}, non_overloadable={total_non_overloadable}, constraint_spine={total_constraint_spine}) not_admitted={total_not_admitted} ({miss_pct:.4}%)",
+        "STAGE0_POST COMBINED_STDLIB: total={total} set_sites={total_set_sites} (joined={joined}, non_overloadable={total_non_overloadable}, constraint_spine={total_constraint_spine}) not_admitted={total_not_admitted}",
     );
     assert!(joined > 1000, "expected >1000 stdlib pattern-joined set sites, got {joined}");
     assert!(
@@ -3327,7 +3332,7 @@ fn opt_a_constraint_spine_positive_pairs_accepted_and_cond2_enforced() {
 ///   1. Fold of a class-typed value `(Ts::v && ...)` inside `requires`-clause
 ///      (kills Mutant A1: flag not cleared at fold);
 ///   2. Parenthesized `(T::v && T::w)` inside `requires`-clause
-///      (kills Mutant A1: flag not cleared at ParenExpr);
+///      (kills Mutant A1: flag not cleared at `ParenExpr`);
 ///   3. Negated `!(T::v && T::w)` inside `requires`-clause;
 ///   4. Outside constraints: `static_assert(T::v && T::w)` and
 ///      `if constexpr (T::v && T::w)` with class operands

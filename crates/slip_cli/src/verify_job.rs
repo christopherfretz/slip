@@ -738,6 +738,7 @@ fn spellings_section(
 /// without error).
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(

@@ -409,8 +409,8 @@ None blocks: each interim costs findings or residue, never a verdict.
 
 | Part | To |
 |---|---|
-| §1.1, §3.1, §3.2, §4.2 (candidates, `stream'`, `sel`, marked content) | `spec/digest.md` §8 (sets), §9 (a stringised literal); `spec/digest-kinds.md` §4.4 rule 6 and the rows `UnresolvedLookupExpr.b`, `oper_lookups`, `StringLiteral.a` |
-| §1.2, §3.3, §4.3 | `spec/verify.md` §4 (step 2r), §4.4 (notes `strings_changed`, `adl_closed`), §6 (kind `strings_changed`), §7.1 (`--strict-strings`, the report), §9.2, §9.3 (residue `pattern_unwitnessed`) |
+| §1.1, §3.1, §3.2, §4.2 (candidates, `stream'`, `sel`, marked content) | `spec/digest.md` §8 (sets — §1.1 landed WP-187; §3.1, §3.2, Option 2 `non_overloadable`, and Option A `constraint_spine` landed WP-189), §9 (a stringised literal); `spec/digest-kinds.md` §4.4 rule 6 and the rows `UnresolvedLookupExpr.b`, `oper_lookups` (landed WP-187/WP-189), `StringLiteral.a` |
+| §1.2, §3.3, §4.3 | `spec/verify.md` §4 (step 2r — §1.2 landed WP-187; §3.3 landed WP-189), §4.4 (notes `strings_changed`, `adl_closed`), §6 (kind `strings_changed`), §7.1 (`--strict-strings`, the report — `"patterns"` landed WP-189), §9.2, §9.3 (residue `pattern_unwitnessed`, `RSLT` v4 — landed WP-189) |
 | §1.3, `token_use.qualified` | `spec/model.md` §8 |
 | §2.1 | `spec/verify.md` §2, §2.3; `spec/edits.md` §4.2 (the piece), §6.2 |
 | §2.2, §2.3, §1.5 | `spec/landed/edits/WP-154.md` §1.7, §6.2, §6.6 as amendments, then with it to `spec/digest.md` |

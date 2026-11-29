@@ -52,6 +52,10 @@ pub struct SetElem {
 }
 
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent per-site flags: keep, hider, non_overloadable, constraint_spine"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelaxedSite {
     pub kind: SiteKind,

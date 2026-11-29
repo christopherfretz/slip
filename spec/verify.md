@@ -1245,7 +1245,7 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
-**Step 2r — relaxed pairs** (WP-187). After step 1a (when present) and before
+**Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
 `changed` (in `D`), each image has **exactly one unit** for `k` (multiplicity 1
@@ -1255,18 +1255,24 @@ neither image has an alternate for `k`, both units have a `RelaxedUnit`
 equal, and every site passes, then the pair is an **accepted difference**
 recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
 finding is emitted). A site passes when its strict payloads are equal; or it is
-a set site (`keep == false`) accepted with a used namespace rule in this
-observer, each side's `payload` matching `payload_digest(count ‖ sorted,
-unique elems.ref_bytes)`, and every differing element carrying a mapped key
-outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
-true in the lacking image); or it is a string site
-accepted with a namespace rule in the declaration, equal non-empty `marks`, and
-every claim holding in both parses of this observer. If every site passes yet
-no site's strict payloads differ, the strict digests could not have differed
-and comparison fails with `CompareError::RelaxedNoSiteDiff`. `verdict` ignores
-`Comparison::accepted`, as it ignores `notes`. Step 4, `removed`, `added`,
-`indeterminate`, the one-sided derived rules, and §4.1 (`G` computed from
-strict sums) are untouched.
+a set site (`keep == false`) accepted under **condition 1** (a namespace rule
+with non-zero `rule_use` in this observer) and **condition 2** (each side's
+`payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
+and every differing element carrying a mapped key outside `created` and having
+`scoped == 2` or (`scoped == 1` with `hider` true on the lacking image's
+lexical chain, failing closed on any `using namespace` directive on that chain;
+applies identically to `non_overloadable` and `constraint_spine` sites,
+`digest.md` §8.1)); or it is a string site accepted with a namespace rule in
+the declaration, equal non-empty `marks`, and every claim holding in both
+parses of this observer. If every site passes yet no site's strict payloads
+differ, the strict digests could not have differed and comparison fails with
+`CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
+frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
+observers with different specialisations share one `pattern` key for the
+cross-observer witness fold (§9.3). `verdict` ignores `Comparison::accepted`,
+as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
+one-sided derived rules, and §4.1 (`G` computed from strict sums) are
+untouched.
 
 **Why a derived unit on one side only is not a difference, unless it is
 emitted.** A derived unit exists because something demanded it
@@ -2971,6 +2977,21 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Definition-context found sets accepted by G-pat (`adl_closed`, WP-189).**
+  Where step 2r accepts a template pattern whose definition-context lookup set
+  differed under a used namespace rule (§4 step 2r), `sel` proves that every
+  specialisation instantiated in any observer of the run selected the same
+  entity (or built-in) with the same C++20 rewritten/reversed flags, and the
+  cross-observer witness fold (§9.3) requires every changed set site to have
+  at least one witnessed selection row somewhere in the run (otherwise
+  `pattern_unwitnessed` residue). It does **not** show that a hypothetical
+  instantiation outside the run (with an argument type whose ADL does not find
+  the same overload, or for which an overload in the moved/destination
+  namespace becomes a better match) would bind identically (`notes/m4-trusted-base-gaps.md`
+  §3.4, `adl_closed`). For `non_overloadable` and `constraint_spine` sites
+  (`digest.md` §8.1), ISO C++ (`[over.match.oper]/1`, `[temp.constr.op]/1`)
+  guarantees no user-defined operator can be selected for any template
+  arguments, while condition 2 still guards against non-rule-scoped set changes.
 - **Dependent tokens not witnessed in a matched unit** (WP-154). A
   declared `Token` (§2) excuses only the spelling of the dependent name
   at that post-image byte range, and is vouched in an observer only when
@@ -3590,6 +3611,21 @@ not reported until the observer verifies; the run is not verified
 meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 `rejected`) has no `rule_use` to fold.
 
+**Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
+Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
+matching `rule_use` and `spellings`), each `Accepted` entry of section 42 with
+non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+(per changed site, over the whole run, independent of observer order). A site
+is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
+`(pattern, index)`. Any changed site whose folded `rows == 0` across every
+observer of the run is recorded in `Report::patterns().unwitnessed` as an
+`UnwitnessedPattern { key, file, name, index }` (strictly ascending by `(key,
+index, file, name)`). Unwitnessed pattern sites are **residue** of category
+`dependent`, reason `pattern_unwitnessed`: `slip_verify::conclude` sets
+`State::VerifiedWithResidue` (never `State::Verified`), carries
+`unwitnessed_patterns` in `RSLT` version 4 (`edits.md` §8.5), and requires
+`--allow-residue` to apply.
+
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`: every member and line of
@@ -3607,6 +3643,8 @@ the M1 document. Members added, each present only when it applies:
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
                                                            when Declared.files has a rebuilt entry or a hint exists; after "agreement"
 "spellings": …                                             §10.5
+"patterns": { "pairs": <n>, "sites": <n>,                  only when pairs > 0 (WP-189)
+              "unwitnessed": [ { "key": <id>, "file": <path>, "name": <str>, "index": <n> }, … ] }
 ```
 
 `stale` is sorted by `(rule, the observer's position in the plan)` and
@@ -3635,6 +3673,8 @@ rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
+pattern differences accepted: <pairs> pair(s), <sites> changed site(s), <unwitnessed> unwitnessed    only when pairs > 0 (WP-189)
+  unwitnessed pattern: <name> #<index> @ <file>             at most 100, then `unwitnessed pattern: <n> more (see the report)`
 ```
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`

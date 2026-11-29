@@ -1116,6 +1116,10 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
 /// reports `"patterns"` JSON + text line, drives `conclude` to
 /// `VerifiedWithResidue`, and requires `--allow-residue` in `permits`.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies per-site unwitnessed residue, JSON/text report, conclude state, and --allow-residue gating"
+)]
 fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
     use slip_model::formats::content_id;
     use slip_model::overlay::Overlay;

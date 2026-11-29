@@ -258,18 +258,22 @@ pub(crate) fn left_out_of_arg(w: &mut Walk<'_>, s: &mut Stream, a: TemplateArg, 
 /// The end of a unit stream: when the unit's spellings hold a non-empty
 /// set, `count` and per fact its kind tag and payload, in walk order; else
 /// nothing (digest-kinds §4.4 "Spellings").
+#[allow(
+    clippy::too_many_lines,
+    reason = "single sequential dispatch over Fact variants for strict, predicate-relaxed, and production-relaxed fact lists"
+)]
 pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
     let facts = std::mem::take(&mut w.unit.facts);
     let due = std::mem::take(&mut w.unit.facts_due);
     let relax_prod =
         w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id() && ur.is_production());
-    let relax_pred =
+    let relax_predicate =
         w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id() && !ur.is_production());
     if !due {
         if !facts.is_empty() {
             if relax_prod {
                 record_pending_undue_list(w, &facts);
-            } else if relax_pred {
+            } else if relax_predicate {
                 write_relaxed_undue_list(w, s, &facts);
             }
         }
@@ -291,7 +295,7 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
             });
         }
     }
-    let mut list_prime = relax_pred.then(|| {
+    let mut list_prime = relax_predicate.then(|| {
         let mut e = slip_model::wire::Encoder::new();
         e.count(facts.len());
         e

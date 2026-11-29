@@ -487,6 +487,10 @@ pub(crate) enum UnitRelaxOut {
 /// Per-unit relaxed recorder held in `UnitState::relax` while a unit's own
 /// stream is written.
 #[derive(Clone, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "per-unit relaxed recording state separates mode and stream/list/pending presence flags"
+)]
 pub(crate) struct UnitRelax {
     /// Identity of the unit's own `Stream` (hashed with `UNIT_TAG`). Any nested
     /// stream (type digest, key, profile, sorted sub-stream, scratch) has a
@@ -964,6 +968,10 @@ impl Walk<'_> {
 /// Finalizes all relaxed units at the end of `walk::run_relaxed`, AFTER all
 /// strict outputs (`digests`, `counters`, `causes`, `names`, `rule_use`,
 /// `made`, `fixed`, `rebuilt`, `existing_use`, `owned_lists`) are frozen.
+#[allow(
+    clippy::too_many_lines,
+    reason = "post-walk relaxed unit collection keeps strict-invariance isolation and counter emission in one sequential pass"
+)]
 pub(crate) fn collect_relaxed(
     w: &mut Walk<'_>,
     written: &[Written],
@@ -1089,6 +1097,10 @@ pub(crate) fn collect_relaxed(
     (units, missing, relax_scope)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "single sequential splice of stream', list', and sel preserving exact site order"
+)]
 fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,

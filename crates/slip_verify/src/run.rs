@@ -1587,48 +1587,52 @@ impl Report {
         // fold section 42 (`relaxed`) over verified and mismatch shards,
         // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
-            let mut observer_had_patterns = false;
-            for a in relaxed {
-                if a.changed.is_empty() {
-                    continue;
-                }
-                observer_had_patterns = true;
-                self.patterns.accepted_keys.insert(a.key);
-                self.patterns.pairs = self.patterns.pairs.saturating_add(1);
-                self.patterns.sites = self.patterns.sites.saturating_add(a.changed.len() as u64);
-                for cs in &a.changed {
-                    let witnessed = cs.rows >= 1;
-                    match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
-                        Some(entry) => {
-                            entry.witnessed |= witnessed;
-                            if index < entry.first_at {
-                                entry.first_at = index;
-                                entry.key = a.key;
-                                entry.file.clone_from(&a.file);
-                                entry.name.clone_from(&a.name);
-                            }
+            self.fold_relaxed_patterns(index, relaxed);
+        }
+        Ok(())
+    }
+
+    fn fold_relaxed_patterns(&mut self, index: u64, relaxed: &[slip_model::relaxed::Accepted]) {
+        let mut observer_had_patterns = false;
+        for a in relaxed {
+            if a.changed.is_empty() {
+                continue;
+            }
+            observer_had_patterns = true;
+            self.patterns.accepted_keys.insert(a.key);
+            self.patterns.pairs = self.patterns.pairs.saturating_add(1);
+            self.patterns.sites = self.patterns.sites.saturating_add(a.changed.len() as u64);
+            for cs in &a.changed {
+                let witnessed = cs.rows >= 1;
+                match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
+                    Some(entry) => {
+                        entry.witnessed |= witnessed;
+                        if index < entry.first_at {
+                            entry.first_at = index;
+                            entry.key = a.key;
+                            entry.file.clone_from(&a.file);
+                            entry.name.clone_from(&a.name);
                         }
-                        None => {
-                            self.patterns.by_site.insert(
-                                (a.pattern, cs.index),
-                                PatternSite {
-                                    key: a.key,
-                                    file: a.file.clone(),
-                                    name: a.name.clone(),
-                                    index: cs.index,
-                                    witnessed,
-                                    first_at: index,
-                                },
-                            );
-                        }
+                    }
+                    None => {
+                        self.patterns.by_site.insert(
+                            (a.pattern, cs.index),
+                            PatternSite {
+                                key: a.key,
+                                file: a.file.clone(),
+                                name: a.name.clone(),
+                                index: cs.index,
+                                witnessed,
+                                first_at: index,
+                            },
+                        );
                     }
                 }
             }
-            if observer_had_patterns {
-                self.patterns.observers = self.patterns.observers.saturating_add(1);
-            }
         }
-        Ok(())
+        if observer_had_patterns {
+            self.patterns.observers = self.patterns.observers.saturating_add(1);
+        }
     }
 
     /// Folds one note of the observer at plan position `index` into the
