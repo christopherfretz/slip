@@ -4327,6 +4327,29 @@ fn fr6_greater_formed_by_the_edit_refused() {
     let ge = vec![rep(q, q + 1, vec![fr5_cp(0, gt, gt + 1), fr5_lit("=")])];
     let af = vec![ins(gt + 1, Side::After, 0, (gt, gt + 1), lit("/*INS*/"))];
     fr4_refused("recheck-ge", f, ge, af, 0, FR6_POST);
+    // One piece, its bytes apart: a deletion joins `>` and `>` (or `=`)
+    // of the file's own text, with the run at the join, at the root and
+    // through an identity copy of the line.
+    for (name, pre) in [("del-gg", "int v = 8 > X > 1;\n"), ("del-ge", "bool v = 8 > X = 1;\n")] {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let g = fr3_find(pre, "> X");
+        let h = fr3_find(pre, "X ") + 2;
+        let del = rep(g + 1, h, vec![]);
+        let (img, _) = fr3_image(f, vec![del.clone()], vec![], 0).unwrap();
+        assert!(String::from_utf8_lossy(&img).contains("8 >"), "{name}");
+        let line = (0, pre.len() as u64 - 1);
+        for side in [Side::Before, Side::After] {
+            let ie = match side {
+                Side::Before => ins(h, side, 0, (h, h + 1), lit("/*INS*/")),
+                Side::After => ins(g + 1, side, 0, (g, g + 1), lit("/*INS*/")),
+            };
+            for wrap in [vec![], fr3_nest(0, &[line])] {
+                let mut edits = wrap;
+                edits.push(del.clone());
+                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR6_POST);
+            }
+        }
+    }
 }
 
 /// FR6 WA-1, the controls: Kiln's split of a `>>` closing two template
