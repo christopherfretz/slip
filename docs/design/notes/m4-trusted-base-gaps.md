@@ -158,7 +158,12 @@ A set candidate (§1.1) is a **set site** when all hold:
 
 Outside the payload every byte of the node is strict: its tag, the ADL bit, the name or the operator, that no qualifier is there, the explicit arguments, the operands, the presence bit of an operator's set. A closed set (`N::f(t)`, `(f)(t)`) that no token declares, a member lookup, a node Kiln did not join, a set inside a key, a type digest, a candidate stream or a constant are never sites.
 
-`elems` of a site: its elements' references as the walk writes them, each with `scoped`, from the namespace `N` the entity is a member of (through classes and inline namespaces) and the rules of `Relax.rules` **used in this observer** (the step-1 walk decides when it ends, by its own use counts; the step-4 walk is given the used rules): `2` when `N` is a namespace a used rule matches or produces, or is nested in one; else `1` when `N` encloses one (the global namespace always does); else `0`. `hider` of a site: at the end of this image's translation unit, a namespace a used rule matches or produces, or one nested in it, has a member with the site's name (the identifier, or the operator's name), **and that namespace is on the site's lexical chain**: it encloses the site, and the member is declared before the site in this image (coordinator's ruling on revision 2). A using-directive or using-declaration on the chain between the site and that namespace makes `hider` false (fail closed), and so does a site whose chain the walk cannot name.
+`elems` of a site: its elements' references as the walk writes them, each with `scoped`, from the namespace `N` the entity is a member of (through classes and inline namespaces) and the rules of `Relax.rules` **used in this observer** (the step-1 walk decides when it ends, by its own use counts, and also carries `moved_keys` — the mapped keys of entities that genuinely moved into a destination namespace in step 1 — to step 4; the step-4 walk is given the used rules, `moved_keys`, and the run's file ownership):
+- `2` when (in post) `N` is a destination (`matched`) namespace of a used rule, or nested in one (covering both movers and existing destination members); or (in pre) `N` is a source (`produced`) namespace of a used rule, or nested in one, **and** the entity is owned (not read-only) in pre **and** actually moved into a destination namespace in post (`moved_keys`);
+- else `1` when the entity is a non-moving member of a source namespace (read-only dependency member, or owned-but-pinned/unmoved/existing in post — WP-189 FR1 MF1 / WA1), a destination-only member disappearing from pre, or a member of a namespace that encloses a rule's namespace (the global namespace always does);
+- else `0`.
+
+`hider` of a site: at the end of this image's translation unit, a namespace a used rule matches or produces, or one nested in it, has a member with the site's name (the identifier, or the operator's name), **and that namespace is on the site's lexical chain**: it encloses the site, and the member is declared before the site in this image (coordinator's ruling on revision 2). A using-directive or using-declaration on the chain between the site and that namespace makes `hider` false (fail closed), and so does a site whose chain the walk cannot name.
 
 ### 3.2 The selections: `sel`
 
@@ -166,25 +171,29 @@ Outside the payload every byte of the node is strict: its tag, the ADL bit, the 
 
 ```
 row := ref(spec)                            as `write_ref` writes a reference from this unit, under the walk's rules
+       uv slot                              `PatternNode` slot (`0` for `Expr` or `Oper(_, 0)`, `1` for `Oper(_, 1)`; SF3)
        uv kind                              1 an entity; 2 `SPEC_BUILTIN`; 3 none (`UNRESOLVED`, or no entity)
        ref(entity)                          kind 1 only; through `Ast::strip_shadow` and `Walk::entity` (154 §6.6 step 1)
        uv flags                             bit 0 `REWRITTEN`, bit 1 `REVERSED`
 ```
 
-`how`, `found`, `adl` and `udir` are not written: a callee that ordinary lookup found before and only ADL (or a qualifier) finds now is the same selection. `rows` of a site is the number of its rows of kind 1 or 2. Equal `sel` says: at every set site, the two images have rows for the same specialisations, selecting the same entity (or both a built-in, or both nothing).
+`how`, `found`, `adl` and `udir` are not written: a callee that ordinary lookup found before and only ADL (or a qualifier) finds now is the same selection. `rows` of a site is the number of its rows of kind 1 or 2. Equal `sel` says: at every set site, the two images have rows for the same specialisations and slots, selecting the same entity (or both a built-in, or both nothing).
 
 ### 3.3 The rule, the witness, residue
 
 A set site whose payloads differ (never a `keep` site) is accepted by step 2r when:
 
 1. **a namespace rule is used in this observer**: its count in this job's `rule_use` is above 0 (MF2; an unused rule still "cannot make a comparison equal", `spec/verify.md` §9.2);
-2. **every element that is in one image's `elems` and not in the other's has a key that is not in `created`, and `scoped` 2, or `scoped` 1 with `hider` true in the image that lacks it** (the hiding case: the name is also declared in a matched or produced namespace, so the chain stopped there). A mover has `scoped` 2, and so has a function of the destination. An element of a namespace that only encloses them, the global one included, passes in the hiding case alone: one that an edited include newly shows is a real change of the definition-context set for every instantiation, and the pair is `changed`. So is a new entity (`created`) and an entity of an unrelated namespace (`scoped` 0).
+2. **every element that is in one image's `elems` and not in the other's has a key that is not in `created`, and `scoped` 2, or `scoped` 1 with `hider` true in the image that lacks it** (the hiding case: the name is also declared in a matched or produced namespace, so the chain stopped there). A mover has `scoped` 2, and so has a function of the destination. A non-moving member of the source namespace (read-only dependency member or owned-but-pinned/unmoved member) has `scoped` 1 (MF1 / WA1) and passes in the hiding case alone. An element of a namespace that only encloses them, the global one included, passes in the hiding case alone: one that an edited include newly shows is a real change of the definition-context set for every instantiation, and the pair is `changed`. So is a new entity (`created`) and an entity of an unrelated namespace (`scoped` 0).
 
-The witness is **per changed site and over the run** (MF3, S1). `slip_verify::run` groups the accepted entries by `pattern` (the non-site bytes and both images' set payloads; no rows in it, so every observer of one header pattern has the same); for each `(pattern, index)` in `changed`: **witnessed** if some observer has `rows >= 1` there, else **unwitnessed**. An unwitnessed site is a residue entry of category `dependent`, reason `pattern_unwitnessed` (key, file, name, index): the run is `verified_with_residue`, and 154's `--allow-residue` applies (MF4). In one observer a changed site with no row is 154's "not instantiated here"; another observer's row at the same `(pattern, index)` covers it.
+The witness is **per changed site and over the run** (MF3, S1). `slip_verify::run` groups the accepted entries by `pattern` (the non-site bytes and both images' set payloads; no rows in it, so every observer of one header pattern has the same); for each `(pattern, index)` in `changed`: **witnessed** if some observer has `rows >= 1` there, else **unwitnessed**. An unwitnessed site is a residue entry of category `dependent`, reason `pattern_unwitnessed` (key, file, name, index): the run is `verified_with_residue`, and 154's `--allow-residue` applies (MF4). In one observer a changed site with no row is 154's "not instantiated here"; another observer's row at the same `(pattern, index)` covers it. Every distinct accepted pattern key also emits a per-key **`pattern_accepted`** note (SF4: all keys in JSON `"patterns"."notes"`, up to 100 lines in text) so outside-run destination-overload exposure is visible per key (not labeled `adl_closed`, which belongs to G-dep `QToken`s).
 
 ```
-"patterns": { "accepted": <n keys>, "pairs": <n>, "sites": <n>, "unwitnessed": [ { "key", "file", "name", "index" }, … ] }
+"patterns": { "accepted": <n keys>, "pairs": <n>, "sites": <n>,
+              "notes": [ { "key", "file", "name", "observers", "sites" }, … ],
+              "unwitnessed": [ { "key", "file", "name", "index" }, … ] }
 pattern differences accepted <n> in <n> observers, sites <n>, unwitnessed <n>
+note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))
 ```
 
 ### 3.4 Soundness
@@ -198,7 +207,8 @@ pattern differences accepted <n> in <n> observers, sites <n>, unwitnessed <n>
 - **A selection in an instantiation no observer has** is not shown; with no row at all the site is residue.
 - **Rows keyed by a template** (a concept, an alias template: one row per distinct resolution): `sel` compares the set of resolutions; the outcome each use got is in the unit that asked.
 - **Assumed of Kiln**, as 154's A0 to A2: a row's entity is what the instantiation selected; rows are a function of the program, not of instantiation order (§18.9.1); a row exists exactly when the instantiation reached the token (§18.13.6). Where the last is known not to hold, the place is not a site (§3.1).
-- **An enclosing namespace's function that an edited include newly shows**: `scoped` 1, and the image that lacks it declares no such name in a rule's namespace: `changed`. A global `swap` that the destination's `swap` hides after the move: `hider` is true in the post-image, accepted, and `sel` compares every observed selection. **Limit of condition 2**: an existing function *of the destination* newly shown has `scoped` 2 and is accepted with a witness for the others; `hider` reads the site's lexical chain, not the whole translation unit (coordinator's ruling), so a name declared in a rule's namespace that is not on the chain does not make the case a hiding one: `name-in-destination-off-chain` is a test (`changed`), and a mutation reads `hider` over the whole translation unit.
+- **An enclosing namespace's function that an edited include newly shows**: `scoped` 1, and the image that lacks it declares no such name in a rule's namespace: `changed`. A global `swap` that the destination's `swap` hides after the move: `hider` is true in the post-image, accepted, and `sel` compares every observed selection. **Non-moving source-namespace members (MF1 / WA1)**: a read-only dependency member or an owned-but-pinned/unmoved member of the source namespace never moves, gets `scoped` 1, and is refused (`changed`) when the post-image has no hider (preventing outside-run rebinding to a global/third-namespace overload or post-image compile failure). **Limit of condition 2 (`pattern_accepted`, WA2)**: an existing function *of the destination* newly shown has `scoped` 2 and is accepted with a witness for the others and a per-key `pattern_accepted` note; `hider` reads the site's lexical chain, not the whole translation unit (coordinator's ruling), so a name declared in a rule's namespace that is not on the chain does not make the case a hiding one: `name-in-destination-off-chain` is a test (`changed`), and a mutation reads `hider` over the whole translation unit.
+- **Option A (`constraint_spine`) boundary (N2, N3)**: by `[temp.constr.normal]/1`, the normal form of `(E)` is the normal form of `E` (parentheses do not make a conjunction atomic); Option A stops at `ParenExpr` as a conservative syntactic boundary, while `!`, calls, casts, and fold expressions `(T::v && ...)` genuinely enter atomic constraints (folds stay strict for pre-P2963 soundness too, N2).
 
 ## 4. G-str: an edited argument that is also stringised
 
@@ -410,12 +420,12 @@ None blocks: each interim costs findings or residue, never a verdict.
 | Part | To |
 |---|---|
 | §1.1, §3.1, §3.2, §4.2 (candidates, `stream'`, `sel`, marked content) | `spec/digest.md` §8 (sets — §1.1 landed WP-187; §3.1, §3.2, Option 2 `non_overloadable`, and Option A `constraint_spine` landed WP-189), §9 (a stringised literal); `spec/digest-kinds.md` §4.4 rule 6 and the rows `UnresolvedLookupExpr.b`, `oper_lookups` (landed WP-187/WP-189), `StringLiteral.a` |
-| §1.2, §3.3, §4.3 | `spec/verify.md` §4 (step 2r — §1.2 landed WP-187; §3.3 landed WP-189), §4.4 (notes `strings_changed`, `adl_closed`), §6 (kind `strings_changed`), §7.1 (`--strict-strings`, the report — `"patterns"` landed WP-189), §9.2, §9.3 (residue `pattern_unwitnessed`, `RSLT` v4 — landed WP-189) |
+| §1.2, §3.3, §4.3 | `spec/verify.md` §4 (step 2r — §1.2 landed WP-187; §3.3 landed WP-189), §4.4 (notes `strings_changed`, `adl_closed`, `pattern_accepted`), §6 (kind `strings_changed`), §7.1 (`--strict-strings`, the report — `"patterns"` + `pattern_accepted` notes landed WP-189), §9.2, §9.3 (residue `pattern_unwitnessed`, `RSLT` v4 — landed WP-189) |
 | §1.3, `token_use.qualified` | `spec/model.md` §8 |
 | §2.1 | `spec/verify.md` §2, §2.3; `spec/edits.md` §4.2 (the piece), §6.2 |
 | §2.2, §2.3, §1.5 | `spec/landed/edits/WP-154.md` §1.7, §6.2, §6.6 as amendments, then with it to `spec/digest.md` |
 | §4.2 spans and the guard | `spec/edits.md` §7.1; `spec/verify.md` §5.3 |
-| §3.4 and §4.4 "does not show", `adl_closed` | `spec/verify.md` §8 |
+| §3.4 (`pattern_accepted`) and §4.4 "does not show", `adl_closed` (G-dep) | `spec/verify.md` §8 |
 
 ## 10. Rulings taken, and what stays open
 

@@ -984,6 +984,14 @@ pub(crate) fn collect_relaxed(
         return (Vec::new(), Vec::new(), None);
     };
 
+    // Save walk counters/state for belt-and-suspenders hygiene while collecting
+    // moved keys and finalizing pending sites (all strict outputs are already
+    // frozen).
+    let saved_unit = w.take_unit();
+    let saved_bytes = w.bytes;
+    let saved_op_refs = w.op_refs;
+    let saved_names = w.names_off();
+
     // Determine `RuleScope` and optional `RelaxScope` to pass from step 1 to step 4.
     let (rule_scope, relax_scope) = if cfg.predicate.is_some() {
         (None, None)
@@ -998,7 +1006,7 @@ pub(crate) fn collect_relaxed(
             .filter(|r| r.kind == KeyKind::Namespace)
             .cloned()
             .collect();
-        let (rs, carry) = RuleScope::from_post(w.ast, w.rules, used_ns_rules);
+        let (rs, carry) = RuleScope::from_post(w, used_ns_rules);
         (Some(rs), Some(carry))
     } else {
         (None, None)
@@ -1028,13 +1036,6 @@ pub(crate) fn collect_relaxed(
         } else {
             None
         };
-
-    // Save walk counters/state for belt-and-suspenders hygiene while finalizing
-    // pending sites (all strict outputs are already frozen).
-    let saved_unit = w.take_unit();
-    let saved_bytes = w.bytes;
-    let saved_op_refs = w.op_refs;
-    let saved_names = w.names_off();
 
     let mut finalized: Vec<(usize, RelaxedDraft)> = Vec::new();
     for i in candidates {
@@ -1254,7 +1255,7 @@ fn finalize_set_site(
         }
         let ref_bytes = one.as_bytes().to_vec();
         let key = extract_unit_key(&ref_bytes);
-        let scoped = rule_scope.scoped_of_entity(w.ast, w.rules, d);
+        let scoped = rule_scope.scoped_of_entity(w, d, key);
         elems.push(SetElem { ref_bytes, key, scoped });
     }
     elems.sort_by(|a, b| a.ref_bytes.cmp(&b.ref_bytes));
@@ -1275,7 +1276,7 @@ fn finalize_set_site(
     match join {
         SetJoin::Pattern { entries, site_name } => {
             let (sel_rows, rows) = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
-            let hider = entries.first().is_some_and(|&id| {
+            let hider = entries.first().is_some_and(|&(_, id)| {
                 rule_scope.hider_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
             });
             Some((

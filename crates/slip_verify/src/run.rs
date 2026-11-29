@@ -527,10 +527,35 @@ struct PatternSite {
     first_at: u64,
 }
 
+/// Folded per-key note state for one accepted G-pat pattern key across the run
+/// (`spec/verify.md` §7.1, §8 `pattern_accepted`; WP-189 SF4).
+#[derive(Clone, Debug)]
+struct PatternKeyEntry {
+    file: Vec<u8>,
+    name: String,
+    observers: u64,
+    sites: u64,
+    first_at: u64,
+}
+
+/// Per-key note for a template pattern accepted via G-pat (`spec/verify.md`
+/// §7.1, §8 `pattern_accepted`; WP-189 SF4), emitted so a reader sees every
+/// pattern key to which the outside-run destination-overload limit applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedPatternNote {
+    pub key: Digest,
+    pub file: Vec<u8>,
+    pub name: String,
+    /// Number of folded observers that accepted this pattern key.
+    pub observers: u64,
+    /// Number of changed set sites on this pattern key (maximum across observers).
+    pub sites: u64,
+}
+
 /// Cross-observer fold of section 42 accepted pattern differences (`WP-189`).
 #[derive(Clone, Debug, Default)]
 struct PatternsFold {
-    accepted_keys: BTreeSet<Digest>,
+    accepted_keys: BTreeMap<Digest, PatternKeyEntry>,
     observers: u64,
     pairs: u64,
     sites: u64,
@@ -540,7 +565,7 @@ struct PatternsFold {
 }
 
 /// Summary of accepted G-pat pattern differences over a verify run
-/// (`spec/verify.md` §7.1, §9.3; `m4-trusted-base-gaps.md` §3.3; WP-189).
+/// (`spec/verify.md` §7.1, §8, §9.3; `m4-trusted-base-gaps.md` §3.3; WP-189).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PatternsReport {
     /// Number of distinct pattern keys accepted via step 2r.
@@ -551,6 +576,9 @@ pub struct PatternsReport {
     pub pairs: u64,
     /// Total changed set sites across those records.
     pub sites: u64,
+    /// Per-key `pattern_accepted` notes for every distinct accepted pattern key,
+    /// strictly ascending by `(file, name, key)` (WP-189 SF4).
+    pub notes: Vec<AcceptedPatternNote>,
     /// Changed set sites with `rows == 0` in every observer that accepted that
     /// `(pattern, index)` (`pattern_unwitnessed` residue), strictly ascending
     /// by `(key, index, file, name)`.
@@ -918,14 +946,31 @@ impl Report {
         self.ownership.as_ref()
     }
 
-    /// Cross-observer summary of accepted G-pat pattern differences and
-    /// unwitnessed changed set sites (`spec/verify.md` §7.1, §9.3; WP-189).
+    /// Cross-observer summary of accepted G-pat pattern differences, per-key
+    /// `pattern_accepted` notes, and unwitnessed changed set sites
+    /// (`spec/verify.md` §7.1, §8, §9.3; WP-189).
     pub fn patterns(&self) -> PatternsReport {
+        let mut notes: Vec<AcceptedPatternNote> = self
+            .patterns
+            .accepted_keys
+            .iter()
+            .map(|(&key, e)| AcceptedPatternNote {
+                key,
+                file: e.file.clone(),
+                name: e.name.clone(),
+                observers: e.observers,
+                sites: e.sites,
+            })
+            .collect();
+        notes.sort_by(|a, b| {
+            a.file.cmp(&b.file).then_with(|| a.name.cmp(&b.name)).then_with(|| a.key.cmp(&b.key))
+        });
         PatternsReport {
             accepted: self.patterns.accepted_keys.len() as u64,
             observers: self.patterns.observers,
             pairs: self.patterns.pairs,
             sites: self.patterns.sites,
+            notes,
             unwitnessed: self.unwitnessed_patterns(),
         }
     }
@@ -1594,14 +1639,43 @@ impl Report {
 
     fn fold_relaxed_patterns(&mut self, index: u64, relaxed: &[slip_model::relaxed::Accepted]) {
         let mut observer_had_patterns = false;
+        let mut seen_keys: BTreeSet<Digest> = BTreeSet::new();
         for a in relaxed {
             if a.changed.is_empty() {
                 continue;
             }
             observer_had_patterns = true;
-            self.patterns.accepted_keys.insert(a.key);
+            let site_count = a.changed.len() as u64;
+            let first_in_observer = seen_keys.insert(a.key);
+            match self.patterns.accepted_keys.get_mut(&a.key) {
+                Some(entry) => {
+                    if first_in_observer {
+                        entry.observers = entry.observers.saturating_add(1);
+                    }
+                    entry.sites = entry.sites.max(site_count);
+                    if index < entry.first_at
+                        || (index == entry.first_at && entry.name.is_empty() && !a.name.is_empty())
+                    {
+                        entry.first_at = index;
+                        entry.file.clone_from(&a.file);
+                        entry.name.clone_from(&a.name);
+                    }
+                }
+                None => {
+                    self.patterns.accepted_keys.insert(
+                        a.key,
+                        PatternKeyEntry {
+                            file: a.file.clone(),
+                            name: a.name.clone(),
+                            observers: 1,
+                            sites: site_count,
+                            first_at: index,
+                        },
+                    );
+                }
+            }
             self.patterns.pairs = self.patterns.pairs.saturating_add(1);
-            self.patterns.sites = self.patterns.sites.saturating_add(a.changed.len() as u64);
+            self.patterns.sites = self.patterns.sites.saturating_add(site_count);
             for cs in &a.changed {
                 let witnessed = cs.rows >= 1;
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
@@ -1948,6 +2022,19 @@ impl Report {
 
     fn patterns_json(&self) -> Value {
         let p = self.patterns();
+        let notes = p
+            .notes
+            .iter()
+            .map(|n| {
+                obj(vec![
+                    ("key", digest(&n.key)),
+                    ("file", bytes(&n.file)),
+                    ("name", Value::Str(n.name.clone())),
+                    ("observers", uv(n.observers)),
+                    ("sites", uv(n.sites)),
+                ])
+            })
+            .collect();
         let unwitnessed = p
             .unwitnessed
             .iter()
@@ -1964,6 +2051,7 @@ impl Report {
             ("accepted", uv(p.accepted)),
             ("pairs", uv(p.pairs)),
             ("sites", uv(p.sites)),
+            ("notes", Value::Array(notes)),
             ("unwitnessed", Value::Array(unwitnessed)),
         ])
     }
@@ -2366,7 +2454,9 @@ impl Report {
         out
     }
 
-    /// The lines of §7.1 `patterns`, when any pattern difference was accepted.
+    /// The lines of §7.1 `patterns`, when any pattern difference was accepted:
+    /// summary counts, per-key `pattern_accepted` notes (WP-189 SF4, at most
+    /// [`TEXT_MAX`], then how many more), and any unwitnessed site lines.
     fn patterns_text(&self, out: &mut String) {
         if self.patterns.pairs == 0 {
             return;
@@ -2380,6 +2470,39 @@ impl Report {
             p.sites,
             p.unwitnessed.len()
         );
+        for n in p.notes.iter().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "note: pattern_accepted: {} @ {} ({} observer(s), {} site(s))",
+                text(&n.name),
+                path(&n.file),
+                n.observers,
+                n.sites
+            );
+        }
+        if p.notes.len() > TEXT_MAX {
+            let _ = writeln!(
+                out,
+                "note: pattern_accepted: {} more (see the report)",
+                p.notes.len() - TEXT_MAX
+            );
+        }
+        for u in p.unwitnessed.iter().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "  unwitnessed pattern: {} #{} @ {}",
+                text(&u.name),
+                u.index,
+                path(&u.file)
+            );
+        }
+        if p.unwitnessed.len() > TEXT_MAX {
+            let _ = writeln!(
+                out,
+                "  unwitnessed pattern: {} more (see the report)",
+                p.unwitnessed.len() - TEXT_MAX
+            );
+        }
     }
 
     /// The lines of §7.1 `names_changed`, when the run has a note: one per

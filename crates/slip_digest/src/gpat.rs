@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
 use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
@@ -23,6 +23,8 @@ use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 
+use crate::keys::{KeyRes, Role, info};
+use crate::owned::ProbeKey;
 use crate::relax::CandidateKind;
 use crate::stream::Stream;
 use crate::walk::Walk;
@@ -42,6 +44,16 @@ pub struct RelaxScope {
     /// enclosing ancestor even when a destination namespace does not exist in
     /// the pre-image.
     pub enclosing_keys: Vec<Digest>,
+    /// Mapped keys of entities that actually moved into a destination (matched)
+    /// namespace of `used_ns_rules` in step 1 (owned, not `existing`, mapped
+    /// key distinct from unmapped key `U(e)`, and not also remaining unmoved in
+    /// a source namespace in step 1).
+    ///
+    /// Step 4 (pre-image) uses this together with pre-image ownership to give
+    /// `scoped = 2` ONLY to source-namespace members that actually moved;
+    /// read-only and owned-but-pinned/unmoved source members get `scoped = 1`
+    /// (WP-189 FR1 MF1 / WA1).
+    pub moved_keys: Vec<Digest>,
 }
 
 /// Result of joining a set candidate against Kiln's written-reference table
@@ -56,8 +68,10 @@ pub(crate) enum SetJoin {
     /// strict (byte `0`), counted in `sites.not_admitted`.
     NotAdmitted,
     /// Candidate is a valid pattern node of one (or, for a binary fold, two)
-    /// `DEPENDENT` entries with `FOUND_ADL` whose found set matches the walk's.
-    Pattern { entries: Vec<WrittenRefId>, site_name: Option<DeclName> },
+    /// `DEPENDENT` entries with `FOUND_ADL` whose found set matches the walk's,
+    /// each paired with its `PatternNode` slot (`0` for `Expr` or `Oper(_, 0)`,
+    /// `1` for `Oper(_, 1)`).
+    Pattern { entries: Vec<(u8, WrittenRefId)>, site_name: Option<DeclName> },
     /// Candidate is an `oper_lookups` expression with no `PatternNode::Oper`
     /// whose operands are all provably non-overloadable per C++
     /// `[over.match.oper]/1` (WP-189 Option 2 ruling). Carries an empty `sel`,
@@ -148,7 +162,7 @@ pub(crate) fn join_set_entries(
             let Some(id) = wr.pattern_entry(PatternNode::Expr(expr)) else {
                 return SetJoin::NotAdmitted;
             };
-            (vec![id], DeclName::from_raw(n.a()))
+            (vec![(0u8, id)], DeclName::from_raw(n.a()))
         }
         CandidateKind::OperLookup | CandidateKind::FactOper => {
             if ast.templates.oper_lookups.of(expr).is_none() {
@@ -171,7 +185,7 @@ pub(crate) fn join_set_entries(
             let slot1 = wr.pattern_entry(PatternNode::Oper(expr, 1));
             let entries = if is_binary_fold {
                 match (slot0, slot1) {
-                    (Some(a), Some(b)) => vec![a, b],
+                    (Some(a), Some(b)) => vec![(0u8, a), (1u8, b)],
                     (None, None) if is_non_overloadable_oper(ast, expr) => {
                         return SetJoin::NonOverloadable {
                             site_name: oper_decl_name(ast, expr),
@@ -183,8 +197,8 @@ pub(crate) fn join_set_entries(
                 }
             } else {
                 match (slot0, slot1) {
-                    (Some(a), Some(b)) => vec![a, b],
-                    (Some(a), None) => vec![a],
+                    (Some(a), Some(b)) => vec![(0u8, a), (1u8, b)],
+                    (Some(a), None) => vec![(0u8, a)],
                     (None, None) if is_non_overloadable_oper(ast, expr) => {
                         return SetJoin::NonOverloadable {
                             site_name: oper_decl_name(ast, expr),
@@ -205,7 +219,7 @@ pub(crate) fn join_set_entries(
     // walk's set as entities.
     let walk_set: BTreeSet<DeclId> =
         walk_decls.iter().map(|&d| ast.first(ast.strip_shadow(d))).collect();
-    for &id in &entries {
+    for &(_, id) in &entries {
         let entry = wr.get(id);
         if entry.flags & REF_DEPENDENT == 0 || entry.entity.is_some() {
             return SetJoin::NotAdmitted;
@@ -452,11 +466,21 @@ fn unary_oper(op: UnaryOp) -> Option<OverloadedOperator> {
 /// index for one translation unit (`m4-trusted-base-gaps.md` §3.1).
 pub(crate) struct RuleScope {
     has_used_ns_rule: bool,
-    /// `KeyId`s matched or produced by any used namespace rule.
+    /// `true` during step 1 (post-image walk), `false` during step 4 (pre-image walk).
+    is_post: bool,
+    /// `KeyId`s matched (destination) by any used namespace rule.
+    dest_keys: HashSet<Digest>,
+    /// `KeyId`s produced (source) by any used namespace rule.
+    source_keys: HashSet<Digest>,
+    /// `KeyId`s matched or produced by any used namespace rule (`dest_keys ∪ source_keys`).
     target_keys: HashSet<Digest>,
     /// `KeyId`s of non-global namespaces enclosing any matched or produced
     /// namespace of a used namespace rule.
     enclosing_keys: HashSet<Digest>,
+    /// Mapped keys of entities that genuinely moved into a destination namespace
+    /// in step 1 (post-image), used by step 4 (pre-image) to distinguish movers
+    /// (`scoped = 2`) from non-moving source members (`scoped = 1`; MF1 / WA1).
+    moved_keys: HashSet<Digest>,
     /// Per primary lexical context (`ast.first(ctx)`), all `UsingDirective`,
     /// `Using`, `UsingShadow`, `UnresolvedUsingValue`, and
     /// `UnresolvedUsingTypename` declarations lexically inside it (including
@@ -472,15 +496,16 @@ impl RuleScope {
     /// Builds [`RuleScope`] for the post-image walk (step 1) from the observer's
     /// used namespace rules, and returns the serializable [`RelaxScope`] to pass
     /// to the pre-image walk (step 4).
-    pub(crate) fn from_post(
-        ast: &Ast,
-        rules: &RuleTable,
-        used_ns_rules: Vec<Rule>,
-    ) -> (RuleScope, RelaxScope) {
-        let scope = Self::build(ast, rules, &used_ns_rules, &[]);
+    ///
+    /// Must be called after the strict walk's `Output` fields are frozen.
+    pub(crate) fn from_post(w: &mut Walk<'_>, used_ns_rules: Vec<Rule>) -> (RuleScope, RelaxScope) {
+        let mut scope = Self::build(w.ast, w.rules, true, &used_ns_rules, &[], &[]);
+        let moved_keys =
+            if scope.has_used_ns_rule { scope.collect_moved_keys(w) } else { Vec::new() };
+        scope.moved_keys = moved_keys.iter().copied().collect();
         let mut enclosing_keys: Vec<Digest> = scope.enclosing_keys.iter().copied().collect();
         enclosing_keys.sort_unstable();
-        let carry = RelaxScope { used_ns_rules, enclosing_keys };
+        let carry = RelaxScope { used_ns_rules, enclosing_keys, moved_keys };
         (scope, carry)
     }
 
@@ -488,18 +513,30 @@ impl RuleScope {
     /// [`RelaxScope`] carried from step 1.
     pub(crate) fn from_pre(ast: &Ast, carry: &RelaxScope) -> RuleScope {
         let empty = RuleTable::empty();
-        Self::build(ast, &empty, &carry.used_ns_rules, &carry.enclosing_keys)
+        Self::build(
+            ast,
+            &empty,
+            false,
+            &carry.used_ns_rules,
+            &carry.enclosing_keys,
+            &carry.moved_keys,
+        )
     }
 
     fn build(
         ast: &Ast,
         rules: &RuleTable,
+        is_post: bool,
         used_ns_rules: &[Rule],
         extra_enclosing: &[Digest],
+        carried_moved: &[Digest],
     ) -> RuleScope {
         let has_used_ns_rule = !used_ns_rules.is_empty();
+        let mut dest_keys: HashSet<Digest> = HashSet::new();
+        let mut source_keys: HashSet<Digest> = HashSet::new();
         let mut target_keys: HashSet<Digest> = HashSet::new();
         let mut enclosing_keys: HashSet<Digest> = extra_enclosing.iter().copied().collect();
+        let moved_keys: HashSet<Digest> = carried_moved.iter().copied().collect();
         for r in used_ns_rules {
             if r.kind != KeyKind::Namespace {
                 continue;
@@ -518,6 +555,8 @@ impl RuleScope {
                 disc: r.disc,
             }
             .id();
+            dest_keys.insert(matched);
+            source_keys.insert(produced);
             target_keys.insert(matched);
             target_keys.insert(produced);
             if let Parent::Unit(p) = r.parent {
@@ -577,35 +616,159 @@ impl RuleScope {
             }
         }
 
-        RuleScope { has_used_ns_rule, target_keys, enclosing_keys, usings_by_ctx }
+        RuleScope {
+            has_used_ns_rule,
+            is_post,
+            dest_keys,
+            source_keys,
+            target_keys,
+            enclosing_keys,
+            moved_keys,
+            usings_by_ctx,
+        }
+    }
+
+    /// Collects the sorted list of mapped `KeyId`s for entities in step 1
+    /// (post-image) that genuinely moved into a destination (`dest_keys`)
+    /// namespace under the rules (`owned && !existing`, mapped key != unmapped
+    /// key `U(e)`, and not also remaining unmoved in a source namespace).
+    fn collect_moved_keys(&self, w: &mut Walk<'_>) -> Vec<Digest> {
+        let ast = w.ast;
+        let rules = w.rules;
+        let mut seen: HashSet<DeclId> = HashSet::new();
+        let mut moved_candidates: HashSet<Digest> = HashSet::new();
+        let mut unmoved_source: HashSet<Digest> = HashSet::new();
+        for d in ast.decls.ids() {
+            let kind = ast.decls.get(d).kind();
+            if !matches!(
+                info(kind).role,
+                Role::Entity(k)
+                    if !matches!(
+                        k,
+                        KeyKind::Namespace | KeyKind::UsingDeclaration | KeyKind::UsingShadow
+                    )
+            ) {
+                continue;
+            }
+            let e = w.entity(d);
+            if !seen.insert(e) {
+                continue;
+            }
+            if matches!(ast.templ_link(e).get(), Some((TemplLinkKind::Pattern, _))) {
+                continue;
+            }
+            if w.is_local(e) {
+                continue;
+            }
+            let Some(innermost_ns) = semantic_enclosing_namespace(ast, e) else {
+                continue;
+            };
+            let (in_dest, in_source) = self.ns_dest_source(ast, rules, innermost_ns);
+            if !in_dest && !in_source {
+                continue;
+            }
+            let (mapped, mapped_cause) = w.mapped_res(e);
+            if in_dest && mapped && mapped_cause.is_none() {
+                if let KeyRes::Key { id, cause: None, .. } = w.key(e)
+                    && let ProbeKey::Key(unmapped) = w.probe_u(e)
+                    && unmapped != id
+                {
+                    moved_candidates.insert(id);
+                }
+            }
+            if in_source && (!in_dest || !mapped) {
+                if let KeyRes::Key { id, cause: None, .. } = w.key(e) {
+                    unmoved_source.insert(id);
+                }
+            }
+        }
+        let mut moved: Vec<Digest> =
+            moved_candidates.into_iter().filter(|k| !unmoved_source.contains(k)).collect();
+        moved.sort_unstable();
+        moved
+    }
+
+    /// Returns `(in_dest, in_source)` for `innermost_ns` and all of its
+    /// enclosing ancestor namespaces.
+    fn ns_dest_source(&self, ast: &Ast, rules: &RuleTable, innermost_ns: DeclId) -> (bool, bool) {
+        let mut in_dest = false;
+        let mut in_source = false;
+        let mut cur = Some(innermost_ns);
+        for _ in 0..CHAIN_LIMIT {
+            let Some(ns) = cur else { break };
+            if !in_dest && self.is_dest_namespace(ast, rules, ns) {
+                in_dest = true;
+            }
+            if !in_source && self.is_source_namespace(ast, rules, ns) {
+                in_source = true;
+            }
+            if in_dest && in_source {
+                break;
+            }
+            cur = enclosing_namespace(ast, ns);
+        }
+        (in_dest, in_source)
     }
 
     /// Computes `scoped` (`0`, `1`, or `2`) for entity `decl`
-    /// (`m4-trusted-base-gaps.md` §3.1):
-    /// - `2`: member of a namespace a used rule matches or produces, or nested
-    ///   in one;
-    /// - `1`: member of a namespace (through classes and inline namespaces)
-    ///   that encloses one (the global namespace always does when at least one
-    ///   namespace rule is used);
+    /// (`m4-trusted-base-gaps.md` §3.1; WP-189 FR1 MF1):
+    /// - `2`:
+    ///   - in the post-image (step 1): member of a destination (`matched`)
+    ///     namespace of a used rule (or nested in one) — movers and existing
+    ///     destination members (WA2);
+    ///   - in the pre-image (step 4): member of a source (`produced`) namespace
+    ///     of a used rule (or nested in one) that is **owned** (not read-only)
+    ///     AND **actually moved** into a destination namespace in post
+    ///     (`moved_keys`).
+    /// - `1`:
+    ///   - a non-moving member of a source namespace (read-only OR
+    ///     owned-but-pinned/unmoved in post; MF1 / WA1);
+    ///   - a member of a destination-only namespace disappearing from pre;
+    ///   - a member of a namespace (through classes and inline namespaces)
+    ///     that encloses a rule's namespace (the global namespace always does
+    ///     when at least one namespace rule is used);
     /// - `0`: unrelated (or no namespace rule is used).
-    pub(crate) fn scoped_of_entity(&self, ast: &Ast, rules: &RuleTable, decl: DeclId) -> u64 {
+    pub(crate) fn scoped_of_entity(
+        &self,
+        w: &mut Walk<'_>,
+        decl: DeclId,
+        elem_key: Option<Digest>,
+    ) -> u64 {
         if !self.has_used_ns_rule {
             return 0;
         }
+        let ast = w.ast;
+        let rules = w.rules;
         let e = ast.first(ast.strip_shadow(decl));
         // Climb from `e`'s semantic `ctx` through classes/enums/linkage specs to
         // its innermost enclosing namespace (or `None` for the global namespace).
         let innermost_ns = semantic_enclosing_namespace(ast, e);
 
-        // First check if `innermost_ns` or any of its ancestor namespaces
-        // (inline namespaces included) is matched or produced by a used rule.
-        let mut cur = innermost_ns;
-        for _ in 0..CHAIN_LIMIT {
-            let Some(ns) = cur else { break };
-            if self.is_target_namespace(ast, rules, ns) {
-                return 2;
+        if let Some(ns) = innermost_ns {
+            let (in_dest, in_source) = self.ns_dest_source(ast, rules, ns);
+            if self.is_post {
+                if in_dest {
+                    return 2;
+                }
+                if in_source {
+                    return 1;
+                }
+            } else {
+                if in_source {
+                    let owned_in_pre = {
+                        let saved = w.owned_state.query;
+                        w.owned_state.query = true;
+                        let ok = w.owned(e);
+                        w.owned_state.query = saved;
+                        ok
+                    };
+                    let moved_in_post = elem_key.is_some_and(|k| self.moved_keys.contains(&k));
+                    return if owned_in_pre && moved_in_post { 2 } else { 1 };
+                }
+                if in_dest {
+                    return 1;
+                }
             }
-            cur = enclosing_namespace(ast, ns);
         }
 
         // Not in a target namespace. Climb through inline namespaces to find
@@ -628,6 +791,16 @@ impl RuleScope {
                 namespace_keys(ast, rules, ns).iter().any(|k| self.enclosing_keys.contains(k)),
             ),
         }
+    }
+
+    fn is_dest_namespace(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {
+        let (unmapped, pre_map, _) = namespace_key_triple(ast, rules, ns);
+        self.dest_keys.contains(&unmapped) || self.dest_keys.contains(&pre_map)
+    }
+
+    fn is_source_namespace(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {
+        let (unmapped, _, _) = namespace_key_triple(ast, rules, ns);
+        self.source_keys.contains(&unmapped)
     }
 
     fn is_target_namespace(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {
@@ -768,22 +941,26 @@ impl RuleScope {
 }
 
 /// Encodes all per-specialisation selection rows (`sel`, `m4-trusted-base-gaps.md`
-/// §3.2) for a set site's `entries`, returning `(sel_rows, rows_count)` or `None`
-/// if any row cannot be written determinately.
+/// §3.2) for a set site's `(slot, entry)` pairs, returning `(sel_rows, rows_count)`
+/// or `None` if any row cannot be written determinately.
+///
+/// Each row records its `PatternNode` `slot` (`0` for `Expr` or `Oper(_, 0)`,
+/// `1` for `Oper(_, 1)`) so a binary fold's second operator slot is distinct from
+/// the first and a swap of selections across slots is visible (WP-189 SF3).
 ///
 /// Must be called after the strict walk is frozen, with `w.rule_use == None`
 /// and a clean `UnitState::default()` on `w.unit`.
 pub(crate) fn encode_sel_rows(
     w: &mut Walk<'_>,
-    entries: &[WrittenRefId],
+    entries: &[(u8, WrittenRefId)],
     specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
 ) -> Option<(Vec<Vec<u8>>, u64)> {
     let mut rows_with_kind: Vec<(Vec<u8>, u64)> = Vec::new();
-    for &entry in entries {
+    for &(slot, entry) in entries {
         let Some(spec_ids) = specs_by_entry.get(&entry) else { continue };
         for &sid in spec_ids {
             let row = *w.ast.written_refs.spec(sid);
-            rows_with_kind.push(encode_one_sel_row(w, row)?);
+            rows_with_kind.push(encode_one_sel_row(w, slot, row)?);
         }
     }
     // Sort and deduplicate so `rows` matches the deduplicated `sel` rows and is
@@ -795,10 +972,11 @@ pub(crate) fn encode_sel_rows(
     Some((sel_rows, count_1_2))
 }
 
-fn encode_one_sel_row(w: &mut Walk<'_>, row: SpecRef) -> Option<(Vec<u8>, u64)> {
+fn encode_one_sel_row(w: &mut Walk<'_>, slot: u8, row: SpecRef) -> Option<(Vec<u8>, u64)> {
     let mut s = Stream::new();
     let before_locals = w.unit.local_uses;
     w.write_ref(&mut s, row.spec);
+    s.uv(u64::from(slot));
     let kind: u64 = if let Some(ent) = row.entity {
         let target = w.entity(w.ast.strip_shadow(ent));
         s.uv(1);
@@ -912,9 +1090,9 @@ fn enclosing_namespace(ast: &Ast, ns: DeclId) -> Option<DeclId> {
     None
 }
 
-/// Pure computation of a namespace's `KeyId`s (unmapped, rule-mapped, and
-/// pre-map under mapped parent) without touching any `Walk` memo or counter.
-fn namespace_keys(ast: &Ast, rules: &RuleTable, ns: DeclId) -> Vec<Digest> {
+/// Pure computation of a namespace's `(unmapped, pre_map, mapped)` `KeyId`s
+/// without touching any `Walk` memo or counter.
+fn namespace_key_triple(ast: &Ast, rules: &RuleTable, ns: DeclId) -> (Digest, Digest, Digest) {
     let mut chain = Vec::new();
     let mut cur = Some(ast.first(ns));
     for _ in 0..CHAIN_LIMIT {
@@ -926,9 +1104,9 @@ fn namespace_keys(ast: &Ast, rules: &RuleTable, ns: DeclId) -> Vec<Digest> {
 
     let mut unmapped_parent = Parent::Root;
     let mut mapped_parent = Parent::Root;
-    let mut last_unmapped = None;
-    let mut last_pre_map = None;
-    let mut last_mapped = None;
+    let mut last_unmapped = Digest([0; 32]);
+    let mut last_pre_map = Digest([0; 32]);
+    let mut last_mapped = Digest([0; 32]);
 
     for n in chain {
         let name = ns_key_name(ast, n);
@@ -940,19 +1118,27 @@ fn namespace_keys(ast: &Ast, rules: &RuleTable, ns: DeclId) -> Vec<Digest> {
         };
         let uid = uk.id();
         unmapped_parent = Parent::Unit(uid);
-        last_unmapped = Some(uid);
+        last_unmapped = uid;
 
         let pre_k = Key { kind: KeyKind::Namespace, parent: mapped_parent, name, disc: None };
         let pre_id = pre_k.id();
         let mk = rules.map(pre_k);
         let mid = mk.id();
         mapped_parent = Parent::Unit(mid);
-        last_pre_map = Some(pre_id);
-        last_mapped = Some(mid);
+        last_pre_map = pre_id;
+        last_mapped = mid;
     }
 
+    (last_unmapped, last_pre_map, last_mapped)
+}
+
+/// Pure computation of a namespace's distinct `KeyId`s (unmapped, pre-map
+/// under mapped parent, and rule-mapped) without touching any `Walk` memo or
+/// counter.
+fn namespace_keys(ast: &Ast, rules: &RuleTable, ns: DeclId) -> Vec<Digest> {
+    let (u, p, m) = namespace_key_triple(ast, rules, ns);
     let mut out = Vec::with_capacity(3);
-    for id in [last_unmapped, last_pre_map, last_mapped].into_iter().flatten() {
+    for id in [u, p, m] {
         if !out.contains(&id) {
             out.push(id);
         }
@@ -1139,6 +1325,33 @@ mod tests {
             ("n_abbrev_auto", "auto f(auto a, auto b) { return a + b; }"),
             ("n_enum_unscoped", "template <class T> auto f(T, E e) { return e + 1; }"),
             ("n_enum_scoped", "template <class T> auto f(T, SE a, SE b) { return a == b; }"),
+            // SF2 (q2_enum.cpp, kills X1 and X2): typedef / decltype / auto of enum
+            // MUST NOT qualify as non_overloadable (`[over.match.oper]/1`).
+            (
+                "n_typedef_enum",
+                "using EE = E; template <class T> auto f(T* p, EE e) { return p + e; }",
+            ),
+            (
+                "n_decltype_enum",
+                "template <class T> auto f(T* p) { decltype(E0) e = E0; return p + e; }",
+            ),
+            (
+                "n_decltype_scoped_enum",
+                "template <class T> auto f(T) { decltype(SE::A) a = SE::A; decltype(SE::A) b = SE::A; return a == b; }",
+            ),
+            // Instantiation-dependent (non-type-dependent) `decltype` of an enum:
+            // canonical form is `DependentDecltype`, so `desugar_top` does NOT
+            // unwrap it and execution directly hits the `TypeView::Decltype` arm
+            // (`non_overloadable_type`, killing mutant X2!).
+            (
+                "n_decltype_inst_dep_enum",
+                "template <class T> auto f(T* p) { decltype(sizeof(T) ? E0 : E0) e = E0; return p + e; }",
+            ),
+            (
+                "n_decltype_inst_dep_scoped_enum",
+                "template <class T> auto f(T) { decltype(sizeof(T) ? SE::A : SE::A) a = SE::A; decltype(sizeof(T) ? SE::A : SE::A) b = SE::A; return a == b; }",
+            ),
+            ("n_auto_enum", "template <class T> auto f(T* p) { auto e = E0; return p + e; }"),
             ("n_ptr_then_dep", "template <class T> auto f(T* p, T b) { return p + b; }"),
             ("n_ptr_then_class", "template <class T> auto f(T* p, Box b) { return p + b; }"),
             ("n_int_then_enum", "template <class T> auto f(T, int x, E e) { return x + e; }"),
@@ -1284,24 +1497,108 @@ mod tests {
             // both have `entity: None`, so ONLY `kind` distinguishes them!
             let r_builtin = SpecRef { spec: f_decl, entity: None, flags: SPEC_BUILTIN, ..base };
             let r_none = SpecRef { spec: f_decl, entity: None, flags: 0, ..base };
-            let (b_builtin, k_builtin) = super::encode_one_sel_row(&mut w, r_builtin).unwrap();
-            let (b_none, k_none) = super::encode_one_sel_row(&mut w, r_none).unwrap();
+            let (b_builtin, k_builtin) = super::encode_one_sel_row(&mut w, 0, r_builtin).unwrap();
+            let (b_none, k_none) = super::encode_one_sel_row(&mut w, 0, r_none).unwrap();
             assert_eq!(k_builtin, 2);
             assert_eq!(k_none, 3);
             assert_ne!(b_builtin, b_none, "kind 2 and kind 3 MUST produce distinct sel bytes");
 
-            // Same `(spec, entity)`, differing only in `REF_REWRITTEN` / `REF_REVERSED`:
+            // Same `(spec, entity)`, differing only in `REF_REWRITTEN` / `REF_REVERSED` / `slot`:
             let r_plain = SpecRef { spec: f_decl, entity: Some(f_decl), flags: 0, ..base };
             let r_rewritten =
                 SpecRef { spec: f_decl, entity: Some(f_decl), flags: REF_REWRITTEN, ..base };
             let r_reversed =
                 SpecRef { spec: f_decl, entity: Some(f_decl), flags: REF_REVERSED, ..base };
-            let (b_plain, _) = super::encode_one_sel_row(&mut w, r_plain).unwrap();
-            let (b_rewritten, _) = super::encode_one_sel_row(&mut w, r_rewritten).unwrap();
-            let (b_reversed, _) = super::encode_one_sel_row(&mut w, r_reversed).unwrap();
+            let (b_plain, _) = super::encode_one_sel_row(&mut w, 0, r_plain).unwrap();
+            let (b_slot1, _) = super::encode_one_sel_row(&mut w, 1, r_plain).unwrap();
+            let (b_rewritten, _) = super::encode_one_sel_row(&mut w, 0, r_rewritten).unwrap();
+            let (b_reversed, _) = super::encode_one_sel_row(&mut w, 0, r_reversed).unwrap();
+            assert_ne!(b_plain, b_slot1, "slot 0 vs slot 1 MUST produce distinct sel bytes");
             assert_ne!(b_plain, b_rewritten, "REF_REWRITTEN MUST change sel bytes");
             assert_ne!(b_plain, b_reversed, "REF_REVERSED MUST change sel bytes");
             assert_ne!(b_rewritten, b_reversed, "REWRITTEN vs REVERSED MUST differ");
+        })
+        .expect("snippet parses");
+    }
+
+    /// SF3 (kills mutant X7 and slot-omission): verifies `encode_sel_rows` reads
+    /// BOTH entries of a binary fold (`slot 0` and `slot 1`) and distinguishes a
+    /// difference in slot 1's rows as well as a swap of rows across slots.
+    #[test]
+    fn encode_sel_rows_encodes_slot_and_second_entry() {
+        use std::collections::HashMap;
+
+        use slip_kiln::kiln::ast::written_refs::{PatternNode, SpecRefId, WrittenRefId};
+        use slip_model::keys::RuleTable;
+
+        // Binary fold `(init + ... + xs)` produces two `PatternNode::Oper` entries
+        // (slot 0 and slot 1). We also instantiate two distinct `operator+` overloads
+        // via two calls so we have two distinct `SpecRefId` rows in `written_refs`.
+        let src = r"
+            struct A {};
+            struct B {};
+            A operator+(A, A) { return A{}; }
+            B operator+(B, B) { return B{}; }
+            template <class Init, class... Ts>
+            auto fold_bin(Init init, Ts... xs) { return (init + ... + xs); }
+            auto u1() { return fold_bin(A{}, A{}); }
+            auto u2() { return fold_bin(B{}, B{}); }
+        ";
+        let files = [("main.cpp", src)];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let ast = p.ast;
+            let fold_expr = (1..=ast.exprs.len())
+                .filter_map(|i| slip_kiln::kiln::ast::ExprId::try_new(i as u32))
+                .find(|&e| ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr)
+                .expect("CXXFoldExpr");
+            let e0 = ast
+                .written_refs
+                .pattern_entry(PatternNode::Oper(fold_expr, 0))
+                .expect("slot 0 entry");
+            let e1 = ast
+                .written_refs
+                .pattern_entry(PatternNode::Oper(fold_expr, 1))
+                .expect("slot 1 entry");
+            assert_ne!(e0, e1, "binary fold must have two distinct pattern entries");
+
+            let by_entry = ast.written_refs.specs_by_entry();
+            let s0_all = by_entry.get(&e0).expect("slot 0 spec rows");
+            let s1_all = by_entry.get(&e1).expect("slot 1 spec rows");
+            assert!(s0_all.len() >= 2, "expected >=2 spec rows on slot 0: {s0_all:?}");
+            assert!(s1_all.len() >= 2, "expected >=2 spec rows on slot 1: {s1_all:?}");
+
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = crate::Input { ast, sm: p.sm, subject_path: &path };
+            let rules = RuleTable::empty();
+            let mut w = crate::walk::Walk::new(&input, &rules);
+
+            let entries: [(u8, WrittenRefId); 2] = [(0, e0), (1, e1)];
+
+            // Case 1: slot 0 has the same row [r_a], slot 1 differs ([r_a] vs [r_b]).
+            // Mutant X7 (`entries.iter().take(1)`) ignores slot 1 and makes these equal!
+            let r_a: SpecRefId = s0_all[0];
+            let r_b: SpecRefId = s0_all[1];
+            let map_aa: HashMap<WrittenRefId, Vec<SpecRefId>> =
+                HashMap::from([(e0, vec![r_a]), (e1, vec![r_a])]);
+            let map_ab: HashMap<WrittenRefId, Vec<SpecRefId>> =
+                HashMap::from([(e0, vec![r_a]), (e1, vec![r_b])]);
+            let (sel_aa, rows_aa) = super::encode_sel_rows(&mut w, &entries, &map_aa).unwrap();
+            let (sel_ab, rows_ab) = super::encode_sel_rows(&mut w, &entries, &map_ab).unwrap();
+            assert_eq!(rows_aa, 2, "both slot 0 and slot 1 rows must be counted");
+            assert_eq!(rows_ab, 2, "both slot 0 and slot 1 rows must be counted");
+            assert_ne!(sel_aa, sel_ab, "differing rows in binary-fold slot 1 MUST change sel");
+
+            // Case 2: swap across slots: (slot 0 -> r_a, slot 1 -> r_b) vs (slot 0 -> r_b, slot 1 -> r_a).
+            // Omitting `slot` from `encode_one_sel_row` makes these identical after sorting!
+            let map_ba: HashMap<WrittenRefId, Vec<SpecRefId>> =
+                HashMap::from([(e0, vec![r_b]), (e1, vec![r_a])]);
+            let (sel_ba, _) = super::encode_sel_rows(&mut w, &entries, &map_ba).unwrap();
+            assert_ne!(
+                sel_ab, sel_ba,
+                "swapping selections across binary-fold slots 0 and 1 MUST change sel"
+            );
         })
         .expect("snippet parses");
     }

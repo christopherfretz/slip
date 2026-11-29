@@ -1922,21 +1922,41 @@ no `RelaxedUnit` is emitted.
   from the root of a non-lambda `requires`-clause (template-head or trailing)
   or a `concept` definition's `constraint-expression` through `LAnd`/`LOr`
   nodes only. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
-  `RequiresExpr`) clears/stops the spine immediately. A fold `(T::v && ...)`
-  is an expression and stays strict; a lambda's `requires`-clause stays
+  `RequiresExpr`) clears/stops the spine immediately. Note on `ParenExpr`
+  (N3): by `[temp.constr.normal]/1`, the normal form of `(E)` is the normal
+  form of `E` (parentheses do not make a conjunction atomic); Option A stops at
+  `ParenExpr` as a conservative syntactic boundary, whereas `!`, calls, casts,
+  and fold expressions `(T::v && ...)` genuinely enter atomic constraints where
+  user-defined `operator&&`/`operator||` can be selected (a fold stays strict
+  for pre-P2963 soundness as well, N2). A lambda's `requires`-clause stays
   excluded by S6. Admitted `constraint_spine` sites carry an empty `sel`,
   `rows = 1`, and **still go through conditions 1 and 2 on `elems`**.
 - **`sel`, `rows`, `scoped`, and `hider`.**
-  - For each `SpecRef` row of a joined pattern site's entries, `sel` writes
-    `ref(spec)`, `kind` (`1` + `ref(strip_shadow(entity))` when `entity` is
-    present; `2` when `SPEC_BUILTIN`; `3` otherwise), and `flags`
+  - For each `SpecRef` row of a joined pattern site's `(slot, entry)` pairs
+    (`slot = 0` for `PatternNode::Expr` and `PatternNode::Oper(_, 0)`, `slot = 1`
+    for `PatternNode::Oper(_, 1)` of a binary fold; SF3), `sel` writes
+    `ref(spec)`, `uv slot`, `kind` (`1` + `ref(strip_shadow(entity))` when
+    `entity` is present; `2` when `SPEC_BUILTIN`; `3` otherwise), and `flags`
     (`bit 0 = REF_REWRITTEN`, `bit 1 = REF_REVERSED`), never `how` or
     `found_at_definition`. Rows are sorted and deduplicated; `rows` counts
     distinct rows of kind `1` or `2`.
-  - `scoped` per element of `elems`: `2` if the entity is a member of a
-    namespace a used namespace rule matches or produces (or nested in one),
-    `1` if it is a member of an enclosing namespace of one (including the
-    global namespace), `0` otherwise.
+  - `scoped` per element of `elems` (MF1):
+    - In the post-image (step 1): `2` if the entity is a member of a
+      destination (`matched`) namespace of a used namespace rule (or nested in
+      one) — covering both movers and existing destination members (WA2); `1`
+      if it is a member of an unmoved source-only (`produced`) namespace or of
+      an enclosing namespace (including the global namespace); `0` otherwise.
+    - In the pre-image (step 4): for a member of a source (`produced`)
+      namespace of a used namespace rule (or nested in one), `2` **only** when
+      the entity is owned (not read-only) in pre **and** actually moved into a
+      destination namespace in post (`RelaxScope::moved_keys`: owned, not
+      `existing`, mapped key distinct from unmapped key `U(e)`, and not
+      remaining unmoved in a source namespace in post); a non-moving source
+      member (read-only dependency member OR owned-but-pinned/unmoved/existing)
+      gets `1` so it requires `hider` in the post-image and is refused when
+      unhidden (WA1). A destination-only namespace member disappearing from pre
+      gets `1`. Outside target namespaces, `1` for an enclosing namespace
+      (including the global namespace) and `0` otherwise.
   - `hider` is `true` iff some used namespace rule's namespace on the site's
     lexical chain (stopping at the first scope that declares a visible
     non-hidden-friend declaration of the site's name before the site in TU

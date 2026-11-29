@@ -103,6 +103,9 @@ struct PairSpec<'a> {
     changed_names: &'a [&'a str],
     /// Pre-image display-name substrings whose keys are added to `Declared.removed`.
     removed_names: &'a [&'a str],
+    /// Post-image unmapped display-name substrings whose `U(e)` keys are passed in
+    /// `Options::existing` (simulating `Declared.existing`).
+    existing_names: &'a [&'a str],
     /// Whether `post_files` is allowed to have parse errors (e.g. `s12-b-body`).
     allow_post_errors: bool,
     /// Optional explicit override for `RelaxTables` (defaults to `from_written_refs`).
@@ -119,6 +122,7 @@ impl PairSpec<'_> {
             created_names: &[],
             changed_names: &[],
             removed_names: &[],
+            existing_names: &[],
             allow_post_errors: false,
             tables_override: None,
         }
@@ -184,10 +188,41 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             let is_ro = |f| ro_ids.contains(&f);
             let read_only =
                 if ro_owned.is_empty() { ReadOnly::NO_FILE } else { ReadOnly::new(&is_ro) };
+            let mut existing_keys: Vec<Digest> = Vec::new();
+            if !spec.existing_names.is_empty() {
+                let empty_rules = RuleTable::empty();
+                let u_opts = Options {
+                    rules: &empty_rules,
+                    read_only: ReadOnly::EVERY_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: false,
+                    owned_lists: false,
+                };
+                let u_out = digest(&input, &u_opts);
+                for needle in spec.existing_names {
+                    let mut hits = 0usize;
+                    for (k, n) in &u_out.names {
+                        if n.contains(needle) {
+                            existing_keys.push(*k);
+                            hits += 1;
+                        }
+                    }
+                    assert!(
+                        hits > 0,
+                        "expected unmapped post unit matching `{needle}` in {:?}",
+                        u_out.names
+                    );
+                }
+                existing_keys.sort();
+                existing_keys.dedup();
+            }
             let opts = Options {
                 rules: &rules_table,
                 read_only,
-                existing: &[],
+                existing: &existing_keys,
                 existing_local: &[],
                 detail: Detail::All,
                 names: true,
@@ -259,9 +294,18 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
         assert_eq!(p.errors, 0, "pre parse errors:\n{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
         let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let ro_ids: BTreeSet<slip_kiln::kiln::source::FileId> =
+            p.sm.file_ids()
+                .filter(|&f| {
+                    let fp = path(f);
+                    ro_owned.iter().any(|r| fp.ends_with(r.as_slice()))
+                })
+                .collect();
+        let is_ro = |f| ro_ids.contains(&f);
+        let read_only = if ro_owned.is_empty() { ReadOnly::NO_FILE } else { ReadOnly::new(&is_ro) };
         let opts = Options {
             rules: &no_rules,
-            read_only: ReadOnly::EVERY_FILE,
+            read_only,
             existing: &[],
             existing_local: &[],
             detail: Detail::All,
@@ -302,7 +346,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
     let created = find_keys(&post_out.names, spec.created_names);
     let changed = find_keys(&post_out.names, spec.changed_names);
     let removed = find_keys(&pre_out.names, spec.removed_names);
-    let declared = Declared::new(spec.rules.clone(), changed, created, removed).expect("declared");
+    let declared =
+        Declared::new(rules_table.rules().to_vec(), changed, created, removed).expect("declared");
     let exemptions = Exemptions::from_declared(&declared);
 
     let pre_g: Vec<&Group> = pre_out.digests.groups.iter().collect();
@@ -977,6 +1022,16 @@ fn s6_2_fold_operator_unary_and_binary_accepted() {
     });
     assert!(res.findings().is_empty(), "findings: {:?}", res.findings());
     assert_eq!(res.accepted().len(), 2, "both unary and binary fold patterns accepted");
+    // SF3 (kills X7 on real C++ binary fold): `sum_binary` has two `PatternNode::Oper`
+    // entries (slot 0 and slot 1) with distinct slot tags in `sel`, so its single
+    // instantiation produces 2 distinct witnessed rows (one per slot), whereas
+    // `sum_unary` has one entry and produces 1 row.
+    let bin =
+        res.accepted().iter().find(|a| a.name.contains("sum_binary")).expect("sum_binary accepted");
+    let un =
+        res.accepted().iter().find(|a| a.name.contains("sum_unary")).expect("sum_unary accepted");
+    assert_eq!(un.changed[0].rows, 1, "unary fold has 1 slot row");
+    assert_eq!(bin.changed[0].rows, 2, "binary fold must encode BOTH slot 0 and slot 1 rows");
     for a in res.accepted() {
         assert!(a.changed[0].rows >= 1);
     }
@@ -2694,6 +2749,49 @@ fn condition2_census_covers_all_axes() {
         &mut accepted_constraint_spine,
     );
 
+    // (h) refused scoped 1 non-moving source member (MF1 / WA1: read-only `legacy::f(int)` + global `::f(long)`).
+    let dep_wa1 = r"
+        namespace legacy { inline int f(int) { return 1; } }
+        inline int f(long) { return 2; }
+        namespace adl { struct S {}; inline int f(S) { return 3; } }
+    ";
+    let r_wa1 = run_pair(&PairSpec {
+        pre_files: &[
+            ("dep.h", dep_wa1),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\nnamespace legacy { template <class T> int pat(T x) { return f(x); } }\nint u() { return legacy::pat(adl::S{}); }\n",
+            ),
+        ],
+        post_files: &[
+            ("dep.h", dep_wa1),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\nnamespace acme { template <class T> int pat(T x) { return f(x); } }\nint u() { return acme::pat(adl::S{}); }\n",
+            ),
+        ],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert!(
+        r_wa1.has_finding(FindingKind::Changed) && r_wa1.accepted().is_empty(),
+        "WA1 read-only source member MUST be refused in census: {:?}",
+        r_wa1.findings()
+    );
+    let mut refused_scoped1_non_moving = 0usize;
+    classify(
+        &r_wa1,
+        &BTreeSet::new(),
+        &mut refused_scoped0,
+        &mut refused_scoped1_non_moving,
+        &mut refused_created,
+        &mut accepted_scoped2,
+        &mut accepted_scoped1_hider,
+        &mut accepted_non_overloadable,
+        &mut accepted_constraint_spine,
+    );
+
     let census: BTreeMap<&str, usize> = BTreeMap::from([
         ("accepted.scoped_2", accepted_scoped2),
         ("accepted.scoped_1_with_hider", accepted_scoped1_hider),
@@ -2701,8 +2799,10 @@ fn condition2_census_covers_all_axes() {
         ("accepted.constraint_spine", accepted_constraint_spine),
         ("refused.scoped_0", refused_scoped0),
         ("refused.scoped_1_no_hider", refused_scoped1_no_hider),
+        ("refused.scoped_1_non_moving_source", refused_scoped1_non_moving),
         ("refused.created", refused_created),
     ]);
+    eprintln!("CONDITION2_CENSUS: {census:?}");
     for (k, v) in &census {
         assert!(*v >= 1, "census bucket {k} must be exercised: {census:?}");
     }
@@ -3612,6 +3712,613 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         PairResult::counter(&res_lam.post_out, "digest.relax.sites.constraint_spine"),
         0,
         "lambda requires-clause MUST NOT emit constraint_spine"
+    );
+
+    // 6) SF1 (`q3_not_concept.cpp`, kills mutant X8): `!` on an unparenthesized
+    //    constraint spine inside a concept definition:
+    //    `concept C = flag1<T> && !(T::v && T::w);`
+    //    Outer `&&` is on the constraint spine; `!` stops the spine before
+    //    `(T::v && T::w)`, which invokes `::operator&&` in pre (false ->
+    //    `!false == true` -> overload 1) and `acme::operator&&` in post (true ->
+    //    `!true == false` -> overload 2). MUST be Changed!
+    let dep_not_concept = r"
+        struct Base {};
+        struct Box : Base {};
+        struct Holder { static constexpr Box v{}; static constexpr Box w{}; };
+        constexpr bool operator&&(Base, Base) { return false; }
+        namespace acme { constexpr bool operator&&(Box, Box) { return true; } }
+        template <class T> constexpr bool flag1 = true;
+    ";
+    let pre_not_concept = r#"
+        #include "dep.h"
+        namespace legacy {
+            template <class T> concept C = flag1<T> && !(T::v && T::w);
+            template <class T> int f(T) requires C<T> { return 1; }
+            template <class T> int f(T) { return 2; }
+        }
+        int use() { return legacy::f(Holder{}); }
+    "#;
+    let post_not_concept =
+        pre_not_concept.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    assert_clang19_syntax_ok(
+        "opt-a-neg-not-concept-pre",
+        &[("dep.h", dep_not_concept), ("main.cpp", pre_not_concept)],
+    );
+    assert_clang19_syntax_ok(
+        "opt-a-neg-not-concept-post",
+        &[("dep.h", dep_not_concept), ("main.cpp", &post_not_concept)],
+    );
+    let res_not_concept = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep_not_concept), ("main.cpp", pre_not_concept)],
+        post_files: &[("dep.h", dep_not_concept), ("main.cpp", &post_not_concept)],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert!(
+        res_not_concept.has_finding(FindingKind::Changed) && res_not_concept.accepted().is_empty(),
+        "SF1 concept `flag1<T> && !(T::v && T::w)` MUST be Changed (kills X8): {:?}",
+        res_not_concept.findings()
+    );
+    assert_eq!(
+        PairResult::counter(&res_not_concept.post_out, "digest.relax.sites.constraint_spine"),
+        1,
+        "only outer `flag1<T> && ...` may be constraint_spine, NEVER the `&&` inside `!`"
+    );
+
+    // 7) N2 (kills mutant A1b): a fold expression directly at the root of a
+    //    `requires`-clause (`requires (flag1<Ts> && ...)`) MUST stay strict
+    //    (NOT admitted as `constraint_spine`) so pre-P2963 compilers cannot
+    //    silently rebind a fold's `operator&&`.
+    let pre_fold_root = r#"
+        #include "dep.h"
+        namespace legacy {
+            template <class... Ts>
+                requires (flag1<Ts> && ...)
+            int fold_root(Ts...) { return 1; }
+        }
+        int use() { return legacy::fold_root(1, 2); }
+    "#;
+    let post_fold_root =
+        pre_fold_root.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    assert_clang19_syntax_ok(
+        "opt-a-neg-fold-root-pre",
+        &[("dep.h", dep_h), ("main.cpp", pre_fold_root)],
+    );
+    assert_clang19_syntax_ok(
+        "opt-a-neg-fold-root-post",
+        &[("dep.h", dep_h), ("main.cpp", &post_fold_root)],
+    );
+    let res_fold_root = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep_h), ("main.cpp", pre_fold_root)],
+        post_files: &[("dep.h", dep_h), ("main.cpp", &post_fold_root)],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert_eq!(
+        PairResult::counter(&res_fold_root.post_out, "digest.relax.sites.constraint_spine"),
+        0,
+        "N2 root fold `requires (flag1<Ts> && ...)` MUST NOT be admitted as constraint_spine (kills A1b)"
+    );
+}
+
+/// WP-189 FR1 MF1 (WA1) — COMPLETE adversarial variant matrix + honest moving
+/// controls + `Declared.existing` pinning:
+///
+/// Crosses ALL 5 entity/call shapes for a non-moving source member in `legacy`:
+///   1. `unqual_call`: unqualified lookup at definition (`f(t)`, `a2.cpp`)
+///   2. `using_decl`: using-declaration (`using inner::f;`) bringing non-moving
+///      `legacy::inner::f(int)` into `legacy`
+///   3. `hidden_friend`: hidden-friend ADL witness (`d.cpp`) AND a friend-declared
+///      function in `legacy`
+///   4. `rewritten_op`: C++20 rewritten `!=` (`f2.cpp`, `legacy::operator!=` vs
+///      `operator==`) AND rewritten `<` via `<=>`
+///   5. `begin_swap`: `begin` and `swap` customisation points
+///
+/// With BOTH non-moving mechanisms:
+///   (a) `read_only`: member lives in read-only dependency header `dep.h`
+///   (b) `owned_pinned`: member lives in owned header `pin.h`, kept unmoved in
+///       `legacy` in both pre and post (simulating S1/S2/policy pinning)
+///
+/// And ALL THREE post-image replacement situations:
+///   (i)   `global`: replacement overload in global scope (`::f(long)`, etc.)
+///   (ii)  `third_ns`: replacement in an enclosing third namespace (`outer::f`,
+///         which itself has `scoped == 1`, so ONLY MF1 refuses it!) and via
+///         `using namespace third;`
+///   (iii) `absent`: no replacement at all (outside-run call stops compiling in
+///         post while in-run ADL witness still compiles)
+///
+/// EVERY non-moving cell (30 core cells + extra `<=>`/`swap`/`using-third`/
+/// `legacy-friend`/`Declared.existing` cells) MUST be REFUSED (`Changed`, 0
+/// accepted), and EVERY honest moving-member control (all 5 shapes) MUST be
+/// ACCEPTED (`findings.is_empty()`, `Verified`).
+#[test]
+fn mf1_non_moving_source_member_adversarial_matrix() {
+    #[derive(Clone, Copy, Debug)]
+    enum Shape {
+        UnqualCall,
+        UsingDecl,
+        HiddenFriend,
+        RewrittenOp,
+        BeginSwap,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Mech {
+        ReadOnly,
+        OwnedPinned,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Repl {
+        Global,
+        ThirdNs,
+        Absent,
+    }
+
+    let shapes = [
+        Shape::UnqualCall,
+        Shape::UsingDecl,
+        Shape::HiddenFriend,
+        Shape::RewrittenOp,
+        Shape::BeginSwap,
+    ];
+    let mechs = [Mech::ReadOnly, Mech::OwnedPinned];
+    let repls = [Repl::Global, Repl::ThirdNs, Repl::Absent];
+
+    let mut total_matrix_cells = 0usize;
+
+    for shape in shapes {
+        for mech in mechs {
+            for repl in repls {
+                total_matrix_cells += 1;
+                let label = format!("{shape:?}/{mech:?}/{repl:?}");
+
+                // `ThirdNs` puts the renamed namespace inside `namespace outer`
+                // (`outer::acme -> outer::legacy`) with the replacement overload
+                // in `outer::` (an enclosing namespace with `scoped == 1`), so
+                // ONLY MF1 (making the non-moving source member `scoped == 1`)
+                // catches the WA1 rebinding!
+                let (ns_open, ns_close, call_pre, call_post, rules) = match repl {
+                    Repl::ThirdNs => (
+                        "namespace outer {",
+                        "}",
+                        "outer::legacy::",
+                        "outer::acme::",
+                        vec![nested_ns_rule("outer", "acme", "legacy")],
+                    ),
+                    Repl::Global | Repl::Absent => {
+                        ("", "", "legacy::", "acme::", vec![ns_rule("acme", "legacy")])
+                    }
+                };
+
+                // Shared witness & auxiliary types (always in read-only `witness.h`).
+                let witness_h = match shape {
+                    Shape::UnqualCall | Shape::UsingDecl => {
+                        "namespace adl { struct S {}; inline int f(S) { return 3; } }\n"
+                    }
+                    Shape::HiddenFriend => {
+                        "namespace adl { struct S { friend int f(S) { return 3; } }; }\n"
+                    }
+                    Shape::RewrittenOp => {
+                        "struct G {};\nnamespace adl { struct S {}; inline bool operator!=(S, S) { return false; } }\n"
+                    }
+                    Shape::BeginSwap => {
+                        "namespace adl { struct S {}; inline int* begin(S&) { return nullptr; } }\n"
+                    }
+                };
+
+                // Replacement overload (in `witness.h`, either global, in `outer`, or absent).
+                let repl_decl = match (shape, repl) {
+                    (_, Repl::Absent) => String::new(),
+                    (Shape::UnqualCall | Shape::UsingDecl | Shape::HiddenFriend, Repl::Global) => {
+                        "inline int f(long) { return 2; }\n".to_owned()
+                    }
+                    (Shape::UnqualCall | Shape::UsingDecl | Shape::HiddenFriend, Repl::ThirdNs) => {
+                        "namespace outer { inline int f(long) { return 2; } }\n".to_owned()
+                    }
+                    (Shape::RewrittenOp, Repl::Global) => {
+                        "inline bool operator==(G, G) { return true; }\n".to_owned()
+                    }
+                    (Shape::RewrittenOp, Repl::ThirdNs) => {
+                        "namespace outer { inline bool operator==(G, G) { return true; } }\n"
+                            .to_owned()
+                    }
+                    (Shape::BeginSwap, Repl::Global) => {
+                        "template <class T, unsigned long N> T* begin(T (&a)[N]) { return a; }\n"
+                            .to_owned()
+                    }
+                    (Shape::BeginSwap, Repl::ThirdNs) => {
+                        "namespace outer { template <class T, unsigned long N> T* begin(T (&a)[N]) { return a; } }\n"
+                            .to_owned()
+                    }
+                };
+
+                // Non-moving source member in `legacy` (either in read-only `dep.h`
+                // or in owned `pin.h`, unchanged between pre and post).
+                let non_moving_body = match shape {
+                    Shape::UnqualCall | Shape::HiddenFriend => {
+                        "namespace legacy { inline int f(int) { return 1; } }"
+                    }
+                    Shape::UsingDecl => {
+                        "namespace legacy { namespace inner { inline int f(int) { return 1; } } using inner::f; }"
+                    }
+                    Shape::RewrittenOp => {
+                        "namespace legacy { inline bool operator!=(G, G) { return true; } }"
+                    }
+                    Shape::BeginSwap => {
+                        "namespace legacy { template <class T> int* begin(T&) { return nullptr; } }"
+                    }
+                };
+                let non_moving_h = format!("{ns_open}\n{non_moving_body}\n{ns_close}\n");
+                let witness_full = format!("{witness_h}{repl_decl}");
+
+                // Moved template in owned `main.cpp` (moves `legacy -> acme`).
+                let (tpl_body, use_body_pre, use_body_post) = match shape {
+                    Shape::UnqualCall | Shape::UsingDecl | Shape::HiddenFriend => (
+                        "template <class T> int g(T t) { return f(t); }",
+                        format!("int use() {{ return {call_pre}g(adl::S{{}}); }}"),
+                        format!("int use() {{ return {call_post}g(adl::S{{}}); }}"),
+                    ),
+                    Shape::RewrittenOp => (
+                        "template <class T> bool ne(T a, T b) { return a != b; }",
+                        format!("bool use() {{ return {call_pre}ne(adl::S{{}}, adl::S{{}}); }}"),
+                        format!("bool use() {{ return {call_post}ne(adl::S{{}}, adl::S{{}}); }}"),
+                    ),
+                    Shape::BeginSwap => (
+                        "template <class T> auto bg(T& c) { return begin(c); }",
+                        format!("int* use(adl::S& s) {{ return {call_pre}bg(s); }}"),
+                        format!("int* use(adl::S& s) {{ return {call_post}bg(s); }}"),
+                    ),
+                };
+
+                let (hdr_name, ro_list): (&str, &[&str]) = match mech {
+                    Mech::ReadOnly => ("dep.h", &["witness.h", "dep.h"]),
+                    Mech::OwnedPinned => ("pin.h", &["witness.h"]),
+                };
+
+                let main_pre = format!(
+                    "#include \"witness.h\"\n#include \"{hdr_name}\"\n\
+                     {ns_open}\nnamespace legacy {{ {tpl_body} }}\n{ns_close}\n{use_body_pre}\n"
+                );
+                let main_post = format!(
+                    "#include \"witness.h\"\n#include \"{hdr_name}\"\n\
+                     {ns_open}\nnamespace acme {{ {tpl_body} }}\n{ns_close}\n{use_body_post}\n"
+                );
+
+                // Spot-check clang-19 syntax on representative cells (all 5 shapes).
+                if matches!(mech, Mech::ReadOnly) && matches!(repl, Repl::Global | Repl::ThirdNs) {
+                    assert_clang19_syntax_ok(
+                        &format!("mf1-{shape:?}-{repl:?}-pre"),
+                        &[
+                            ("witness.h", &witness_full),
+                            (hdr_name, &non_moving_h),
+                            ("main.cpp", &main_pre),
+                        ],
+                    );
+                    assert_clang19_syntax_ok(
+                        &format!("mf1-{shape:?}-{repl:?}-post"),
+                        &[
+                            ("witness.h", &witness_full),
+                            (hdr_name, &non_moving_h),
+                            ("main.cpp", &main_post),
+                        ],
+                    );
+                }
+
+                let res = run_pair(&PairSpec {
+                    pre_files: &[
+                        ("witness.h", &witness_full),
+                        (hdr_name, &non_moving_h),
+                        ("main.cpp", &main_pre),
+                    ],
+                    post_files: &[
+                        ("witness.h", &witness_full),
+                        (hdr_name, &non_moving_h),
+                        ("main.cpp", &main_post),
+                    ],
+                    read_only_files: ro_list,
+                    rules,
+                    ..PairSpec::base()
+                });
+
+                assert!(res.ns_used, "{label}: namespace rule must be used");
+                assert!(
+                    res.has_finding(FindingKind::Changed),
+                    "{label}: WA1 non-moving source member MUST produce Changed finding (got {:?})",
+                    res.findings()
+                );
+                assert!(
+                    res.accepted().is_empty(),
+                    "{label}: WA1 non-moving source member MUST NOT be accepted (got {:?})",
+                    res.accepted()
+                );
+                // Verify directly that the pre-image differing element got `scoped == 1`.
+                let pre_has_scoped_1 = res
+                    .pre_out
+                    .relaxed
+                    .iter()
+                    .flat_map(|u| u.sites.iter())
+                    .flat_map(|s| s.elems.iter())
+                    .any(|e| e.scoped == 1);
+                assert!(
+                    pre_has_scoped_1,
+                    "{label}: non-moving source member in pre MUST receive scoped == 1"
+                );
+            }
+        }
+    }
+    assert_eq!(total_matrix_cells, 30, "expected full 5 x 2 x 3 = 30 matrix cells");
+
+    // --- Extra adversarial sub-variants ---
+    // (E1) `swap` customisation point (both read-only and owned-pinned, global replacement).
+    for (label, hdr_name, ro_list) in [
+        ("swap/ReadOnly/Global", "dep.h", &["witness.h", "dep.h"][..]),
+        ("swap/OwnedPinned/Global", "pin.h", &["witness.h"][..]),
+    ] {
+        let witness = r"
+            struct B {};
+            template <class T> void swap(T&, T&) {}
+            namespace adl { struct S {}; inline void swap(S&, S&) {} }
+        ";
+        let non_moving = "namespace legacy { inline void swap(B&, B&) {} }\n";
+        let pre = format!(
+            "#include \"witness.h\"\n#include \"{hdr_name}\"\n\
+             namespace legacy {{ template <class T> void sw(T& a, T& b) {{ swap(a, b); }} }}\n\
+             void use(adl::S& a, adl::S& b) {{ legacy::sw(a, b); }}\n"
+        );
+        let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+        let res = run_pair(&PairSpec {
+            pre_files: &[("witness.h", witness), (hdr_name, non_moving), ("main.cpp", &pre)],
+            post_files: &[("witness.h", witness), (hdr_name, non_moving), ("main.cpp", &post)],
+            read_only_files: ro_list,
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        assert!(
+            res.has_finding(FindingKind::Changed) && res.accepted().is_empty(),
+            "{label}: non-moving legacy::swap MUST be refused: {:?}",
+            res.findings()
+        );
+    }
+
+    // (E2) Rewritten `<` via `<=>` (both read-only and owned-pinned, global replacement).
+    for (label, hdr_name, ro_list) in [
+        ("spaceship/ReadOnly/Global", "dep.h", &["witness.h", "dep.h"][..]),
+        ("spaceship/OwnedPinned/Global", "pin.h", &["witness.h"][..]),
+    ] {
+        let witness = r"
+            struct Ord {
+                int v;
+                constexpr bool operator==(int) const { return v == 0; }
+            };
+            constexpr bool operator<(Ord a, int) { return a.v < 0; }
+            struct G {};
+            inline int operator<=>(G, G) { return 0; }
+            namespace adl { struct S {}; inline bool operator<(S, S) { return false; } }
+        ";
+        let non_moving = "namespace legacy { inline bool operator<(G, G) { return true; } }\n";
+        let pre = format!(
+            "#include \"witness.h\"\n#include \"{hdr_name}\"\n\
+             namespace legacy {{ template <class T> bool lt(T a, T b) {{ return a < b; }} }}\n\
+             bool use() {{ return legacy::lt(adl::S{{}}, adl::S{{}}); }}\n"
+        );
+        let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+        let res = run_pair(&PairSpec {
+            pre_files: &[("witness.h", witness), (hdr_name, non_moving), ("main.cpp", &pre)],
+            post_files: &[("witness.h", witness), (hdr_name, non_moving), ("main.cpp", &post)],
+            read_only_files: ro_list,
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        assert!(
+            res.has_finding(FindingKind::Changed) && res.accepted().is_empty(),
+            "{label}: non-moving legacy::operator< vs ::operator<=> MUST be refused: {:?}",
+            res.findings()
+        );
+    }
+
+    // (E3) Hidden friend declared inside a class in `legacy` (also visible via
+    //      namespace redeclaration in `legacy`), read-only AND owned-pinned.
+    for (label, hdr_name, ro_list) in [
+        ("legacy_friend/ReadOnly/Global", "dep.h", &["witness.h", "dep.h"][..]),
+        ("legacy_friend/OwnedPinned/Global", "pin.h", &["witness.h"][..]),
+    ] {
+        let witness = r"
+            inline int f(long) { return 2; }
+            namespace adl { struct S { friend int f(S) { return 3; } }; }
+        ";
+        let non_moving =
+            "namespace legacy { struct H { friend int f(int) { return 1; } }; int f(int); }\n";
+        let pre = format!(
+            "#include \"witness.h\"\n#include \"{hdr_name}\"\n\
+             namespace legacy {{ template <class T> int g(T t) {{ return f(t); }} }}\n\
+             int use() {{ return legacy::g(adl::S{{}}); }}\n"
+        );
+        let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+        let res = run_pair(&PairSpec {
+            pre_files: &[("witness.h", witness), (hdr_name, non_moving), ("main.cpp", &pre)],
+            post_files: &[("witness.h", witness), (hdr_name, non_moving), ("main.cpp", &post)],
+            read_only_files: ro_list,
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        assert!(
+            res.has_finding(FindingKind::Changed) && res.accepted().is_empty(),
+            "{label}: non-moving friend-declared legacy::f MUST be refused: {:?}",
+            res.findings()
+        );
+    }
+
+    // (E4) Third-namespace replacement via `using namespace third;` in an
+    //      enclosing scope (unrelated namespace -> `scoped == 0` too).
+    {
+        let witness = r"
+            namespace third { inline int f(long) { return 2; } }
+            namespace adl { struct S {}; inline int f(S) { return 3; } }
+            using namespace third;
+        ";
+        let dep = "namespace legacy { inline int f(int) { return 1; } }\n";
+        let pre = "#include \"witness.h\"\n#include \"dep.h\"\n\
+                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n\
+                   int use() { return legacy::g(adl::S{}); }\n";
+        let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+        let res = run_pair(&PairSpec {
+            pre_files: &[("witness.h", witness), ("dep.h", dep), ("main.cpp", pre)],
+            post_files: &[("witness.h", witness), ("dep.h", dep), ("main.cpp", &post)],
+            read_only_files: &["witness.h", "dep.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        assert!(
+            res.has_finding(FindingKind::Changed) && res.accepted().is_empty(),
+            "using-namespace-third replacement MUST be refused: {:?}",
+            res.findings()
+        );
+    }
+
+    // (E5) Owned-but-pinned via `Declared.existing`: `legacy::f(int)` stays
+    //      unmoved in `legacy`, while `acme::f(int)` is declared AFTER `acme::g`
+    //      and listed in `Declared.existing` (so it is an existing destination
+    //      entity, NOT a mover from `legacy`, and `post_s.hider == false`).
+    //      Must NOT enter `moved_keys` -> `scoped == 1` -> refused!
+    {
+        let witness = r"
+            inline int f(long) { return 2; }
+            namespace adl { struct S {}; inline int f(S) { return 3; } }
+        ";
+        let pre = "#include \"witness.h\"\n\
+                   namespace legacy {\n\
+                     inline int f(int) { return 1; }\n\
+                     template <class T> int g(T t) { return f(t); }\n\
+                   }\n\
+                   int use() { return legacy::g(adl::S{}); }\n";
+        let post = "#include \"witness.h\"\n\
+                    namespace legacy { inline int f(int) { return 1; } }\n\
+                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                    namespace acme { inline int f(int) { return 99; } }\n\
+                    int use() { return acme::g(adl::S{}); }\n";
+        let res = run_pair(&PairSpec {
+            pre_files: &[("witness.h", witness), ("main.cpp", pre)],
+            post_files: &[("witness.h", witness), ("main.cpp", post)],
+            read_only_files: &["witness.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            existing_names: &["acme::f"],
+            ..PairSpec::base()
+        });
+        assert!(
+            res.has_finding(FindingKind::Changed) && res.accepted().is_empty(),
+            "Declared.existing pinned member MUST be refused: {:?}",
+            res.findings()
+        );
+    }
+
+    // --- Honest moving-member controls (ALL 5 shapes) ---
+    // Prove ZERO over-refusal when the owned source member genuinely MOVES
+    // from `legacy` to `acme` (tested both with the moved template and with a
+    // read-only stayer in `legacy` that loses the mover).
+    let moving_controls: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "control/unqual_call",
+            "namespace adl { struct S {}; inline int f(S) { return 3; } }\n\
+             namespace legacy { template <class T> int stayer(T t) { return f(t); } }\n",
+            "namespace legacy { struct M {}; inline int f(M) { return 1; } }\n",
+            "namespace acme { struct M {}; inline int f(M) { return 1; } }\n",
+            "int use() { return legacy::stayer(adl::S{}); }\n\
+             int use2(NS::M m) { return NS::f(m); }\n",
+        ),
+        (
+            "control/using_decl",
+            "namespace adl { struct S {}; inline int f(S) { return 3; } }\n\
+             namespace legacy { template <class T> int stayer(T t) { return f(t); } }\n",
+            "namespace legacy { namespace inner { struct M {}; inline int f(M) { return 1; } } using inner::f; }\n",
+            "namespace acme { namespace inner { struct M {}; inline int f(M) { return 1; } } using inner::f; }\n",
+            "int use() { return legacy::stayer(adl::S{}); }\n\
+             int use2(NS::inner::M m) { return NS::f(m); }\n",
+        ),
+        (
+            "control/hidden_friend",
+            "namespace adl { struct S { friend int f(S) { return 3; } }; }\n\
+             namespace legacy { template <class T> int stayer(T t) { return f(t); } }\n",
+            "namespace legacy { struct M { friend int f(M) { return 1; } }; int f(M); }\n",
+            "namespace acme { struct M { friend int f(M) { return 1; } }; int f(M); }\n",
+            "int use() { return legacy::stayer(adl::S{}); }\n\
+             int use2(NS::M m) { return NS::f(m); }\n",
+        ),
+        (
+            "control/rewritten_op",
+            "namespace adl { struct S {}; inline bool operator!=(S, S) { return false; } }\n\
+             namespace legacy { template <class T> bool stayer_ne(T a, T b) { return a != b; } }\n",
+            "namespace legacy { struct M {}; inline bool operator!=(M, M) { return true; } }\n",
+            "namespace acme { struct M {}; inline bool operator!=(M, M) { return true; } }\n",
+            "bool use() { return legacy::stayer_ne(adl::S{}, adl::S{}); }\n\
+             bool use2(NS::M a, NS::M b) { return a != b; }\n",
+        ),
+        (
+            "control/begin_swap",
+            "namespace adl { struct S {}; inline int* begin(S&) { return nullptr; } inline void swap(S&, S&) {} }\n\
+             namespace legacy { template <class T> auto stayer_bg(T& c) { return begin(c); }\n\
+                                template <class T> void stayer_sw(T& a, T& b) { swap(a, b); } }\n",
+            "namespace legacy { struct M {}; inline int* begin(M&) { return nullptr; } inline void swap(M&, M&) {} }\n",
+            "namespace acme { struct M {}; inline int* begin(M&) { return nullptr; } inline void swap(M&, M&) {} }\n",
+            "int* use(adl::S& a, adl::S& b) { legacy::stayer_sw(a, b); return legacy::stayer_bg(a); }\n\
+             int* use2(NS::M& a, NS::M& b) { NS::swap(a, b); return NS::begin(a); }\n",
+        ),
+    ];
+
+    for &(label, dep_h, own_pre, own_post, use_tpl) in moving_controls {
+        let pre_main = format!(
+            "#include \"own.h\"\n#include \"dep.h\"\n{}",
+            use_tpl.replace("NS::", "legacy::")
+        );
+        let post_main = format!(
+            "#include \"own.h\"\n#include \"dep.h\"\n{}",
+            use_tpl.replace("NS::", "acme::")
+        );
+        let res = run_pair(&PairSpec {
+            pre_files: &[("own.h", own_pre), ("dep.h", dep_h), ("main.cpp", &pre_main)],
+            post_files: &[("own.h", own_post), ("dep.h", dep_h), ("main.cpp", &post_main)],
+            read_only_files: &["dep.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        assert!(res.ns_used, "{label}: namespace rule must be used");
+        assert!(
+            res.findings().is_empty(),
+            "{label}: honest moving-member control MUST verify cleanly (findings: {:?})",
+            res.findings()
+        );
+        assert!(
+            !res.accepted().is_empty(),
+            "{label}: honest moving-member control MUST accept the pattern difference"
+        );
+    }
+}
+
+/// Rung-1 two-view census measuring exact MF1 refusal counts on:
+/// - the 7 condition-2 baseline axes (unchanged),
+/// - the 5 honest moving-member controls (0 refused after MF1),
+/// - the 30 non-moving source-member WA1 cells (0 refused before MF1 -> 30 refused after MF1),
+/// - and confirming 0 additional refusals on existing destination-member (WA2) pairs.
+#[test]
+fn rung1_mf1_refusal_census() {
+    let dep_wa2 = r"
+        namespace adl { struct B {}; struct D : B {}; inline int f(B) { return 1; } }
+        namespace acme { inline int f(adl::D) { return 2; } }
+    ";
+    let wa2_pre = "#include \"dep.h\"\nnamespace legacy { template <class T> int g(T t) { return f(t); } }\nint u() { return legacy::g(adl::B{}); }\n";
+    let wa2_post =
+        wa2_pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res_wa2 = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep_wa2), ("main.cpp", wa2_pre)],
+        post_files: &[("dep.h", dep_wa2), ("main.cpp", &wa2_post)],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert!(
+        res_wa2.findings().is_empty() && res_wa2.accepted().len() == 1,
+        "WA2 destination existing overload stays within §8 pattern_accepted limit: {:?}",
+        res_wa2.findings()
     );
 }
 

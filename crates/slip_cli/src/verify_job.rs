@@ -783,7 +783,21 @@ fn pre_image(
                     with_input(unit, subject, |input| {
                         let out = match post_relax_scope {
                             Some(scope) => {
-                                digest_relaxed(input, &options, &[], Relax::for_pre(tables, scope))
+                                // Classify every pre-image buffer against the run's ownership so
+                                // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
+                                // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
+                                // digests remain invariant because `rules` is empty and
+                                // `owned_lists` is false.
+                                let classify_path =
+                                    |file| unit.real_path(file).map(subject).unwrap_or_default();
+                                let ro_files = ReadOnlyFiles::new(
+                                    params.declared.files(),
+                                    input.sm,
+                                    &classify_path,
+                                );
+                                let pre_opts =
+                                    Options { read_only: ReadOnly::files(&ro_files), ..options };
+                                digest_relaxed(input, &pre_opts, &[], Relax::for_pre(tables, scope))
                             }
                             None => digest(input, &options),
                         };

@@ -5147,4 +5147,143 @@ fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
     assert!(!rep2.has_unwitnessed_patterns(), "observer 2 witnesses observer 1's header pattern");
     assert_eq!(rep2.patterns().accepted, 1);
     assert_eq!(rep2.patterns().observers, 2);
+    // SF4: end-to-end verify_job report emits per-key `pattern_accepted` note.
+    assert_eq!(rep2.patterns().notes.len(), 1);
+    assert_eq!(rep2.patterns().notes[0].observers, 2);
+    let txt2 = rep2.to_text();
+    assert!(
+        txt2.contains("note: pattern_accepted:"),
+        "SF4 per-key note missing in e2e report:\n{txt2}"
+    );
+}
+
+/// WP-189 FR1 MF1 (WA1) end-to-end `verify_job` test:
+/// 1. Read-only `dep.h` declares `legacy::f(int)` + global `::f(long)` while
+///    owned `hdr.h` moves `g(T)` from `legacy` to `acme` -> `VerdictKind::Mismatch`.
+/// 2. Owned-but-pinned `pin.h` keeps `legacy::f(int)` in `legacy` while owned
+///    `hdr.h` moves `g(T)` to `acme` -> `VerdictKind::Mismatch`.
+/// 3. Honest moving-member control (`own.h` moves `legacy::f(M)` -> `acme::f(M)`,
+///    read-only stayer in `dep.h` loses it) -> `VerdictKind::Verified` with
+///    `pattern_accepted` note.
+#[test]
+fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
+    // (1) Read-only source member (WA1 `a2.cpp` shape) -> Mismatch.
+    {
+        let dep = "namespace legacy { inline int f(int) { return 1; } }\n\
+                   inline int f(long) { return 2; }\n\
+                   namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+        let hdr_pre = "#include \"dep.h\"\n\
+                       namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+        let hdr_post = "#include \"dep.h\"\n\
+                        namespace acme { template <class T> int g(T t) { return f(t); } }\n";
+        let main_pre = "#include \"hdr.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+        let main_post = "#include \"hdr.h\"\nint u() { return acme::g(adl::S{}); }\n";
+        let tree = Tree::new(
+            "wp189_fr1_wa1_ro",
+            &[("dep.h", dep), ("hdr.h", hdr_pre), ("main.cpp", main_pre)],
+        );
+        write(&tree.post.join("hdr.h"), hdr_post);
+        write(&tree.post.join("main.cpp"), main_post);
+        let obs = tree.observer_of("main.cpp", &[]);
+        let _ = tree.map(&obs);
+        let owned = Ownership {
+            owned: vec![
+                tree.subject.join("hdr.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
+            ],
+            readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(
+            kind(&v),
+            VerdictKind::Mismatch,
+            "WA1 read-only source member must be Mismatch end-to-end"
+        );
+    }
+
+    // (2) Owned-but-pinned source member -> Mismatch.
+    {
+        let dep = "inline int f(long) { return 2; }\n\
+                   namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+        let pin = "namespace legacy { inline int f(int) { return 1; } }\n";
+        let hdr_pre = "#include \"dep.h\"\n#include \"pin.h\"\n\
+                       namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+        let hdr_post = "#include \"dep.h\"\n#include \"pin.h\"\n\
+                        namespace acme { template <class T> int g(T t) { return f(t); } }\n";
+        let main_pre = "#include \"hdr.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+        let main_post = "#include \"hdr.h\"\nint u() { return acme::g(adl::S{}); }\n";
+        let tree = Tree::new(
+            "wp189_fr1_wa1_pin",
+            &[("dep.h", dep), ("pin.h", pin), ("hdr.h", hdr_pre), ("main.cpp", main_pre)],
+        );
+        write(&tree.post.join("hdr.h"), hdr_post);
+        write(&tree.post.join("main.cpp"), main_post);
+        let obs = tree.observer_of("main.cpp", &[]);
+        let _ = tree.map(&obs);
+        let owned = Ownership {
+            owned: vec![
+                tree.subject.join("pin.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("hdr.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
+            ],
+            readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(
+            kind(&v),
+            VerdictKind::Mismatch,
+            "WA1 owned-but-pinned source member must be Mismatch end-to-end"
+        );
+    }
+
+    // (3) Honest moving-member control -> Verified (zero over-refusal).
+    {
+        let dep = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n\
+                   namespace legacy { template <class T> int stayer(T t) { return f(t); } }\n";
+        let own_pre = "namespace legacy { struct M {}; inline int f(M) { return 1; } }\n";
+        let own_post = "namespace acme { struct M {}; inline int f(M) { return 1; } }\n";
+        let main_pre = "#include \"own.h\"\n#include \"dep.h\"\n\
+                        int u(legacy::M m) { return legacy::stayer(adl::S{}) + legacy::f(m); }\n";
+        let main_post = "#include \"own.h\"\n#include \"dep.h\"\n\
+                         int u(acme::M m) { return legacy::stayer(adl::S{}) + acme::f(m); }\n";
+        let tree = Tree::new(
+            "wp189_fr1_wa1_mover",
+            &[("dep.h", dep), ("own.h", own_pre), ("main.cpp", main_pre)],
+        );
+        write(&tree.post.join("own.h"), own_post);
+        write(&tree.post.join("main.cpp"), main_post);
+        let obs = tree.observer_of("main.cpp", &[]);
+        let _ = tree.map(&obs);
+        let owned = Ownership {
+            owned: vec![
+                tree.subject.join("own.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
+            ],
+            readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(
+            kind(&v),
+            VerdictKind::Verified,
+            "honest moving member lost by stayer must verify end-to-end"
+        );
+    }
 }

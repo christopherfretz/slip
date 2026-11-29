@@ -2989,21 +2989,30 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
-- **Definition-context found sets accepted by G-pat (`adl_closed`, WP-189).**
+- **Definition-context found sets accepted by G-pat (`pattern_accepted`, WP-189).**
   Where step 2r accepts a template pattern whose definition-context lookup set
   differed under a used namespace rule (§4 step 2r), `sel` proves that every
   specialisation instantiated in any observer of the run selected the same
-  entity (or built-in) with the same C++20 rewritten/reversed flags, and the
-  cross-observer witness fold (§9.3) requires every changed set site to have
-  at least one witnessed selection row somewhere in the run (otherwise
-  `pattern_unwitnessed` residue). It does **not** show that a hypothetical
+  entity (or built-in) with the same C++20 rewritten/reversed flags and binary
+  fold slot, and the cross-observer witness fold (§9.3) requires every changed
+  set site to have at least one witnessed selection row somewhere in the run
+  (otherwise `pattern_unwitnessed` residue). Every distinct accepted G-pat
+  pattern key emits a per-key **`pattern_accepted`** note in the verify report
+  (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
+  pattern_accepted:` lines in text) so a reader can inspect every template to
+  which this limit applies. It does **not** show that a hypothetical
   instantiation outside the run (with an argument type whose ADL does not find
   the same overload, or for which an overload in the moved/destination
-  namespace becomes a better match) would bind identically (`notes/m4-trusted-base-gaps.md`
-  §3.4, `adl_closed`). For `non_overloadable` and `constraint_spine` sites
-  (`digest.md` §8.1), ISO C++ (`[over.match.oper]/1`, `[temp.constr.op]/1`)
-  guarantees no user-defined operator can be selected for any template
-  arguments, while condition 2 still guards against non-rule-scoped set changes.
+  namespace becomes a better match — e.g. an existing destination overload
+  beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
+  condition 2") would bind identically. Non-moving members of the source
+  namespace (read-only dependency members or owned-but-pinned/unmoved members)
+  are **not** inside this limit: they receive `scoped = 1` (`digest.md` §8.1)
+  and are refused (`changed`) whenever the post-image has no hider. For
+  `non_overloadable` and `constraint_spine` sites (`digest.md` §8.1), ISO C++
+  (`[over.match.oper]/1`, `[temp.constr.op]/1`) guarantees no user-defined
+  operator can be selected for any template arguments, while condition 2 still
+  guards against non-rule-scoped set changes.
 - **Dependent tokens not witnessed in a matched unit** (WP-154). A
   declared `Token` (§2) excuses only the spelling of the dependent name
   at that post-image byte range, and is vouched in an observer only when
@@ -3655,7 +3664,8 @@ the M1 document. Members added, each present only when it applies:
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
                                                            when Declared.files has a rebuilt entry or a hint exists; after "agreement"
 "spellings": …                                             §10.5
-"patterns": { "pairs": <n>, "sites": <n>,                  only when pairs > 0 (WP-189)
+"patterns": { "accepted": <n keys>, "pairs": <n>, "sites": <n>,   only when pairs > 0 (WP-189)
+              "notes": [ { "key": <id>, "file": <path>, "name": <str>, "observers": <n>, "sites": <n> }, … ],
               "unwitnessed": [ { "key": <id>, "file": <path>, "name": <str>, "index": <n> }, … ] }
 ```
 
@@ -3685,8 +3695,9 @@ rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
-pattern differences accepted: <pairs> pair(s), <sites> changed site(s), <unwitnessed> unwitnessed    only when pairs > 0 (WP-189)
-  unwitnessed pattern: <name> #<index> @ <file>             at most 100, then `unwitnessed pattern: <n> more (see the report)`
+pattern differences accepted <n keys> in <n> observers, sites <n>, unwitnessed <n>   only when pairs > 0 (WP-189)
+note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))               at most 100, then `note: pattern_accepted: <n> more (see the report)` (all in JSON)
+  unwitnessed pattern: <name> #<index> @ <file>                                      at most 100, then `  unwitnessed pattern: <n> more (see the report)`
 ```
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`

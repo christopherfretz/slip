@@ -1103,11 +1103,29 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
         assert_eq!(p.sites, 4);
         assert!(p.unwitnessed.is_empty(), "both sites covered across the run: {p:?}");
         assert!(!rep.has_unwitnessed_patterns());
+        // SF4: per-key `pattern_accepted` note emitted in structured report, JSON, and text.
+        assert_eq!(p.notes.len(), 1, "expected 1 per-key pattern_accepted note: {p:?}");
+        assert_eq!(p.notes[0].key, d(0x10));
+        assert_eq!(p.notes[0].file, b"/src/hdr.h");
+        assert_eq!(p.notes[0].name, "acme::pat");
+        assert_eq!(p.notes[0].observers, 2);
+        assert_eq!(p.notes[0].sites, 2);
+        let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+        assert!(json.contains("\"notes\""), "{json}");
+        assert!(json.contains("\"acme::pat\""), "{json}");
+        assert!(!json.contains("adl_closed"), "G-pat note MUST NOT be labeled adl_closed: {json}");
         let txt = rep.to_text();
         assert!(
             txt.contains("pattern differences accepted 1 in 2 observers, sites 4, unwitnessed 0"),
             "{txt}"
         );
+        assert!(
+            txt.contains(
+                "note: pattern_accepted: acme::pat @ /src/hdr.h (2 observer(s), 2 site(s))"
+            ),
+            "SF4 per-key note missing from text report:\n{txt}"
+        );
+        assert!(!txt.contains("adl_closed"), "G-pat text MUST NOT label note adl_closed:\n{txt}");
     }
 }
 
@@ -1181,9 +1199,14 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
     assert_eq!(p.unwitnessed[0].file, b"/src/pat.h");
     assert_eq!(p.unwitnessed[0].name, "acme::three_sites");
 
-    // Verify JSON and text format (§3.3).
+    // Verify JSON and text format (§3.3, SF4).
+    assert_eq!(p.notes.len(), 1);
+    assert_eq!(p.notes[0].key, d(0x42));
+    assert_eq!(p.notes[0].observers, 1);
+    assert_eq!(p.notes[0].sites, 3);
     let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
     assert!(json.contains("\"patterns\""), "{json}");
+    assert!(json.contains("\"notes\""), "{json}");
     assert!(json.contains("\"unwitnessed\""), "{json}");
     assert!(json.contains("\"acme::three_sites\""), "{json}");
     let txt = rep.to_text();
@@ -1191,6 +1214,13 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         txt.contains("pattern differences accepted 1 in 1 observers, sites 3, unwitnessed 1"),
         "{txt}"
     );
+    assert!(
+        txt.contains(
+            "note: pattern_accepted: acme::three_sites @ /src/pat.h (1 observer(s), 3 site(s))"
+        ),
+        "{txt}"
+    );
+    assert!(txt.contains("unwitnessed pattern: acme::three_sites #1 @ /src/pat.h"), "{txt}");
 
     // Conclude -> VerifiedWithResidue, gated by `--allow-residue`.
     let facts = Facts {
@@ -1285,4 +1315,59 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
     );
     assert!(rep.has_unwitnessed_patterns(), "Unverifiable shard must not witness site");
     assert_eq!(rep.patterns().unwitnessed.len(), 1);
+}
+
+/// WP-189 SF4: every accepted G-pat pattern key emits a per-key `pattern_accepted`
+/// note — all keys appear in JSON `"patterns"."notes"`, while text prints at
+/// most 100 `note: pattern_accepted:` lines followed by `... more (see the report)`.
+#[test]
+fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let mut accepted = Vec::new();
+    for i in 0u8..105 {
+        let mut key_bytes = [0u8; 32];
+        key_bytes[0] = 0x50;
+        key_bytes[31] = i;
+        let mut pat_bytes = [0u8; 32];
+        pat_bytes[0] = 0x60;
+        pat_bytes[31] = i;
+        accepted.push(Accepted {
+            class: GroupClass::Declared,
+            key: Digest(key_bytes),
+            file: format!("/src/hdr_{i:03}.h").into_bytes(),
+            name: format!("acme::pat_{i:03}"),
+            relaxed: Digest(pat_bytes),
+            pattern: Digest(pat_bytes),
+            changed: vec![ChangedSite { index: 0, rows: 1 }],
+            strings: 0,
+        });
+    }
+    let (h, s, pre_id) = verify_shard_with_relaxed(&decl, ns_use, Some(accepted));
+    let mut rep = Report::new(h, &decl);
+    rep.add(
+        &s.observer,
+        b"/src/a.cpp",
+        Some(&s),
+        Some(MapShard::Read { status: Status::Ok, id: pre_id }),
+    );
+    assert_eq!(rep.verdict(), RunVerdict::Verified);
+    let p = rep.patterns();
+    assert_eq!(p.accepted, 105);
+    assert_eq!(p.notes.len(), 105);
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(json.contains("\"acme::pat_000\""), "{json}");
+    assert!(json.contains("\"acme::pat_104\""), "all 105 notes must be in JSON: {json}");
+    let txt = rep.to_text();
+    let note_lines = txt
+        .lines()
+        .filter(|l| {
+            l.starts_with("note: pattern_accepted:") && !l.contains("more (see the report)")
+        })
+        .count();
+    assert_eq!(note_lines, 100, "text must cap per-key pattern_accepted notes at 100:\n{txt}");
+    assert!(
+        txt.contains("note: pattern_accepted: 5 more (see the report)"),
+        "overflow line missing:\n{txt}"
+    );
 }
