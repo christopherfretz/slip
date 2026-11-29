@@ -126,26 +126,8 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                 }
             }
             PpEventKind::Cond { cond, kind, outcome, reads_lo, reads_hi } => {
-                let mut own = false;
-                let mut own_exempt = false;
-                let reads = stream.reads.get(reads_lo as usize..reads_hi as usize).unwrap_or(&[]);
-                for r in reads {
-                    let Some(n) = names.get(r.name as usize) else { continue };
-                    let (hit, exempt_hit) = match r.def {
-                        Some(d) => {
-                            let d = d as usize;
-                            let owned_def = def_nonro.get(d).copied().unwrap_or(true);
-                            let own_file = stream
-                                .defs
-                                .get(d)
-                                .is_some_and(|x| x.file.is_some() && x.file == ev.file);
-                            (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
-                        }
-                        None => (n.cleared, n.cleared),
-                    };
-                    own |= hit;
-                    own_exempt |= exempt_hit;
-                }
+                let (own, own_exempt) =
+                    read_hits(stream, &names, &def_nonro, reads_lo..reads_hi, ev.file);
                 let ro_ctx = match ev.ctx {
                     PpCtx::Main => classes.main_ro,
                     PpCtx::Row(i) => classes.row_ro.get(i as usize).copied().unwrap_or(true),
@@ -154,31 +136,8 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                 };
                 let taken = outcome == CondOutcome::Taken;
                 let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated);
-                let (acc, acc_exempt) = if kind.is_opener() {
-                    let acc = own;
-                    stack.push(Frame::Group {
-                        outer: here,
-                        infl: here || (taken && ro_ctx && acc),
-                        ro: ro_ctx,
-                        acc,
-                        acc_exempt: own_exempt,
-                    });
-                    (acc, own_exempt)
-                } else if kind == CondKind::Endif {
-                    if matches!(stack.last(), Some(Frame::Group { .. })) {
-                        stack.pop();
-                    }
-                    (own, own_exempt)
-                } else if let Some(Frame::Group { outer, infl, ro, acc, acc_exempt }) =
-                    stack.last_mut()
-                {
-                    *acc |= own;
-                    *acc_exempt |= own_exempt;
-                    *infl = *outer || (taken && *ro && *acc);
-                    (*acc, *acc_exempt)
-                } else {
-                    (own, own_exempt)
-                };
+                let (acc, acc_exempt) =
+                    step_group(&mut stack, kind, here, taken, ro_ctx, (own, own_exempt));
                 if skipped && let Some(slot) = result.get_mut(cond as usize) {
                     *slot = EVALUATED
                         | if acc { HIT } else { 0 }
@@ -226,42 +185,115 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                 }
             }
             PpEventKind::Pop { name, restored, matched } => {
-                let Some(n) = names.get_mut(name as usize) else { continue };
-                if !matched {
-                    // Nothing was pushed here; the dependency's build may
-                    // still hold a read-only push an owned pop took.
-                    if !nonro && n.stolen > 0 {
-                        n.stolen -= 1;
-                        n.tainted = true;
-                        n.cleared = true;
-                    }
-                    continue;
-                }
-                let faithful = match n.pushed.pop() {
-                    Some(s) if s.nonro == nonro && (!nonro || s.epoch == n.epoch) => Some(s),
-                    Some(s) => {
-                        if nonro && !s.nonro {
-                            n.stolen += 1;
-                        }
-                        None
-                    }
-                    None => None,
-                };
-                match faithful {
-                    Some(s) => {
-                        n.cleared = s.cleared;
-                        n.tainted = s.tainted;
-                    }
-                    None => {
-                        n.cleared = true;
-                        n.tainted = restored.is_some();
-                    }
-                }
-                if !nonro {
-                    n.epoch = seq;
+                if let Some(n) = names.get_mut(name as usize) {
+                    n.pop(nonro, restored.is_some(), matched, seq);
                 }
             }
         }
     }
     result
+}
+
+/// Whether the reads `range` of a conditional in `file` hit: once over
+/// every read, and once with the definitions of `file` exempt.
+fn read_hits(
+    stream: &PpStream,
+    names: &[Name],
+    def_nonro: &[bool],
+    range: std::ops::Range<u32>,
+    file: Option<FileId>,
+) -> (bool, bool) {
+    let mut own = false;
+    let mut own_exempt = false;
+    let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
+    for r in reads {
+        let Some(n) = names.get(r.name as usize) else { continue };
+        let (hit, exempt_hit) = match r.def {
+            Some(d) => {
+                let d = d as usize;
+                let owned_def = def_nonro.get(d).copied().unwrap_or(true);
+                let own_file =
+                    stream.defs.get(d).is_some_and(|x| x.file.is_some() && x.file == file);
+                (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
+            }
+            None => (n.cleared, n.cleared),
+        };
+        own |= hit;
+        own_exempt |= exempt_hit;
+    }
+    (own, own_exempt)
+}
+
+/// Steps the conditional stack for a conditional of `kind` (its group
+/// `taken`, in a read-only context `ro_ctx`) whose reads hit `own` (and
+/// with the own file exempt); `here` is the influence before it. Returns
+/// the hits of the conditional and its earlier branches.
+fn step_group(
+    stack: &mut Vec<Frame>,
+    kind: CondKind,
+    here: bool,
+    taken: bool,
+    ro_ctx: bool,
+    (own, own_exempt): (bool, bool),
+) -> (bool, bool) {
+    if kind.is_opener() {
+        stack.push(Frame::Group {
+            outer: here,
+            infl: here || (taken && ro_ctx && own),
+            ro: ro_ctx,
+            acc: own,
+            acc_exempt: own_exempt,
+        });
+        (own, own_exempt)
+    } else if kind == CondKind::Endif {
+        if matches!(stack.last(), Some(Frame::Group { .. })) {
+            stack.pop();
+        }
+        (own, own_exempt)
+    } else if let Some(Frame::Group { outer, infl, ro, acc, acc_exempt }) = stack.last_mut() {
+        *acc |= own;
+        *acc_exempt |= own_exempt;
+        *infl = *outer || (taken && *ro && *acc);
+        (*acc, *acc_exempt)
+    } else {
+        (own, own_exempt)
+    }
+}
+
+impl Name {
+    /// A `pop_macro` of the name (`restored`: it restored a definition;
+    /// `matched`: something was pushed), made non-read-only or not, at
+    /// stream position `seq`.
+    fn pop(&mut self, nonro: bool, restored: bool, matched: bool, seq: u32) {
+        if !matched {
+            // Nothing was pushed here; the dependency's build may still
+            // hold a read-only push an owned pop took.
+            if !nonro && self.stolen > 0 {
+                self.stolen -= 1;
+                self.tainted = true;
+                self.cleared = true;
+            }
+            return;
+        }
+        let faithful = match self.pushed.pop() {
+            Some(s) if s.nonro == nonro && (!nonro || s.epoch == self.epoch) => Some(s),
+            Some(s) => {
+                if nonro && !s.nonro {
+                    self.stolen += 1;
+                }
+                None
+            }
+            None => None,
+        };
+        if let Some(s) = faithful {
+            self.cleared = s.cleared;
+            self.tainted = s.tainted;
+        } else {
+            self.cleared = true;
+            self.tainted = restored;
+        }
+        if !nonro {
+            self.epoch = seq;
+        }
+    }
 }

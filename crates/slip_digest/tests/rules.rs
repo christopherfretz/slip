@@ -4953,6 +4953,7 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
 /// generous for a debug build on a loaded host.
 #[test]
 fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
+    use std::fmt::Write as _;
     let bound = std::time::Duration::from_secs(3);
     // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of
     // it; at n = 4000 (the review's probe) and at n = 12000, where even a
@@ -4963,7 +4964,7 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
             g += "#define ZZX 1\n#undef ZZX\n";
         }
         for i in 0..n {
-            g += &format!("#ifdef ZZX\nint zz_{i};\n#endif\n");
+            let _ = write!(g, "#ifdef ZZX\nint zz_{i};\n#endif\n");
         }
         let root = wp180_fr3_case(
             &format!("wp180-fr3-g2-{n}"),
@@ -4983,7 +4984,7 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
     let mut m = String::new();
     for i in 0..incs {
         if i % 2 == 0 {
-            m += &format!("#define XOPT(x) int x##{i};\n");
+            let _ = writeln!(m, "#define XOPT(x) int x##{i};");
         }
         m += "#include \"dep/x.def\"\n";
     }
