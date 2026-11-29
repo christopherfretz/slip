@@ -1788,6 +1788,7 @@ read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) ma
 read_elsewhere sema_resolved_lookup equal/_/spelling-requalified-name (A) main.cpp:9:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/stmt-unqualified-call (B) main.cpp:5:27 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-failed-class-partial-ambiguity (A) main.cpp:18:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/subst-failed-class-partial-ambiguity-then-explicit-spec (A) main.cpp:19:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-failed-relocated (A) main.cpp:17:26 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-failed-relocated (B) main.cpp:10:26 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-failed-tried-or-not (A) main.cpp:14:12 UnresolvedLookupExpr
@@ -1881,8 +1882,6 @@ read_elsewhere sema_resolved_lookup indeterminate/_/operands-template-head-nttp-
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-template-head-nttp-constraint (B) main.cpp:18:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-template-head-nttp-type (A) main.cpp:18:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-template-head-nttp-type (B) main.cpp:18:9 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup indeterminate/_/subst-failed-class-partial-ambiguity-then-explicit-spec (A) main.cpp:13:13 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup indeterminate/_/subst-failed-class-partial-ambiguity-then-explicit-spec (B) main.cpp:13:13 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (A) main.cpp:5:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (B) main.cpp:5:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (B) main.cpp:7:12 UnresolvedLookupExpr
@@ -2540,7 +2539,9 @@ read_elsewhere sema_resolved_member rules/wp158/control-lambda-requires (A) main
 read_elsewhere sema_resolved_member rules/wp158/control-lambda-sizeof (A) main.cpp:3:42 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/ctor-mem-init-lambda (A) main.cpp:3:74 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/erasure (A) main.cpp:4:42 MemberExpr
+read_elsewhere sema_resolved_member rules/wp158/friend-twice-one-class-rev (A) main.cpp:4:82 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/friend-two-classes (A) main.cpp:5:82 MemberExpr
+read_elsewhere sema_resolved_member rules/wp158/friend-two-classes-rev (A) main.cpp:4:82 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/generic-in-local-class-member (A) main.cpp:3:66 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/in-template-lambda-decltype-only (A) main.cpp:3:64 MemberExpr
 read_elsewhere sema_resolved_member rules/wp158/in-template-lambda-to-pointer (A) main.cpp:3:64 MemberExpr
