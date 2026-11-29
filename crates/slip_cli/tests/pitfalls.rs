@@ -94,6 +94,13 @@ struct Wanted {
     at: Option<(String, u64)>,
 }
 
+/// A cross-observer conflict an `ownership <split|merge> <entity>` line wants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WantedOwnership {
+    kind: String,
+    name: String,
+}
+
 /// What a tree must give (`spec/pitfalls.md` §1, the grammar of `expect.txt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Line {
@@ -101,6 +108,8 @@ enum Line {
     NotParsed,
     /// `mismatch` alone when empty; else every line of the tree.
     Mismatch(Vec<Wanted>),
+    /// `ownership <split|merge> <entity>`: every listed cross-observer conflict.
+    Ownership(Vec<WantedOwnership>),
     /// `none <reason>`: the tree has no directory.
     None(String),
 }
@@ -124,6 +133,15 @@ impl std::fmt::Display for Line {
                 }
                 Ok(())
             }
+            Line::Ownership(ws) => {
+                for (i, w) in ws.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str("; ")?;
+                    }
+                    write!(f, "ownership {} {}", w.kind, w.name)?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -132,6 +150,7 @@ impl std::fmt::Display for Line {
 #[derive(Debug, Default)]
 struct Expect {
     std: Option<String>,
+    observers: Option<Vec<String>>,
     lines: BTreeMap<String, Line>,
     xfail: BTreeMap<String, String>,
 }
@@ -170,6 +189,22 @@ fn parse_line(what: &str) -> Result<Line, String> {
     }
     if let Some(reason) = what.strip_prefix("none ") {
         return Ok(Line::None(reason.trim().to_owned()));
+    }
+    if let Some(rest) = what.strip_prefix("ownership ") {
+        let rest = rest.trim();
+        let (kind, entity) =
+            rest.split_once(' ').ok_or_else(|| format!("`{what}` names no entity"))?;
+        if !matches!(kind, "split" | "merge") {
+            return Err(format!("`{kind}` is not an ownership conflict kind (split or merge)"));
+        }
+        let name = entity.trim();
+        if name.is_empty() {
+            return Err(format!("`{what}` names no entity"));
+        }
+        return Ok(Line::Ownership(vec![WantedOwnership {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+        }]));
     }
     let Some(rest) = what.strip_prefix("mismatch ") else {
         return Err(format!("`{what}` is not a line of spec/pitfalls.md §1"));
@@ -220,6 +255,18 @@ fn parse_expect(text: &str) -> Result<Expect, String> {
             if e.std.replace(std.to_owned()).is_some() {
                 return Err(at("a second `std:` line".to_owned()));
             }
+        } else if let Some(rest) = line.strip_prefix("observers:") {
+            let files: Vec<String> = rest.split_whitespace().map(str::to_owned).collect();
+            if files.is_empty() {
+                return Err(at("`observers:` names no file".to_owned()));
+            }
+            let unique: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+            if unique.len() != files.len() {
+                return Err(at("`observers:` lists a file twice".to_owned()));
+            }
+            if e.observers.replace(files).is_some() {
+                return Err(at("a second `observers:` line".to_owned()));
+            }
         } else if let Some(rest) = line.strip_prefix("xfail ") {
             let (tree, reason) =
                 rest.split_once(':').ok_or_else(|| at("`xfail` without `<tree>:`".to_owned()))?;
@@ -249,6 +296,9 @@ fn parse_expect(text: &str) -> Result<Expect, String> {
                 (Some(Line::Mismatch(old)), Line::Mismatch(more))
                     if !old.is_empty() && !more.is_empty() =>
                 {
+                    old.extend(more);
+                }
+                (Some(Line::Ownership(old)), Line::Ownership(more)) => {
                     old.extend(more);
                 }
                 (Some(_), _) => return Err(at(format!("a second line for `{tree}`"))),
@@ -514,6 +564,12 @@ struct Group {
     post: Option<Site>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnershipFound {
+    kind: String,
+    name: String,
+}
+
 /// What a tree gave.
 #[derive(Debug, Clone)]
 struct Found {
@@ -523,6 +579,7 @@ struct Found {
     state: String,
     message: String,
     groups: Vec<Group>,
+    ownership: Vec<OwnershipFound>,
 }
 
 impl Found {
@@ -531,29 +588,37 @@ impl Found {
         if !self.message.is_empty() {
             let _ = write!(s, " ({})", first_line(&self.message));
         }
-        if self.groups.is_empty() {
-            return s;
-        }
-        let mut groups: Vec<&Group> = self.groups.iter().collect();
-        groups.sort_by_key(|g| INDETERMINATE.contains(&g.kind.as_str()));
-        let _ = write!(s, ", {} group(s):", groups.len());
-        for g in groups.iter().take(4) {
-            let _ = write!(s, " [{} {}", g.kind, g.name);
-            let site = if matches!(g.kind.as_str(), "removed" | "derived_only_pre") {
-                g.pre.as_ref()
-            } else {
-                g.post.as_ref().or(g.pre.as_ref())
-            };
-            if let Some(site) = site {
-                let _ = write!(s, " @ {}:{}", site.file, site.line);
-                if !site.what.is_empty() && INDETERMINATE.contains(&g.kind.as_str()) {
-                    let _ = write!(s, " ({})", site.what);
+        if !self.groups.is_empty() {
+            let mut groups: Vec<&Group> = self.groups.iter().collect();
+            groups.sort_by_key(|g| INDETERMINATE.contains(&g.kind.as_str()));
+            let _ = write!(s, ", {} group(s):", groups.len());
+            for g in groups.iter().take(4) {
+                let _ = write!(s, " [{} {}", g.kind, g.name);
+                let site = if matches!(g.kind.as_str(), "removed" | "derived_only_pre") {
+                    g.pre.as_ref()
+                } else {
+                    g.post.as_ref().or(g.pre.as_ref())
+                };
+                if let Some(site) = site {
+                    let _ = write!(s, " @ {}:{}", site.file, site.line);
+                    if !site.what.is_empty() && INDETERMINATE.contains(&g.kind.as_str()) {
+                        let _ = write!(s, " ({})", site.what);
+                    }
                 }
+                s.push(']');
             }
-            s.push(']');
+            if groups.len() > 4 {
+                s.push_str(" …");
+            }
         }
-        if groups.len() > 4 {
-            s.push_str(" …");
+        if !self.ownership.is_empty() {
+            let _ = write!(s, ", {} ownership conflict(s):", self.ownership.len());
+            for o in self.ownership.iter().take(4) {
+                let _ = write!(s, " [{} {}]", o.kind, o.name);
+            }
+            if self.ownership.len() > 4 {
+                s.push_str(" …");
+            }
         }
         s
     }
@@ -587,22 +652,23 @@ fn read_site(g: &Value, side: &str, roots: &[&Path]) -> Option<Site> {
     Some(Site { file: relative(file, roots), line, what })
 }
 
-/// The one observer's state and the groups of a report (`spec/verify.md`
-/// §7.1); places relative to the tree or the subject (`roots`).
-fn read_found(report: &Value, roots: &[&Path]) -> Result<Found, String> {
+/// The observers' state, finding groups, and ownership conflicts of a report
+/// (`spec/verify.md` §7.1, §9.6); places relative to the tree or subject (`roots`).
+fn read_found(report: &Value, roots: &[&Path], expected_observers: usize) -> Result<Found, String> {
     let str_at = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     let verdict = str_at(report, "verdict").ok_or("the report has no verdict")?;
     let obs = report.get("observers").ok_or("the report has no `observers`")?;
-    if obs.get("selected").and_then(Value::as_u64) != Some(1) {
-        return Err("the run did not select one observer".to_owned());
+    if obs.get("selected").and_then(Value::as_u64) != Some(expected_observers as u64) {
+        return Err(format!("the run did not select {expected_observers} observer(s)"));
     }
     let nv = report.get("not_verified").and_then(Value::as_array).ok_or("no `not_verified`")?;
-    let (state, message) = match nv.first() {
+    let failed = nv.iter().find(|o| o.get("state").and_then(Value::as_str) == Some("failed"));
+    let (state, message) = match failed.or_else(|| nv.first()) {
         Some(o) => (
             str_at(o, "state").ok_or("a `not_verified` entry has no state")?,
             str_at(o, "message").unwrap_or_default(),
         ),
-        None if obs.get("verified").and_then(Value::as_u64) == Some(1) => {
+        None if obs.get("verified").and_then(Value::as_u64).unwrap_or(0) > 0 => {
             ("verified".to_owned(), String::new())
         }
         None => ("unchanged".to_owned(), String::new()),
@@ -624,7 +690,21 @@ fn read_found(report: &Value, roots: &[&Path]) -> Result<Found, String> {
             post: read_site(g, "post", roots),
         })
         .collect();
-    Ok(Found { verdict, state, message, groups })
+    let ownership = report
+        .get("ownership")
+        .and_then(|o| o.get("conflicts"))
+        .and_then(|c| c.get("listed"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|c| OwnershipFound {
+                    kind: str_at(c, "kind").unwrap_or_default(),
+                    name: str_at(c, "name").unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Found { verdict, state, message, groups, ownership })
 }
 
 // ----- lines against what was found ---------------------------------------------------
@@ -699,6 +779,15 @@ fn meets(
                 skipped += wanted_met(w, found, places, step4)?;
             }
             Some(skipped)
+        }
+        Line::Ownership(ws) => {
+            if found.verdict != "not_verified" || found.state == "failed" {
+                return None;
+            }
+            let all_met = ws
+                .iter()
+                .all(|w| found.ownership.iter().any(|o| o.kind == w.kind && o.name == w.name));
+            all_met.then_some(0)
         }
     }
 }
@@ -858,6 +947,16 @@ fn compile(
     std: &str,
     tmp: &Path,
 ) -> Result<Option<(bool, String)>, String> {
+    compile_file(env, tree, std, "main.cpp", tmp)
+}
+
+fn compile_file(
+    env: &Env,
+    tree: &Path,
+    std: &str,
+    source: &str,
+    tmp: &Path,
+) -> Result<Option<(bool, String)>, String> {
     let Some(cc) = &env.cc else {
         if env.require_all {
             return Err("tier T2 was skipped: no clang++ (SLIP_REQUIRE_ALL=1)".to_owned());
@@ -872,7 +971,7 @@ fn compile(
         "-fno-crash-diagnostics",
         "-I.",
         "-Idep",
-        "main.cpp",
+        source,
     ])
     .env("TMPDIR", tmp)
     .current_dir(tree);
@@ -900,6 +999,30 @@ fn compile(
         tree.display(),
         if detail.is_empty() { String::new() } else { format!(": {detail}") }
     ))
+}
+
+fn compile_all(
+    env: &Env,
+    tree: &Path,
+    std: &str,
+    observers: &[String],
+    tmp: &Path,
+) -> Result<Option<(bool, String)>, String> {
+    let mut diag = String::new();
+    let mut accepted = true;
+    for obs in observers {
+        match compile_file(env, tree, std, obs, tmp)? {
+            None => return Ok(None),
+            Some((true, _)) => {}
+            Some((false, d)) => {
+                accepted = false;
+                if diag.is_empty() {
+                    diag = d;
+                }
+            }
+        }
+    }
+    Ok(Some((accepted, diag)))
 }
 
 /// Every file under `a` is under `b` with the same bytes, and the reverse.
@@ -958,6 +1081,7 @@ struct Parsed<'a> {
     work: PathBuf,
     plan: String,
     std: String,
+    observers: Vec<String>,
 }
 
 /// Runs one row; one result per tree, or one `ERROR` for the row.
@@ -978,10 +1102,11 @@ fn run_row(dir: &Path, work: &Path, env: &Env, places: Places) -> Vec<TreeResult
         Err(e) => return vec![error("-", "a well-formed row", e)],
     };
     let std = row.expect.std.clone().unwrap_or_else(|| "c++20".to_owned());
+    let observers = row.expect.observers.clone().unwrap_or_else(|| vec!["main.cpp".to_owned()]);
     let mut results = Vec::new();
     for subject in &row.subjects {
         let work = work.join(&row.name).join(&subject.name);
-        let parsed = parse_subject(subject, &work, &std, env);
+        let parsed = parse_subject(subject, &work, &std, &observers, env);
         match parsed {
             Ok(p) => {
                 for (i, tree) in subject.trees.iter().enumerate() {
@@ -1009,25 +1134,39 @@ fn parse_subject<'a>(
     subject: &'a Subject,
     work: &Path,
     std: &str,
+    observers: &[String],
     env: &Env,
 ) -> Result<Parsed<'a>, String> {
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let real = std::fs::canonicalize(&subject.dir).map_err(|e| e.to_string())?;
-    let t2 = compile(env, &real, std, &work.join("clang-tmp"))?;
+    let t2 = compile_all(env, &real, std, observers, &work.join("clang-tmp"))?;
     if let Some((false, diag)) = &t2 {
         return Err(format!("clang rejects the subject: {}", first_line(diag)));
     }
     let dir = json_string(real.to_str().ok_or("the subject's path is not UTF-8")?);
-    let db = format!(
-        "[\n{{\"directory\": {dir}, \"file\": \"main.cpp\", \"command\": \"clang++ -std={std} -I. -Idep -c main.cpp\"}}\n]\n"
-    );
+    let entries: Vec<String> = observers
+        .iter()
+        .map(|obs| {
+            let file_s = json_string(obs);
+            let cmd_s = json_string(&format!("clang++ -std={std} -I. -Idep -c {obs}"));
+            format!("{{\"directory\": {dir}, \"file\": {file_s}, \"command\": {cmd_s}}}")
+        })
+        .collect();
+    let db = format!("[\n{}\n]\n", entries.join(",\n"));
     std::fs::write(work.join("cdb.json"), db).map_err(|e| e.to_string())?;
     let out = slip(work, &["parse", "--db", "cdb.json", "--store", "store", "-j", "1"])?;
     if out.code() != Some(0) {
         return Err(format!("slip parse: {}", out.brief()));
     }
     let plan = out.value("plan").ok_or("slip parse printed no plan")?.to_owned();
-    Ok(Parsed { subject, real, work: work.to_owned(), plan, std: std.to_owned() })
+    Ok(Parsed {
+        subject,
+        real,
+        work: work.to_owned(),
+        plan,
+        std: std.to_owned(),
+        observers: observers.to_vec(),
+    })
 }
 
 fn json_string(s: &str) -> String {
@@ -1208,7 +1347,7 @@ fn evaluate(
     same_tree(&p.real.join("dep"), &tree.dir.join("dep"))?;
     let real = std::fs::canonicalize(&tree.dir).map_err(|e| e.to_string())?;
     let real_s = real.to_str().ok_or("the tree's path is not UTF-8")?.to_owned();
-    match compile(env, &real, &p.std, &p.work.join("clang-tmp"))? {
+    match compile_all(env, &real, &p.std, &p.observers, &p.work.join("clang-tmp"))? {
         None => r.t2_skipped = true,
         Some((accepted, diag)) => {
             let want = *line != Line::NotParsed;
@@ -1244,7 +1383,7 @@ fn evaluate(
     }
     let bytes = std::fs::read(&report).map_err(|e| format!("the report: {e}"))?;
     let value = json::parse(&bytes).map_err(|e| format!("the report is not JSON: {e}"))?;
-    let found = read_found(&value, &[real.as_path(), p.real.as_path()])?;
+    let found = read_found(&value, &[real.as_path(), p.real.as_path()], p.observers.len())?;
     let _ = std::fs::write(p.work.join(format!("{}.found.txt", tree.name)), detail(&found));
     r.found = found.describe();
     if found.state == "failed" {
@@ -1447,7 +1586,13 @@ fn group(kind: &str, name: &str, pre: Option<Site>, post: Option<Site>) -> Group
 }
 
 fn found(verdict: &str, state: &str, groups: Vec<Group>) -> Found {
-    Found { verdict: verdict.to_owned(), state: state.to_owned(), message: String::new(), groups }
+    Found {
+        verdict: verdict.to_owned(),
+        state: state.to_owned(),
+        message: String::new(),
+        groups,
+        ownership: Vec::new(),
+    }
 }
 
 fn line(text: &str) -> Line {
@@ -2094,4 +2239,34 @@ fn wp171_compiler_crash_fails_the_run() {
         }
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-150 stage 3 (`spec/pitfalls.md` §1): multi-observer `observers:` header
+/// and `ownership <split|merge> <entity>` lines.
+#[test]
+fn multi_observer_and_ownership_lines() {
+    for bad in [
+        "observers:\n",
+        "observers: a.cpp a.cpp\n",
+        "observers: a.cpp\nobservers: b.cpp\n",
+        "bad: ownership\n",
+        "bad: ownership split\n",
+        "bad: ownership other f()\n",
+    ] {
+        assert!(parse_expect(bad).is_err(), "{bad:?}");
+    }
+    let e = parse_expect(
+        "observers: u0.cpp u1.cpp\n\
+         bad: ownership split old::hook(int)\n\
+         bad: ownership merge fresh::g(int)\n",
+    )
+    .expect("valid multi-observer expect");
+    assert_eq!(e.observers, Some(vec!["u0.cpp".to_owned(), "u1.cpp".to_owned()]));
+    let bad_line = e.lines.get("bad").expect("bad line");
+    let mut f = found("not_verified", "verified", Vec::new());
+    f.ownership
+        .push(OwnershipFound { kind: "split".to_owned(), name: "old::hook(int)".to_owned() });
+    assert_eq!(meets(bad_line, &f, Places::Mandatory, &mut never), None);
+    f.ownership.push(OwnershipFound { kind: "merge".to_owned(), name: "fresh::g(int)".to_owned() });
+    assert_eq!(meets(bad_line, &f, Places::Mandatory, &mut never), Some(0));
 }

@@ -8,17 +8,19 @@
 //!
 //! Each blob is raw wire-encoded (no `SLIP` container: `blobs/<content
 //! digest>` already hashes the full byte stream) starting with `version: uv`
-//! (currently 1):
+//! (currently 2; WP-150 stage 3 adds `FixedAs::Unkeyable = 2` and rejects v1
+//! fail-closed so older blobs that dropped unkeyable fixed entries cannot
+//! silently verify):
 //!
 //! ```text
-//! OwnershipList := version: uv             1
+//! OwnershipList := version: uv             2
 //!                  file:    bytes          subject path
 //!                  through: bytes          empty, or read-only includer
 //!                  made:    list<Made>     strictly ascending by (key, post)
 //!                  fixed:   list<Fixed>    strictly ascending by (key, as)
 //! Made          := key: digest, post: opt<digest>, rule: uv, line: uv, column: uv
 //! Fixed         := key: digest, as: FixedAs, line: uv, column: uv, name: str
-//! FixedAs       := t = 0 | m = 1
+//! FixedAs       := t = 0 | m = 1 | unkeyable = 2
 //! ```
 
 use crate::json::Value;
@@ -38,9 +40,9 @@ pub(super) const ID: u64 = 35;
 
 impl Enumeration for FixedAs {
     const TABLE: &'static [(Self, u64, &'static str)] =
-        &[(FixedAs::T, 0, "t"), (FixedAs::M, 1, "m")];
+        &[(FixedAs::T, 0, "t"), (FixedAs::M, 1, "m"), (FixedAs::Unkeyable, 2, "unkeyable")];
     const UNLISTED: &'static str = "unlisted FixedAs value";
-    const EXPECTED: &'static str = "expected one of \"t\", \"m\"";
+    const EXPECTED: &'static str = "expected one of \"t\", \"m\", \"unkeyable\"";
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +220,10 @@ fn list_violation(list: &OwnershipList) -> Option<(ListLoc, &'static str)> {
 
 impl OwnershipList {
     /// The blob format version this crate writes and reads (`spec/model.md` §8.9).
-    pub const VERSION: u64 = 1;
+    /// Version 2 (WP-150 stage 3) adds `FixedAs::Unkeyable = 2` and refuses
+    /// version 1 blobs fail-closed because version 1 dropped unkeyable fixed
+    /// entries.
+    pub const VERSION: u64 = 2;
 
     /// Encodes the ownership list blob. Debug-asserts [`Self::validate`].
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -251,7 +256,7 @@ impl OwnershipList {
     pub fn from_bytes(bytes: &[u8]) -> Result<OwnershipList> {
         let mut d = Decoder::new(bytes);
         let version = d.uv()?;
-        if version == 0 || version > Self::VERSION {
+        if version != Self::VERSION {
             return Err(Error::new(
                 ErrorKind::UnsupportedVersion,
                 0,
@@ -334,7 +339,7 @@ impl OwnershipList {
             read_record(v, &root, ["version", "file", "through", "made", "fixed"])?;
         let ver_at = root.key("version");
         let have = read_uv(version, &ver_at)?;
-        if have == 0 || have > Self::VERSION {
+        if have != Self::VERSION {
             return Err(ver_at.error(format!(
                 "unsupported version {have}; this reader supports {}",
                 Self::VERSION
