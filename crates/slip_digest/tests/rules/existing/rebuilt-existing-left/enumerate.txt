@@ -1,0 +1,2 @@
+differs: chained rule moves acme::z() to modern while keeping rebuilt acme::y() in target acme (needs `unlisted acme::z()`)
++wide acme::z()
