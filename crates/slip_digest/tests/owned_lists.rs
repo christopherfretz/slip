@@ -139,6 +139,7 @@ fn format_lists(lists: &[OwnedList], unkeyed: u64) -> String {
     if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) }
 }
 
+#[allow(clippy::too_many_lines, reason = "runs and compares plain and owned-lists walks")]
 fn run_case(dir: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, &mut files);
@@ -217,9 +218,22 @@ fn run_case(dir: &Path) -> Result<(), String> {
     if out_without != out_every {
         return Err(format!("{}: P1 violated (ReadOnly::files != EVERY_FILE)", dir.display()));
     }
-    let stripped = Output { owned_lists: Vec::new(), owned_unkeyed: 0, ..out_with.clone() };
+    let stripped = Output {
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
+        owned_causes: Vec::new(),
+        ..out_with.clone()
+    };
     if stripped != out_without {
         return Err(format!("{}: inertness violated (owned_lists changed Output)", dir.display()));
+    }
+    if out_with.owned_lists_incomplete() {
+        return Err(format!(
+            "{}: owned_lists unexpectedly incomplete: unkeyed={}, causes={:?}",
+            dir.display(),
+            out_with.owned_unkeyed,
+            out_with.owned_causes
+        ));
     }
 
     check_roundtrip(dir, &out_with.owned_lists)?;
