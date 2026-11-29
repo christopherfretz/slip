@@ -1218,6 +1218,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     }
 }
 

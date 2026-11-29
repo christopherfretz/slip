@@ -69,8 +69,11 @@ impl Walk<'_> {
         self.unit.local.content = Some(e);
         crate::operands::begin(self, e, Some(read));
         let mut s = Stream::new();
+        self.relax_begin(&s);
         self.decl_stream(&mut s, read, e);
+        self.relax_mark_stream_end(&s);
         crate::own_spelling::write_unit_list(self, &mut s);
+        let relaxed = self.relax_finish(&s);
         // What rule 1 of the mark met, read when the unit is written
         // (`units::write`).
         let emits = std::mem::take(&mut self.unit.emits);
@@ -88,6 +91,9 @@ impl Walk<'_> {
         self.content_in_progress.remove(&e);
         if self.aborts == aborts {
             self.content.insert(e, h);
+            if let Some(r) = relaxed {
+                self.content_relaxed.insert(e, r);
+            }
         }
         if !emits.is_empty() {
             self.content_emits.insert(e, emits);

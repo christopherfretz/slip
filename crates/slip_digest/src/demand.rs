@@ -207,7 +207,10 @@ fn write_part(
         },
     );
     let mut stream = Stream::new();
+    w.relax_begin(&stream);
     body(w, &mut stream);
+    w.relax_mark_stream_end(&stream);
+    let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
     // The part's stream ends before its operand unit's begins (an armed
     // stream module records one stream at a time, `trace.rs`).
@@ -265,6 +268,7 @@ fn write_part(
         denotes: None,
         emitted,
         operands: None,
+        relaxed,
         alternates: Vec::new(),
     };
     // The part's operand unit, which the arm's caller takes
@@ -1216,6 +1220,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         denotes: None,
         emitted: false,
         operands: None,
+        relaxed: None,
         alternates: Vec::new(),
     }
 }

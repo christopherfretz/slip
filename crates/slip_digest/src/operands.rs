@@ -2260,6 +2260,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         resolved: parent.resolved,
         default_argument: parent.default_argument,
         owner: Some(parent.key),
+        relaxed: None,
         collided: false,
         view: None,
         stays: false,
@@ -2348,6 +2349,7 @@ mod tests {
             emitted: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
             alternates: Vec::new(),
+            relaxed: None,
         }
     }
 

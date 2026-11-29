@@ -119,6 +119,8 @@ fn none() -> Comparison {
         used: vec![],
         operands_one_sided: 0,
         notes: vec![],
+        accepted: vec![],
+        relaxed_stats: slip_verify::RelaxedStats::default(),
     }
 }
 
@@ -156,6 +158,7 @@ fn check_valid(v: &Verdict) {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");
@@ -504,6 +507,8 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             used: vec![],
             operands_one_sided: 0,
             notes: vec![],
+            accepted: vec![],
+            relaxed_stats: slip_verify::RelaxedStats::default(),
         }
     );
     // No exemption prevents it.
@@ -532,6 +537,8 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             used: vec![],
             operands_one_sided: 0,
             notes: vec![],
+            accepted: vec![],
+            relaxed_stats: slip_verify::RelaxedStats::default(),
         }
     );
     // Once per key, whatever its multiplicity; `pre` absent with two.
@@ -688,7 +695,16 @@ fn s4_1_the_mark_is_part_of_no_sum() {
 
 fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) -> Comparison {
     let used = used.iter().map(|&n| key(n)).collect();
-    Comparison { findings, only_pre, only_post, used, operands_one_sided: 0, notes: vec![] }
+    Comparison {
+        findings,
+        only_pre,
+        only_post,
+        used,
+        operands_one_sided: 0,
+        notes: vec![],
+        accepted: vec![],
+        relaxed_stats: slip_verify::RelaxedStats::default(),
+    }
 }
 
 // §4 step 4, both directions: declared before and derived after (an
