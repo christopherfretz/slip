@@ -4270,11 +4270,14 @@ struct FriendInTemplateRow<'a> {
     src: &'a [u8],
     target: &'a [&'a str],
     want_post_substr: &'a str,
-    want_class_template: &'a str,
-    want_friend_prefix: &'a str,
-    /// The friend names a specialisation (`f<>`, `f<int>`), so it has an
-    /// operand unit (T5, WP-156 fix round 5), loud with the friend.
-    friend_operands: bool,
+    /// Negative control (WP-126 FR1 SF3): a sibling source containing another
+    /// template or member `h` with the same signature; after renaming `target`
+    /// to `g`, replacing `wrong_from` with `wrong_to` in the post-image leaves
+    /// a valid C++ program (0 parse errors) whose friend names `h` instead of
+    /// `g`, which digest verification must reject with non-empty differences.
+    neg_src: &'a [u8],
+    wrong_from: &'a str,
+    wrong_to: &'a str,
 }
 
 fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) {
@@ -4312,8 +4315,8 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
     );
 
     // 2) End-to-end verification parses both pre and post with 0 errors and
-    //    reports only the class template and its friend as loud `changed`
-    //    (from `Cause::Unaccounted("spelling/friend-name")`).
+    //    verifies cleanly with no differences and no indeterminate units
+    //    (WP-126 reads `Ast::friend_form`, closing WP-149's S1 known mismatch).
     let r = end_to_end_kind(
         row.name,
         &files,
@@ -4326,48 +4329,45 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
         &right,
     );
     assert!(r.refusals.is_empty(), "{}: {:?}", row.name, r.refusals);
-    // WP-156 fix round 5: T5 is decided on the pattern entry's holder, so
-    // the friend's specialisation row of `f` is written and the friend's
-    // operand unit changes with it; the friend is loud already.
-    let operands =
-        |d: &String| d.starts_with(row.want_friend_prefix) && d.ends_with("::<operands>");
-    assert_eq!(
-        r.differences.iter().filter(|d| operands(d)).count(),
-        usize::from(row.friend_operands),
-        "{}: the friend's operand unit, in {:?}",
-        row.name,
-        r.differences
-    );
-    assert_eq!(
-        r.differences.iter().filter(|d| !operands(d)).count(),
-        2,
-        "{}: expected exactly class template + friend changed, got {:?}",
-        row.name,
-        r.differences
-    );
     assert!(
-        r.differences.iter().any(|d| d == row.want_class_template),
-        "{}: missing {:?} in {:?}",
+        r.differences.is_empty(),
+        "{}: expected verified with no differences, got {:?}",
         row.name,
-        row.want_class_template,
-        r.differences
-    );
-    assert!(
-        r.differences.iter().any(|d| d.starts_with(row.want_friend_prefix)),
-        "{}: missing prefix {:?} in {:?}",
-        row.name,
-        row.want_friend_prefix,
         r.differences
     );
 
-    // 3) Confirm the exact `slip_digest` indeterminate cause on the pre-image:
-    //    every indeterminate unit (the class template, the friend and the
-    //    friend's operand unit when it has one) carries
-    //    `Cause::Unaccounted("spelling/friend-name")`.
-    assert_friend_name_indeterminate_causes(row.name, &files, 2 + usize::from(row.friend_operands));
+    // 3) Confirm the pre-image has no indeterminate units.
+    assert_no_friend_name_indeterminate_causes(row.name, &files);
+
+    // 4) Negative control (SF3): editing the post-image friend to name another
+    //    existing template/member (`h`) parses cleanly with 0 errors and MUST
+    //    fail verification with non-empty digest differences.
+    let neg_files: [(&str, &[u8]); 1] = [("main.cpp", row.neg_src)];
+    let wrong_r = end_to_end_kind(
+        &format!("{}-wrong-target", row.name),
+        &neg_files,
+        &["main.cpp"],
+        row.target,
+        TargetKind::Function,
+        "g",
+        Dependent::Leave,
+        "c++20",
+        &|post| edit_back(post, "main.cpp", row.wrong_from, row.wrong_to),
+    );
+    assert!(
+        wrong_r.refusals.is_empty(),
+        "{}-wrong-target: unexpected refusals: {:?}",
+        row.name,
+        wrong_r.refusals
+    );
+    assert!(
+        !wrong_r.differences.is_empty(),
+        "{}-wrong-target: redirecting friend to another target must fail verification with differences",
+        row.name
+    );
 }
 
-fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])], units: usize) {
+fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) {
     let tree = Tree::new(&common::work_root(), &format!("{name}-cause"), files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
@@ -4398,65 +4398,54 @@ fn assert_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])], 
         })
         .unwrap();
     let pre_causes = pre_causes.unwrap();
-    assert_eq!(
-        pre_causes.len(),
-        units,
-        "{name}: expected {units} indeterminate units, got {pre_causes:?}"
-    );
     assert!(
-        pre_causes
-            .iter()
-            .all(|(_, c)| *c == slip_digest::Cause::Unaccounted("spelling/friend-name")),
-        "{name}: expected spelling/friend-name on every unit, got {pre_causes:?}"
+        pre_causes.is_empty(),
+        "{name}: expected no indeterminate units after WP-126, got {pre_causes:?}"
     );
 }
 
-/// WP-149 Fix round 1 (S1) known mismatch: `Role::Elaborated` friends declared
-/// inside a **class template** produce the right edit (and compile cleanly),
-/// while verification reports `changed <class template>` and
-/// `changed <class template>::<friend ...>` today because `slip_digest`'s
-/// `own_spelling::friend_name` marks any friend of a class member, template
-/// specialisation, or function type inside a templated stream indeterminate
-/// with `Cause::Unaccounted("spelling/friend-name")`, and the class template
-/// absorbs that cause through its friend/member key list.
+/// WP-149 Fix round 1 (S1), closed by WP-126: `Role::Elaborated` friends
+/// declared inside a **class template** produce the right edit, compile
+/// cleanly, and verify cleanly with zero indeterminate units now that
+/// `own_spelling::friend_name` reads `Ast::friend_form`.
 #[test]
-fn wp149_known_mismatch_elaborated_friend_in_class_template() {
+fn wp149_elaborated_friend_in_class_template_verifies() {
     let rows = [
         FriendInTemplateRow {
             name: "wp149-s1a-empty-args",
             src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
             target: &["n", "f"],
             want_post_substr: "friend int g<>(int);",
-            want_class_template: "main.cpp: changed n::B",
-            want_friend_prefix: "main.cpp: changed n::B::<friend ",
-            friend_operands: true,
+            neg_src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class T> int h(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            wrong_from: "friend int g<>(int);",
+            wrong_to: "friend int h<>(int);",
         },
         FriendInTemplateRow {
             name: "wp149-s1a-explicit-arg",
             src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<int>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
             target: &["n", "f"],
             want_post_substr: "friend int g<int>(int);",
-            want_class_template: "main.cpp: changed n::B",
-            want_friend_prefix: "main.cpp: changed n::B::<friend ",
-            friend_operands: true,
+            neg_src: b"namespace n { template <class T> int f(T x) { return (int)x; } template <class T> int h(T x) { return (int)x; } template <class U> class B { int p = 0; friend int f<int>(int); }; } int u() { n::B<char> b; return n::f(1); }\n",
+            wrong_from: "friend int g<int>(int);",
+            wrong_to: "friend int h<int>(int);",
         },
         FriendInTemplateRow {
             name: "wp149-s1b-dep-member",
             src: b"namespace n { template <class T> struct S { int f(T&); }; } template <class V> class X { int p = 4; template <class T> friend int n::S<T>::f(T&); }; template <class T> int n::S<T>::f(T& t) { return t.p; } int u() { X<int> x; n::S<X<int>> s; return s.f(x); }\n",
             target: &["n", "S", "f"],
             want_post_substr: "template <class T> friend int n::S<T>::g(T&);",
-            want_class_template: "main.cpp: changed X",
-            want_friend_prefix: "main.cpp: changed X::<friend ",
-            friend_operands: false,
+            neg_src: b"namespace n { template <class T> struct S { int f(T&); int h(T&); }; } template <class V> class X { public: int p = 4; template <class T> friend int n::S<T>::f(T&); }; template <class T> int n::S<T>::f(T& t) { return t.p; } int u() { X<int> x; n::S<X<int>> s; return s.f(x); }\n",
+            wrong_from: "template <class T> friend int n::S<T>::g(T&);",
+            wrong_to: "template <class T> friend int n::S<T>::h(T&);",
         },
         FriendInTemplateRow {
             name: "wp149-s1c-member-friend",
             src: b"namespace n { class X; struct B { int f(const X&); }; template <class T> class Y { int p = 3; friend int B::f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { Y<int> y; return x.p; } } int u() { n::B b; n::X* x = nullptr; return x ? b.f(*x) : 0; }\n",
             target: &["n", "B", "f"],
             want_post_substr: "friend int B::g(const X&);",
-            want_class_template: "main.cpp: changed n::Y",
-            want_friend_prefix: "main.cpp: changed n::Y::<friend ",
-            friend_operands: false,
+            neg_src: b"namespace n { class X; struct B { int f(const X&); int h(const X&); }; template <class T> class Y { int p = 3; friend int B::f(const X&); }; class X { int p = 3; friend int n::B::f(const X&); }; int B::f(const X& x) { Y<int> y; return x.p; } } int u() { n::B b; n::X* x = nullptr; return x ? b.f(*x) : 0; }\n",
+            wrong_from: "friend int B::g(const X&);",
+            wrong_to: "friend int B::h(const X&);",
         },
     ];
     for row in &rows {

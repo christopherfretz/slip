@@ -334,6 +334,7 @@ fn s8_5_cause_counters() {
         relax_missing: Vec::new(),
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
+        owned_causes: Vec::new(),
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();

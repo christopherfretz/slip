@@ -1,0 +1,4 @@
+changed S
+added S::<friend void ()>
+added f(long)
+removed S::<friend void ()>

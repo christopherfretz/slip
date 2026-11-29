@@ -17,7 +17,8 @@
 //! which are specific to Kiln's test runner.
 
 use std::io;
-use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::path::Path;
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -636,6 +637,73 @@ pub fn kill_live_children(grace: Duration) -> usize {
 /// every later spawn fails: a second signal, or the time bound of §7.
 pub fn kill_live_children_now() {
     TABLE.kill_now();
+}
+
+// ----- ETXTBSY spawn retry --------------------------------------------------
+
+/// Maximum time [`retry_etxtbsy`] retries a transient `ETXTBSY` ("Text file
+/// busy", Unix errno 26) before returning the error.
+pub const ETXTBSY_RETRY_BUDGET: Duration = Duration::from_secs(2);
+
+/// Whether `err` is Unix `ETXTBSY` ("Text file busy", os error 26).
+pub fn is_etxtbsy(err: &io::Error) -> bool {
+    const ETXTBSY: i32 = 26;
+    err.kind() == io::ErrorKind::ExecutableFileBusy
+        || (cfg!(unix) && err.raw_os_error() == Some(ETXTBSY))
+}
+
+/// Retries `op` with a short exponential backoff (5 ms -> 10 ms -> 20 ms ->
+/// 40 ms -> 50 ms, up to [`ETXTBSY_RETRY_BUDGET`]) whenever it fails with
+/// `ETXTBSY` ("Text file busy", os error 26).
+///
+/// In a multi-threaded process (such as a Rust test binary), one thread may
+/// write and close an executable script while another thread forks; the child
+/// transiently inherits the write descriptor until `exec`, causing an
+/// immediate `exec` of that script to fail with `ETXTBSY`. Any other error
+/// (including `ENOENT` or `EACCES`) is returned immediately without sleeping.
+pub fn retry_etxtbsy<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let deadline = Instant::now() + ETXTBSY_RETRY_BUDGET;
+    let mut delay = Duration::from_millis(5);
+    loop {
+        match op() {
+            Err(e) if is_etxtbsy(&e) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(e);
+                }
+                thread::sleep(delay.min(left));
+                delay = (delay * 2).min(Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// [`Command::spawn`] wrapped in [`retry_etxtbsy`].
+pub fn spawn_retry_etxtbsy(cmd: &mut Command) -> io::Result<std::process::Child> {
+    retry_etxtbsy(|| cmd.spawn())
+}
+
+/// [`Command::status`] wrapped in [`retry_etxtbsy`].
+pub fn status_retry_etxtbsy(cmd: &mut Command) -> io::Result<ExitStatus> {
+    retry_etxtbsy(|| cmd.status())
+}
+
+/// [`Command::output`] wrapped in [`retry_etxtbsy`].
+pub fn output_retry_etxtbsy(cmd: &mut Command) -> io::Result<Output> {
+    retry_etxtbsy(|| cmd.output())
+}
+
+/// Probes a freshly written executable script with `--probe` via
+/// [`status_retry_etxtbsy`], waiting out any sibling thread's forked child
+/// that transiently inherited the write descriptor before `exec`.
+///
+/// Once one `exec` succeeds (or returns a non-`ETXTBSY` error), no writer can
+/// hold the inode busy again because the creating descriptor is already closed.
+pub fn wait_executable(path: &Path) -> io::Result<ExitStatus> {
+    let mut cmd = Command::new(path);
+    cmd.arg("--probe").stdin(Stdio::null());
+    status_retry_etxtbsy(&mut cmd)
 }
 
 #[cfg(all(test, unix))]

@@ -210,6 +210,7 @@ fn write_part(
     w.relax_begin(&stream);
     body(w, &mut stream);
     w.relax_mark_stream_end(&stream);
+    crate::own_spelling::write_unit_list(w, &mut stream);
     let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
     let stream_generic = w.unit.has_templated_stream;

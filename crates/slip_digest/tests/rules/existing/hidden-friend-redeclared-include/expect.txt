@@ -1,0 +1,2 @@
+# S2 variant: the template and the redeclaration in a header -> equal.
+use 1 via 1 direct 0

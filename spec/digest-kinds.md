@@ -1551,11 +1551,44 @@ The rest of profile mode:
      - a destructor named by member access (`q->~X<..>()`): Kiln keeps
        the destructor, not the name as written: `spelling/destructor-name`,
        in the full walk and in rule 1's reading;
-     - a friend whose befriended declaration, or unsugared class or
-       enumeration type, is a class member or a template
-       specialisation, or whose target is a function type (Kiln's form
-       of `friend void h<..>();`): Kiln keeps no qualifier and no
-       arguments: `spelling/friend-name`;
+     - a friend whose written form Kiln does not carry (`Ast::friend_form(fd)`
+       answers `FriendFormAnswer::NotCarried`, from a module image, Kiln
+       `spec/ast.md` §23.5): `spelling/friend-name`. Otherwise
+       `own_spelling::friend_name` (WP-126) reads `Ast::friend_form(fd)`
+       directly: `FriendFormAnswer::None` has no written parts beyond
+       `FriendTarget` (a qualified class or enum friend without an own head
+       keeps its written qualifier as sugar on `FriendTarget::Type`, which
+       `Walk::write_type` already reads; for an unqualified `ClassTemplate`
+       friend, it writes the target's own template-head in forced key form
+       with relative depth so requalification to a qualified
+       `FriendFormKind::Class` row stays equal; note that for an unqualified
+       friend naming a member class template of an enclosing class, Kiln
+       currently discards the friend's own head unchecked without a row, so
+       mismatched heads on that form are pending a Kiln fix). For
+       `FriendFormAnswer::Row(view)`, a `Class` row carrying `requires` is
+       indeterminate (`FriendForm/class-requires`, as Kiln never sets
+       `FriendForm::requires` on a `Class` row); a resolved friend
+       (`FriendTarget::Decl`, not `DEPENDENT`) emits
+       `FriendFormFlags/every-spec-resolved` if `EVERY_SPEC` is set without
+       `DEPENDENT`, reads its written `qualifier` and `args` into the unit's
+       own-spelling list (or raises the mark off unit level), and for
+       `FriendFormKind::Class` writes its own `heads` in forced key form
+       (omitting defaults on both outer and nested
+       template-template-parameter heads, with depths relative to the
+       outermost written head) when non-empty (e.g. a qualified friend class
+       template `template<class U> friend class N::X;`; resolved
+       `FriendFormKind::Function` writes nothing extra because the
+       `FunctionTemplate` target key already carries its heads and requires),
+       while an unresolved or per-specialisation friend
+       (`FriendFormFlags::DEPENDENT`, or a function-type target) writes its
+       `kind`, `EVERY_SPEC`/`DEPENDENT` flags, `qualifier`
+       (`write_written_nns`), `args` (`write_args`), `entity`, `found`,
+       `name` (when both `entity` is none and `found` is empty; empty
+       allowed for `Constructor`/`Destructor`/`Conversion`), `heads` and
+       `requires` into the friend unit's stream. Resolved and
+       `default_argument` units likewise write their own-spelling list at the
+       end of their stream (`demand::write_part`, both first writing and
+       trace);
      - an explicit specialisation declared in a template (a member of a
        pattern): Kiln keeps its converted arguments, not the expressions
        written: `spelling/specialisation-arguments`.
@@ -3038,13 +3071,17 @@ The value `Ast::linkage` returns, written in the row `enclosing` of §1.7.
 A friend's written form (Kiln WP-3164, `kiln_ast/src/friend_form.rs:113`,
 Kiln `spec/ast.md` §23): kept for a friend named by a qualified name, a
 template-id, a constructor, destructor or conversion function, or a
-class friend with a template-head of its own. What the friend declares
+class friend with a template-head of its own. What a resolved friend declares
 is the friend declaration, its target (`FriendTarget`) and the class's
-`friends` row; the form is how it was written. Where the written form
-can hold an operand the target does not (an instantiation-dependent
-qualifier or argument in templated code), the friend is indeterminate,
-`spelling/friend-name` (§4.4 "Spellings"); reading the form there is
-`docs/wp/WP-126.md`'s.
+`friends` row; the form is how it was written, so its rows are `out` as
+ordinary stream fields and are read by `own_spelling::friend_name` (§4.4
+"Spellings" rule 11, WP-126): for a resolved friend, `qualifier` and `args`
+feed the unit's own-spelling list without making requalification or
+written-vs-deduced non-dependent arguments differ, and any own `heads` or
+trailing `requires` on the row are written into the friend unit's stream; for
+an unresolved or per-specialisation friend (`DEPENDENT` or a function-type
+target), the row's semantic parts are written into the friend unit's stream.
+`NotCarried` (from a module image) stays indeterminate (`spelling/friend-name`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
@@ -3145,7 +3182,10 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 `lexical_ctx` is written as `ref*sorted`: for each declaration counted,
 a `Ref` to the nearest context that encloses the place it was written
 and is not transparent (§5.2), when that context is not the entity's
-semantic context (`Ref::none` for the global namespace). With a
+semantic context (`Ref::none` for the global namespace; when that
+context is a namespace under namespace rules, it is written in the same
+view — mapped or unmapped — as the entity's semantic parent chain uses
+for its enclosing namespaces, `digest.md` §3.4, WP-209). With a
 definition the one declaration counted is the one the walk reads (§2.3),
 so the row holds at most one `Ref`; without one, every declaration of the
 entity counts, except a class declaration that a friend declaration made

@@ -1,0 +1,2 @@
+differs: negative control fixture with no existing.txt (acme::x() is unlisted by design)
++wide acme::x()

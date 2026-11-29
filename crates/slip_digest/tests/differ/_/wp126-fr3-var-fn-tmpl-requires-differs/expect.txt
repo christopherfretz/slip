@@ -1,0 +1,5 @@
+changed N::S
+changed template <class> requires C<T> void N::f(type-parameter-0-0)
+changed template <class> requires D<T> void N::f(type-parameter-0-0)
+added N::S::<friend template <class> requires D<T> void N::f(type-parameter-0-0)>
+removed N::S::<friend template <class> requires C<T> void N::f(type-parameter-0-0)>

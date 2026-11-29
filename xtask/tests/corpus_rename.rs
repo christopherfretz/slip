@@ -1442,6 +1442,8 @@ fn s6_5_accept_removes_accept_tmp() {
     let broken = w.f.path("bin/fakecxx");
     std::fs::write(&broken, "#!/nonexistent/wp171-interpreter\n").unwrap();
     std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let probe_err = slip_exec::process::wait_executable(&broken).unwrap_err();
+    assert_eq!(probe_err.kind(), std::io::ErrorKind::NotFound, "{probe_err}");
     let (r, out) = w.run(&["--accept", "-j", "1"]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
     assert!(out.contains("check accept: FAIL (cannot run "), "{out}");

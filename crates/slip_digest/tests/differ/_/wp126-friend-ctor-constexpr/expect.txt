@@ -1,0 +1,5 @@
+# pending
+# needs: kiln (FriendForm does not record constexpr/consteval; kiln_sema/src/class/friend.rs:552-631 drops ds.constexpr in the dependent special-member friend branch and subst/decls.rs:2233 passes cx=None)
+changed S
+added S::<friend A::X::X(int)>
+removed S::<friend A::X::X(int)>

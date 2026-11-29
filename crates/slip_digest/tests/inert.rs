@@ -288,7 +288,12 @@ fn one(dir: &Path, tables: &[(&str, RuleTable)]) -> Result<(), String> {
                 lines.push("empty table (P1): ReadOnly::files differs from NO_FILE".into());
             }
             let with_lists = walk_opts(input, &RuleTable::empty(), ReadOnly::files(&files), true);
-            let stripped = Output { owned_lists: Vec::new(), owned_unkeyed: 0, ..with_lists };
+            let stripped = Output {
+                owned_lists: Vec::new(),
+                owned_unkeyed: 0,
+                owned_causes: Vec::new(),
+                ..with_lists
+            };
             if stripped != base {
                 lines.push(
                     "empty table (WP-172 inert): owned_lists=true changed Output beyond its fields"

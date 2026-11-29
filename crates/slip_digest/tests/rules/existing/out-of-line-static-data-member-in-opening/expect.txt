@@ -1,0 +1,2 @@
+# WP-209: out-of-line static data member defined inside a namespace opening.
+use 1 via 1 direct 0

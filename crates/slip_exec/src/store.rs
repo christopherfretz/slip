@@ -932,6 +932,29 @@ impl Store {
         read_optional(&self.declared_path(id))
     }
 
+    // -- enumerated existing staleness records (WP-172, spec/exec.md §2) -----
+
+    /// `existing/<declared id>`: staleness record written by `slip declare`
+    /// when `enumerate` is used (`spec/exec.md` §2, §8.7, §8.8).
+    pub fn existing_path(&self, declared: &Digest) -> PathBuf {
+        self.root().join("existing").join(declared.to_string())
+    }
+
+    /// Publishes an [`slip_model::owned_lists::ExistingRecord`] for
+    /// `declared`, validating it before writing. Replaces any previous record
+    /// for `declared` atomically via `tmp/` and rename.
+    pub fn publish_existing(&self, declared: &Digest, bytes: &[u8]) -> Result<()> {
+        slip_model::owned_lists::ExistingRecord::from_bytes(bytes)
+            .map_err(|e| StoreError::Invalid(format!("not a valid existing record: {e}")))?;
+        self.inner.publish(&self.existing_path(declared), bytes)
+    }
+
+    /// The bytes of the staleness record for `declared`, if the store has it
+    /// (not validated: the caller decodes it and fails closed on corruption).
+    pub fn read_existing(&self, declared: &Digest) -> Result<Option<Vec<u8>>> {
+        read_optional(&self.existing_path(declared))
+    }
+
     // -- shards --------------------------------------------------------------
 
     /// Publishes one observer's shard and returns its content id. The bytes

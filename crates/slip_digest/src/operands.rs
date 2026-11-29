@@ -327,7 +327,7 @@ fn snake(name: &str) -> String {
 /// Whether the walk collects operands now: the unit has an operand unit
 /// and what is written goes into its own stream (while an owner is
 /// numbered, into the owner's stream).
-fn collecting(w: &Walk<'_>) -> bool {
+pub(crate) fn collecting(w: &Walk<'_>) -> bool {
     let st = &w.unit.operands;
     st.on
         && if st.numbering {
@@ -425,6 +425,20 @@ pub(crate) fn mark(w: &mut Walk<'_>, e: ExprId) {
     if !collecting(w) {
         return;
     }
+    mark_node(w, e);
+}
+
+/// [`mark`] of a node a profile writes in a friend class template's own
+/// head (`Walk::head_claims`, WP-126 fix round 3): only straight in that
+/// stream, not in a key or a type digest the head's write computes.
+pub(crate) fn mark_in_head(w: &mut Walk<'_>, e: ExprId) {
+    if w.head_claims && w.in_key == 0 && w.type_nesting == 0 {
+        mark_node(w, e);
+    }
+}
+
+/// What [`mark`] records of name expression `e`.
+fn mark_node(w: &mut Walk<'_>, e: ExprId) {
     let ast = w.ast;
     let n = ast.exprs.get(e);
     // Any expression that is not instantiation-dependent: what a row
