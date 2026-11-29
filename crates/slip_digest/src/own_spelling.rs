@@ -1397,7 +1397,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();
-    if !unresolved || resolved_friend_fn_template(w, target, form, &head_list) {
+    if !unresolved || resolved_friend_fn_template(w, d, target, form, &head_list) {
         if flags.contains(FriendFormFlags::EVERY_SPEC) {
             s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
         }
@@ -1420,24 +1420,43 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
 }
 
 /// Whether a `DEPENDENT` `Function` friend-form row inside a class template
-/// names an existing direct namespace-scope `FunctionTemplate` with matching
-/// relative-depth head, function type, and trailing requires-clause (WP-211,
-/// Q4).
+/// names, through its qualifier, the very function template its unqualified
+/// spelling would redeclare (WP-211, Q4; fix round 1).
 ///
-/// Kiln defers matching qualified friend function templates inside a class
-/// template (`kiln_sema/src/decl.rs:5561`), recording a `DEPENDENT` row on the
-/// qualified spelling while the unqualified spelling has `FriendFormAnswer::None`.
-/// Both sides already create an identical `FunctionTemplate` target in the
-/// namespace; when the qualifier is a pure non-dependent namespace qualifier
-/// naming `ctx(target)` and that namespace directly declares a non-inline,
-/// non-hidden-friend, non-using-shadow `FunctionTemplate` whose normalised
-/// signature matches `target`, the two spellings are semantically identical
-/// and the qualified row can take the resolved branch (reading `qualifier`
-/// into own-spellings only). Any mismatch (inline namespace, using-shadow,
-/// signature/requires mismatch, outer-parameter dependence, member friend)
-/// returns `false` and fails closed through `write_unresolved_friend_form`.
+/// Kiln defers matching a qualified friend function template inside a class
+/// template (`kiln_sema/src/decl.rs:5561`): the qualified spelling records a
+/// `DEPENDENT` row, the unqualified one `FriendFormAnswer::None`, and both
+/// create a `FunctionTemplate` target. The two spellings name one template
+/// only when the set each one searches is the same set:
+///
+/// - The unqualified spelling redeclares a matching template declared
+///   directly in the innermost namespace enclosing the befriending class, or
+///   declares a new one there; an inline namespace is not transparent
+///   ([namespace.memdef]/3). So the qualifier must name exactly that namespace
+///   (`home_namespace`): a class in `N::M` or in inline `N::I` befriends
+///   `N::M::peek` or `N::I::peek` unqualified, while `N::peek` names `N`'s
+///   (WA-2). The target's own context says nothing here, since Kiln places a
+///   qualified friend's target in the qualifier's namespace whatever the
+///   class's.
+/// - The qualified spelling `N::peek` searches `N` and every element of its
+///   inline namespace set, and must not settle on a declaration a
+///   using-declaration introduces ([dcl.meaning]/1). Kiln's choice among
+///   several does not follow clang's (Kiln K-b: clang befriends the inline
+///   namespace's `I::peek` where Kiln names the direct one). So every entry of
+///   `lookup_local(N, name)` other than the friend's own target must be a
+///   direct, visible declaration of a namespace-scope `FunctionTemplate` of
+///   `N`: an inline-namespace member (`VIA_INLINE`), a hidden friend first
+///   declared in a class (`ADL_ONLY`), a using-shadow, or any other
+///   non-`FunctionTemplate` entry fails closed (WA-1).
+/// - One of those must have `ft`'s relative-depth head, function type and
+///   trailing requires-clause (`fn_template_relative_sig`).
+///
+/// Anything else (signature or requires mismatch, outer-parameter
+/// dependence, member friend, local class) returns `false` and fails closed
+/// through `write_unresolved_friend_form`.
 fn resolved_friend_fn_template(
     w: &mut Walk<'_>,
+    d: DeclId,
     target: FriendTarget,
     form: FriendForm,
     head_list: &[TemplateParamListId],
@@ -1455,7 +1474,7 @@ fn resolved_friend_fn_template(
     }
     let Some(qual) = form.qualifier else { return false };
     let Some(ns) = pure_namespace_nns(ast, qual) else { return false };
-    if ast.decls.get(ft).ctx().is_none_or(|c| ast.first(c) != ast.first(ns)) {
+    if home_namespace(ast, d).is_none_or(|h| ast.first(h) != ast.first(ns)) {
         return false;
     }
     let Some(ft_info) = ast.template_info(ft) else { return false };
@@ -1467,25 +1486,45 @@ fn resolved_friend_fn_template(
         return false;
     }
     let Some(ft_sig) = fn_template_relative_sig(w, ft) else { return false };
-    let cands: Vec<DeclId> = ast
-        .lookup_local(ns, ast.decls.get(ft).name())
-        .iter_with_flags()
-        .filter_map(|(cand, lf)| {
-            if lf.contains(LookupFlags::VIA_INLINE) || lf.contains(LookupFlags::ADL_ONLY) {
-                return None;
-            }
-            let rep = w.representative(ast.first(cand));
-            (ast.decls.get(rep).kind() == DeclKind::FunctionTemplate
-                && ast.decls.get(rep).ctx().is_some_and(|c| ast.first(c) == ast.first(ns))
-                && ast.first(rep) != ast.first(ft)
-                && !crate::units::pattern_friend(w, rep)
-                && !crate::units::instantiated_outside_class(w, rep))
-            .then_some(rep)
-        })
-        .collect();
-    cands
-        .into_iter()
-        .any(|cand| fn_template_relative_sig(w, cand).as_deref() == Some(ft_sig.as_slice()))
+    let entries: Vec<(DeclId, LookupFlags)> =
+        ast.lookup_local(ns, ast.decls.get(ft).name()).iter_with_flags().collect();
+    let mut matched = false;
+    for (cand, lf) in entries {
+        if ast.first(cand) == ast.first(ft) {
+            continue;
+        }
+        if lf.contains(LookupFlags::VIA_INLINE)
+            || lf.contains(LookupFlags::ADL_ONLY)
+            || ast.decls.get(cand).kind() != DeclKind::FunctionTemplate
+        {
+            return false;
+        }
+        let rep = w.representative(ast.first(cand));
+        if !matched && fn_template_relative_sig(w, rep).as_deref() == Some(ft_sig.as_slice()) {
+            matched = true;
+        }
+    }
+    matched
+}
+
+/// The namespace an unqualified friend function declaration in the class
+/// that holds `Friend` `d` declares into: the innermost namespace (or the
+/// translation unit) enclosing the class, through enclosing classes, linkage
+/// specifications and `export`, with an inline namespace not transparent
+/// ([namespace.memdef]/3). `None` for a class local to a function, whose
+/// unqualified friend is looked up in the block ([class.friend]/11).
+fn home_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut c = ast.semantic_parent(d)?;
+    for _ in 0..4096 {
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => return Some(c),
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => c = ast.semantic_parent(c)?,
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The target namespace (or translation unit) of nested-name-specifier `n`

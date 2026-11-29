@@ -778,17 +778,21 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
             // its head is on its redeclaration (namespace template) or on the
             // target (member template). Scan it here so written types in the
             // head (`decltype(K)`, `Arr<K> *`) land in the friend's operand
-            // unit on both spellings, skipping defaults from the target's own
-            // declaration when `t` is not the friend's redeclaration, and
-            // skipping instantiated friends whose target is the pattern's
-            // redeclaration (WP-211, MF-A).
+            // unit on both spellings, and skipping instantiated friends whose
+            // target is the pattern's redeclaration (WP-211, MF-A). Defaults
+            // are never scanned: when `t` is a member class template, its
+            // defaults are its own declaration's, not the friend's; when `t`
+            // is the friend's own redeclaration, it holds none, since a
+            // default template argument on a friend class template
+            // declaration is ill-formed ([temp.param]; clang: "default
+            // template argument not permitted on a friend template") and Kiln records
+            // no inherited ones (WP-211 fix round 1; the review's R1).
             if !crate::templ::made_by_instantiation(w, d)
                 && let FriendTarget::Decl(t) = slip_kiln::written::friend_target(ast, d)
                 && ast.decls.get(t).kind() == DeclKind::ClassTemplate
                 && let Some(info) = ast.template_info(t)
             {
-                let own_redecl = ast.decls.lexical_ctx(t) == ast.decls.lexical_ctx(d);
-                head_with_defaults(w, info.params, out, 0, own_redecl);
+                head_with_defaults(w, info.params, out, 0, false);
             }
         }
     }

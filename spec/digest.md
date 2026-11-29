@@ -638,8 +638,9 @@ the redeclaration holds the entries of its head (Kiln `spec/ast.md`
 §18.3), so each entry that redeclaration holds is the friend's, and
 `operands::begin` skips that redeclaration on the target's own unit while
 `operands::friend_form` scans the head of an uninstantiated unqualified
-friend class template on the friend's unit (skipping defaults inherited
-from a member target). A qualified one (a resolved `Class` row of
+friend class template on the friend's unit (never scanning defaults, since a
+friend template cannot carry default template arguments and member targets'
+defaults belong to their own declaration). A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
 class, so an entry that class holds is the friend's when its preprocessed
 translation-unit position (`operands::ledger::tu_path`, climbing macro
@@ -2569,11 +2570,15 @@ the friend unit on both spellings (MF-A), instantiated friend class templates
 normalise to `Walk::representative` on `FriendFormAnswer::None` (MF-B; dependent
 member-type spec rows wait on Kiln K1), friend-head spans compare in
 preprocessed translation-unit order `tu_path` (MF-C and mid-head `#include`),
-and friend function templates in class templates matching a direct namespace
-declaration agree across unqualified and qualified spellings (Q4; non-template
-non-dependent friend functions wait on Kiln's chaining asymmetry at
-`kiln_sema/src/decl.rs:5561` vs `:5620`). No baseline of scheme 3 has been
-recorded since WP-050, so WP-211 shares `scheme = 3`.
+and friend function templates in class templates whose qualifier names the
+befriending class's innermost enclosing namespace (`home_namespace`, inline
+namespaces not transparent) agree across unqualified and qualified spellings
+when every other `lookup_local` entry in that namespace is a direct visible
+`FunctionTemplate` and one matches by relative-depth signature including
+trailing `requires` (Q4; non-template non-dependent friend functions wait on
+Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
+baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
+`scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
