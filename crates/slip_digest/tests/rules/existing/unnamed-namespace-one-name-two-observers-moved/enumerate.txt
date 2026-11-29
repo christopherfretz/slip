@@ -1,0 +1,2 @@
+differs: single-observer fixture mocks another observer's unnamed-namespace helper via `post ... @ other.cpp`
+-extra-local acme::(anonymous namespace)::helper() @ other.cpp

@@ -401,6 +401,20 @@ pub struct Output {
     /// formed during `Options::owned_lists` collection (`map.owned.unkeyed`);
     /// 0 when `Options::owned_lists` is false or `rules` is not empty.
     pub owned_unkeyed: u64,
+    /// Fail-closed causes recorded while forming `owned_lists` (post-`Output`
+    /// ownership/inclusion taints, aborts, or unkeyed candidates; sorted and
+    /// deduplicated). Non-empty (or `owned_unkeyed > 0`) means this observer's
+    /// owned lists are incomplete and must not be trusted by enumeration.
+    /// Empty when `Options::owned_lists` is false or `rules` is not empty.
+    pub owned_causes: Vec<Cause>,
+}
+
+impl Output {
+    /// Whether `owned_lists` collection failed closed (any unkeyed owned
+    /// candidate/opening or any ownership/inclusion/abort cause).
+    pub fn owned_lists_incomplete(&self) -> bool {
+        self.owned_unkeyed > 0 || !self.owned_causes.is_empty()
+    }
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note

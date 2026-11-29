@@ -689,6 +689,11 @@ fn s8_8_declare_options() {
             "/s/a/build",
             "--owned",
             "/s/b",
+            "--existing-list",
+            "existing.txt",
+            "--members-only",
+            "-j",
+            "4",
             "--root",
             "/s",
             "--post",
@@ -709,6 +714,9 @@ fn s8_8_declare_options() {
             owned: vec!["/s/a".into(), "/s/b".into()],
             readonly: vec!["/s/a/dep".into()],
             rebuilt: vec!["/s/a/build".into()],
+            existing_list: Some("existing.txt".into()),
+            members_only: true,
+            jobs: Some(4),
             image: image(&[("/s", "/p")]),
             store: "s".into(),
             only: vec![b"a".to_vec(), b"b".to_vec()],
@@ -717,8 +725,8 @@ fn s8_8_declare_options() {
     );
     let d = declare_args(&["declare", "--plan", "p", "--from", "t", "--out", "o"]);
     assert_eq!(
-        (d.store, d.image, d.limit),
-        (PathBuf::from(DEFAULT_STORE), ImageArgs::default(), None)
+        (d.store, d.image, d.limit, d.existing_list, d.members_only, d.jobs),
+        (PathBuf::from(DEFAULT_STORE), ImageArgs::default(), None, None, false, None)
     );
     assert!(d.owned.is_empty() && d.readonly.is_empty() && d.rebuilt.is_empty());
     // `--readonly` carves out of what `--owned` gives (`spec/edits.md` §2.1).
@@ -734,7 +742,7 @@ fn s8_8_declare_options() {
     assert_eq!(usage_error(&["declare", "--from", "t", "--out", "o"]), "`declare` needs `--plan`");
     assert_eq!(usage_error(&["declare", "--plan", "p", "--out", "o"]), "`declare` needs `--from`");
     assert_eq!(usage_error(&["declare", "--plan", "p", "--from", "t"]), "`declare` needs `--out`");
-    for other in ["-j", "--memory", "--declared", "--report", "--match", "--round"] {
+    for other in ["--memory", "--declared", "--report", "--match", "--round"] {
         let line =
             usage_error(&["declare", "--plan", "p", "--from", "t", "--out", "o", other, "1"]);
         assert!(line.contains("unknown option"), "{other}: {line}");
