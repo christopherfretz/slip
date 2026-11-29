@@ -1500,15 +1500,14 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
 
 /// The reach audit's record of a site-9 entry written into the operand
 /// unit of `unit`'s unit (`None`: `<order>`'s), by its written name's
-/// locations (WP-122 FR3, MF2): a lookup Kiln keeps in no declaration's
+/// location (WP-122 FR3, MF2): a lookup Kiln keeps in no declaration's
 /// syntax is accounted by it (`reach::SemaLookupCtx::site9_written`).
+/// Only the name's own location: the proof is read for an
+/// `UnresolvedLookupExpr` alone, whose location is its name's, never its
+/// qualifier's (WP-122 FR4 N3; the `qualified_lo` record it had was dead).
 fn site9_reached(w: &mut Walk<'_>, r: WrittenRefId, unit: Option<DeclId>) {
-    let refs = &w.ast.written_refs;
-    let (lo, qlo) = (refs.name_lo(r), refs.qualified_lo(r));
+    let lo = w.ast.written_refs.name_lo(r);
     w.record_site9(lo, unit);
-    if qlo != lo {
-        w.record_site9(qlo, unit);
-    }
 }
 
 /// The ledger of the translation unit ([`ledger::build`]), built on first

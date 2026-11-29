@@ -1076,6 +1076,10 @@ fn run_kept_inner<R>(
             name: "digest.reach.tu_wide_triggers".to_owned(),
             value: nc.tu_wide_triggers,
         });
+        counters.push(slip_model::Counter {
+            name: "digest.reach.locator_broken".to_owned(),
+            value: nc.locator_broken,
+        });
     }
     crate::operands::counters(&w, &mut counters);
     // Sorted by name (`spec/model.md` §8.1) whether or not `Relax` is on:

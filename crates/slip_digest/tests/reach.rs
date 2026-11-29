@@ -4,11 +4,15 @@
 //!    non-pending pair directory under `equal`, `differ`, `demand`,
 //!    `indeterminate`, `resolved`, and `rules`, proving:
 //!    - the reach record changes zero output bytes (`audit().output == digest()`),
-//!    - the reach net (`Options::reach_net = true`) makes 0 units indeterminate
-//!      with `spelling/unreached` across all pair directories,
-//!    - 0 unreached audited nodes fall into `Class::Unaccounted`, and
+//!    - the reach net (`Options::reach_net = true`) refuses exactly the units
+//!      of the Kiln K1 tripwire (`KILN_K1_REFUSED`) across all pair
+//!      directories,
+//!    - the unreached audited nodes in `Class::Unaccounted` are exactly the
+//!      blessed Kiln K1 tripwire (`KILN_K1_TRIPWIRE`, WP-122 FR4), and
 //!    - the `(class, construct, count, example)` table matches the blessed
-//!      `tests/reach/expected.txt` (re-bless with `SLIP_BLESS=1`).
+//!      `tests/reach/expected.txt` and every node's class the blessed
+//!      `tests/reach/nodes.txt`; on a difference (and on a re-bless with
+//!      `SLIP_BLESS=1`) the nodes that moved between classes are printed.
 //! 2. `unaccounted_node_fails_with_place`: feeds a C++ source containing an
 //!    unaccounted unreached audited node and asserts the failure message names
 //!    its exact `file:line:col`.
@@ -28,7 +32,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::Side;
-use slip_digest::reach::{Class, Construct, REACH_NO_EXTENTS, SPELLING_UNREACHED, audit};
+use slip_digest::reach::{
+    Class, Construct, REACH_LOCATOR_BROKEN, REACH_NO_EXTENTS, SPELLING_UNREACHED, audit,
+};
 use slip_digest::{Detail, Input, Options, ReadOnly};
 use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -51,18 +57,58 @@ fn opts(rules: &RuleTable, reach_net: bool) -> Options<'_> {
     }
 }
 
+/// The Kiln K1 tripwire (WP-122 FR4, re-check d item G): the only
+/// unaccounted nodes the gate accepts, each `<dir> (<side>): <place> <kind>
+/// unit=<unit>`.
+///
+/// Kiln K1: Kiln keeps no `FriendForm` row (with the heads) for an
+/// *unqualified* friend class template (`template <class U> requires ...
+/// friend struct In;` naming the member template `O::In`), and does not
+/// check its head against its target's. WP-126 writes only the target's
+/// head on `FriendFormAnswer::None` (`own_spelling.rs`), so the friend's
+/// own head (`a + b`, `a == b` here) is never walked, and the reach audit
+/// rightly reports its nodes. Side B's qualified friend (`friend struct
+/// O::In`) has the row and is read.
+///
+/// The net refuses that unit in production (a known over-refusal on valid
+/// input, `docs/wp/WP-122.md` "Fix round 4"). No classification rule
+/// accepts these nodes: they are blessed here, exactly, so the gate fails
+/// if any other node appears, and fails when these vanish (Kiln K1 fixed
+/// and pinned): then remove this tripwire.
+const KILN_K1_TRIPWIRE: [&str; 2] = [
+    "equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:17:49 BinaryOperator unit=\"O::S::<friend O::In>\"",
+    "equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:18:39 BinaryOperator unit=\"O::S::<friend O::In>\"",
+];
+
+/// The units the net refuses over every pair directory: exactly those the
+/// [`KILN_K1_TRIPWIRE`] nodes refuse, each `<dir> (<side>): <unit>
+/// <cause>`.
+const KILN_K1_REFUSED: [&str; 1] = [
+    "equal/_/wp126-sweep-constraint-requires-expr (A): O::S::<friend O::In> unaccounted spelling/unreached",
+];
+
+/// The causes the reach net refuses a unit with.
+fn is_net_cause(c: &slip_digest::Cause) -> bool {
+    *c == SPELLING_UNREACHED || *c == REACH_NO_EXTENTS || *c == REACH_LOCATOR_BROKEN
+}
+
 struct DirResult {
     sides: usize,
     audited: usize,
     unreached: usize,
     unowned_unaccounted: usize,
     tu_wide_triggers: usize,
-    net_refusals: usize,
     bitset_bytes_max: usize,
     time_off: Duration,
     time_on: Duration,
     entries: Vec<(Class, Construct, String)>,
-    unaccounted: Vec<String>,
+    /// Every unreached audited node: its identity (`<dir> (<side>) <place>
+    /// <kind>`) and `<class> <construct>` (`tests/reach/nodes.txt`).
+    nodes: Vec<(String, String)>,
+    /// `(tripwire key, describe)` of each unaccounted node.
+    unaccounted: Vec<(String, String)>,
+    /// `<dir> (<side>): <unit> <cause>` of each unit the net refuses.
+    refused: Vec<String>,
     mismatches: Vec<String>,
 }
 
@@ -74,12 +120,13 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
         unreached: 0,
         unowned_unaccounted: 0,
         tu_wide_triggers: 0,
-        net_refusals: 0,
         bitset_bytes_max: 0,
         time_off: Duration::ZERO,
         time_on: Duration::ZERO,
         entries: Vec::new(),
+        nodes: Vec::new(),
         unaccounted: Vec::new(),
+        refused: Vec::new(),
         mismatches: Vec::new(),
     };
     if common::is_pending(dir) {
@@ -98,20 +145,22 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
             let dt_on = t1.elapsed();
 
             let net = slip_digest::digest(input, &opts(&rules, true));
-            let net_refs = net
+            let names: BTreeMap<Digest, &str> =
+                net.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+            let refused: Vec<String> = net
                 .causes
                 .iter()
-                .filter(|(_, c)| *c == SPELLING_UNREACHED || *c == REACH_NO_EXTENTS)
-                .count();
+                .filter(|(_, c)| is_net_cause(c))
+                .map(|(k, c)| format!("{} {c}", names.get(k).copied().unwrap_or("<unnamed>")))
+                .collect();
             let tu_wide = net
                 .counters
                 .iter()
                 .find(|c| c.name == "digest.reach.tu_wide_triggers")
                 .map_or(0, |c| c.value as usize);
-            (base, rep, dt_off, dt_on, net_refs, tu_wide)
+            (base, rep, dt_off, dt_on, refused, tu_wide)
         });
-        let Some((base, rep, dt_off, dt_on, net_refs, tu_wide)) = common::skip_unparsed(res)?
-        else {
+        let Some((base, rep, dt_off, dt_on, refused, tu_wide)) = common::skip_unparsed(res)? else {
             continue;
         };
         if rep.output != base {
@@ -123,7 +172,7 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
         out.unreached += rep.unreached.len();
         out.unowned_unaccounted += rep.unowned_unaccounted;
         out.tu_wide_triggers += tu_wide;
-        out.net_refusals += net_refs;
+        out.refused.extend(refused.into_iter().map(|r| format!("{rel} ({side:?}): {r}")));
         out.bitset_bytes_max = out.bitset_bytes_max.max(rep.reach.byte_len());
         out.time_off += dt_off;
         out.time_on += dt_on;
@@ -131,8 +180,14 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
         for u in &rep.unreached {
             let ex = format!("{rel} ({side:?}) {}", u.place());
             if u.class == Class::Unaccounted {
-                out.unaccounted.push(format!("{rel} ({side:?}): {}", u.describe()));
+                let unit = u.unit_name.as_deref().unwrap_or("<no-unit>");
+                let key = format!("{rel} ({side:?}): {} {:?} unit={unit:?}", u.place(), u.kind);
+                out.unaccounted.push((key, format!("{rel} ({side:?}): {}", u.describe())));
             }
+            out.nodes.push((
+                format!("{rel} ({side:?}) {} {:?}", u.place(), u.kind),
+                format!("{} {}", u.class.as_str(), u.construct.as_str()),
+            ));
             out.entries.push((u.class, u.construct, ex));
         }
     }
@@ -150,6 +205,92 @@ fn format_table(buckets: &BTreeMap<(Class, Construct), (usize, String)>) -> Stri
     s
 }
 
+/// The blessed node list (`tests/reach/nodes.txt`, WP-122 FR4 SF3): one
+/// line per unreached audited node, `<class> <construct> <dir> (<side>)
+/// <place> <kind>`, sorted.
+fn format_nodes(nodes: &[(String, String)]) -> String {
+    let mut lines: Vec<String> = nodes.iter().map(|(k, c)| format!("{c} {k}")).collect();
+    lines.sort();
+    let mut s = String::new();
+    s.push_str("# Blessed reach audit nodes over all pair directories (WP-122 FR4 SF3).\n");
+    s.push_str("# Format: <class> <construct> <dir> (<side>) <place> <kind>\n");
+    s.push_str("# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach\n");
+    for l in lines {
+        s.push_str(&l);
+        s.push('\n');
+    }
+    s
+}
+
+/// Each node's classes by identity, from [`format_nodes`]'s text.
+fn parse_nodes(text: &str) -> BTreeMap<String, Vec<String>> {
+    let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for l in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let mut it = l.splitn(3, ' ');
+        let (Some(class), Some(construct), Some(key)) = (it.next(), it.next(), it.next()) else {
+            continue;
+        };
+        m.entry(key.to_owned()).or_default().push(format!("{class} {construct}"));
+    }
+    for v in m.values_mut() {
+        v.sort();
+    }
+    m
+}
+
+/// The nodes that moved between classes, appeared or vanished from the
+/// blessed `old` list to `new` (WP-122 FR4 SF3): what a re-bless would
+/// bless.
+fn moved_nodes(old: &str, new: &str) -> Vec<String> {
+    let (old, new) = (parse_nodes(old), parse_nodes(new));
+    let none = Vec::new();
+    let mut out = Vec::new();
+    for key in old.keys().chain(new.keys().filter(|k| !old.contains_key(*k))) {
+        let (a, b) = (old.get(key).unwrap_or(&none), new.get(key).unwrap_or(&none));
+        if a == b {
+            continue;
+        }
+        let show = |v: &Vec<String>| {
+            if v.is_empty() { "(none)".to_owned() } else { v.join(" + ") }
+        };
+        out.push(format!("{key}: {} -> {}", show(a), show(b)));
+    }
+    out
+}
+
+/// The tripwire check (WP-122 FR4 G): `Err` names every unaccounted node
+/// that is not blessed, and every blessed node that vanished (Kiln K1
+/// fixed: remove the tripwire).
+fn check_tripwire(unaccounted: &[(String, String)]) -> Result<(), String> {
+    let got: Vec<&str> = unaccounted.iter().map(|(k, _)| k.as_str()).collect();
+    let extra: Vec<&str> = unaccounted
+        .iter()
+        .filter(|(k, _)| !KILN_K1_TRIPWIRE.contains(&k.as_str()))
+        .map(|(_, d)| d.as_str())
+        .collect();
+    let gone: Vec<&str> = KILN_K1_TRIPWIRE.iter().copied().filter(|k| !got.contains(k)).collect();
+    let mut msg = String::new();
+    if !extra.is_empty() {
+        let _ = write!(
+            msg,
+            "reach gate found {} unaccounted unreached audited node(s) not blessed by the Kiln K1 tripwire:\n  {}\n",
+            extra.len(),
+            extra.join("\n  ")
+        );
+    }
+    if !gone.is_empty() {
+        let _ = write!(
+            msg,
+            "the Kiln K1 tripwire node(s) vanished:\n  {}\nKiln K1 (an unqualified friend class template's own head, no FriendForm row) looks fixed: remove KILN_K1_TRIPWIRE and KILN_K1_REFUSED from tests/reach.rs, and the over-refusal from the limits in docs/wp/WP-122.md\n",
+            gone.join("\n  ")
+        );
+    }
+    if got.len() != KILN_K1_TRIPWIRE.len() && extra.is_empty() && gone.is_empty() {
+        let _ = write!(msg, "a Kiln K1 tripwire node appears more than once: {got:?}\n");
+    }
+    if msg.is_empty() { Ok(()) } else { Err(msg) }
+}
+
 #[test]
 fn reach_gate_all_pairs() {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -164,12 +305,13 @@ fn reach_gate_all_pairs() {
     let mut total_unreached = 0usize;
     let mut total_unowned_unaccounted = 0usize;
     let mut total_tu_wide_triggers = 0usize;
-    let mut total_net_refusals = 0usize;
     let mut max_bitset_bytes = 0usize;
     let mut total_off = Duration::ZERO;
     let mut total_on = Duration::ZERO;
     let mut buckets: BTreeMap<(Class, Construct), (usize, String)> = BTreeMap::new();
+    let mut nodes = Vec::new();
     let mut unaccounted = Vec::new();
+    let mut refused = Vec::new();
     let mut errors = Vec::new();
 
     for (dir, res) in dirs.iter().zip(results) {
@@ -189,12 +331,13 @@ fn reach_gate_all_pairs() {
         total_unreached += r.unreached;
         total_unowned_unaccounted += r.unowned_unaccounted;
         total_tu_wide_triggers += r.tu_wide_triggers;
-        total_net_refusals += r.net_refusals;
         max_bitset_bytes = max_bitset_bytes.max(r.bitset_bytes_max);
         total_off += r.time_off;
         total_on += r.time_on;
         errors.extend(r.mismatches);
+        nodes.extend(r.nodes);
         unaccounted.extend(r.unaccounted);
+        refused.extend(r.refused);
         for (class, construct, ex) in r.entries {
             let e = buckets.entry((class, construct)).or_insert((0, ex));
             e.0 += 1;
@@ -210,30 +353,46 @@ fn reach_gate_all_pairs() {
         unaccounted.len(),
         total_unowned_unaccounted,
         total_tu_wide_triggers,
-        total_net_refusals,
+        refused.len(),
         max_bitset_bytes,
         total_off.as_secs_f64() * 1000.0,
         total_on.as_secs_f64() * 1000.0,
     );
 
     assert!(errors.is_empty(), "reach gate errors:\n{}", errors.join("\n"));
-    assert!(
-        unaccounted.is_empty(),
-        "reach gate found {} unaccounted unreached audited node(s):\n  {}",
-        unaccounted.len(),
-        unaccounted.join("\n  ")
-    );
+    if let Err(e) = check_tripwire(&unaccounted) {
+        panic!("{e}");
+    }
+    refused.sort();
     assert_eq!(
-        total_net_refusals, 0,
-        "reach net must produce 0 spelling/unreached refusals over all pair directories"
+        refused, KILN_K1_REFUSED,
+        "the reach net must refuse exactly the Kiln K1 tripwire's units over all pair directories"
     );
 
     let got = format_table(&buckets);
-    let expected_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reach/expected.txt");
+    let got_nodes = format_nodes(&nodes);
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reach");
+    let (expected_path, nodes_path) = (base.join("expected.txt"), base.join("nodes.txt"));
+    let old_nodes = std::fs::read_to_string(&nodes_path).unwrap_or_default();
+    let moved = moved_nodes(&old_nodes, &got_nodes);
+    let shown = |v: &[String]| {
+        let mut s = v.iter().take(200).cloned().collect::<Vec<_>>().join("\n  ");
+        if v.len() > 200 {
+            let _ = write!(s, "\n  ... and {} more", v.len() - 200);
+        }
+        s
+    };
     if std::env::var_os("SLIP_BLESS").is_some() {
-        std::fs::create_dir_all(expected_path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&base).unwrap();
         std::fs::write(&expected_path, &got).unwrap();
-        eprintln!("blessed {}", expected_path.display());
+        std::fs::write(&nodes_path, &got_nodes).unwrap();
+        eprintln!(
+            "blessed {} and {}; {} node(s) moved:\n  {}",
+            expected_path.display(),
+            nodes_path.display(),
+            moved.len(),
+            shown(&moved)
+        );
     } else {
         let want = std::fs::read_to_string(&expected_path).unwrap_or_else(|e| {
             panic!(
@@ -241,11 +400,15 @@ fn reach_gate_all_pairs() {
                 expected_path.display()
             )
         });
-        assert_eq!(
-            got,
-            want,
-            "reach audit table changed vs {}; if intentional, re-bless with SLIP_BLESS=1",
-            expected_path.display()
+        assert!(
+            got == want && moved.is_empty(),
+            "reach audit table or nodes changed vs {} and {}; if intentional, re-bless with SLIP_BLESS=1.\n\
+             {} node(s) moved (<node>: <blessed class> -> <class now>):\n  {}\n\
+             table now:\n{got}\ntable blessed:\n{want}",
+            expected_path.display(),
+            nodes_path.display(),
+            moved.len(),
+            shown(&moved)
         );
     }
 }
@@ -382,7 +545,7 @@ fn run_stdlib_tu(
                 .iter()
                 // FR3 SF4: a parse without `decl_extents` (tables off) is
                 // refused under `reach/no-extents`.
-                .filter(|(_, c)| *c == SPELLING_UNREACHED || *c == REACH_NO_EXTENTS)
+                .filter(|(_, c)| is_net_cause(c))
                 .map(|(k, _)| name_map.get(k).copied().unwrap_or("<unnamed>").to_owned())
                 .collect();
 
