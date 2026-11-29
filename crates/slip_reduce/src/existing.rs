@@ -14,7 +14,7 @@ use slip_model::declared::ExistingLocal;
 use slip_model::digests::SCHEME;
 use slip_model::hash::Hasher;
 use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
-use slip_model::owned_lists::OwnedList;
+use slip_model::owned_lists::{OwnedList, Space};
 
 /// Tag for deduplicating `(key, file)` entries counted under a `whole` space.
 const LOCAL_COUNT_TAG: &str = "slip.existing.local_count.v1";
@@ -443,7 +443,8 @@ impl Spaces {
         let unlisted_set: HashSet<Digest> = amend.unlisted.iter().copied().collect();
         let unlisted_parent_set: HashSet<Digest> = amend.unlisted_parents.iter().copied().collect();
         // W5: a space named by `members`, or holding an `unlisted` entity.
-        let not_whole_set: HashSet<Digest> = members_set.union(&unlisted_parent_set).copied().collect();
+        let not_whole_set: HashSet<Digest> =
+            members_set.union(&unlisted_parent_set).copied().collect();
 
         // Bottom-up pass over `order` for W4 (`under(n)`) and descendant
         // `members`/`unlisted` spaces (a parent namespace must not become
@@ -823,70 +824,71 @@ impl Decided {
                         out.unlisted_spaces_hit.insert(u);
                     }
                 }
-                State::Members => {
-                    let overridden = self.produced_members.contains(&sid);
-                    for e in &sp.wide {
-                        if self.produced.contains(&e.key) {
-                            continue;
-                        }
-                        if self.unlisted.contains(&e.key) {
-                            match out.unlisted_entities.get_mut(&e.key) {
-                                Some(cur) if e.name < *cur => cur.clone_from(&e.name),
-                                Some(_) => {}
-                                None => {
-                                    out.unlisted_entities.insert(e.key, e.name.clone());
-                                }
-                            }
-                            continue;
-                        }
-                        if overridden {
-                            out.produced_members_hit.entry(sid).or_default().insert(e.key);
-                        }
-                        let place = WidePlace {
-                            file: list.file.clone(),
-                            line: e.line,
-                            column: e.column,
-                            name: e.name.clone(),
-                        };
-                        match out.wide.get_mut(&e.key) {
-                            Some(cur) if place < *cur => *cur = place,
-                            Some(_) => {}
-                            None => {
-                                out.wide.insert(e.key, place);
-                            }
-                        }
+                State::Members => self.select_members(sid, &list.file, sp, out),
+            }
+        }
+    }
+
+    fn select_members(&self, sid: Digest, file: &[u8], sp: &Space, out: &mut Selected) {
+        let overridden = self.produced_members.contains(&sid);
+        for e in &sp.wide {
+            if self.produced.contains(&e.key) {
+                continue;
+            }
+            if self.unlisted.contains(&e.key) {
+                match out.unlisted_entities.get_mut(&e.key) {
+                    Some(cur) if e.name < *cur => cur.clone_from(&e.name),
+                    Some(_) => {}
+                    None => {
+                        out.unlisted_entities.insert(e.key, e.name.clone());
                     }
-                    for e in &sp.local {
-                        if self.produced.contains(&e.key) {
-                            continue;
-                        }
-                        if self.unlisted.contains(&e.key) {
-                            match out.unlisted_entities.get_mut(&e.key) {
-                                Some(cur) if e.name < *cur => cur.clone_from(&e.name),
-                                Some(_) => {}
-                                None => {
-                                    out.unlisted_entities.insert(e.key, e.name.clone());
-                                }
-                            }
-                            continue;
-                        }
-                        if overridden {
-                            out.produced_members_hit
-                                .entry(sid)
-                                .or_default()
-                                .insert(local_entry_hash(&e.key, &list.file));
-                        }
-                        let key = (e.key, list.file.clone());
-                        let place =
-                            LocalPlace { line: e.line, column: e.column, name: e.name.clone() };
-                        match out.local.get_mut(&key) {
-                            Some(cur) if place < *cur => *cur = place,
-                            Some(_) => {}
-                            None => {
-                                out.local.insert(key, place);
-                            }
-                        }
+                }
+                continue;
+            }
+            if overridden {
+                out.produced_members_hit.entry(sid).or_default().insert(e.key);
+            }
+            let place = WidePlace {
+                file: file.to_vec(),
+                line: e.line,
+                column: e.column,
+                name: e.name.clone(),
+            };
+            match out.wide.get_mut(&e.key) {
+                Some(cur) if place < *cur => *cur = place,
+                Some(_) => {}
+                None => {
+                    out.wide.insert(e.key, place);
+                }
+            }
+        }
+        for e in &sp.local {
+            if self.produced.contains(&e.key) {
+                continue;
+            }
+            if self.unlisted.contains(&e.key) {
+                match out.unlisted_entities.get_mut(&e.key) {
+                    Some(cur) if e.name < *cur => cur.clone_from(&e.name),
+                    Some(_) => {}
+                    None => {
+                        out.unlisted_entities.insert(e.key, e.name.clone());
                     }
+                }
+                continue;
+            }
+            if overridden {
+                out.produced_members_hit
+                    .entry(sid)
+                    .or_default()
+                    .insert(local_entry_hash(&e.key, file));
+            }
+            let key = (e.key, file.to_vec());
+            let place = LocalPlace { line: e.line, column: e.column, name: e.name.clone() };
+            match out.local.get_mut(&key) {
+                Some(cur) if place < *cur => *cur = place,
+                Some(_) => {}
+                None => {
+                    out.local.insert(key, place);
                 }
             }
         }

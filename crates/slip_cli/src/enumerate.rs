@@ -53,8 +53,8 @@ impl EnumeratedRun {
     }
 
     /// Renders `--existing-list` (`docs/wp/WP-172.md` item 8), filling in
-    /// pre-image names for `given` entries that no list held and sorting by
-    /// `(name, key)`.
+    /// pre-image names for `given` entries the enumeration did not list itself
+    /// and sorting by `(name, key)`.
     pub(crate) fn format_review(&self, given_names: &HashMap<Digest, String>) -> String {
         let mut lines: Vec<ReviewLine> = self
             .result
@@ -110,12 +110,8 @@ impl EnumeratedRun {
     /// explicit `members` line overrode, sorted by `(name, key)`: the same
     /// lines `--existing-list` writes, for standard output.
     pub(crate) fn produced_members_lines(&self) -> Vec<String> {
-        let mut lines: Vec<&ReviewLine> = self
-            .result
-            .review
-            .iter()
-            .filter(|r| matches!(r, ReviewLine::Members { .. }))
-            .collect();
+        let mut lines: Vec<&ReviewLine> =
+            self.result.review.iter().filter(|r| matches!(r, ReviewLine::Members { .. })).collect();
         lines.sort_by(|a, b| a.cmp_review(b));
         lines
             .into_iter()

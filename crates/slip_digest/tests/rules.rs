@@ -5255,7 +5255,8 @@ fn coverage_diffs(
                 files.contains(&gl.file) && space_listed(*sid, &gen_ex_set)
             });
         if !covered_by_gen {
-            let space = local_cands.get(&gl.key).map(|(sid, _, _)| *sid).or_else(|| space_of(gl.key));
+            let space =
+                local_cands.get(&gl.key).map(|(sid, _, _)| *sid).or_else(|| space_of(gl.key));
             diffs.push(diff(
                 format!("-extra-local {} @ {}", name_of(gl.key), String::from_utf8_lossy(&gl.file)),
                 gl.key,
@@ -5461,7 +5462,10 @@ fn wp172_item9_enumerate_existing_fixtures() {
         let first = dir
             .and_then(|d| std::fs::read_to_string(d.join("enumerate.txt")).ok())
             .and_then(|t| t.lines().next().map(str::to_owned));
-        if first.as_deref().and_then(|l| l.strip_prefix("differs: ")).and_then(|r| r.split_whitespace().next())
+        if first
+            .as_deref()
+            .and_then(|l| l.strip_prefix("differs: "))
+            .and_then(|r| r.split_whitespace().next())
             != Some(*c)
         {
             failures.push(format!("ITEM9_FIXTURE_CODES: {f} is not a `differs: {c}` fixture"));
@@ -5800,13 +5804,12 @@ fn item9_code_semantics(
         "unlisted" => all("every entry generated, none by hand", &|d| {
             if d.text.starts_with('+') { Ok(()) } else { Err("is a hand entry".to_owned()) }
         }),
-        "hand-lists-unmoved-space" => all(
-            "every entry a hand-only one in a space no rule moves (m(n) = n)",
-            &|d| {
+        "hand-lists-unmoved-space" => {
+            all("every entry a hand-only one in a space no rule moves (m(n) = n)", &|d| {
                 hand_only(d)?;
                 unmoved(d)
-            },
-        ),
+            })
+        }
         "produced-space-member-stays" => all(
             "every entry a hand-only member of a moved space in a produced space's scope",
             &|d| {
@@ -5846,18 +5849,17 @@ fn item9_code_semantics(
             }
         }),
         "whole-namespace-receives-moved" => {
-            all("every entry a hand whole namespace that a moved space maps to (W3)", &|d| {
+            all("every entry a hand whole namespace whose mapped source space exists (W3)", &|d| {
                 if kind(d) != "-whole" {
                     return Err("is not a hand whole entry".to_owned());
                 }
-                let receives = sp
-                    .keys
-                    .keys()
-                    .any(|&n| n != d.key && sp.mapped(n).is_some_and(|(m, _)| m == d.key));
+                let receives =
+                    sp.mapped(d.key).is_some_and(|(m, _)| m != d.key && sp.keys.contains_key(&m));
                 if receives { Ok(()) } else { Err("receives no moved space".to_owned()) }
             })
         }
-        "local-entry-wrong-file" | "file-entry-does-not-cover-external"
+        "local-entry-wrong-file"
+        | "file-entry-does-not-cover-external"
         | "key-entry-does-not-cover-local" => {
             let (gen_kind, hand_kind) = match code {
                 "local-entry-wrong-file" => ("+local", "-extra-local"),
@@ -5865,8 +5867,7 @@ fn item9_code_semantics(
                 _ => ("+local", "-extra-key"),
             };
             let gens: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == gen_kind).collect();
-            let hands: Vec<&CoverageDiff> =
-                diffs.iter().filter(|d| kind(d) == hand_kind).collect();
+            let hands: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == hand_kind).collect();
             if gens.is_empty() || gens.len() + hands.len() != diffs.len() {
                 return Err(format!("`{code}` needs `{gen_kind}` and `{hand_kind}` entries only"));
             }
@@ -5897,7 +5898,9 @@ fn item9_check_code(
     match item9_table_code(rel) {
         Some(want) if want == code => {}
         Some(want) => {
-            return Err(format!("enumerate.txt says `differs: {code}`, but the fixture's code is `{want}`"));
+            return Err(format!(
+                "enumerate.txt says `differs: {code}`, but the fixture's code is `{want}`"
+            ));
         }
         None => {
             return Err(format!(
@@ -5982,14 +5985,26 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     let (diffs, sp) = item9_fixture_coverage(&dir_of("chained-existing-left")).unwrap();
     assert_eq!(diffs.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["-wide acme::y()"]);
     item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap();
-    item9_check_code("rules/existing/chained-existing-left", "produced-space-member-stays", &diffs, &sp)
-        .unwrap();
+    item9_check_code(
+        "rules/existing/chained-existing-left",
+        "produced-space-member-stays",
+        &diffs,
+        &sp,
+    )
+    .unwrap();
     let err = item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
     assert!(err.contains("m(n) != n"), "{err}");
-    let err = item9_check_code("rules/existing/chained-existing-left", "hand-lists-unmoved-space", &diffs, &sp)
-        .unwrap_err();
+    let err = item9_check_code(
+        "rules/existing/chained-existing-left",
+        "hand-lists-unmoved-space",
+        &diffs,
+        &sp,
+    )
+    .unwrap_err();
     assert!(err.contains("the fixture's code is `produced-space-member-stays`"), "{err}");
-    for wrong in ["dummy-entry", "unlisted", "mock-other-observer", "whole-namespace-receives-moved"] {
+    for wrong in
+        ["dummy-entry", "unlisted", "mock-other-observer", "whole-namespace-receives-moved"]
+    {
         item9_code_semantics(wrong, &diffs, &sp).unwrap_err();
     }
 
@@ -6005,9 +6020,13 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     // refuses it.
     let (diffs, sp) = item9_fixture_coverage(&dir_of("probe-abort-stays-only")).unwrap();
     item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap();
-    let err =
-        item9_check_code("rules/existing/probe-abort-stays-only", "hand-lists-unmoved-space", &diffs, &sp)
-            .unwrap_err();
+    let err = item9_check_code(
+        "rules/existing/probe-abort-stays-only",
+        "hand-lists-unmoved-space",
+        &diffs,
+        &sp,
+    )
+    .unwrap_err();
     assert!(err.contains("the fixture's code is `dummy-entry`"), "{err}");
     item9_check_code("rules/existing/probe-abort-stays-only", "dummy-entry", &diffs, &sp).unwrap();
 
@@ -6021,4 +6040,38 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap();
     item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
     item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
+
+    // `unlisted` (`+wide` in a moved, non-produced space): `unlisted` passes,
+    // while `produced-space-member-stays` and `hand-lists-unmoved-space` fail.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("unlisted")).unwrap();
+    item9_code_semantics("unlisted", &diffs, &sp).unwrap();
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
+
+    // Wrong-form codes are mutually exclusive on their fixtures.
+    let (d_wf, sp_wf) = item9_fixture_coverage(&dir_of("local-entry-wrong-file")).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &d_wf, &sp_wf).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &d_wf, &sp_wf).unwrap_err();
+    item9_code_semantics("key-entry-does-not-cover-local", &d_wf, &sp_wf).unwrap_err();
+
+    let (d_fe, sp_fe) =
+        item9_fixture_coverage(&dir_of("file-entry-does-not-cover-external")).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &d_fe, &sp_fe).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &d_fe, &sp_fe).unwrap_err();
+
+    let (d_ke, sp_ke) = item9_fixture_coverage(&dir_of("key-entry-does-not-cover-local")).unwrap();
+    item9_code_semantics("key-entry-does-not-cover-local", &d_ke, &sp_ke).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &d_ke, &sp_ke).unwrap_err();
+
+    // `no-namespace-rule` and `whole-namespace-empty` reject each other.
+    let (d_nn, sp_nn) =
+        item9_fixture_coverage(&dir_of("out-of-line-lexical-existing-class-moves")).unwrap();
+    item9_code_semantics("no-namespace-rule", &d_nn, &sp_nn).unwrap();
+    item9_code_semantics("whole-namespace-empty", &d_nn, &sp_nn).unwrap_err();
+
+    let (d_we, sp_we) =
+        item9_fixture_coverage(&dir_of("whole-namespace-dep-opened-dep-only")).unwrap();
+    item9_code_semantics("whole-namespace-empty", &d_we, &sp_we).unwrap();
+    item9_code_semantics("no-namespace-rule", &d_we, &sp_we).unwrap_err();
+    item9_code_semantics("whole-namespace-receives-moved", &d_we, &sp_we).unwrap_err();
 }

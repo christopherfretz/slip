@@ -413,6 +413,7 @@ fn wp172_item7_given_normal_form() {
             given_local: &[ExistingLocal { key: k_loc, file: b"/src/a.cpp".to_vec() }],
             members: &[],
             unlisted: &[],
+            unlisted_parents: &[],
             members_only: true,
         },
     );
@@ -677,7 +678,8 @@ fn wp172_item7_deep_chain_climbing_and_sorted_outputs() {
             | ReviewLine::Entity { key, name, .. }
             | ReviewLine::Local { key, name, .. }
             | ReviewLine::Unlisted { key, name }
-            | ReviewLine::Given { key, name, .. } => (name.as_str(), *key),
+            | ReviewLine::Given { key, name, .. }
+            | ReviewLine::Members { key, name, .. } => (name.as_str(), *key),
         })
         .collect();
     assert!(
@@ -1278,7 +1280,9 @@ fn wp172_round2_members_overrides_produced() {
     );
     assert_eq!(res.existing, vec![k_y]);
     assert_eq!(members_lines(&res), [("acme".to_owned(), 1)]);
-    assert!(res.review.iter().any(|r| matches!(r, ReviewLine::Unlisted { key, .. } if *key == k_z)));
+    assert!(
+        res.review.iter().any(|r| matches!(r, ReviewLine::Unlisted { key, .. } if *key == k_z))
+    );
 
     // `unlisted acme::z()` alone: its parent never overrides `produced`.
     let res = run_enum(
@@ -1321,10 +1325,7 @@ fn wp172_round2_members_overrides_produced() {
         &Amend { members: &[acme_inl.id(), acme_anon.id()], ..Amend::default() },
     );
     assert_eq!(res.existing, vec![k_v]);
-    assert_eq!(
-        res.existing_local,
-        vec![ExistingLocal { key: k_s, file: b"/src/p1.cpp".to_vec() }]
-    );
+    assert_eq!(res.existing_local, vec![ExistingLocal { key: k_s, file: b"/src/p1.cpp".to_vec() }]);
     assert_eq!(
         members_lines(&res),
         [("acme::(anonymous)".to_owned(), 1), ("acme::v1".to_owned(), 1)]
@@ -1398,6 +1399,40 @@ fn wp172_round2_members_overrides_produced() {
     let res = run_enum(&[list_m], &rules, &Amend { members: &[modern.id()], ..Amend::default() });
     assert_eq!(res.existing, vec![k_m]);
     assert!(members_lines(&res).is_empty());
+
+    // Multi-part parallel `Selected::merge` with duplicate wide key and
+    // per-file local keys: counts deduplicate wide keys and distinguish files.
+    let k_loc = fn_key(&acme, "loc", 8).id();
+    let l_a = make_list(
+        "/src/a.cpp",
+        vec![Space {
+            space: acme.clone(),
+            opened: true,
+            wide: vec![entry(k_y, 1, 1, "acme::y()")],
+            local: vec![entry(k_loc, 2, 1, "acme::loc()")],
+        }],
+    );
+    let l_b = make_list(
+        "/src/b.cpp",
+        vec![Space {
+            space: acme.clone(),
+            opened: true,
+            wide: vec![entry(k_y, 1, 1, "acme::y()"), entry(k_z, 3, 1, "acme::z()")],
+            local: vec![entry(k_loc, 2, 1, "acme::loc()")],
+        }],
+    );
+    let mut sp2 = Spaces::new();
+    sp2.add(&l_a.0, &l_a.1).unwrap();
+    sp2.add(&l_b.0, &l_b.1).unwrap();
+    let dec2 = sp2.decide(&rules, &Amend { members: &[acme.id()], ..Amend::default() }).unwrap();
+    let (mut p_a, mut p_b) = (Selected::new(), Selected::new());
+    dec2.select(&l_a.1, &mut p_a);
+    dec2.select(&l_b.1, &mut p_b);
+    let r_ab = dec2.clone().finish(vec![p_a.clone(), p_b.clone()]);
+    let r_ba = dec2.finish(vec![p_b, p_a]);
+    assert_eq!(r_ab, r_ba);
+    // 2 wide (`y`, `z`) + 2 local (`loc` in a.cpp and b.cpp) = 4 entries.
+    assert_eq!(members_lines(&r_ab), [("acme".to_owned(), 4)]);
 }
 
 /// WP-172 Stage 2 follow-ups round 2 (S2, partial flatten FL2p): `relocate
