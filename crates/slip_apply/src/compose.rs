@@ -47,7 +47,20 @@ pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
     marks: Vec<(usize, Mark)>,
+    /// Where the bytes were written from (when insertions are present, for
+    /// [`check_contexts`]): from each offset on, until the next entry,
+    /// what [`Src`] says. Offsets do not decrease; of two entries at one
+    /// offset the later one holds.
+    src: Vec<(usize, Src)>,
 }
+
+/// Where bytes of an [`Expansion`] were written from: one piece of a file's
+/// text (an id unique to one [`Work::text`] call, and the source offset of
+/// the first byte), or `None` for bytes no source text holds (a literal, a
+/// spelled, identifier or dependent piece, an insertion's indentation).
+/// Two bytes are written from one contiguous source text when they have
+/// one id and consecutive offsets (fix round 6, WA-1).
+type Src = Option<(usize, u64)>;
 
 /// A line-structure mark at an offset of an expansion's bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +158,46 @@ impl Expansion {
         self.marks.push((self.bytes.len(), mark));
     }
 
+    /// The bytes pushed from here on are written from `src` (see [`Src`]).
+    fn origin(&mut self, src: Src) {
+        let at = self.bytes.len();
+        if let Some(last) = self.src.last_mut() {
+            if last.0 == at {
+                last.1 = src;
+                return;
+            }
+            let continues = match (last.1, src) {
+                (Some((id, off)), Some((next_id, next_off))) => {
+                    id == next_id && off + (at - last.0) as u64 == next_off
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if continues {
+                return;
+            }
+        }
+        self.src.push((at, src));
+    }
+
+    /// Where byte `r` was written from: its piece and source offset.
+    fn src_at(&self, r: usize) -> Src {
+        let k = self.src.partition_point(|e| e.0 <= r).checked_sub(1)?;
+        let (at, src) = self.src[k];
+        src.map(|(id, off)| (id, off + (r - at) as u64))
+    }
+
+    /// The entries of `src` for the bytes `lo..hi`, as if they were at `to`.
+    fn src_range(&self, (lo, hi): (usize, usize), to: usize, out: &mut Vec<(usize, Src)>) {
+        if lo >= hi {
+            return;
+        }
+        out.push((to, self.src_at(lo)));
+        let i0 = self.src.partition_point(|e| e.0 <= lo);
+        let i1 = self.src.partition_point(|e| e.0 < hi);
+        out.extend(self.src[i0..i1].iter().map(|&(r, s)| (r - lo + to, s)));
+    }
+
     /// Appends `other`'s bytes, landings and marks, shifted; a run that
     /// `other` starts with meets the run `self` ends with when only `[ \t]`
     /// lies between them, and the two become one.
@@ -159,6 +212,7 @@ impl Expansion {
             other.spells.iter().map(|&(lo, hi, k)| (lo + shift as u64, hi + shift as u64, k)),
         );
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
+        self.src.extend(other.src.iter().map(|&(at, s)| (at + shift, s)));
         self.bytes.extend_from_slice(&other.bytes);
         if let Some(a) = meet {
             self.merge_runs(a, b);
@@ -292,10 +346,12 @@ impl Expansion {
         let mut bytes = Vec::with_capacity(e - s);
         let mut marks = Vec::with_capacity(b_close + 1 - a);
         let mut spells = Vec::with_capacity(sp_hi - sp_lo);
+        let mut src = Vec::new();
         marks.push((s, Mark::Open));
         for it in &items {
             let (lo, hi) = it.bytes;
             let at = s + bytes.len();
+            self.src_range((lo, hi), at, &mut src);
             let first = marks.len();
             marks
                 .extend(self.marks[it.marks.0..=it.marks.1].iter().map(|&(p, m)| (p - lo + at, m)));
@@ -314,12 +370,18 @@ impl Expansion {
             bytes.extend_from_slice(&self.bytes[lo..hi]);
         }
         marks.push((s + bytes.len(), Mark::Close));
+        self.src_range((gap_lo, gap_hi), s + bytes.len(), &mut src);
         bytes.extend_from_slice(&self.bytes[gap_lo..gap_hi]);
         debug_assert_eq!(s + bytes.len(), e, "a run is its insertions");
         debug_assert_eq!(spells.len(), sp_hi - sp_lo, "every landing of the runs is in one");
+        // What follows the runs keeps its source.
+        src.push((e, self.src_at(e)));
+        let src_lo = self.src.partition_point(|x| x.0 < s);
+        let src_hi = self.src.partition_point(|x| x.0 < e);
         self.bytes[s..e].copy_from_slice(&bytes);
         self.marks.splice(a..=b_close, marks);
         self.spells.splice(sp_lo..sp_hi, spells);
+        self.src.splice(src_lo..src_hi, src);
     }
 
     /// Writes `eol` again while a line splice is open at the end, so what
@@ -405,6 +467,8 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
         marks: Vec::new(),
+        // The checks that read sources are made before.
+        src: Vec::new(),
     };
     let mut runs: Vec<Run> = Vec::new();
     let mut next_spell = 0;
@@ -546,7 +610,12 @@ impl Level {
 /// - a directive holds `p` after its first byte: `lo < p < hi`, the
 ///   directive's continuation lines included;
 /// - a comment, a literal or a token holds `p` strictly inside, except at
-///   one of Kiln's `>` splits ([`kiln_split`]);
+///   one of Kiln's `>` splits ([`kiln_split`]) of a punctuator written
+///   from one contiguous source text ([`Src`]: one piece, its bytes in
+///   order). A piece boundary at `p` (a literal, a copy or spelled text
+///   on either side), or two halves from apart in the source, means the
+///   edit formed the punctuator, and no source has the split (fix round 6,
+///   WA-1);
 /// - a comment, a literal or a directive ends at `p` (a line comment, an
 ///   unterminated literal, a directive at its line's end; a block comment
 ///   or a literal before its closer) and an `after` insertion's bound token
@@ -611,6 +680,29 @@ fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError
     }
     keep.extend(l.afters.iter().flatten().map(|&(lo, hi)| (lo as u64, hi as u64)));
     let keep = merged(keep);
+    // Where each segment of `text` starts in it.
+    let mut starts = Vec::with_capacity(l.segs.len());
+    let mut len = 0;
+    for &(lo, hi) in &l.segs {
+        starts.push(len);
+        len += hi - lo;
+    }
+    // Whether `text[lo..hi]` was written from one contiguous source text:
+    // one piece of one file, its bytes in order (fix round 6, WA-1).
+    let one_text = |lo: u64, hi: u64| {
+        let mut prev: Src = None;
+        for i in lo as usize..hi as usize {
+            let k = starts.partition_point(|&s| s <= i) - 1;
+            let Some((id, off)) = raw.src_at(l.segs[k].0 + (i - starts[k])) else {
+                return false;
+            };
+            if prev.is_some_and(|(p_id, p_off)| (p_id, p_off + 1) != (id, off)) {
+                return false;
+            }
+            prev = Some((id, off));
+        }
+        true
+    };
     let refuse = |what: &str| {
         Err(ApplyError::Invalid(format!(
             "{}: a run of insertions would land {what} of the post-image, which its line \
@@ -640,8 +732,10 @@ fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError
             }
             let first = lexed.near.partition_point(|e| e.1 < p);
             for &(lo, hi, kind) in lexed.near[first..].iter().take_while(|e| e.0 < p) {
+                // Kiln splits a `>>` it reads in a source text: not one the
+                // post-image forms from two pieces, or from two places.
                 let inside = if p < hi {
-                    kind != Lex::Token || !kiln_split(&text, lo, p, trigraphs)
+                    kind != Lex::Token || !(kiln_split(&text, lo, p, trigraphs) && one_text(lo, hi))
                 } else {
                     kind != Lex::Token && token_in(lo, hi)
                 };
@@ -684,6 +778,8 @@ pub(crate) struct Work<'a, 'b> {
     carrying_copies: Vec<Vec<usize>>,
     /// Maximum permitted post-image size in bytes (defaults to [`POST_MAX`]).
     post_max: u64,
+    /// The ids of [`Src`] given out so far.
+    pieces: usize,
 }
 
 impl<'a, 'b> Work<'a, 'b> {
@@ -713,6 +809,7 @@ impl<'a, 'b> Work<'a, 'b> {
             checked_files: vec![false; lay.set.files.len()],
             carrying_copies,
             post_max,
+            pieces: 0,
         }
     }
 
@@ -802,6 +899,9 @@ impl<'a, 'b> Work<'a, 'b> {
         let mut out = Expansion::default();
         let mut copy = lay.copy_at[e];
         for p in lay.pieces_of(e) {
+            if record_spells && !matches!(p, Piece::Copy(_)) {
+                out.origin(None);
+            }
             match p {
                 Piece::Literal(b) => out.push_bytes(b, limit, path)?,
                 Piece::Spelled { key, text } => {
@@ -857,12 +957,22 @@ impl<'a, 'b> Work<'a, 'b> {
         // Where the file's own text is in what this call writes, for the
         // bound tokens of `after` insertions.
         let mut own = Own::default();
+        // The file's own text written here is one piece (fix round 6, WA-1).
+        let track = lay.inserts() > 0;
+        self.pieces += 1;
+        let piece = self.pieces;
+        let from = |out: &mut Expansion, x: u64| {
+            if track {
+                out.origin(Some((piece, x)));
+            }
+        };
         let mut ins_i = 0;
         let clamped = |node: usize| lay.insert_edit(node).at.clamp(lo, hi);
         for &m in carried {
             let edit = lay.edit(m);
             while ins_i < carried_ins.len() && clamped(carried_ins[ins_i]) <= edit.lo {
                 let pos = clamped(carried_ins[ins_i]);
+                from(out, at);
                 out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
                 own.text(at, pos);
                 let end = ins_i
@@ -871,6 +981,7 @@ impl<'a, 'b> Work<'a, 'b> {
                 at = pos;
                 ins_i = end;
             }
+            from(out, at);
             out.push_bytes(&file[at as usize..edit.lo as usize], limit, path)?;
             own.text(at, edit.lo);
             let x = self.expansions[m]
@@ -886,6 +997,7 @@ impl<'a, 'b> Work<'a, 'b> {
         }
         while ins_i < carried_ins.len() {
             let pos = clamped(carried_ins[ins_i]);
+            from(out, at);
             out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
             own.text(at, pos);
             let end = ins_i
@@ -894,6 +1006,7 @@ impl<'a, 'b> Work<'a, 'b> {
             at = pos;
             ins_i = end;
         }
+        from(out, at);
         out.push_bytes(&file[at as usize..hi as usize], limit, path)
     }
 
@@ -928,6 +1041,7 @@ impl<'a, 'b> Work<'a, 'b> {
             };
             let gap = source_gap(file, ie.at);
             out.mark(Mark::Item { node, file: ie.file, gap, anchor, eol });
+            out.origin(None);
             out.push_bytes(indent, limit, path)?;
             let x = self.expansions[node]
                 .as_ref()
