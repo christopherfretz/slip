@@ -1,0 +1,3 @@
+# pending
+# needs: kiln (redeclared partial specialisation matched against forward decl's head and definition head dropped in Sema::templ.partial_def_head: kiln_sema/src/templ/spec.rs:632-656; spec/landed/digest/WP-122.md "For Kiln #2")
+changed use()

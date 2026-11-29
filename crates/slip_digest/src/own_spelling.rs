@@ -499,7 +499,9 @@ pub(crate) fn redecl_spellings(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, e: D
     let others: Vec<DeclId> = redecls
         .into_iter()
         .filter(|&x| {
-            x != d && !w.ast.decls.get(x).has(slip_kiln::kiln::ast::decl::DeclFlags::IMPLICIT)
+            x != d
+                && !w.ast.decls.get(x).has(slip_kiln::kiln::ast::decl::DeclFlags::IMPLICIT)
+                && !crate::templ::made_by_instantiation(w, x)
         })
         .collect();
     if others.is_empty() {

@@ -5,15 +5,22 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use slip_kiln::kiln::ast::decl::DeclFlags;
-use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+use slip_kiln::kiln::ast::decl::{CtorInitKind, DeclFlags, DeclKind, FriendKind};
+use slip_kiln::kiln::ast::expr::{ExprDeps, ExprFlags, ExprKind, GenericControl, TypeidOperand};
+use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
 use slip_kiln::kiln::ast::oper_lookup::OperSetId;
-use slip_kiln::kiln::ast::stmt::StmtKind;
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
+use slip_kiln::kiln::ast::stmt::{CaseData, IfData, LoopData, StmtKind, SwitchData};
+use slip_kiln::kiln::ast::templates::{Requirement, SpecKind};
+use slip_kiln::kiln::ast::types::{ArgView, ExprOperand};
+use slip_kiln::kiln::ast::{
+    AnnId, ArgListId, Ast, DeclId, ExprId, LambdaId, ListId, NnsId, QualType, StmtId,
+    TemplateParamListId, TypeId,
+};
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::Digest;
 
 use crate::demand::Property;
+use crate::operands::{Slot, arg_slots, nns_slots, slots};
 use crate::units::Written;
 use crate::walk::Walk;
 use crate::{Cause, Input, Options, Output};
@@ -519,14 +526,16 @@ pub(crate) struct NetCounts {
     pub unit_triggers: u64,
 }
 
-/// Applies the reach net to `written` (`Options::reach_net`, WP-122 item 5):
+/// Applies the reach net to `written` (`Options::reach_net`, WP-122 item 5,
+/// FR2 M3):
 ///
-/// - Any templated unit (WP-041's stream predicate, [`Written::templated_stream`])
-///   whose exact `decl_extents` holds an unreached audited node in
-///   [`Class::Unaccounted`] becomes indeterminate with [`SPELLING_UNREACHED`].
+/// - Any unit (templated **or** non-templated) whose exact `decl_extents` holds
+///   an unreached audited node in [`Class::Unaccounted`] becomes indeterminate
+///   with [`SPELLING_UNREACHED`].
 /// - Any `Class::Unaccounted` node with **no** exact `decl_extents` owner
-///   (`None`) fails closed for the whole TU: every unit in `written` gets
-///   [`SPELLING_UNREACHED`] (never `continue`).
+///   (`None`, including when the locator skipped its exact owner) fails closed
+///   for the whole TU: every unit in `written` gets [`SPELLING_UNREACHED`]
+///   (never `continue`).
 pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
     let mut counts = NetCounts::default();
     let Some(reach) = w.reach.as_ref() else { return counts };
@@ -538,10 +547,8 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
         }
         if let Some(unit_idx) = r.unit_idx {
             let u = &mut written[unit_idx];
-            if u.templated_stream {
-                u.cause = Some(crate::units::merge(u.cause, SPELLING_UNREACHED));
-                counts.unit_triggers += 1;
-            }
+            u.cause = Some(crate::units::merge(u.cause, SPELLING_UNREACHED));
+            counts.unit_triggers += 1;
         } else {
             counts.unowned_unaccounted += 1;
             tu_wide = true;
@@ -668,20 +675,25 @@ fn has_nondependent_ancestors(
 /// unreached `ParenExpr`s (e.g. `(std::min)(a, b)` stripped by sema) or an
 /// unreached orphan `UnaryOperator(AddrOf)` replaced in-place by a reached
 /// `UnaryOperator(AddrOf)` at the same `&` location (e.g. `&acme::f`).
+///
+/// FR2 M2: every replacement node must satisfy [`SemaLookupCtx::same_exact_owner`]
+/// so instantiation copies at the same raw `Loc` are rejected.
 fn is_sema_replaced_wrapper(
-    ast: &Ast,
+    ctx: &SemaLookupCtx<'_>,
     e: ExprId,
     e_chain: &[ExprId],
     same_loc_nodes: &[(ExprId, ExprKind)],
-    reached_at_loc: &ReachedAtLoc,
-    reach: &ReachBits,
+    owner: Option<(DeclId, usize)>,
 ) -> bool {
     if e_chain.is_empty() {
         return false;
     }
+    let ast = ctx.w.ast;
     // Case 1: only unreached `ParenExpr`s up to an orphan root (no `CallExpr`
     // or other expression parent).
-    if e_chain.iter().all(|&p| !reach.contains(p) && ast.exprs.get(p).kind() == ExprKind::ParenExpr)
+    if e_chain
+        .iter()
+        .all(|&p| !ctx.reach.contains(p) && ast.exprs.get(p).kind() == ExprKind::ParenExpr)
     {
         return same_loc_nodes.iter().any(|&(r_id, r_kind)| {
             r_id.index() > e.index()
@@ -692,25 +704,27 @@ fn is_sema_replaced_wrapper(
                         | ExprKind::CXXDependentScopeMemberExpr
                         | ExprKind::DependentScopeDeclRefExpr
                 )
+                && ctx.same_exact_owner(r_id, owner)
         });
     }
     // Case 2: `[UnaryOperator(AddrOf)]` (with optional inner `ParenExpr`s),
     // all unreached, where sema built a reached `UnaryOperator(AddrOf)` at the
     // exact same `&` token wrapping a reached replacement at `e`'s `Loc`.
     let (&top, inner) = e_chain.split_last().expect("non-empty");
-    if !reach.contains(top)
+    if !ctx.reach.contains(top)
         && ast.exprs.get(top).kind() == ExprKind::UnaryOperator
         && ast.exprs.unary_op(top) == slip_kiln::kiln::ast::expr::UnaryOp::AddrOf
         && inner
             .iter()
-            .all(|&p| !reach.contains(p) && ast.exprs.get(p).kind() == ExprKind::ParenExpr)
+            .all(|&p| !ctx.reach.contains(p) && ast.exprs.get(p).kind() == ExprKind::ParenExpr)
     {
         let top_loc = ast.exprs.get(top).loc();
-        let has_reached_addr_of = reached_at_loc.get(&top_loc).is_some_and(|nodes| {
+        let has_reached_addr_of = ctx.reached_at_loc.get(&top_loc).is_some_and(|nodes| {
             nodes.iter().any(|&(rp, rk)| {
                 rk == ExprKind::UnaryOperator
                     && ast.exprs.unary_op(rp) == slip_kiln::kiln::ast::expr::UnaryOp::AddrOf
                     && rp.index() > top.index()
+                    && ctx.same_exact_owner(rp, owner)
             })
         });
         if has_reached_addr_of {
@@ -724,6 +738,7 @@ fn is_sema_replaced_wrapper(
                             | ExprKind::DependentScopeDeclRefExpr
                             | ExprKind::UnresolvedLookupExpr
                     )
+                    && ctx.same_exact_owner(r_id, owner)
             });
         }
     }
@@ -749,23 +764,841 @@ fn index_nondep_declrefs(
     by_loc
 }
 
+/// Exact AST expression-to-owning-`DeclId` map (WP-122 FR2 M2).
+///
+/// Walks every declaration in `Ast::decls` (its direct expression fields,
+/// written types via `operands::slots`, template heads/arguments, and function
+/// body statements) to record the exact `DeclId`(s) that own each `ExprId`.
+/// Because instantiation copies live on their own instantiated `DeclId`
+/// (`made_by_instantiation == true`), this distinguishes same-`Loc` sema
+/// replacements inside the owning declaration from instantiation copies in
+/// another declaration without location heuristics.
+struct ExprOwnerMap {
+    first: Vec<Option<DeclId>>,
+    extra: HashMap<ExprId, Vec<DeclId>>,
+}
+
+impl ExprOwnerMap {
+    fn build(ast: &Ast) -> Self {
+        let mut map = Self { first: vec![None; ast.exprs.len() + 1], extra: HashMap::new() };
+        for d in ast.decls.ids() {
+            map.index_decl(ast, d);
+        }
+        map
+    }
+
+    fn record(&mut self, e: ExprId, d: DeclId) -> bool {
+        let idx = e.index() as usize;
+        let Some(slot) = self.first.get_mut(idx) else {
+            return false;
+        };
+        match *slot {
+            None => {
+                *slot = Some(d);
+                true
+            }
+            Some(prev) if prev == d => false,
+            Some(_) => {
+                let v = self.extra.entry(e).or_default();
+                if v.contains(&d) {
+                    false
+                } else {
+                    v.push(d);
+                    true
+                }
+            }
+        }
+    }
+
+    fn owners(&self, e: ExprId) -> impl Iterator<Item = DeclId> + '_ {
+        let first = self.first.get(e.index() as usize).and_then(|&o| o).into_iter();
+        let rest = self.extra.get(&e).into_iter().flat_map(|v| v.iter().copied());
+        first.chain(rest)
+    }
+
+    fn is_unowned(&self, e: ExprId) -> bool {
+        self.first.get(e.index() as usize).is_none_or(Option::is_none)
+    }
+
+    fn walk_attr_list(&mut self, ast: &Ast, d: DeclId, l: ListId) {
+        let mut exprs = Vec::new();
+        let mut types = Vec::new();
+        crate::attrs::attr_list_exprs_types(ast, l, &mut |e| exprs.push(e), &mut |q| types.push(q));
+        for e in exprs {
+            self.walk_expr(ast, d, e);
+        }
+        for q in types {
+            self.walk_type(ast, d, q, 0);
+        }
+    }
+
+    fn walk_annots(&mut self, ast: &Ast, d: DeclId, l: ListId) {
+        if l.index() as usize > ast.lists.count() + 1 {
+            return;
+        }
+        for &raw in ast.lists.get(l) {
+            let Some(aid) = AnnId::try_new(raw).filter(|_| raw as usize <= ast.annots.len()) else {
+                continue;
+            };
+            let ann = *ast.annots.get(aid);
+            self.walk_type(ast, d, ann.written_type, 0);
+            self.walk_expr(ast, d, ann.expr);
+        }
+    }
+
+    fn index_decl(&mut self, ast: &Ast, d: DeclId) {
+        let n = *ast.decls.get(d);
+        if let Some(q) = n.ty() {
+            self.walk_type(ast, d, q, 0);
+        }
+        if let Some(td) = ast.decls.typedef(d) {
+            self.walk_type(ast, d, td.underlying, 0);
+        }
+        self.walk_attr_list(ast, d, ast.attrs.of_decl(d));
+        self.walk_annots(ast, d, ast.annots.of_decl(d));
+        if let Some(v) = ast.decls.var(d)
+            && let Some(init) = v.init
+        {
+            self.walk_expr(ast, d, init);
+        }
+        if let Some(f) = ast.decls.field(d) {
+            if let Some(bw) = f.bit_width {
+                self.walk_expr(ast, d, bw);
+            }
+            if let Some(init) = f.init {
+                self.walk_expr(ast, d, init);
+            }
+        }
+        if let Some(ec) = ast.decls.enumerator(d)
+            && let Some(init) = ec.init
+        {
+            self.walk_expr(ast, d, init);
+        }
+        if let Some(p) = ast.decls.param(d) {
+            if let Some(ot) = p.original_ty {
+                self.walk_type(ast, d, ot, 0);
+            }
+            if let Some(def) = p.default_arg {
+                self.walk_expr(ast, d, def);
+            }
+        }
+        match n.kind() {
+            DeclKind::StaticAssert | DeclKind::ConstevalBlock => {
+                if let Some(sa) = ast.decls.static_assert(d) {
+                    self.walk_expr(ast, d, sa.cond);
+                    if let Some(msg) = sa.message {
+                        self.walk_expr(ast, d, msg);
+                    }
+                }
+            }
+            DeclKind::FileScopeAsm => {
+                if let Some(s) = ast.file_scope_asm_string(d) {
+                    self.walk_expr(ast, d, s);
+                }
+            }
+            DeclKind::Enum => {
+                if let Some(en) = ast.decls.enumeration(d)
+                    && let Some(q) = en.int_type
+                {
+                    self.walk_type(ast, d, q, 0);
+                }
+            }
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => {
+                let bases: Vec<QualType> = ast.decls.bases(d, &ast.lists).map(|b| b.ty).collect();
+                for b in bases {
+                    self.walk_type(ast, d, b, 0);
+                }
+            }
+            DeclKind::Using
+            | DeclKind::UnresolvedUsingValue
+            | DeclKind::UnresolvedUsingTypename => {
+                if let Some(q) = ast.using_qualifier(d) {
+                    self.walk_nns(ast, d, q, 0);
+                }
+            }
+            _ => {}
+        }
+        if let Some(fn_data) = ast.decls.function(d)
+            && let Some(body) = fn_data.body
+        {
+            self.walk_stmt(ast, d, body, false);
+        }
+        self.index_decl_extras(ast, d);
+    }
+
+    fn index_decl_extras(&mut self, ast: &Ast, d: DeclId) {
+        for init in ast.ctor_inits(d) {
+            self.walk_expr(ast, d, init.init);
+            if matches!(init.kind, CtorInitKind::Base | CtorInitKind::VirtualBase)
+                && let Some(t) = TypeId::try_new(init.target)
+                && (init.target as usize) <= ast.types.len()
+            {
+                self.walk_type(ast, d, QualType::unqual(t), 0);
+            }
+        }
+        for cold_e in [
+            ast.decls.cold.delete_message.get(d).copied(),
+            ast.decls.cold.explicit_expr.get(d).copied(),
+            ast.decls.cold.dtor_delete_this.get(d).copied(),
+            ast.decls.cold.alignment.get(d).copied(),
+            ast.decls.binding_expr(d),
+            ast.decls.compound_literal_of(d),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.walk_expr(ast, d, cold_e);
+        }
+        if let FriendFormAnswer::Row(v) = ast.friend_form(d) {
+            for h in v.heads() {
+                self.walk_head(ast, d, h, 0);
+            }
+            if v.kind() != FriendFormKind::Class
+                && let Some(q) = v.qualifier()
+            {
+                self.walk_nns(ast, d, q, 0);
+            }
+            if let Some(l) = v.args() {
+                self.walk_args(ast, d, l, 0);
+            }
+        }
+        if let Some(info) = ast.template_info(d).copied() {
+            self.walk_head(ast, d, info.params, 0);
+            if let Some(c) = info.constraint {
+                self.walk_expr(ast, d, c);
+            }
+        }
+        if let Some((_, pi)) = ast.partial_spec_info(d) {
+            self.walk_head(ast, d, pi.params, 0);
+        }
+        if let Some(tp) = ast.template_parm(d) {
+            if let Some(c) = tp.constraint {
+                self.walk_expr(ast, d, c);
+            }
+            if let Some(inner) = tp.params {
+                self.walk_head(ast, d, inner, 0);
+            }
+        }
+        if let Some(def) = ast.templates.defaults.get(d).copied() {
+            self.walk_arg(ast, d, def.view(), 0);
+        }
+        if let Some(req) = ast.templates.trailing_requires.get(d).copied() {
+            self.walk_expr(ast, d, req);
+        }
+        if let Some(l) = ast.templates.args_as_written(d) {
+            self.walk_args(ast, d, l, 0);
+        }
+        if let Some((_, si)) = ast.spec_info(d) {
+            self.walk_args(ast, d, si.args, 0);
+        }
+    }
+
+    fn walk_head(&mut self, ast: &Ast, d: DeclId, l: TemplateParamListId, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let head = *ast.templates.param_list(l);
+        if let Some(req) = head.requires {
+            self.walk_expr(ast, d, req);
+        }
+        for p in ast.lists.iter::<DeclId>(head.params) {
+            if let Some(q) = ast.decls.get(p).ty() {
+                self.walk_type(ast, d, q, depth + 1);
+            }
+            if let Some(tp) = ast.template_parm(p) {
+                if let Some(c) = tp.constraint {
+                    self.walk_expr(ast, d, c);
+                }
+                if let Some(inner) = tp.params {
+                    self.walk_head(ast, d, inner, depth + 1);
+                }
+            }
+            if let Some(def) = ast.templates.defaults.get(p).copied() {
+                self.walk_arg(ast, d, def.view(), depth + 1);
+            }
+        }
+    }
+
+    fn walk_args(&mut self, ast: &Ast, d: DeclId, l: ArgListId, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let mut child_slots = Vec::new();
+        arg_slots(&ast.types, l, &mut |s| child_slots.push(s));
+        for s in child_slots {
+            self.walk_slot(ast, d, s, depth + 1);
+        }
+    }
+
+    fn walk_arg(&mut self, ast: &Ast, d: DeclId, v: ArgView, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        match v {
+            ArgView::Type(q) => self.walk_type(ast, d, q, depth + 1),
+            ArgView::Expr { expr, .. } => self.walk_expr(ast, d, expr),
+            ArgView::Pack(l) => self.walk_args(ast, d, l, depth + 1),
+            _ => {}
+        }
+    }
+
+    fn walk_nns(&mut self, ast: &Ast, d: DeclId, n: NnsId, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let mut child_slots = Vec::new();
+        nns_slots(&ast.types, n, &mut |s| child_slots.push(s));
+        for s in child_slots {
+            self.walk_slot(ast, d, s, depth + 1);
+        }
+    }
+
+    fn walk_type(&mut self, ast: &Ast, d: DeclId, q: QualType, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let mut child_slots = Vec::new();
+        slots(&ast.types, q, &mut |s| child_slots.push(s));
+        for s in child_slots {
+            self.walk_slot(ast, d, s, depth + 1);
+        }
+    }
+
+    fn walk_slot(&mut self, ast: &Ast, d: DeclId, s: Slot, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        match s {
+            Slot::Type(q, _) => self.walk_type(ast, d, q, depth + 1),
+            Slot::Operand(_, e) | Slot::Bound(ExprOperand::Expr(e)) => self.walk_expr(ast, d, e),
+            Slot::Args(l) | Slot::AliasArgs(l) => self.walk_args(ast, d, l, depth + 1),
+            Slot::Nns(n) => self.walk_nns(ast, d, n, depth + 1),
+            Slot::Bound(ExprOperand::Profile(_))
+            | Slot::Folded(_)
+            | Slot::Splice
+            | Slot::Unkept(_)
+            | Slot::Denotes(_)
+            | Slot::Plain(_) => {}
+        }
+    }
+
+    fn walk_stmt(&mut self, ast: &Ast, d: DeclId, root: StmtId, walk_decls: bool) {
+        let mut stack = vec![root];
+        let mut seen: HashSet<StmtId> = HashSet::new();
+        while let Some(st) = stack.pop() {
+            if !seen.insert(st) {
+                continue;
+            }
+            let n = *ast.stmts.get(st);
+            let (a, b) = (n.a(), n.b());
+            match n.kind() {
+                StmtKind::CompoundStmt => {
+                    if let Some(l) = ListId::try_new(a) {
+                        stack.extend(ast.lists.iter::<StmtId>(l));
+                    }
+                }
+                StmtKind::DeclStmt => {
+                    if walk_decls && let Some(l) = ListId::try_new(a) {
+                        for local_d in ast.lists.iter::<DeclId>(l) {
+                            self.walk_decl_into(ast, d, local_d);
+                        }
+                    }
+                }
+                StmtKind::NullStmt
+                | StmtKind::BreakStmt
+                | StmtKind::ContinueStmt
+                | StmtKind::GotoStmt => {}
+                StmtKind::ExprStmt
+                | StmtKind::IndirectGotoStmt
+                | StmtKind::ContractAssertStmt
+                | StmtKind::ReturnStmt => {
+                    if let Some(e) = ExprId::try_new(a) {
+                        self.walk_expr(ast, d, e);
+                    }
+                }
+                StmtKind::CoreturnStmt => {
+                    if let Some(e) = ExprId::try_new(a) {
+                        self.walk_expr(ast, d, e);
+                    }
+                    if let Some(e) = ExprId::try_new(b) {
+                        self.walk_expr(ast, d, e);
+                    }
+                }
+                StmtKind::DefaultStmt => {
+                    if let Some(sub) = StmtId::try_new(a) {
+                        stack.push(sub);
+                    }
+                }
+                StmtKind::AttributedStmt => {
+                    if let Some(l) = ListId::try_new(a) {
+                        self.walk_attr_list(ast, d, l);
+                    }
+                    if let Some(sub) = StmtId::try_new(b) {
+                        stack.push(sub);
+                    }
+                }
+                StmtKind::LabelStmt | StmtKind::CXXCatchStmt => {
+                    if let Some(sub) = StmtId::try_new(b) {
+                        stack.push(sub);
+                    }
+                }
+                StmtKind::CXXTryStmt => {
+                    if let Some(block) = StmtId::try_new(a) {
+                        stack.push(block);
+                    }
+                    if let Some(l) = ListId::try_new(b) {
+                        stack.extend(ast.lists.iter::<StmtId>(l));
+                    }
+                }
+                StmtKind::GCCAsmStmt => {
+                    for op in ast.stmts.asm_operands(st) {
+                        self.walk_expr(ast, d, op.expr);
+                    }
+                }
+                StmtKind::IfStmt
+                | StmtKind::SwitchStmt
+                | StmtKind::CaseStmt
+                | StmtKind::WhileStmt
+                | StmtKind::DoStmt
+                | StmtKind::ForStmt
+                | StmtKind::CXXForRangeStmt
+                | StmtKind::CXXExpansionStmt
+                | StmtKind::CoroutineBodyStmt => {
+                    self.walk_stmt_control(ast, d, st, n.kind(), &mut stack);
+                }
+            }
+        }
+    }
+
+    fn walk_stmt_control(
+        &mut self,
+        ast: &Ast,
+        d: DeclId,
+        st: StmtId,
+        kind: StmtKind,
+        stack: &mut Vec<StmtId>,
+    ) {
+        match kind {
+            StmtKind::IfStmt => {
+                let &IfData { init, cond_var: _, cond, then, els } = ast.stmts.if_data(st);
+                stack.extend(init);
+                if let Some(e) = cond {
+                    self.walk_expr(ast, d, e);
+                }
+                stack.extend(then);
+                stack.extend(els);
+            }
+            StmtKind::SwitchStmt => {
+                let &SwitchData { init, cond_var: _, cond, body, cases: _ } =
+                    ast.stmts.switch_data(st);
+                stack.extend(init);
+                self.walk_expr(ast, d, cond);
+                stack.push(body);
+            }
+            StmtKind::CaseStmt => {
+                let &CaseData { lhs, rhs, sub } = ast.stmts.case_data(st);
+                self.walk_expr(ast, d, lhs);
+                if let Some(e) = rhs {
+                    self.walk_expr(ast, d, e);
+                }
+                stack.push(sub);
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let &LoopData { init, cond_var: _, cond, inc, body } = ast.stmts.loop_data(st);
+                stack.extend(init);
+                if let Some(e) = cond {
+                    self.walk_expr(ast, d, e);
+                }
+                if let Some(e) = inc {
+                    self.walk_expr(ast, d, e);
+                }
+                stack.extend(body);
+            }
+            StmtKind::CXXForRangeStmt => {
+                let data = ast.stmts.range_for_data(st);
+                stack.extend(data.init);
+                if let Some(e) = data.cond {
+                    self.walk_expr(ast, d, e);
+                }
+                if let Some(e) = data.inc {
+                    self.walk_expr(ast, d, e);
+                }
+                stack.push(data.body);
+            }
+            StmtKind::CXXExpansionStmt => {
+                let data = ast.stmts.expansion_data(st);
+                stack.extend(data.init);
+                for e in ast.lists.iter::<ExprId>(data.exprs) {
+                    self.walk_expr(ast, d, e);
+                }
+                if let Some(e) = data.range_init {
+                    self.walk_expr(ast, d, e);
+                }
+                stack.push(data.body);
+                stack.extend(ast.lists.iter::<StmtId>(data.prelude));
+                stack.extend(ast.lists.iter::<StmtId>(data.expansions));
+            }
+            StmtKind::CoroutineBodyStmt => {
+                let data = ast.stmts.coroutine_body(st);
+                stack.push(data.body);
+                for e in [
+                    data.init_suspend,
+                    data.final_suspend,
+                    data.allocate,
+                    data.deallocate,
+                    data.return_value,
+                ] {
+                    self.walk_expr(ast, d, e);
+                }
+                stack.extend(data.on_exception);
+                stack.extend(data.on_fallthrough);
+                stack.extend(data.return_stmt);
+                stack.extend(data.return_on_alloc_failure);
+                stack.extend(ast.lists.iter::<StmtId>(data.param_moves));
+            }
+            _ => {}
+        }
+    }
+
+    fn walk_expr(&mut self, ast: &Ast, d: DeclId, root: ExprId) {
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if !self.record(e, d) {
+                continue;
+            }
+            let x = &ast.exprs;
+            let n = *x.get(e);
+            stack.extend(x.children(e, &ast.lists));
+            if let Some(q) = ast.templates.expr_nns.get(e).copied() {
+                self.walk_nns(ast, d, q, 0);
+            }
+            if let Some(l) = ast.templates.expr_targs.get(e).copied() {
+                self.walk_args(ast, d, l, 0);
+            }
+            match n.kind() {
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    if let Some(r) = x.decl_ref_extra(e) {
+                        if let Some(q) = r.qualifier {
+                            self.walk_nns(ast, d, q, 0);
+                        }
+                        if let Some(l) = r.template_args {
+                            self.walk_args(ast, d, l, 0);
+                        }
+                    }
+                    if let Some(m) = x.cold.member_overload.get(e) {
+                        if let Some(q) = m.qualifier {
+                            self.walk_nns(ast, d, q, 0);
+                        }
+                        if let Some(l) = m.template_args {
+                            self.walk_args(ast, d, l, 0);
+                        }
+                    }
+                }
+                ExprKind::ConceptSpecializationExpr => {
+                    if let Some(l) = ArgListId::try_new(n.b()) {
+                        self.walk_args(ast, d, l, 0);
+                    }
+                }
+                ExprKind::DependentScopeDeclRefExpr => {
+                    if let Some(q) = NnsId::try_new(n.a()) {
+                        self.walk_nns(ast, d, q, 0);
+                    }
+                }
+                ExprKind::RequiresExpr => self.walk_expr_requires(ast, d, e, &mut stack),
+                ExprKind::LambdaExpr => {
+                    if let Some(lid) = LambdaId::try_new(n.a())
+                        .filter(|l| l.index() as usize <= ast.exprs.lambdas.len())
+                    {
+                        let ld = ast.exprs.lambdas.get(lid);
+                        if let Some(call_op) = ld.call_op {
+                            self.walk_decl_into(ast, d, call_op);
+                        }
+                        self.walk_decl_into(ast, d, ld.closure);
+                    }
+                }
+                ExprKind::StmtExpr => {
+                    if let Some(sub) = StmtId::try_new(n.a()) {
+                        self.walk_stmt(ast, d, sub, false);
+                    }
+                }
+                _ => self.walk_expr_types(ast, d, e),
+            }
+        }
+    }
+
+    fn walk_expr_types(&mut self, ast: &Ast, owner: DeclId, expr: ExprId) {
+        let exprs = &ast.exprs;
+        let node = *exprs.get(expr);
+        match node.kind() {
+            ExprKind::CStyleCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXConstCastExpr
+            | ExprKind::CXXReinterpretCastExpr
+            | ExprKind::CXXDynamicCastExpr
+            | ExprKind::BuiltinBitCastExpr => {
+                let written = exprs.cast_written_type(expr).unwrap_or(node.ty());
+                self.walk_type(ast, owner, written, 0);
+            }
+            ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXScalarValueInitExpr
+            | ExprKind::ConvertVectorExpr => {
+                self.walk_type(ast, owner, node.ty(), 0);
+            }
+            ExprKind::CXXUnresolvedConstructExpr => {
+                self.walk_type(ast, owner, exprs.unresolved_construct_type(expr), 0);
+            }
+            ExprKind::UnaryExprOrTypeTraitExpr => {
+                if node.has(ExprFlags::ARG_IS_TYPE)
+                    && let Some(qty) = exprs.trait_type_arg(expr)
+                {
+                    self.walk_type(ast, owner, qty, 0);
+                }
+            }
+            ExprKind::CXXTypeidExpr => {
+                if let TypeidOperand::Type(qty) = exprs.typeid_operand(expr) {
+                    self.walk_type(ast, owner, qty, 0);
+                }
+            }
+            ExprKind::TypeTraitExpr => {
+                for qty in ast.lists.iter::<QualType>(exprs.type_trait_args(expr)) {
+                    self.walk_type(ast, owner, qty, 0);
+                }
+            }
+            ExprKind::ArrayTypeTraitExpr => {
+                self.walk_type(ast, owner, exprs.array_trait_type(expr), 0);
+            }
+            ExprKind::CXXNewExpr => {
+                self.walk_type(ast, owner, exprs.new_extra(expr).allocated_ty, 0);
+            }
+            ExprKind::CompoundLiteralExpr => {
+                self.walk_type(ast, owner, exprs.compound_literal_written_type(expr), 0);
+            }
+            ExprKind::CXXPseudoDestructorExpr => {
+                if let Some(&(first, _)) = ast.templates.pseudo_dtor_first.get(expr) {
+                    self.walk_type(ast, owner, first, 0);
+                }
+                let (_, _, destroyed) = exprs.pseudo_destructor(expr);
+                self.walk_type(ast, owner, destroyed, 0);
+            }
+            ExprKind::OffsetOfExpr => {
+                let written = exprs
+                    .offsetof_designator(expr)
+                    .map(|(qty, _)| qty)
+                    .or_else(|| exprs.offsetof_pattern(expr).map(|(qty, _)| qty));
+                if let Some(qty) = written {
+                    self.walk_type(ast, owner, qty, 0);
+                }
+            }
+            ExprKind::VAArgExpr => {
+                let (_, qty, _) = exprs.va_arg(expr);
+                self.walk_type(ast, owner, qty, 0);
+            }
+            ExprKind::GenericSelectionExpr => {
+                if let GenericControl::Type(qty, _) = exprs.generic_control(expr, &ast.lists) {
+                    self.walk_type(ast, owner, qty, 0);
+                }
+                for assoc in exprs.generic_assocs(expr, &ast.lists) {
+                    if let Some(qty) = assoc.ty {
+                        self.walk_type(ast, owner, qty, 0);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn walk_expr_requires(&mut self, ast: &Ast, d: DeclId, e: ExprId, stack: &mut Vec<ExprId>) {
+        if let Some(&data) = ast.requires_of(e) {
+            for p in ast.lists.iter::<DeclId>(data.params) {
+                if let Some(pd) = ast.decls.param(p) {
+                    if let Some(ot) = pd.original_ty {
+                        self.walk_type(ast, d, ot, 0);
+                    }
+                    if let Some(def) = pd.default_arg {
+                        self.walk_expr(ast, d, def);
+                    }
+                }
+                if let Some(q) = ast.decls.get(p).ty() {
+                    self.walk_type(ast, d, q, 0);
+                }
+            }
+            for r in ast.templates.requirements(&data) {
+                match *r {
+                    Requirement::Simple(y) | Requirement::Nested(y) => stack.push(y),
+                    Requirement::Compound { expr, constraint, .. } => {
+                        stack.extend(constraint);
+                        stack.push(expr);
+                    }
+                    Requirement::Type(t, _) => self.walk_type(ast, d, t, 0),
+                }
+            }
+        }
+    }
+
+    /// Walks sub-declaration `sub` (such as a lambda closure, its `operator()`,
+    /// or a local class/var declared inside it) attributing its expressions to
+    /// enclosing declaration `owner_d`.
+    fn walk_decl_into(&mut self, ast: &Ast, owner_d: DeclId, sub: DeclId) {
+        if let Some(q) = ast.decls.get(sub).ty() {
+            self.walk_type(ast, owner_d, q, 0);
+        }
+        if let Some(td) = ast.decls.typedef(sub) {
+            self.walk_type(ast, owner_d, td.underlying, 0);
+        }
+        if let Some(v) = ast.decls.var(sub)
+            && let Some(init) = v.init
+        {
+            self.walk_expr(ast, owner_d, init);
+        }
+        if let Some(f) = ast.decls.field(sub) {
+            if let Some(bw) = f.bit_width {
+                self.walk_expr(ast, owner_d, bw);
+            }
+            if let Some(init) = f.init {
+                self.walk_expr(ast, owner_d, init);
+            }
+        }
+        if let Some(fn_data) = ast.decls.function(sub) {
+            for p in ast.lists.iter::<DeclId>(fn_data.params) {
+                if let Some(pd) = ast.decls.param(p) {
+                    if let Some(ot) = pd.original_ty {
+                        self.walk_type(ast, owner_d, ot, 0);
+                    }
+                    if let Some(def) = pd.default_arg {
+                        self.walk_expr(ast, owner_d, def);
+                    }
+                } else if let Some(q) = ast.decls.get(p).ty() {
+                    self.walk_type(ast, owner_d, q, 0);
+                }
+            }
+            if let Some(body) = fn_data.body {
+                self.walk_stmt(ast, owner_d, body, true);
+            }
+        }
+        if let Some(req) = ast.templates.trailing_requires.get(sub).copied() {
+            self.walk_expr(ast, owner_d, req);
+        }
+        if ast.decls.record(sub).is_some() {
+            for m in ast.members(sub) {
+                if let Some(info) = ast.template_info(m).copied() {
+                    self.walk_head(ast, owner_d, info.params, 0);
+                    if let Some(pat) = info.pattern {
+                        self.walk_decl_into(ast, owner_d, pat);
+                    }
+                } else {
+                    self.walk_decl_into(ast, owner_d, m);
+                }
+            }
+        }
+    }
+}
+
+/// Whether `d` is an explicit instantiation written in source for its own
+/// entity (`template void Bq<...>::g();`, `template struct S<...>;`), rather
+/// than an implicit instantiation or a member instantiated by its enclosing
+/// class's explicit instantiation (WP-122 FR2 S3).
+fn is_own_explicit_instantiation(w: &Walk<'_>, d: DeclId) -> bool {
+    let ast = w.ast;
+    matches!(
+        ast.governing_explicit_inst(d),
+        Some((
+            x,
+            SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition,
+        )) if x == ast.first(d)
+    )
+}
+
+/// Whether AST declaration `r_decl` (which directly owns a reached expression)
+/// belongs to `owner_decl` without crossing into a template instantiation of
+/// another declaration (WP-122 FR2 M2).
+fn decl_within_owner(w: &Walk<'_>, r_decl: DeclId, owner_decl: DeclId) -> bool {
+    let ast = w.ast;
+    let owner_is_expl_inst = is_own_explicit_instantiation(w, owner_decl);
+    let owner_first = ast.first(owner_decl);
+    let mut cur = Some(r_decl);
+    for _ in 0..128 {
+        let Some(d) = cur else { return false };
+        if d == owner_decl
+            || ast.described_template(d) == Some(owner_decl)
+            || ast.template_info(d).and_then(|i| i.pattern) == Some(owner_decl)
+        {
+            return owner_is_expl_inst || !crate::templ::made_by_instantiation(w, d);
+        }
+        if crate::templ::made_by_instantiation(w, d)
+            && !(owner_is_expl_inst
+                && ast.governing_explicit_inst(d).is_some_and(|(x, _)| x == owner_first))
+        {
+            return false;
+        }
+        cur = ast.decls.lexical_ctx(d);
+    }
+    false
+}
+
 struct SemaLookupCtx<'a> {
     w: &'a Walk<'a>,
     reach: &'a ReachBits,
     expr_parents: &'a HashMap<ExprId, Vec<ExprId>>,
+    expr_owners: &'a ExprOwnerMap,
     reached_at_loc: &'a ReachedAtLoc,
     nondep_declrefs_at_loc: &'a HashMap<Loc, Vec<ExprId>>,
     locator: &'a UnitLocator,
 }
 
-/// Must-fix A: `SemaResolvedLookup` accepts only:
+impl SemaLookupCtx<'_> {
+    /// Whether `r_decl` is an unattached non-instantiated `ParmVar` created by
+    /// the parser for an explicit-instantiation or friend-specialisation
+    /// declarator whose source location falls inside `owner` (WP-122 FR2 M2/S3).
+    fn is_unattached_param_in_owner(&self, r_decl: DeclId, owner: Option<(DeclId, usize)>) -> bool {
+        let Some((owner_decl, owner_idx)) = owner else { return false };
+        let ast = self.w.ast;
+        let n = ast.decls.get(r_decl);
+        if n.kind() != DeclKind::ParmVar || crate::templ::made_by_instantiation(self.w, r_decl) {
+            return false;
+        }
+        let in_fn = ast.decls.lexical_ctx(r_decl).is_some_and(|c| {
+            matches!(
+                ast.decls.get(c).kind(),
+                DeclKind::Function
+                    | DeclKind::CXXMethod
+                    | DeclKind::CXXConstructor
+                    | DeclKind::CXXDestructor
+                    | DeclKind::CXXConversion
+                    | DeclKind::CXXDeductionGuide
+            )
+        });
+        !in_fn && self.locator.unit_at(self.w, n.loc()) == Some((owner_decl, owner_idx))
+    }
+
+    /// Whether reached node `r_id` has an exact owning declaration in
+    /// [`ExprOwnerMap`] that belongs to `owner` and is not an instantiation
+    /// copy from another declaration (WP-122 FR2 M2, replaces tautological
+    /// location equality).
+    fn same_exact_owner(&self, r_id: ExprId, owner: Option<(DeclId, usize)>) -> bool {
+        let Some((owner_decl, _)) = owner else { return false };
+        self.expr_owners.owners(r_id).any(|r_decl| {
+            decl_within_owner(self.w, r_decl, owner_decl)
+                || self.is_unattached_param_in_owner(r_decl, owner)
+        })
+    }
+}
+
+/// Must-fix A & FR2 M2 / S3: `SemaResolvedLookup` accepts only replacements
+/// whose exact AST owning declaration ([`ExprOwnerMap`]) belongs to `owner`
+/// (never `owner == None`, and never an instantiation copy from another
+/// declaration):
 /// 1. an orphan lookup (no expression parent) replaced by sema with a reached
-///    resolved node or widened same-kind lookup (`r_id > e`), or replaced in a
-///    non-templated evaluated constant expression by a non-dependent
-///    `DeclRefExpr` (`r_id > e`);
-/// 2. an orphan-wrapped `(f)` or `&f` replaced in-place by sema; or
-/// 3. a resolved node at the same raw Loc with the same exact owner and
-///    identical expression parent chain.
+///    resolved node or widened same-kind lookup (`r_id > e`) owned by the same
+///    declaration, or replaced in a known non-templated evaluated constant
+///    expression (`UnitStatus::NonTemplated`) by a non-dependent `DeclRefExpr`
+///    (`r_id > e`) owned by the same declaration;
+/// 2. an orphan-wrapped `(f)` or `&f` replaced in-place by sema within the same
+///    owning declaration; or
+/// 3. a non-orphan lookup replaced by a reached resolved node with the same
+///    exact owning declaration and identical expression parent chain.
 #[allow(clippy::too_many_arguments, reason = "per-node classification context")]
 fn is_sema_resolved_lookup(
     ctx: &SemaLookupCtx<'_>,
@@ -775,9 +1608,8 @@ fn is_sema_resolved_lookup(
     loc: Loc,
     same_loc_nodes: &[(ExprId, ExprKind)],
     owner: Option<(DeclId, usize)>,
-    unit_templated: bool,
+    unit_state: UnitStatus,
 ) -> bool {
-    let ast = ctx.w.ast;
     let e_chain = expr_parent_chain(e, ctx.expr_parents);
     let is_orphan = e_chain.is_empty();
     match kind {
@@ -793,34 +1625,38 @@ fn is_sema_resolved_lookup(
                 let is_widened =
                     r_kind == ExprKind::UnresolvedLookupExpr && r_id.index() > e.index();
                 if is_orphan {
-                    is_resolved_kind || is_widened
+                    (is_resolved_kind || is_widened) && ctx.same_exact_owner(r_id, owner)
                 } else {
                     is_resolved_kind
-                        && owner.is_some()
-                        && ctx.locator.unit_at(ctx.w, ast.exprs.get(r_id).loc()) == owner
+                        && ctx.same_exact_owner(r_id, owner)
                         && expr_parent_chain(r_id, ctx.expr_parents) == e_chain
                 }
-            }) || is_sema_replaced_wrapper(
-                ast,
-                e,
-                &e_chain,
-                same_loc_nodes,
-                ctx.reached_at_loc,
-                ctx.reach,
-            ) || (is_orphan
-                && deps.is_none()
-                && !unit_templated
-                && ctx
-                    .nondep_declrefs_at_loc
-                    .get(&loc)
-                    .is_some_and(|rs| rs.iter().any(|&r_id| r_id.index() > e.index())))
+            }) || is_sema_replaced_wrapper(ctx, e, &e_chain, same_loc_nodes, owner)
+                || (is_orphan
+                    && deps.is_none()
+                    && unit_state != UnitStatus::NoOwner
+                    && ctx.nondep_declrefs_at_loc.get(&loc).is_some_and(|rs| {
+                        rs.iter().any(|&r_id| {
+                            r_id.index() > e.index()
+                                && (ctx.expr_owners.is_unowned(r_id)
+                                    || (unit_state == UnitStatus::NonTemplated
+                                        && ctx.same_exact_owner(r_id, owner)))
+                        })
+                    }))
         }
         ExprKind::CXXDependentScopeMemberExpr => {
             is_orphan
                 && same_loc_nodes.iter().any(|&(r_id, r_kind)| {
-                    r_kind == ExprKind::CXXDependentScopeMemberExpr && r_id.index() > e.index()
+                    r_kind == ExprKind::CXXDependentScopeMemberExpr
+                        && r_id.index() > e.index()
+                        && ctx.same_exact_owner(r_id, owner)
                 })
         }
+        ExprKind::DependentScopeDeclRefExpr => same_loc_nodes.iter().any(|&(r_id, r_kind)| {
+            r_kind == ExprKind::DependentScopeDeclRefExpr
+                && r_id.index() > e.index()
+                && ctx.same_exact_owner(r_id, owner)
+        }),
         _ => false,
     }
 }
@@ -882,16 +1718,8 @@ fn audit_one_unreached(
         Some(_) if unit_templated => UnitStatus::Templated,
         Some(_) => UnitStatus::NonTemplated,
     };
-    let sema_resolved_lookup = is_sema_resolved_lookup(
-        sema_ctx,
-        e,
-        kind,
-        deps,
-        loc,
-        same_loc_nodes,
-        owner,
-        unit_templated,
-    );
+    let sema_resolved_lookup =
+        is_sema_resolved_lookup(sema_ctx, e, kind, deps, loc, same_loc_nodes, owner, unit_state);
     // Must-fix B: PatternCopySameLoc requires a reached node of the exact same
     // kind at the exact same raw Loc whose ExprId is strictly smaller than the
     // unreached copy (i.e., the unreached node has a LARGER ExprId).
@@ -950,6 +1778,7 @@ fn collect_unreached_raw(
     }
 
     let expr_parents = index_expr_parents(ast);
+    let expr_owners = ExprOwnerMap::build(ast);
     let (reached_at_loc, reached_folds) = index_reached(w, reach);
     let nondep_declrefs_at_loc = index_nondep_declrefs(ast, &expr_parents);
     let locator = UnitLocator::build(w, written);
@@ -958,6 +1787,7 @@ fn collect_unreached_raw(
         w,
         reach,
         expr_parents: &expr_parents,
+        expr_owners: &expr_owners,
         reached_at_loc: &reached_at_loc,
         nondep_declrefs_at_loc: &nondep_declrefs_at_loc,
         locator: &locator,
@@ -1164,16 +1994,25 @@ impl FailedSubstSpans {
     }
 }
 
-/// One declaration span entry for [`UnitLocator`].
-type FileSpan = (u32, u32, DeclId, usize);
+/// Target of a [`UnitLocator`] span row: either an exact unit owner or a
+/// `Skipped` sentinel for a declaration whose owner was skipped (FR2 M3:
+/// prevents re-routing into an enclosing namespace/class so `unit_at` returns
+/// `None` and `apply_net` fails closed TU-wide).
+#[derive(Clone, Copy)]
+enum LocateHit {
+    Unit(DeclId, usize),
+    Skipped,
+}
+
+type FileSpan = (u32, u32, LocateHit);
 
 /// Maps source locations to the innermost unit whose **exact** `Ast::decl_extents`
 /// span holds them. Never uses a fallback span: when `Ast::decl_extents` is
-/// disabled or no exact extent covers a location, [`Self::unit_at`] returns
-/// `None` so the audit maps the node to [`Class::Unaccounted`] and
-/// [`apply_net`] fails closed across the entire TU.
+/// disabled or no exact extent covers a location (or the tightest exact owner
+/// was skipped), [`Self::unit_at`] returns `None` so the audit maps the node to
+/// [`Class::Unaccounted`] and [`apply_net`] fails closed across the entire TU.
 struct UnitLocator {
-    /// Per file: `(start_offset, end_offset, decl, unit_idx_in_written)`.
+    /// Per file: `(start_offset, end_offset, LocateHit)`.
     by_file: BTreeMap<FileId, Vec<FileSpan>>,
 }
 
@@ -1199,51 +2038,96 @@ impl UnitLocator {
 
         for d in ast.decls.ids() {
             let n = ast.decls.get(d);
-            if n.has(DeclFlags::IMPLICIT) || crate::templ::made_by_instantiation(w, d) {
+            if n.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let own_expl_inst = is_own_explicit_instantiation(w, d);
+            if !own_expl_inst && crate::templ::made_by_instantiation(w, d) {
                 continue;
             }
             let e = w.entity(d);
             let Some(&main_idx) = main_by_entity.get(&e) else { continue };
-            if written[main_idx].class == slip_model::digests::GroupClass::Derived {
+            let is_friend = n.kind() == DeclKind::Friend || n.misc().friend() != FriendKind::None;
+            if !own_expl_inst && written[main_idx].class == slip_model::digests::GroupClass::Derived
+            {
+                // A friend declaration targeting a Derived unit (e.g., a
+                // qualified friend inside a local class) is written inside its
+                // enclosing class/function stream; do not shadow that owner.
+                if is_friend {
+                    continue;
+                }
+                // M3: record the skipped exact owner's extent as `Skipped` so
+                // nodes inside it are never silently re-routed to an enclosing
+                // namespace or class unit.
+                for ext in ast.decl_extents.rows_of(d) {
+                    if let (Some((f1, lo)), Some((f2, hi))) = (
+                        sm.offset_of(sm.expansion_loc(ext.full.lo)),
+                        sm.offset_of(sm.expansion_loc(ext.full.hi)),
+                    ) && f1 == f2
+                    {
+                        by_file.entry(f1).or_default().push((lo, hi, LocateHit::Skipped));
+                    }
+                }
                 continue;
             }
             let def_idx = def_by_entity.get(&e).copied();
 
-            let mut exact_rows: Vec<(FileId, u32, u32)> = Vec::new();
+            let mut has_extent_row = false;
             for ext in ast.decl_extents.rows_of(d) {
+                has_extent_row = true;
                 if let (Some((f1, lo)), Some((f2, hi))) = (
                     sm.offset_of(sm.expansion_loc(ext.full.lo)),
                     sm.offset_of(sm.expansion_loc(ext.full.hi)),
                 ) && f1 == f2
                 {
-                    exact_rows.push((f1, lo, hi));
-                    by_file.entry(f1).or_default().push((lo, hi, d, main_idx));
+                    by_file.entry(f1).or_default().push((lo, hi, LocateHit::Unit(d, main_idx)));
                 }
             }
 
-            if let Some(def) = def_idx
-                && let Some((f1, blo, bhi)) = function_body_span(ast, sm, d)
-                && exact_rows.iter().any(|&(ef, lo, hi)| ef == f1 && lo <= blo && bhi <= hi)
-            {
-                by_file.entry(f1).or_default().push((blo, bhi, d, def));
+            if has_extent_row && let Some((f1, blo, bhi)) = function_body_span(ast, sm, d) {
+                let target_idx = def_idx.unwrap_or(main_idx);
+                by_file.entry(f1).or_default().push((blo, bhi, LocateHit::Unit(d, target_idx)));
             }
         }
 
         for rows in by_file.values_mut() {
-            rows.sort_by_key(|&(lo, hi, _, _)| (lo, hi.saturating_sub(lo)));
+            rows.sort_by_key(|&(lo, hi, _)| (lo, hi.saturating_sub(lo)));
         }
         Self { by_file }
     }
 
-    fn unit_at(&self, w: &Walk<'_>, loc: Loc) -> Option<(DeclId, usize)> {
-        let exp = w.sm.expansion_loc(loc);
-        let (file, off) = w.sm.offset_of(exp)?;
+    fn unit_at_exact(&self, w: &Walk<'_>, loc: Loc) -> Option<LocateHit> {
+        let (file, off) = w.sm.offset_of(loc)?;
         let rows = self.by_file.get(&file)?;
         // Pick the tightest containing interval `[lo, hi]`.
         rows.iter()
-            .filter(|&&(lo, hi, _, _)| lo <= off && off <= hi)
-            .min_by_key(|&&(lo, hi, _, _)| (hi.saturating_sub(lo), off.saturating_sub(lo)))
-            .map(|&(_, _, d, idx)| (d, idx))
+            .filter(|&&(lo, hi, _)| lo <= off && off <= hi)
+            .min_by_key(|&&(lo, hi, target)| {
+                (
+                    hi.saturating_sub(lo),
+                    off.saturating_sub(lo),
+                    matches!(target, LocateHit::Unit(_, _)),
+                )
+            })
+            .map(|&(_, _, target)| target)
+    }
+
+    fn unit_at(&self, w: &Walk<'_>, loc: Loc) -> Option<(DeclId, usize)> {
+        let mut cur = w.sm.expansion_loc(loc);
+        for _ in 0..8 {
+            if let Some(hit) = self.unit_at_exact(w, cur) {
+                return match hit {
+                    LocateHit::Unit(d, idx) => Some((d, idx)),
+                    LocateHit::Skipped => None,
+                };
+            }
+            let inc = w.sm.include_loc(cur);
+            if !inc.is_valid() {
+                break;
+            }
+            cur = w.sm.expansion_loc(inc);
+        }
+        None
     }
 }
 
@@ -1329,7 +2213,7 @@ mod tests {
             }
             int main() { return (int)g(1); }
         ";
-        parse_and(src, |input| {
+        parse_and_tables(src, |input| {
             let rules = RuleTable::empty();
             let off = crate::digest(input, &opts(&rules, false));
             let rep = audit(input, &opts(&rules, false));
@@ -1825,11 +2709,11 @@ template<class T> requires (sizeof(A{.x = 1}) == sizeof(A)) struct P<T*> { int y
         });
     }
 
-    // FR1 Should-fix 3 (R10): apply_net checks `u.templated_stream`: a unit
-    // with exact owner and `templated_stream == false` is NOT marked, while
-    // `templated_stream == true` IS marked.
+    // FR2 M3 (replaces FR1 R10 / RB12): apply_net fails closed in ANY unit
+    // (templated OR non-templated) whose exact extent holds an Unaccounted
+    // node; mutating back to `if u.templated_stream` is killed.
     #[test]
-    fn r10_net_checks_templated_stream_predicate() {
+    fn r10_net_fails_closed_for_any_unit() {
         let src = "\
 int f(int);
 int non_templ() { return f(1); }
@@ -1849,10 +2733,6 @@ template<class T> int templ(T t) { return f(t); }
             let rules = RuleTable::empty();
             let o = opts(&rules, false);
             crate::walk::run_with_reach(&input, &o, |w, written_ref, output| {
-                // Simulate a zeroed reach bitset where every audited node is
-                // unreached (including `f(t)` inside `templ`, and an audited
-                // node if any in `non_templ`), and verify `apply_net` respects
-                // `templated_stream` strictly.
                 let written = written_ref.to_vec();
                 let name_map: HashMap<Digest, &str> =
                     output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
@@ -1869,19 +2749,21 @@ template<class T> int templ(T t) { return f(t); }
                 assert!(!written[non_templ_idx].templated_stream);
                 assert!(written[templ_idx].templated_stream);
 
-                // Flip `templ`'s `templated_stream` off -> apply_net must NOT mark it.
+                // Even with `templ`'s `templated_stream` flipped off (a
+                // non-templated owner of an Unaccounted node), apply_net MUST
+                // still fail closed on that unit (M3 / RB12).
                 let mut w_zero_reach_off = written.clone();
                 w_zero_reach_off[templ_idx].templated_stream = false;
                 let saved_reach = w.reach.replace(ReachBits::new(w.ast.exprs.len()));
                 let nc_off = apply_net(w, &mut w_zero_reach_off);
                 assert_eq!(
-                    w_zero_reach_off[templ_idx].cause, None,
-                    "apply_net must skip unit when templated_stream == false"
+                    w_zero_reach_off[templ_idx].cause,
+                    Some(SPELLING_UNREACHED),
+                    "apply_net must fail closed even when templated_stream == false (M3)"
                 );
-                assert_eq!(nc_off.unit_triggers, 0);
+                assert!(nc_off.unit_triggers >= 1);
 
-                // With `templated_stream == true` -> apply_net MUST mark `templ`
-                // and MUST NOT mark `non_templ`.
+                // And with `templated_stream == true`, `templ` is also marked.
                 let mut w_zero_reach_on = written;
                 let nc_on = apply_net(w, &mut w_zero_reach_on);
                 w.reach = saved_reach;
@@ -1891,10 +2773,6 @@ template<class T> int templ(T t) { return f(t); }
                     "apply_net must mark unit when templated_stream == true"
                 );
                 assert!(nc_on.unit_triggers >= 1);
-                assert_eq!(
-                    w_zero_reach_on[non_templ_idx].cause, None,
-                    "non_templ() must remain unmarked when templated_stream == false"
-                );
             });
         })
         .expect("snippet parses");
@@ -2060,11 +2938,7 @@ template<class T> void u(R<T> r);
             let rules = RuleTable::empty();
             let mut w = Walk::new(input, &rules);
             w.reach = Some(ReachBits::new(w.ast.exprs.len()));
-            let u_fn = crate::decl_func::tests::named(
-                &w,
-                "u",
-                slip_kiln::kiln::ast::decl::DeclKind::Function,
-            )[0];
+            let u_fn = crate::decl_func::tests::named(&w, "u", DeclKind::Function)[0];
             let u_ty = w.ast.decls.get(u_fn).ty().expect("u type");
             let ule = (1..=w.ast.exprs.len() as u32)
                 .map(ExprId::new)
@@ -2151,7 +3025,7 @@ template <class A, class B, class C> struct P3 { using type = PromT<A, B, C>; };
 int f(int);
 int g(int x) { return f(x); }
 ";
-        parse_and(read_elsewhere_src, |input| {
+        parse_and_tables(read_elsewhere_src, |input| {
             let rules = RuleTable::empty();
             let rep = audit(input, &opts(&rules, false));
             rep.check_accounted().expect("read_elsewhere must be accounted");
@@ -2287,5 +3161,471 @@ static_assert(!HasFoo<Empty>);
             unit_state: UnitStatus::NonTemplated,
         });
         assert_eq!((cls3, c3), (Class::Unaccounted, Construct::Unaccounted));
+    }
+
+    // FR2 M2: orphan lookup (`a3`), orphan widened member template (`a4`), and
+    // paren-wrapped orphan (`a6`) must NOT be hidden by a same-Loc reached
+    // instantiation copy when Rule 13 is disabled.
+    #[test]
+    fn m2_orphan_and_wrapper_reject_instantiation_copies() {
+        let cases = [
+            (
+                "a3_orphan_declref",
+                2u64,
+                "template <class T> void f(T);\n\
+                 template <class T> auto g(T) -> decltype(f<T>)*;\n\
+                 template <class T> requires (sizeof(T) == 8) long f(T);\n\
+                 int u = sizeof(g(1));\n\
+                 template <class T> auto g(T) -> decltype(f<T>)* { return nullptr; }\n",
+            ),
+            (
+                "a4_orphan_widened",
+                2u64,
+                "template <class T> void f(T);\n\
+                 template <class U> struct S { template <class T> static auto m(T) -> decltype(f<T>)*; };\n\
+                 template <class T> requires (sizeof(T) == 8) long f(T);\n\
+                 S<int> s;\n\
+                 template <class U> template <class T> auto S<U>::m(T) -> decltype(f<T>)* { return nullptr; }\n",
+            ),
+            (
+                "a6_paren_orphan",
+                2u64,
+                "template <class T> void f(T);\n\
+                 template <class T> auto g(T) -> decltype((f<T>));\n\
+                 template <class T> requires (sizeof(T) == 8) long f(T);\n\
+                 int u = sizeof(&g(1));\n\
+                 template <class T> auto g(T) -> decltype((f<T>)) { return f<T>; }\n",
+            ),
+        ];
+        for (name, target_line, src) in cases {
+            parse_and_tables(src, |input| {
+                let rules = RuleTable::empty();
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+                let rep = audit(input, &opts(&rules, false));
+                let on = crate::digest(input, &opts(&rules, true));
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
+                let node = rep
+                    .unreached
+                    .iter()
+                    .find(|n| n.line == target_line && n.kind == ExprKind::UnresolvedLookupExpr)
+                    .unwrap_or_else(|| {
+                        panic!("{name}: expected unreached ULE on line {target_line}")
+                    });
+                assert_eq!(
+                    (node.class, node.construct),
+                    (Class::Unaccounted, Construct::Unaccounted),
+                    "{name}: instantiation copy at same Loc must NOT hide live orphan/wrapper lookup: {node:?}"
+                );
+                assert!(
+                    on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                    "{name}: reach_net must refuse owning unit: {:?}",
+                    on.causes
+                );
+            });
+        }
+    }
+
+    // FR2 S1 (kills RB10): `redecl_spellings` must skip instantiated in-class
+    // redeclarations (`!made_by_instantiation(w, x)`), so explicit
+    // specialisation `O<char>::g` on `q4g` side B emits no spurious `Fact::Redecl`.
+    #[test]
+    fn s1_q4g_redecl_skips_instantiated_member_template() {
+        let src_b = "\
+char f(int);
+template<class T> struct O { template<class U> struct I; template<class U> static auto g(U u) -> decltype(f(u)); };
+long f(long);
+template<class T> template<class U> struct O<T>::I { decltype(f(U())) x; };
+template<class T> template<class U> auto O<T>::g(U u) -> decltype(f(u)) { return f(u); }
+O<int>::I<long> x;
+template<> template<class U> auto O<char>::g(U u) -> decltype(f(u)) { return f(u); }
+int use() { return (int)O<int>::g(1) + (int)O<char>::g(1); }
+";
+        parse_and_tables(src_b, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            let with_r13 = crate::digest(input, &o);
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let without_r13 = crate::digest(input, &o);
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
+            let find_digest = |out: &Output| -> Digest {
+                let key = out
+                    .names
+                    .iter()
+                    .find(|(_, n)| n.contains("O<char>::g(") && !n.contains("::<"))
+                    .map(|(k, _)| *k)
+                    .expect("O<char>::g unit");
+                out.digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .find(|u| u.key == key)
+                    .map(|u| u.digest)
+                    .expect("O<char>::g digest")
+            };
+            assert_eq!(
+                find_digest(&with_r13),
+                find_digest(&without_r13),
+                "S1/RB10: O<char>::g must not emit Fact::Redecl from instantiated in-class decl"
+            );
+        });
+    }
+
+    // FR2 S2 (kills RB1 and RB9): non-orphan `SemaResolvedLookup` requires BOTH
+    // exact AST owning declaration (`same_exact_owner`, killing RB1) AND exact
+    // `ExprId` parent chain equality (not just length equality, killing RB9).
+    #[test]
+    fn s2_rb1_and_rb9_non_orphan_owner_and_parent_chain() {
+        let src = "\
+int f(int);
+int g(int x) { return f(x) + f(x); }
+int h(int y) { return f(y); }
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, written, _| {
+                let reach = w.reach.as_ref().unwrap();
+                let ast = w.ast;
+                let expr_parents = index_expr_parents(ast);
+                let expr_owners = ExprOwnerMap::build(ast);
+                let (reached_at_loc, _) = index_reached(w, reach);
+                let nondep = index_nondep_declrefs(ast, &expr_parents);
+                let locator = UnitLocator::build(w, written);
+                let ctx = SemaLookupCtx {
+                    w,
+                    reach,
+                    expr_parents: &expr_parents,
+                    expr_owners: &expr_owners,
+                    reached_at_loc: &reached_at_loc,
+                    nondep_declrefs_at_loc: &nondep,
+                    locator: &locator,
+                };
+
+                let mut g_refs = Vec::new();
+                let mut h_refs = Vec::new();
+                for raw in 1..=ast.exprs.len() as u32 {
+                    let e = ExprId::new(raw);
+                    let n = ast.exprs.get(e);
+                    if n.kind() != ExprKind::DeclRefExpr {
+                        continue;
+                    }
+                    let Some(lc) = w.sm.line_col(n.loc()) else { continue };
+                    let chain = expr_parent_chain(e, &expr_parents);
+                    let is_callee = chain
+                        .iter()
+                        .any(|&p| ast.exprs.get(p).kind() == ExprKind::CallExpr)
+                        && ast.decls.get(DeclId::try_new(n.a()).unwrap_or(DeclId::new(1))).kind()
+                            != DeclKind::ParmVar;
+                    if lc.line == 2 && is_callee {
+                        g_refs.push(e);
+                    } else if lc.line == 3 && is_callee {
+                        h_refs.push(e);
+                    }
+                }
+                assert!(g_refs.len() >= 2, "need two CallExpr callees in g: {g_refs:?}");
+                assert!(!h_refs.is_empty(), "need one CallExpr callee in h");
+                let (r_g1, r_g2, r_h) = (g_refs[0], g_refs[1], h_refs[0]);
+                let loc_g1 = ast.exprs.get(r_g1).loc();
+                let owner_g = locator.unit_at(w, loc_g1).expect("owner of g");
+                let owner_h = locator.unit_at(w, ast.exprs.get(r_h).loc()).expect("owner of h");
+                assert_ne!(owner_g.0, owner_h.0);
+
+                let check = |cand: ExprId, own: Option<(DeclId, usize)>, st: UnitStatus| {
+                    is_sema_resolved_lookup(
+                        &ctx,
+                        r_g1,
+                        ExprKind::UnresolvedLookupExpr,
+                        ExprDeps::NONE,
+                        loc_g1,
+                        &[(cand, ExprKind::DeclRefExpr)],
+                        own,
+                        st,
+                    )
+                };
+
+                // RB1: non-orphan with IDENTICAL parent chain (`r_g1` vs itself)
+                // but WRONG owner (`owner_h`, or `None`) must return false.
+                assert!(check(r_g1, Some(owner_g), UnitStatus::NonTemplated), "matching owner");
+                assert!(
+                    !check(r_g1, Some(owner_h), UnitStatus::NonTemplated),
+                    "RB1: non-orphan lookup must reject wrong exact owner"
+                );
+                assert!(
+                    !check(r_g1, None, UnitStatus::NoOwner),
+                    "RB1: non-orphan lookup must reject owner None"
+                );
+
+                // RB9: `r_g1` and `r_g2` are both in `g` (same exact owner!) and
+                // have EQUAL-LENGTH parent chains, yet DIFFERENT `CallExpr` `ExprId`s!
+                let (c1, c2) = (
+                    expr_parent_chain(r_g1, &expr_parents),
+                    expr_parent_chain(r_g2, &expr_parents),
+                );
+                assert_eq!(c1.len(), c2.len(), "RB9 precondition: equal-length chains");
+                assert_ne!(c1, c2, "RB9 precondition: distinct ExprIds");
+                assert!(
+                    !check(r_g2, Some(owner_g), UnitStatus::NonTemplated),
+                    "RB9: equal-length parent chains with different ExprIds must NOT match"
+                );
+            });
+        });
+    }
+
+    // FR2 S2 (kills RB2): an orphan `UnresolvedLookupExpr` beside a reached
+    // widened `UnresolvedLookupExpr` with a SMALLER `ExprId` (`r_id < e`) must
+    // NOT match `SemaResolvedLookup` (must stay Unaccounted).
+    #[test]
+    fn s2_rb2_orphan_widened_requires_larger_expr_id() {
+        let src = "\
+template<class T> void f(T);
+template<class T> void g(T x) { f(x); f(x); }
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, written, _| {
+                let reach = w.reach.as_ref().unwrap();
+                let ast = w.ast;
+                let expr_parents = index_expr_parents(ast);
+                let expr_owners = ExprOwnerMap::build(ast);
+                let (reached_at_loc, _) = index_reached(w, reach);
+                let nondep = index_nondep_declrefs(ast, &expr_parents);
+                let locator = UnitLocator::build(w, written);
+                let ctx = SemaLookupCtx {
+                    w,
+                    reach,
+                    expr_parents: &expr_parents,
+                    expr_owners: &expr_owners,
+                    reached_at_loc: &reached_at_loc,
+                    nondep_declrefs_at_loc: &nondep,
+                    locator: &locator,
+                };
+
+                // Find a reached ULE `r_small` in `g`, and synthesize an orphan
+                // ExprId `e_larger` with a LARGER index than `r_small` (or pick
+                // any orphan expr after `r_small`).
+                let r_small = (1..=ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| {
+                        reach.contains(e)
+                            && ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr
+                            && expr_owners.owners(e).next().is_some()
+                    })
+                    .expect("reached ULE in g");
+                let loc = ast.exprs.get(r_small).loc();
+                let owner = locator.unit_at(w, loc).expect("owner of g");
+                // Any ExprId with index > r_small.index() that has no expression parent:
+                // use a fresh synthetic high id (not in expr_parents => orphan!).
+                let e_larger = ExprId::new(ast.exprs.len() as u32 + 100);
+                assert!(e_larger.index() > r_small.index());
+                let same = [(r_small, ExprKind::UnresolvedLookupExpr)];
+                assert!(
+                    !is_sema_resolved_lookup(
+                        &ctx,
+                        e_larger,
+                        ExprKind::UnresolvedLookupExpr,
+                        ExprDeps::INSTANTIATION,
+                        loc,
+                        &same,
+                        Some(owner),
+                        UnitStatus::Templated,
+                    ),
+                    "RB2: orphan ULE with larger ExprId than reached ULE must NOT match is_widened"
+                );
+            });
+        });
+    }
+
+    // FR2 S2 (kills RB7): `UnitLocator` must skip implicit instantiations
+    // (`!own_expl_inst && made_by_instantiation(w, d)`) so even if an implicit
+    // instantiation carried a `decl_extents` row it cannot shadow the pattern.
+    #[test]
+    fn s2_rb7_locator_skips_implicit_instantiation_extent() {
+        let src = "\
+template<class T> struct S { int x; };
+S<int> s;
+";
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", src)],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);
+            let mut ast: Ast = slip_kiln::kiln::snap::from_bytes(&bytes).expect("decode ast");
+            ast.written_refs = p.ast.written_refs.clone();
+            ast.decl_extents = p.ast.decl_extents.clone();
+
+            let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+
+            // Find the implicit instantiation `S<int>` (ClassTemplateSpecialization
+            // or CXXRecord with SpecInfo) and `S`'s field `x` extent.
+            let spec_decl = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.spec_info(d).is_some_and(|(_, i)| i.kind == SpecKind::ImplicitInstantiation)
+                })
+                .expect("implicit S<int>");
+            let field_decl = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Field && ast.decl_extents.get(d).is_some()
+                })
+                .expect("field x with extent");
+            let field_ext = *ast.decl_extents.get(field_decl).expect("field extent");
+            let field_loc = ast.decls.get(field_decl).loc();
+            // Inject a tighter synthetic extent on the implicit instantiation `S<int>`.
+            ast.decl_extents.set(spec_decl, field_ext);
+
+            let input = Input { ast: &ast, sm: p.sm, subject_path: &path };
+            crate::walk::run_with_reach(&input, &o, |w, written, output| {
+                assert!(crate::templ::made_by_instantiation(w, spec_decl));
+                assert!(!is_own_explicit_instantiation(w, spec_decl));
+                let locator = UnitLocator::build(w, written);
+                let hit = locator.unit_at(w, field_loc).expect(
+                    "RB7: implicit instantiation extent must be skipped and not shadow pattern S",
+                );
+                let name_map: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                assert_eq!(
+                    name_map.get(&written[hit.1].key).copied(),
+                    Some("S::x"),
+                    "RB7: field inside template S must locate to pattern field S::x"
+                );
+            });
+        })
+        .expect("snippet parses");
+    }
+
+    // FR2 S2 (kills RB8): a function body whose braces live in an included
+    // file (`body.inc`) lies outside the declaration's cross-file `ext.full`;
+    // `UnitLocator`'s body-span row maps nodes inside `{ ... }` to the function
+    // unit. Dropping the body-span row (`RB8`) returns `None`.
+    #[test]
+    fn s2_rb8_locator_body_span_outside_header_extent() {
+        let main = "void f()\n#include \"body.inc\"\n";
+        let body = "{ int x = 1 + 2; (void)x; }\n";
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", main), ("body.inc", body)],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(&input, &o, |w, written, output| {
+                let ast = w.ast;
+                let locator = UnitLocator::build(w, written);
+                let binop = (1..=ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| ast.exprs.get(e).kind() == ExprKind::BinaryOperator)
+                    .expect("1 + 2 inside body.inc");
+                let hit = locator
+                    .unit_at(w, ast.exprs.get(binop).loc())
+                    .expect("RB8: body expression outside header extent must locate via body span");
+                let name_map: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                assert_eq!(
+                    name_map.get(&written[hit.1].key).copied(),
+                    Some("f()"),
+                    "RB8: body.inc expression must locate to f()"
+                );
+            });
+        })
+        .expect("snippet parses");
+    }
+
+    // FR2 S3 & M3:
+    // 1. `owner == None` is treated as "templated unknown" (`UnitStatus::NoOwner`),
+    //    so it NEVER matches the 3rd disjunct of `SemaResolvedLookup`.
+    // 2. An explicit instantiation (`template void Bq<sizeof(f(1L))>::g();`) gives
+    //    its written extent to its own unit `Bq<4>::g()` (both at file scope and
+    //    inside `namespace ns`), NOT `None` and NOT `ns`.
+    #[test]
+    fn s3_none_owner_templated_unknown_and_explicit_instantiation_extent() {
+        let src_ns = "\
+int f(int);
+namespace ns {
+template<int N> struct Bq { static void g(); };
+template<int N> void Bq<N>::g() {}
+template void Bq<sizeof(f(1L))>::g();
+}
+";
+        parse_and_tables(src_ns, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, written, output| {
+                let reach = w.reach.as_ref().unwrap();
+                let ast = w.ast;
+                let expr_parents = index_expr_parents(ast);
+                let expr_owners = ExprOwnerMap::build(ast);
+                let (reached_at_loc, _) = index_reached(w, reach);
+                let nondep = index_nondep_declrefs(ast, &expr_parents);
+                let locator = UnitLocator::build(w, written);
+                let ctx = SemaLookupCtx {
+                    w,
+                    reach,
+                    expr_parents: &expr_parents,
+                    expr_owners: &expr_owners,
+                    reached_at_loc: &reached_at_loc,
+                    nondep_declrefs_at_loc: &nondep,
+                    locator: &locator,
+                };
+
+                let ule = (1..=ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr)
+                    .expect("UnresolvedLookupExpr in explicit instantiation argument");
+                let loc = ast.exprs.get(ule).loc();
+
+                // S3 part 1: owner == None (`UnitStatus::NoOwner`) must NEVER match
+                // `is_sema_resolved_lookup` even when `nondep_declrefs_at_loc` has a
+                // non-dependent `DeclRefExpr` with `r_id > ule`.
+                assert!(
+                    nondep.get(&loc).is_some_and(|rs| rs.iter().any(|&r| r.index() > ule.index())),
+                    "precondition: nondep DeclRefExpr exists at explicit-instantiation arg loc"
+                );
+                assert!(
+                    !is_sema_resolved_lookup(
+                        &ctx,
+                        ule,
+                        ExprKind::UnresolvedLookupExpr,
+                        ExprDeps::NONE,
+                        loc,
+                        &[],
+                        None,
+                        UnitStatus::NoOwner,
+                    ),
+                    "S3: owner None (templated unknown) must NEVER match SemaResolvedLookup"
+                );
+
+                // S3 part 2: explicit instantiation's written extent belongs to its
+                // own unit `ns::Bq<4>::g()`, NOT `None` and NOT `ns`.
+                let hit = locator
+                    .unit_at(w, loc)
+                    .expect("S3: explicit instantiation arg must locate to its own unit");
+                let name_map: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                assert_eq!(
+                    name_map.get(&written[hit.1].key).copied(),
+                    Some("ns::Bq<4>::g()"),
+                    "S3: explicit instantiation written extent must map to its own unit"
+                );
+            });
+        });
     }
 }

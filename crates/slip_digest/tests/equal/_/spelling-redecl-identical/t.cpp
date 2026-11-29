@@ -5,6 +5,6 @@
 int f(int);
 long f(long);
 #ifdef B
-template<class T> auto g(T t) -> decltype(f(t));
+template<class T> auto g(T) -> decltype(f(T{}));
 #endif
-template<class T> auto g(T t) -> decltype(f(t)) { return f(t); }
+template<class T> auto g(T t) -> decltype(f(T{})) { return f(t); }

@@ -2681,27 +2681,6 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
-8. **Every dependent-lookup expression is reached or accounted for** (WP-122,
-   `reach.rs`, `spec/landed/digest/WP-122.md`). An opt-in reach record
-   (`ReachBits`, one bit per `Ast::exprs` node, `None` on the ordinary walk)
-   marks every expression node the walk writes (first writing and
-   back-reference) or reads via `own_spelling`, changing zero output bytes.
-   `reach::audit` checks every unreached node of the audited `ExprKind`s
-   (an exhaustive 98-variant ledger with no wildcard) against the accounted
-   verdict classes (*read elsewhere*, *not part of the program*,
-   *instantiation copy*); anything in no class lands in `unaccounted` and
-   fails closed. The gate test `tests/reach.rs` enforces zero unaccounted
-   nodes and checks the `(class, construct, count, example)` table against
-   `tests/reach/expected.txt` over both sides of every pair directory.
-   Behind `Options::reach_net` (off by default), `UnitLocator` locates strictly
-   by exact `Ast::decl_extents` (never a fallback span): any templated unit
-   (under WP-041's stream predicate, not declaration chain alone) whose exact
-   extent holds an unaccounted unreached audited node becomes indeterminate
-   with `Cause::Unaccounted("spelling/unreached")`, and any unaccounted node
-   with no exact owner (`None`) fails closed across every unit of the TU (and
-   is counted by `digest.reach.unowned_unaccounted` and
-   `digest.reach.tu_wide_triggers` when `reach_net` is enabled).
-
 8. **Operand sites** (WP-156). The operand sites are a class of their
    own (`digest-kinds.md` §11.11), listed by name: what a written type
    holds as an expression. Each holder of §2.4 and each site is a
@@ -2721,6 +2700,31 @@ true by mechanism, not by review alone.
    (`operands::census::SLOTS`) gives every stored written type of
    Kiln's role tables and schema descriptors a row, and its test holds
    the two together.
+10. **Every dependent-lookup expression is reached or accounted for** (WP-122,
+    `reach.rs`, `spec/landed/digest/WP-122.md`). An opt-in reach record
+    (`ReachBits`, one bit per `Ast::exprs` node, `None` on the ordinary walk)
+    marks every expression node the walk writes (first writing and
+    back-reference) or reads via `own_spelling`, changing zero output bytes.
+    `reach::audit` checks every unreached node of the audited `ExprKind`s
+    (an exhaustive 98-variant ledger with no wildcard) against the accounted
+    verdict classes (*read elsewhere*, *not part of the program*,
+    *instantiation copy*), verifying exact AST `DeclId` ownership
+    (`ExprOwnerMap`) so instantiation copies at the same raw `Loc` cannot hide
+    live lookups; anything in no class lands in `unaccounted` and fails
+    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes and
+    checks the `(class, construct, count, example)` table against
+    `tests/reach/expected.txt` over both sides of every pair directory.
+    Behind `Options::reach_net` (off by default; implies `parse.written = true`
+    in the worker so exact `decl_extents` are populated), `UnitLocator`
+    locates strictly by exact `Ast::decl_extents` (never a fallback span,
+    giving explicit instantiations their own written extents): any unit
+    (templated or non-templated) whose exact extent holds an unaccounted
+    unreached audited node becomes indeterminate with
+    `Cause::Unaccounted("spelling/unreached")`, and any unaccounted node with
+    no exact owner (`None`, including when the locator skipped a non-friend
+    `Derived` owner) fails closed across every unit of the TU (and is counted
+    by `digest.reach.unowned_unaccounted` and `digest.reach.tu_wide_triggers`
+    when `reach_net` is enabled).
 
 ## 14. What the tests must show
 
@@ -2815,7 +2819,7 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
   `expect.txt`, over the fixtures of `tests/runner/`.
 - `crates/slip_digest/tests/records.rs`, `trace.rs` — §4.4.
 - `crates/slip_digest/tests/reach.rs`, `tests/reach/expected.txt` — §13
-  item 8, the reach audit gate and reach net (WP-122).
+  item 10, the reach audit gate and reach net (WP-122).
 - `crates/slip_digest/tests/names.rs` and the `names-changed` lines of
   the pairs — §9 "The names digest" (WP-112).
 - `frames_fit_the_stack` in `crates/slip_digest/src/expr.rs` and the

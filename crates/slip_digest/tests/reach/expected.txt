@@ -1,7 +1,8 @@
 # Blessed reach audit summary over all pair directories (WP-122 item 4).
 # Format: <class> <construct> <count> <example>
 # Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach
-read_elsewhere sema_resolved_lookup 1733 equal/_/auto-deduced-specialization (A) main.cpp:4:10
-read_elsewhere sema_resolved_member 168 equal/_/wp119-hidden-shadow-declaration-order (A) main.cpp:9:18
-read_elsewhere unit_already_indeterminate 205 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77
-instantiation_copy pattern_copy_same_loc 26 differ/ExprKind/FunctionParmPackExpr (A) main.cpp:7:99
+read_elsewhere sema_resolved_lookup 2163 equal/_/auto-deduced-specialization (A) main.cpp:4:10
+read_elsewhere sema_resolved_member 178 equal/_/operands-relocated-b3 (A) main.cpp:12:22
+read_elsewhere unit_already_indeterminate 211 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77
+not_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50
+instantiation_copy pattern_copy_same_loc 118 equal/_/name-value-instantiated-member (A) main.cpp:7:36

@@ -1,0 +1,3 @@
+# pending
+# needs: kiln (redeclared partial specialisation drops definition's args_as_written: kiln_sema/src/templ/spec.rs:632-656; spec/landed/digest/WP-122.md "For Kiln #2")
+changed P<type-parameter-0-0 *, sizeof(f(T()))>

@@ -82,7 +82,7 @@ pub(crate) mod census;
 pub(crate) mod ledger;
 mod slots;
 
-pub(crate) use slots::{Part, Slot, slots};
+pub(crate) use slots::{Part, Slot, arg_slots, nns_slots, slots};
 
 /// The sites (digest-kinds §11.11). 3 (array bound), 5 (pack index) and 7
 /// (`explicit(e)`) are reserved.
@@ -1032,7 +1032,7 @@ fn args(w: &mut Walk<'_>, l: ArgListId, out: &mut Vec<Op>, depth: u32) {
         return;
     }
     let ast = w.ast;
-    slots::arg_slots(&ast.types, l, &mut |s| consume(w, None, s, out, depth + 1));
+    arg_slots(&ast.types, l, &mut |s| consume(w, None, s, out, depth + 1));
 }
 
 /// The operands written in nested-name-specifier `n`: the types it names.
@@ -1041,7 +1041,7 @@ fn scan_nns(w: &mut Walk<'_>, n: NnsId, out: &mut Vec<Op>, depth: u32) {
         return;
     }
     let ast = w.ast;
-    slots::nns_slots(&ast.types, n, &mut |s| consume(w, None, s, out, depth + 1));
+    nns_slots(&ast.types, n, &mut |s| consume(w, None, s, out, depth + 1));
 }
 
 /// Where an operand met now goes: the entry being walked's nested list,

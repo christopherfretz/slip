@@ -169,11 +169,30 @@ pub fn map_observer(observer: &Observer, round: u64, negatives: bool) -> Result<
 /// [`map_observer`]'s; the transform's (an `Err` of the native rename fails
 /// the job, §4.6); an `edits` section whose `transform` is not the job's
 /// request id.
+/// Enforces that `ParseOptions::written` is enabled whenever
+/// `Options::reach_net` is on (WP-122 FR2 M1): without `decl_extents`,
+/// `UnitLocator` has no exact extents and `reach_net` fails closed TU-wide.
+pub(crate) fn ensure_reach_net_written(parse: &mut ParseOptions, reach_net: bool) {
+    if reach_net {
+        parse.written = true;
+    }
+}
+
 fn map_shard(
     observer: &Observer,
     round: u64,
     negatives: bool,
     transform: Option<(&Transform, Digest)>,
+) -> Result<Shard, String> {
+    map_shard_with_reach_net(observer, round, negatives, transform, false)
+}
+
+fn map_shard_with_reach_net(
+    observer: &Observer,
+    round: u64,
+    negatives: bool,
+    transform: Option<(&Transform, Digest)>,
+    reach_net: bool,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -184,7 +203,7 @@ fn map_shard(
         detail: Detail::None,
         names: false,
         rule_use: false,
-        reach_net: false,
+        reach_net,
     };
     let identity = |path: &[u8]| path.to_vec();
     let mut parse = ParseOptions::default();
@@ -193,6 +212,7 @@ fn map_shard(
     // digest's ledger of written names reads it (`spec/digest.md` §2.4,
     // WP-156 fix round 3, L0).
     parse.written = true;
+    ensure_reach_net_written(&mut parse, options.reach_net);
     if transform.is_some() {
         parse.pp_record = true;
     }
@@ -574,5 +594,69 @@ mod tests {
         assert_eq!(e, format!("the edits name the request {other}, not the job's {job}"));
         let e = checked_edits(None, job).unwrap_err();
         assert_eq!(e, "the unit is ok and the transform did not run");
+    }
+
+    /// WP-122 FR2 M1: enabling `reach_net` forces `parse.written = true` so
+    /// exact `decl_extents` are populated and the net scopes refusals instead
+    /// of refusing the whole TU.
+    #[test]
+    fn m1_reach_net_forces_parse_written() {
+        let mut parse = super::ParseOptions::default();
+        assert!(!parse.written, "ParseOptions::default starts with written=false");
+        super::ensure_reach_net_written(&mut parse, false);
+        assert!(!parse.written);
+        super::ensure_reach_net_written(&mut parse, true);
+        assert!(parse.written, "reach_net=true must force parse.written=true");
+
+        // End-to-end worker map parse with reach_net=true and transform=None:
+        // must populate decl_extents and emit 0 TU-wide triggers.
+        let src = "\
+char f(int);
+int ok_fn() { return 1; }
+template <class T> struct P;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
+";
+        let root = std::env::temp_dir().join(format!("slip-worker-m1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.cpp"), src).unwrap();
+        let obs = Observer {
+            id: Digest([7; 32]),
+            command: Command {
+                directory: root.to_str().unwrap().as_bytes().to_vec(),
+                argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), b"a.cpp".to_vec()],
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let shard = super::map_shard_with_reach_net(&obs, 1, false, None, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        let tu_wide = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.tu_wide_triggers")
+            .map_or(u64::MAX, |c| c.value);
+        let unowned = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.unowned_unaccounted")
+            .map_or(u64::MAX, |c| c.value);
+        assert_eq!(tu_wide, 0, "worker with reach_net=true must not trigger TU-wide refusal");
+        assert_eq!(unowned, 0, "worker with reach_net=true must have exact decl_extents");
+        let unreached = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.cause.unaccounted.spelling.unreached")
+            .map_or(0, |c| c.value);
+        assert_eq!(
+            unreached, 1,
+            "expected exact 1 unit-scoped refusal, got {unreached}; counters={:?}",
+            shard.counters
+        );
     }
 }

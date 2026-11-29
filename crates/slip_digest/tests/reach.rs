@@ -303,6 +303,7 @@ struct StdlibSummary {
     reached: usize,
     audited: usize,
     unreached: usize,
+    total_units: usize,
     unaccounted: Vec<UnaccountedInfo>,
     unowned_unaccounted: usize,
     tu_wide_triggers: u64,
@@ -314,7 +315,12 @@ struct StdlibSummary {
     buckets: BTreeMap<(Class, Construct), (usize, String)>,
 }
 
-fn run_stdlib_tu(tag: &str, main_src: &str, extra_files: &[(&str, &str)]) -> StdlibSummary {
+fn run_stdlib_tu(
+    tag: &str,
+    main_src: &str,
+    extra_files: &[(&str, &str)],
+    written: bool,
+) -> StdlibSummary {
     let dir = common::work_root().join(format!("reach-stdlib-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -338,7 +344,7 @@ fn run_stdlib_tu(tag: &str, main_src: &str, extra_files: &[(&str, &str)]) -> Std
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
     let mut popts = ParseOptions::default();
-    popts.written = true;
+    popts.written = written;
     let (shard, res) = parse_observer_with(&observer, Phase::Map, 1, popts, |unit| {
         let (ast, sm) = (unit.ast(), unit.sm());
         let paths: Vec<Vec<u8>> =
@@ -396,11 +402,13 @@ fn run_stdlib_tu(tag: &str, main_src: &str, extra_files: &[(&str, &str)]) -> Std
                 let e = buckets.entry((u.class, u.construct)).or_insert((0, ex));
                 e.0 += 1;
             }
+            let total_units = net.names.len();
             StdlibSummary {
                 exprs: ast.exprs.len(),
                 reached: rep.reach.reached_count(),
                 audited: rep.total_audited,
                 unreached: rep.unreached.len(),
+                total_units,
                 unaccounted,
                 unowned_unaccounted: rep.unowned_unaccounted,
                 tu_wide_triggers,
@@ -438,7 +446,27 @@ template <class T> void g(T x) { f(x); }
 int main() { B<int> b; b.m(); B<long> c(1); n::S s{1}; g(s); std::vector<std::string> v; \
 v.push_back(\"x\"); Der d(1); return M(b.t); }
 ";
-    let small = run_stdlib_tu("written-on-off", main_small, &[("h.h", header)]);
+    let small = run_stdlib_tu("written-on-off", main_small, &[("h.h", header)], true);
+    let small_off = run_stdlib_tu("written-off-m1", main_small, &[("h.h", header)], false);
+    eprintln!(
+        "=== M1 TABLES ON vs OFF (libstdc++ <vector>,<string>): tables_on refusals={}/{} (tu_wide={}, unowned={}), tables_off refusals={}/{} (tu_wide={}, unowned={}) ===",
+        small.net_refusals.len(),
+        small.total_units,
+        small.tu_wide_triggers,
+        small.unowned_unaccounted,
+        small_off.net_refusals.len(),
+        small_off.total_units,
+        small_off.tu_wide_triggers,
+        small_off.unowned_unaccounted,
+    );
+    assert_eq!(small_off.tu_wide_triggers, 1, "tables off with reach_net must fail closed TU-wide");
+    assert!(small_off.unowned_unaccounted > 0);
+    assert!(
+        small_off.net_refusals.len() > small.net_refusals.len(),
+        "tables off must refuse whole TU ({}) vs tables on ({})",
+        small_off.net_refusals.len(),
+        small.net_refusals.len()
+    );
 
     // 2. Broader stdlib TU: <vector>, <string>, <algorithm>, <memory>, <map>, <functional>.
     let main_broad = "\
@@ -459,74 +487,76 @@ int main() {
     return fn(m[\"a\"]);
 }
 ";
-    let broad = run_stdlib_tu("broad", main_broad, &[]);
+    let broad = run_stdlib_tu("broad", main_broad, &[], true);
 
-    for (label, s) in
-        [("written_on_off (<vector>,<string>)", &small), ("broad (6 headers)", &broad)]
-    {
-        eprintln!(
-            "=== STDLIB [{label}]: exprs={}, reached={}, audited={}, unreached={}, unaccounted={}, unowned_unaccounted={}, tu_wide_triggers={}, net_refusals={} ({:?}), bitset={}B, off={:.1}ms, on={:.1}ms, net={:.1}ms ===",
-            s.exprs,
-            s.reached,
-            s.audited,
-            s.unreached,
-            s.unaccounted.len(),
-            s.unowned_unaccounted,
-            s.tu_wide_triggers,
-            s.net_refusals.len(),
-            s.net_refusals,
-            s.bitset_bytes,
-            s.dt_off.as_secs_f64() * 1000.0,
-            s.dt_on.as_secs_f64() * 1000.0,
-            s.dt_net.as_secs_f64() * 1000.0,
-        );
-        for (&(cls, con), (cnt, ex)) in &s.buckets {
-            eprintln!("  {:20} {:28} {:5}  {ex}", cls.as_str(), con.as_str(), cnt);
-        }
-        for info in &s.unaccounted {
-            eprintln!("  UNACCOUNTED: {}", info.describe);
-        }
+    for (label, s) in [("small (<vector>,<string>)", &small), ("broad (6 headers)", &broad)] {
+        assert_stdlib_exact_kiln2(label, s);
     }
+}
 
+fn assert_stdlib_exact_kiln2(label: &str, s: &StdlibSummary) {
+    eprintln!(
+        "=== STDLIB [{label}]: exprs={}, reached={}, audited={}, unreached={}, unaccounted={}, unowned_unaccounted={}, tu_wide_triggers={}, net_refusals={} ({:?}), bitset={}B, off={:.1}ms, on={:.1}ms, net={:.1}ms ===",
+        s.exprs,
+        s.reached,
+        s.audited,
+        s.unreached,
+        s.unaccounted.len(),
+        s.unowned_unaccounted,
+        s.tu_wide_triggers,
+        s.net_refusals.len(),
+        s.net_refusals,
+        s.bitset_bytes,
+        s.dt_off.as_secs_f64() * 1000.0,
+        s.dt_on.as_secs_f64() * 1000.0,
+        s.dt_net.as_secs_f64() * 1000.0,
+    );
+    for (&(cls, con), (cnt, ex)) in &s.buckets {
+        eprintln!("  {:20} {:28} {:5}  {ex}", cls.as_str(), con.as_str(), cnt);
+    }
+    for info in &s.unaccounted {
+        eprintln!("  UNACCOUNTED: {}", info.describe);
+    }
     // Should-fix 5: bless the EXACT libstdc++ 14 unaccounted set (not a loose
     // `<= 1` bound). Both TUs must have exactly the 1 known Kiln For-Kiln #2
     // partial-spec redeclaration requires node (`std::iterator_traits<_Tp*>`).
+    // Its operand unit (`::<operands>`, WP-156) inherits `SPELLING_UNREACHED`
+    // via `operands::inherit_causes`.
     let expected_unit =
         "template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>";
-    for (label, s) in [("small (<vector>,<string>)", &small), ("broad (6 headers)", &broad)] {
-        assert_eq!(
-            s.unaccounted.len(),
-            1,
-            "{label}: expected exact 1 unaccounted node, got: {:?}",
-            s.unaccounted.iter().map(|i| &i.describe).collect::<Vec<_>>()
-        );
-        let u = &s.unaccounted[0];
-        assert!(
-            u.file.ends_with("bits/stl_iterator_base_types.h"),
-            "{label}: unexpected file: {}",
-            u.file
-        );
-        assert_eq!((u.line, u.column), (196, 14), "{label}: unexpected line/col: {}", u.describe);
-        assert_eq!(
-            u.kind,
-            slip_kiln::kiln::ast::expr::ExprKind::UnresolvedLookupExpr,
-            "{label}: unexpected kind: {}",
-            u.describe
-        );
-        assert_eq!(
-            u.unit_name.as_deref(),
-            Some(expected_unit),
-            "{label}: unexpected unit: {}",
-            u.describe
-        );
-        assert_eq!(s.unowned_unaccounted, 0, "{label}: expected 0 unowned unaccounted");
-        assert_eq!(s.tu_wide_triggers, 0, "{label}: expected 0 TU-wide net triggers");
-        assert_eq!(
-            s.net_refusals,
-            vec![expected_unit.to_owned()],
-            "{label}: exact net_refusals mismatch"
-        );
-    }
+    let mut expected_refusals =
+        vec![expected_unit.to_owned(), format!("{expected_unit}::<operands>")];
+    expected_refusals.sort();
+    assert_eq!(
+        s.unaccounted.len(),
+        1,
+        "{label}: expected exact 1 unaccounted node, got: {:?}",
+        s.unaccounted.iter().map(|i| &i.describe).collect::<Vec<_>>()
+    );
+    let u = &s.unaccounted[0];
+    assert!(
+        u.file.ends_with("bits/stl_iterator_base_types.h"),
+        "{label}: unexpected file: {}",
+        u.file
+    );
+    assert_eq!((u.line, u.column), (196, 14), "{label}: unexpected line/col: {}", u.describe);
+    assert_eq!(
+        u.kind,
+        slip_kiln::kiln::ast::expr::ExprKind::UnresolvedLookupExpr,
+        "{label}: unexpected kind: {}",
+        u.describe
+    );
+    assert_eq!(
+        u.unit_name.as_deref(),
+        Some(expected_unit),
+        "{label}: unexpected unit: {}",
+        u.describe
+    );
+    assert_eq!(s.unowned_unaccounted, 0, "{label}: expected 0 unowned unaccounted");
+    assert_eq!(s.tu_wide_triggers, 0, "{label}: expected 0 TU-wide net triggers");
+    let mut got_refusals = s.net_refusals.clone();
+    got_refusals.sort();
+    assert_eq!(got_refusals, expected_refusals, "{label}: exact net_refusals mismatch");
 }
 
 /// Empirical check for WP-122 item 6: inspect what Kiln's `written_refs` table
