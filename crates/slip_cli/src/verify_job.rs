@@ -257,6 +257,7 @@ pub fn verify_caching<S: BuildHasher>(
     for f in &comparison.findings {
         post.by_kind[kind_index(f.kind)] += 1;
     }
+    post.operands_one_sided = comparison.operands_one_sided;
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
@@ -281,6 +282,7 @@ pub fn verify_caching<S: BuildHasher>(
             }
             _ => {
                 post.by_kind = [0; 8];
+                post.operands_one_sided = 0;
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
         }
@@ -862,6 +864,9 @@ struct Post {
     reparsed: u64,
     /// The findings of each kind, by [`kind_index`].
     by_kind: [u64; 8],
+    /// `verify.derived.operands_one_sided` (§4 step 3, WP-156 fix round
+    /// 5), present only when not 0.
+    operands_one_sided: u64,
     /// Step 1's names digests, and from step 2 the notes (§4.4, WP-112).
     names: Names,
     /// Step 1's names digests with each key's file and name, by key.
@@ -917,6 +922,7 @@ impl Post {
             differing: 0,
             reparsed: 0,
             by_kind: [0; 8],
+            operands_one_sided: 0,
             names: Names {
                 units: output
                     .name_strings
@@ -965,6 +971,7 @@ impl Post {
             differing,
             reparsed,
             by_kind,
+            operands_one_sided,
             mut names,
             name_strings: _,
             unstable,
@@ -992,6 +999,7 @@ impl Post {
         ];
         counters.extend(by_name.iter().map(|&(n, value)| Counter { name: n.to_owned(), value }));
         for (name, value) in [
+            ("verify.derived.operands_one_sided", operands_one_sided),
             ("verify.traces.unstable", unstable),
             ("verify.traces.panicked", panicked),
             ("verify.invalid.unmarked.pre", pre_unmarked),

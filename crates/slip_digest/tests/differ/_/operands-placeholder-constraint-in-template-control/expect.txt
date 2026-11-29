@@ -1,0 +1,6 @@
+exact derived
+changed n::S
+removed n::S::X
+removed n::S::X::m
+# T4 writes the pattern's row of `n::S::X`: `n::S::X` against `Base::X`. The specialisation `fb<int>` is not refused.
+derived-changed template <class> int fb()::<operands>

@@ -1,0 +1,3 @@
+exact derived
+# WP-156 fix round 6 (k2): `typename T::X` in a generic lambda's constrained parameter in `fb`; `fb<n::S>`'s row (`n::S::X` against `Base::X`) is joined by no mark and in no trigger slot, and is written as `unjoined`.
+derived-changed fb<n::S>()::<operands>

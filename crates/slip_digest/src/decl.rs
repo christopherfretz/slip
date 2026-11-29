@@ -28,6 +28,7 @@ impl Walk<'_> {
             s.uv(0).indeterminate(TOO_DEEP);
             return;
         }
+        crate::operands::decl(self, d);
         self.decl_node(s, d, e);
         s.mark_decls(e);
         crate::decl_scope::cold(self, s, d);
@@ -66,6 +67,7 @@ impl Walk<'_> {
         // real cycle.
         let keys = std::mem::take(&mut self.keys_in_progress);
         self.unit.local.content = Some(e);
+        crate::operands::begin(self, e, Some(read));
         let mut s = Stream::new();
         self.relax_begin(&s);
         self.decl_stream(&mut s, read, e);
@@ -75,11 +77,16 @@ impl Walk<'_> {
         // What rule 1 of the mark met, read when the unit is written
         // (`units::write`).
         let emits = std::mem::take(&mut self.unit.emits);
+        // The unit's stream ends before its operand unit's begins (an
+        // armed stream module records one stream at a time, `trace.rs`).
+        let h = s.finish(UNIT_TAG);
+        // Its operand unit (`operands.rs`), read when the unit is written.
+        let operands = crate::operands::finish(self);
+        self.content_operands.insert(e, operands);
         self.keys_in_progress = keys;
         self.in_key = in_key;
         self.restore_types(types);
         self.unit = saved;
-        let h = s.finish(UNIT_TAG);
         let h = self.hashed(h);
         self.content_in_progress.remove(&e);
         if self.aborts == aborts {

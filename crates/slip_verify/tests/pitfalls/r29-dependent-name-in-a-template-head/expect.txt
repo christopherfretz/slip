@@ -1,0 +1,12 @@
+# R29 (WP-156 fix round 7, the coordinator's ruling on WA-1): a dependent name in a template-head or in a deduction guide's explicit-specifier, which Kiln records with no per-specialisation row. Subject 1, a non-type parameter's placeholder constrained on `typename T::X` (`ntf<n::S>`); 2, a deduction guide's `explicit(sizeof(typename T::X) > 0)` (`DE de{n::S{}}`); 4, an alias template's non-type parameter constrained the same way (`AT<n::S, 1>`); renaming `n::S::X` to `h` makes `T::X` find `Base::X`. Subject 3, a non-type parameter's type `decltype(mk(T{})) *`: moving `enum E` from `legacy` to `acme` makes argument-dependent lookup find the dependency's `acme::mk`. Each instance's operand unit fails closed (`unsupported kiln/template-head-spec-rows`; an alias template's own, which has no instances) on both trees until Kiln's K1 records the rows.
+good: verified
+xfail good: indeterminate (unsupported kiln/template-head-spec-rows) until Kiln K1 records a per-specialisation row for a template-head's or an explicit-specifier's dependent names
+bad: mismatch derived_indeterminate ntf<n::S, 1>()::<operands>
+good-2: verified
+xfail good-2: as good
+bad-2: mismatch derived_indeterminate <deduction guide for DE><n::S>(n::S)::<operands>
+good-3: none moving the enumeration changes what argument-dependent lookup finds for mk(T{}); no edit in the moved code keeps legacy::mk
+bad-3: mismatch derived_indeterminate np<legacy::E, (int *)nullptr>()::<operands>
+good-4: verified
+xfail good-4: as good
+bad-4: mismatch derived_indeterminate AT::<operands>

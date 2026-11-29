@@ -1,0 +1,4 @@
+# The merge at Kiln 040bc36bf: a deduced declaration's written type is not read; its names are site-9 entries.
+operands p
+operands v
+count digest.operands.site.9 5
