@@ -1009,6 +1009,12 @@ pub enum BarrierKind {
     Unrecognised = 4,
     /// A skipped conditional group (`#if 0 … #endif` or inactive branch).
     SkippedGroup = 5,
+    /// A namespace under `from` whose text is not within one inclusion of one file
+    /// (`open.h` = `namespace v2 {`, `close.h` = `}`; WP-175 fix round 6): on its
+    /// enclosing opening at the part of its text in this file (its units are recorded
+    /// there, never at their own spans), and on every opening inside it over the whole
+    /// body. The fold keeps the root whole.
+    ForeignOpening = 6,
 }
 
 impl BarrierKind {
@@ -1023,6 +1029,7 @@ impl BarrierKind {
             3 => Some(BarrierKind::MacroExpansion),
             4 => Some(BarrierKind::Unrecognised),
             5 => Some(BarrierKind::SkippedGroup),
+            6 => Some(BarrierKind::ForeignOpening),
             _ => None,
         }
     }

@@ -278,6 +278,7 @@ fn basis_digest_stable_under_observer_order() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(1)]),
             ],
         ),
     );
@@ -297,6 +298,7 @@ fn basis_digest_stable_under_observer_order() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(2)]),
             ],
         ),
     );
@@ -354,6 +356,7 @@ fn basis_stale_content() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(1)]),
             ],
         ),
     );
@@ -395,6 +398,7 @@ fn basis_stale_content() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(1)]),
             ],
         ),
     );
@@ -442,6 +446,7 @@ fn basis_stale_observer_missing() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(1)]),
             ],
         ),
     );
@@ -496,6 +501,7 @@ fn basis_stale_preprocessing_incomplete() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(1)]),
             ],
         ),
     );
@@ -904,6 +910,7 @@ fn fold_rejects_shard_without_facts_section() {
                     local: Vec::new(),
                 }
                 .into_row(),
+                members_row(&[d(1)]),
             ],
         ),
     );
@@ -1056,17 +1063,19 @@ fn fold_rejects_bad_shards_and_blobs() {
         Err(FoldError::BadBlob { blob, .. }) if blob == d(0xAB)
     ));
 
-    // Conflicting block bounds across observers.
+    // Conflicting block bounds across observers (SF-F1, FR6): no longer a bad blob. With no
+    // stayer the opening folds as one block over the widest bounds and refuses nothing
+    // (`fold_sff1_conflicting_bounds_split_at_root` covers the stayer case).
     let s_conflict = VecShards {
         items: vec![
             (d(0x10), Some(make_shard(d(0x10), true, vec![b1]))),
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_conflict]))),
         ],
     };
-    assert!(matches!(
-        fold(&s_conflict, &store, &NoFiles, &mut FoldOptions::new(rule())),
-        Err(FoldError::BadBlob { .. })
-    ));
+    let out = fold(&s_conflict, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/a.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks.len(), 1);
+    assert!(fp.blocks[0].refusals.is_empty());
 }
 
 /// M5: policy `moves` overrides S2 (declared-only) and NEVER overrides S1 (dependency).
@@ -3303,4 +3312,167 @@ fn fold_fr5_sfe3_tie_split_fails_closed() {
     assert!(check_ties(&ties, &stay_friend).is_err());
     assert!(check_ties(&ties, &|k: &Digest| *k == k_class || *k == k_friend).is_ok());
     assert!(check_ties(&ties, &|k: &Digest| *k == k_other).is_ok());
+}
+
+/// One owned (or dependency) program-wide entity named `name`.
+fn owned(key: Digest, kind: KeyKind, name: &str, dependency: bool) -> OwnershipEntry {
+    OwnershipEntry {
+        key,
+        kind,
+        dependency,
+        name: name.to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    }
+}
+
+/// MF-F1 (FR6), the mirror of WA3: an owned mover that no `MembersFact` records (in an
+/// opening or in `outside`) fails closed with `unit_unknown`; recorded in `outside`, or
+/// a dependency, or a specialisation (whose unit may be its class), it is not checked.
+#[test]
+fn fold_mff1_mover_unknown_fails_closed() {
+    let (k_known, k_ghost) = (d(1), d(2));
+    let fold_with = |ghost_kind: KeyKind, ghost_dep: bool, outside: Vec<Digest>| {
+        let mut store = BTreeMap::new();
+        let mut members = members_row(&[k_known]);
+        if !outside.is_empty() {
+            members = MembersFact {
+                openings: vec![x_opening(&["legacy"], false, &[(19, 30, k_known)])],
+                outside,
+            }
+            .into_row();
+        }
+        let b = put_blob(
+            &mut store,
+            &FactBlob::new(
+                b"/src/a.h".to_vec(),
+                vec![
+                    OwnershipFact {
+                        entities: vec![
+                            owned(k_known, KeyKind::Class, "legacy::K", false),
+                            owned(k_ghost, ghost_kind, "legacy::Y", ghost_dep),
+                        ],
+                        local: Vec::new(),
+                    }
+                    .into_row(),
+                    members,
+                ],
+            ),
+        );
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule()))
+    };
+    let err = fold_with(KeyKind::Class, false, Vec::new()).unwrap_err();
+    assert_eq!(err, FoldError::MoverUnknown { key: k_ghost, name: Some("legacy::Y".to_owned()) });
+    assert!(err.to_string().contains("unit_unknown: owned moving unit legacy::Y"), "{err}");
+    assert!(fold_with(KeyKind::Class, false, vec![k_ghost]).is_ok());
+    assert!(fold_with(KeyKind::Class, true, Vec::new()).is_ok());
+    assert!(fold_with(KeyKind::Specialisation, false, Vec::new()).is_ok());
+}
+
+/// MF-F1 (FR6): an opening carrying a `foreign_opening` barrier (a namespace opened by one
+/// included file and closed by another) refuses `include_split` at its root with the
+/// root's subtree movers, also when the barrier is on a nested opening; once they are
+/// pinned the root is kept whole.
+#[test]
+fn fold_mff1_foreign_opening_refuses_root() {
+    let (k_m, k_n) = (d(1), d(2));
+    for nested in [false, true] {
+        let mut store = BTreeMap::new();
+        let mut root = x_opening(&["legacy"], false, &[(19, 25, k_m)]);
+        let mut openings = Vec::new();
+        if nested {
+            openings.push(NamespaceOpening {
+                namespace_path: vec![b"legacy".to_vec(), b"v2".to_vec()],
+                is_inline: false,
+                open_offset: 30,
+                body_lo: 40,
+                body_hi: 55,
+                close_offset: 56,
+                members: vec![MemberUnit { lo: 41, hi: 50, key: k_n }],
+                barriers: vec![MemberBarrier { lo: 41, hi: 54, kind: BarrierKind::ForeignOpening }],
+                has_skipped_group: false,
+                in_included_root: false,
+            });
+        } else {
+            root.members.push(MemberUnit { lo: 30, hi: 50, key: k_n });
+            root.barriers.push(MemberBarrier { lo: 30, hi: 50, kind: BarrierKind::ForeignOpening });
+        }
+        openings.insert(0, root);
+        let b = put_blob(
+            &mut store,
+            &FactBlob::new(
+                b"/src/x.h".to_vec(),
+                vec![
+                    OwnershipFact {
+                        entities: vec![
+                            owned(k_m, KeyKind::Class, "legacy::M", false),
+                            owned(k_n, KeyKind::Class, "legacy::N", false),
+                        ],
+                        local: Vec::new(),
+                    }
+                    .into_row(),
+                    MembersFact { openings, outside: Vec::new() }.into_row(),
+                ],
+            ),
+        );
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+        let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+        let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+        let root_b = fp.blocks.iter().find(|bl| bl.open_offset == 0).unwrap();
+        assert_eq!(root_b.refusals.len(), 1, "nested={nested}: {:?}", fp.blocks);
+        assert_eq!(root_b.refusals[0].kind, BlockRefusalKind::IncludeSplit);
+        assert_eq!(root_b.refusals[0].pins, vec![k_m, k_n]);
+        let mut opts2 = FoldOptions::new(rule());
+        opts2.pins = root_b.refusals[0].pins.clone();
+        let out2 = fold(&shards, &store, &NoFiles, &mut opts2).unwrap();
+        let fp2 = out2.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+        assert!(fp2.blocks.iter().all(|bl| bl.disposition == BlockDisposition::AllStayers));
+        assert!(fp2.blocks.iter().all(|bl| bl.refusals.is_empty()), "{:?}", fp2.blocks);
+    }
+}
+
+/// SF-F1 (FR6): one opening whose bounds differ by reading (its close is in a conditional,
+/// seen at two places) is a nesting split at its root when the root's subtree holds a
+/// stayer: `include_split` is refused with its movers, never a hard error.
+#[test]
+fn fold_sff1_conflicting_bounds_split_at_root() {
+    let (k_m, k_s) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = |store: &mut BTreeMap<Digest, Vec<u8>>, body_hi: u64| {
+        let mut o = x_opening(&["legacy"], false, &[(19, 25, k_m), (26, 33, k_s)]);
+        o.body_hi = body_hi;
+        o.close_offset = body_hi + 1;
+        put_blob(
+            store,
+            &FactBlob::new(
+                b"/src/x.h".to_vec(),
+                vec![
+                    OwnershipFact {
+                        entities: vec![
+                            owned(k_m, KeyKind::Class, "legacy::M", false),
+                            owned(k_s, KeyKind::Class, "legacy::S", true),
+                        ],
+                        local: Vec::new(),
+                    }
+                    .into_row(),
+                    MembersFact { openings: vec![o], outside: Vec::new() }.into_row(),
+                ],
+            ),
+        )
+    };
+    let b1 = blob(&mut store, 40);
+    let b2 = blob(&mut store, 50);
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![b1]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b2]))),
+        ],
+    };
+    let out = fold(&shards, &store, &blank_x(61), &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks.len(), 1);
+    assert_eq!(fp.blocks[0].close_offset, 51);
+    assert_eq!(fp.blocks[0].refusals.len(), 1, "{:?}", fp.blocks);
+    assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_m]);
 }

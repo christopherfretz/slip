@@ -379,6 +379,23 @@ fn fact_blob_and_payload_reader_guards() {
     let mut e = Encoder::new();
     e.count(1).count(1).bytes(b"legacy").u8(0).uv(10).uv(5).uv(20).uv(21).count(0).count(0).u8(0);
     assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // FR6 MF-F1: `foreign_opening` (6) round-trips; the next code (7) is unlisted and the
+    // reader fails closed on it.
+    let with_barrier = |code: u64| {
+        let mut e = Encoder::new();
+        e.count(1).count(1).bytes(b"legacy").u8(0).uv(0).uv(10).uv(20).uv(21).count(0);
+        e.count(1).uv(11).uv(15).uv(code).u8(0).u8(0).count(0);
+        e
+    };
+    let ok = MembersFact::from_bytes(with_barrier(6).as_bytes()).unwrap();
+    assert_eq!(
+        ok.openings[0].barriers,
+        vec![MemberBarrier { lo: 11, hi: 15, kind: BarrierKind::ForeignOpening }]
+    );
+    assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
+    assert_eq!(BarrierKind::ForeignOpening.code(), 6);
+    let err = MembersFact::from_bytes(with_barrier(7).as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
 
     // PrimariesFact: empty, self-loop, unsorted.
     let mut e = Encoder::new();

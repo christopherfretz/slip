@@ -132,6 +132,15 @@ struct Fixture {
 
 impl Fixture {
     fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> Fixture {
+        Fixture::try_build(name, files, observers).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    /// [`Fixture::build`], with an extract that fails closed returned as `Err`.
+    fn try_build(
+        name: &str,
+        files: &[(&str, &str)],
+        observers: &[(&str, &[&str])],
+    ) -> Result<Fixture, String> {
         let sources: Vec<(String, String, Vec<Mark>)> = files
             .iter()
             .map(|&(rel, src)| {
@@ -183,14 +192,14 @@ impl Fixture {
                 .join()
                 .expect("join thread")
                 .expect("parse observer");
-            let facts = facts.expect("unit produced").expect("extract_facts succeeded");
+            let facts = facts.expect("unit produced")?;
             shard.facts = Some(publish_facts(&facts, &mut store).expect("publish_facts"));
             let bytes = shard.to_bytes();
             assert!(Shard::from_bytes(&bytes).unwrap().facts.is_some());
             items.push((obs.id, bytes));
             extracted.push(facts);
         }
-        Fixture { tree, store, shards: BuiltShards { items }, files_map, extracted, sources }
+        Ok(Fixture { tree, store, shards: BuiltShards { items }, files_map, extracted, sources })
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -453,6 +462,35 @@ fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str)
                     assert!(!r.pins.is_empty(), "{tag}: refusal without pins in {rel}");
                     seen.push(Seen { file: rel.clone(), kind: r.kind, pins: r.pins.clone() });
                     fresh.extend(r.pins.iter().filter(|k| !pins.contains(k)).copied());
+                }
+            }
+        }
+        // SF-F3 (FR6): in every round, a root refused at its own bounds has no runs
+        // anywhere in its subtree (a refused round applies nothing, but a wrap there would
+        // be the plan of the next round's unrefused blocks).
+        for part in out.file_parts.values() {
+            let bl = &part.blocks;
+            for b in bl {
+                let nested = bl.iter().any(|o| {
+                    o.open_offset != b.open_offset
+                        && o.body_lo <= b.open_offset
+                        && b.close_offset <= o.body_hi
+                });
+                if nested
+                    || !b.refusals.iter().any(|r| r.lo == b.open_offset && r.hi == b.close_offset)
+                {
+                    continue;
+                }
+                for c in bl
+                    .iter()
+                    .filter(|c| b.open_offset <= c.open_offset && c.close_offset <= b.close_offset)
+                {
+                    assert!(
+                        c.runs.is_empty(),
+                        "{tag}: runs at {} under a root refused at {}",
+                        c.open_offset,
+                        b.open_offset
+                    );
                 }
             }
         }
@@ -1709,5 +1747,484 @@ fn render_sfe2_friend_in_outside_specialisation() {
         );
         assert!(r.stays("legacy::P") && r.stays("legacy::P<int>"), "{tag}: {}", r.summary());
         assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+    }
+}
+
+// ===================================================================================
+// FR6 MF-F1 (WF1): a namespace opened by one included file and closed by another
+// (`open.h` = `namespace v2 {`, `close.h` = `}`). The facts mark its enclosing opening
+// (`foreign_opening`) and record its units there at the part of its text in the file,
+// never at their own spans; the fold keeps that root whole.
+
+/// Extracts and folds `files` once and returns the error, the extract's (prefixed
+/// `extract: `) or the fold's: the case must fail closed.
+fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> String {
+    let fx = match Fixture::try_build(tag, files, obs) {
+        Ok(fx) => fx,
+        Err(e) => return format!("extract: {e}"),
+    };
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse(policy).unwrap();
+    match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
+        Ok(out) => panic!(
+            "{tag}: expected the fold to fail closed; it gave {:?}",
+            out.file_parts.values().map(|p| &p.blocks).collect::<Vec<_>>()
+        ),
+        Err(e) => e.to_string(),
+    }
+}
+
+const OPEN_V2: (&str, &str) = ("open.h", "namespace v2 {\n");
+const CLOSE_V2: (&str, &str) = ("close.h", "}\n");
+
+/// The re-check's WF1 shapes: `v2` opened and closed by two headers inside `x.h`'s
+/// `namespace legacy`, `w` declared only (S2), with no policy, `stay legacy::v2::Y`, and
+/// `stay legacy::Z` (the stayer after the close). Refused at the root, `x.h` stays.
+#[test]
+fn render_mff1_wf1_unconditional() {
+    let x = (
+        "x.h",
+        "namespace legacy {\n#include \"open.h\"\nstruct Y { int v; };\nint w();\n\
+         #include \"close.h\"\nstruct Z { int v; };\n}\n",
+    );
+    let a = (
+        "a.cpp",
+        "#include \"x.h\"\nint f($(legacy::v2::Y) &y) { return y.v + $(legacy::v2::w)(); }\n\
+         int fz($(legacy::Z) &z) { return z.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
+         $(legacy::Mine) gm;\n",
+    );
+    for (tag, policy) in [
+        ("mff1_wf1_unconditional_s2_inside", ""),
+        ("mff1_wf1_unconditional_policy_y", "stay legacy::v2::Y\n"),
+        ("mff1_wf1_unconditional_policy_z", "stay legacy::Z\n"),
+    ] {
+        let r = run(tag, &[OPEN_V2, CLOSE_V2, x, a], &one("a.cpp"), policy);
+        assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+        assert_eq!(r.rounds.len(), 2, "{tag}: {}", r.summary());
+        assert!(r.stays("legacy::v2::Y") && r.stays("legacy::Z"), "{tag}: {}", r.summary());
+        assert!(all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+    }
+}
+
+/// The re-check's conditional form: the two includes under `#ifdef V2`, two TUs (`-DV2`
+/// in `b.cpp`), `stay legacy::Y`, `stay legacy::v2::Y` and `stay legacy::Z`.
+#[test]
+fn render_mff1_open_close_headers_conditional() {
+    let x = (
+        "x.h",
+        "namespace legacy {\n#ifdef V2\n#include \"open.h\"\n#endif\nstruct Y { int v; };\n\
+         #ifdef V2\n#include \"close.h\"\n#endif\nstruct Z { int v; };\n}\n",
+    );
+    let a = (
+        "a.cpp",
+        "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\nint fz($(legacy::Z) &z) { return z.v; }\n",
+    );
+    let b = (
+        "b.cpp",
+        "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\nint gz($(legacy::Z) &z) { return z.v; }\n\
+         namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+    );
+    for (tag, policy) in [
+        ("mff1_open_close_headers_stay_y", "stay legacy::Y\n"),
+        ("mff1_open_close_headers_stay_v2y", "stay legacy::v2::Y\n"),
+        ("mff1_open_close_headers_stay_z", "stay legacy::Z\n"),
+    ] {
+        let r = run(tag, &[OPEN_V2, CLOSE_V2, x, a, b], &two_tus(&[], &["-DV2"]), policy);
+        assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+        assert!(stays_every(&r, "legacy::Y") && r.stays("legacy::v2::Y"), "{tag}: {}", r.summary());
+        assert!(all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+    }
+}
+
+/// The root opening itself written by included headers (`begin.h` = `namespace legacy {`,
+/// `end.h` = `}`): no opening of `x.h` holds `Y`, so nothing would move its text while its
+/// uses became `acme::Y`. With no stayer the mover check fails closed; with `w` declared
+/// only, the stayer check does.
+#[test]
+fn render_mff1_root_by_headers_fails_closed() {
+    let begin = ("begin.h", "namespace legacy {\n");
+    let end = ("end.h", "}\n");
+    let x = ("x.h", "#include \"begin.h\"\nstruct Y { int v; };\n#include \"end.h\"\n");
+    let a = (
+        "a.cpp",
+        "#include \"x.h\"\nint f(legacy::Y &y) { return y.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
+         legacy::Mine gm;\n",
+    );
+    let e = fold_error("mff1_root_by_headers_no_stayer", &[begin, end, x, a], &one("a.cpp"), "");
+    assert!(e.contains("unit_unknown: owned unit legacy::Y"), "{e}");
+    let x2 = ("x.h", "#include \"begin.h\"\nstruct Y { int v; };\nint w();\n#include \"end.h\"\n");
+    let a2 = (
+        "a.cpp",
+        "#include \"x.h\"\nint f(legacy::Y &y) { return y.v + legacy::w(); }\n\
+         namespace legacy {\nstruct Mine {};\n}\nlegacy::Mine gm;\n",
+    );
+    let e = fold_error("mff1_root_by_headers_s2", &[begin, end, x2, a2], &one("a.cpp"), "");
+    assert!(e.contains("unit_unknown"), "{e}");
+    // An explicit specialisation (a unit the fold's mover check does not see) of a template
+    // declared in an opening, written between the headers: the extract fails closed.
+    let x4 = (
+        "x.h",
+        "namespace legacy {\ntemplate <class T> struct P { T v; };\n}\n#include \"begin.h\"\n\
+         template <> struct P<int> { int v; };\n#include \"end.h\"\n",
+    );
+    let a4 = (
+        "a.cpp",
+        "#include \"x.h\"\nint f(legacy::P<int> &p) { return p.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
+         legacy::Mine gm;\n",
+    );
+    let e = fold_error("mff1_root_by_headers_spec", &[begin, end, x4, a4], &one("a.cpp"), "");
+    assert!(e.contains("unit_unknown: owned unit legacy::P"), "{e}");
+    // In a dependency the same headers are no error: nothing there moves.
+    let xd = ("dep/x.h", "#include \"../begin.h\"\nstruct Y { int v; };\n#include \"../end.h\"\n");
+    let ad = (
+        "a.cpp",
+        "#include \"dep/x.h\"\nint f(legacy::Y &y) { return y.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
+         $(legacy::Mine) gm;\n",
+    );
+    let r = run("mff1_root_by_headers_dependency", &[begin, end, xd, ad], &one("a.cpp"), "");
+    assert!(r.stays("legacy::Y") && !r.stays("legacy::Mine"), "{}", r.summary());
+    // A whole opening inside the root written by headers: it carries the barrier over its
+    // body, is refused and kept, and its mover never moves.
+    let x3 = (
+        "x.h",
+        "#include \"begin.h\"\nnamespace v2 {\nstruct Y { int v; };\n}\n#include \"end.h\"\n",
+    );
+    let a3 = (
+        "a.cpp",
+        "#include \"x.h\"\nint f($(legacy::v2::Y) &y) { return y.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
+         $(legacy::Mine) gm;\n",
+    );
+    let r = run("mff1_root_by_headers_nested_opening", &[begin, end, x3, a3], &one("a.cpp"), "");
+    assert!(r.refused(0, "x.h", IS), "{}", r.summary());
+    assert!(r.stays("legacy::v2::Y") && all_stay(&r, "x.h"), "{}", r.summary());
+    assert!(!r.stays("legacy::Mine"), "{}", r.summary());
+}
+
+/// How a variant writes the foreign opening.
+#[derive(Clone, Copy, Debug)]
+enum Foreign {
+    /// `open.h` = `namespace v2 {`, `close.h` = `}`.
+    Plain,
+    /// Two levels: `namespace v2 { namespace v3 {` / `} }`.
+    TwoLevels,
+    /// The open header also declares `P`.
+    OpenHoldsDecl,
+    /// The headers in different directories.
+    Dirs,
+    /// The same open and close headers included twice: two openings of `v2`.
+    Twice,
+    /// `#include OPEN_H`, a macro naming the header.
+    MacroInclude,
+    /// An inline namespace (`ABSL_NAMESPACE_BEGIN` written in a header).
+    Inline,
+}
+
+impl Foreign {
+    /// `(files, open include, close include)`.
+    fn headers(self) -> (Vec<(&'static str, &'static str)>, &'static str, &'static str) {
+        let inc = "#include \"open.h\"\n";
+        let cl = "#include \"close.h\"\n";
+        match self {
+            Foreign::Plain | Foreign::Twice => (vec![OPEN_V2, CLOSE_V2], inc, cl),
+            Foreign::TwoLevels => {
+                (vec![("open.h", "namespace v2 { namespace v3 {\n"), ("close.h", "} }\n")], inc, cl)
+            }
+            Foreign::OpenHoldsDecl => {
+                (vec![("open.h", "namespace v2 {\nstruct P { int v; };\n"), CLOSE_V2], inc, cl)
+            }
+            Foreign::Dirs => (
+                vec![("inc/open.h", "namespace v2 {\n"), ("sub/close.h", "}\n")],
+                "#include \"inc/open.h\"\n",
+                "#include \"sub/close.h\"\n",
+            ),
+            Foreign::MacroInclude => {
+                (vec![OPEN_V2, CLOSE_V2], "#include OPEN_H\n", "#include CLOSE_H\n")
+            }
+            Foreign::Inline => (vec![("open.h", "inline namespace lts_1 {\n"), CLOSE_V2], inc, cl),
+        }
+    }
+
+    /// The qualified name of a member of the foreign opening.
+    fn name(self, base: &str) -> String {
+        match self {
+            Foreign::TwoLevels => format!("legacy::v2::v3::{base}"),
+            // An inline namespace's member displays (and is spelled) as the root's.
+            Foreign::Inline => format!("legacy::{base}"),
+            _ => format!("legacy::v2::{base}"),
+        }
+    }
+}
+
+/// One MF-F1 variant: the foreign opening's form, the stayer's rule and place, and one TU
+/// or two. Every form keeps `x.h` whole: refused at the root in round 1, pinned, kept.
+fn mff1_variant(form: Foreign, pos: Pos, kind: Kind, two: bool) {
+    let tag = format!("mff1_{form:?}_{pos:?}_{kind:?}_{}", if two { "two_tus" } else { "one_tu" })
+        .to_lowercase();
+    let (headers, open, close) = form.headers();
+    let in_q = form.name("In");
+    let m_q = form.name("M");
+    let (before_decl, before_use) =
+        decl_and_use(kind, pos == Pos::Before, "Before", "legacy::Before", "legacy::Before");
+    let (after_decl, after_use) =
+        decl_and_use(kind, pos == Pos::After, "After", "legacy::After", "legacy::After");
+    let (in_decl, in_use) = decl_and_use(kind, pos == Pos::Inside, "In", &in_q, &in_q);
+    let mut x = String::new();
+    if matches!(form, Foreign::MacroInclude) {
+        x.push_str("#define OPEN_H \"open.h\"\n#define CLOSE_H \"close.h\"\n");
+    }
+    x.push_str("namespace legacy {\n");
+    x.push_str(&before_decl);
+    x.push_str(open);
+    x.push_str(&in_decl);
+    x.push_str("struct M { int v; };\n");
+    x.push_str(close);
+    let mut uses = format!("{before_use}{in_use}int u_m($({m_q}) &m) {{ return m.v; }}\n");
+    if matches!(form, Foreign::Twice) {
+        x.push_str(open);
+        x.push_str("struct M2 { int v; };\n");
+        x.push_str(close);
+        uses.push_str("int u_m2($(legacy::v2::M2) &m) { return m.v; }\n");
+    }
+    if matches!(form, Foreign::OpenHoldsDecl) {
+        uses.push_str("int u_p($(legacy::v2::P) &p) { return p.v; }\n");
+    }
+    x.push_str(&after_decl);
+    x.push_str("}\n");
+    uses.push_str(&after_use);
+    // S1: a dependency declares the stayer.
+    let stayer_q = match pos {
+        Pos::Inside => in_q.clone(),
+        Pos::Before => "legacy::Before".to_owned(),
+        Pos::After => "legacy::After".to_owned(),
+    };
+    let dep = {
+        let parts: Vec<&str> = stayer_q.split("::").collect();
+        let mut s = String::new();
+        for (ix, p) in parts[..parts.len() - 1].iter().enumerate() {
+            let inline = if ix > 0 && matches!(form, Foreign::Inline) { "inline " } else { "" };
+            let _ = write!(s, "{inline}namespace {p} {{ ");
+        }
+        if matches!(form, Foreign::Inline) && pos == Pos::Inside {
+            // `legacy::In` lives in the inline `lts_1`.
+            s.clear();
+            s.push_str("namespace legacy { inline namespace lts_1 { struct In; } }\n");
+        } else {
+            let _ = write!(s, "struct {};", parts[parts.len() - 1]);
+            for _ in &parts[..parts.len() - 1] {
+                s.push_str(" }");
+            }
+            s.push('\n');
+        }
+        s
+    };
+    let inc_dep = if kind == Kind::S1 { "#include \"d.h\"\n" } else { "" };
+    let mine = "namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n";
+    let mut files: Vec<(String, String)> =
+        headers.iter().map(|&(p, s)| (p.to_owned(), s.to_owned())).collect();
+    files.push(("x.h".to_owned(), x));
+    if kind == Kind::S1 {
+        files.push(("dep/d.h".to_owned(), dep));
+    }
+    let policy = if kind == Kind::Policy { format!("stay {stayer_q}\n") } else { String::new() };
+    let obs: Vec<(&str, &[&str])> = if two {
+        files.push(("a.cpp".to_owned(), format!("{inc_dep}#include \"x.h\"\n{uses}")));
+        files.push(("b.cpp".to_owned(), format!("{inc_dep}#include \"x.h\"\n{mine}")));
+        two_tus(&[], &[])
+    } else {
+        files.push(("a.cpp".to_owned(), format!("{inc_dep}#include \"x.h\"\n{uses}{mine}")));
+        vec![("a.cpp", &[][..])]
+    };
+    let file_refs: Vec<(&str, &str)> =
+        files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let r = run(&tag, &file_refs, &obs, &policy);
+    assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+    assert_eq!(r.rounds.len(), 2, "{tag}: {}", r.summary());
+    assert!(r.stays(&stayer_q) && r.stays(&m_q), "{tag}: {}", r.summary());
+    assert!(all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+}
+
+fn mff1_variants(form: Foreign) {
+    for kind in [Kind::S1, Kind::S2, Kind::Policy] {
+        for pos in [Pos::Before, Pos::Inside, Pos::After] {
+            mff1_variant(form, pos, kind, true);
+        }
+        mff1_variant(form, Pos::Inside, kind, false);
+    }
+}
+
+#[test]
+fn render_mff1_variants_plain() {
+    mff1_variants(Foreign::Plain);
+}
+
+#[test]
+fn render_mff1_variants_two_levels() {
+    mff1_variants(Foreign::TwoLevels);
+}
+
+#[test]
+fn render_mff1_variants_open_holds_decl() {
+    mff1_variants(Foreign::OpenHoldsDecl);
+}
+
+#[test]
+fn render_mff1_variants_dirs() {
+    mff1_variants(Foreign::Dirs);
+}
+
+#[test]
+fn render_mff1_variants_twice() {
+    mff1_variants(Foreign::Twice);
+}
+
+#[test]
+fn render_mff1_variants_macro_include() {
+    mff1_variants(Foreign::MacroInclude);
+}
+
+#[test]
+fn render_mff1_variants_inline() {
+    mff1_variants(Foreign::Inline);
+}
+
+// ===================================================================================
+// FR6 SF-F1: conflicting block bounds at one offset (a close brace at different places
+// by configuration) are a nesting split at the root, not a hard error.
+
+/// The re-check's three-TU shape: `namespace v2 {` (under `V2`) closes before `Z` with
+/// `EARLY` and after it without. With a stayer the root is refused and kept whole; with
+/// none, nothing is wrapped and everything moves.
+#[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and c")]
+fn render_sff1_moving_close() {
+    let x = (
+        "x.h",
+        "namespace legacy {\n#ifdef V2\nnamespace v2 {\n#endif\nstruct Y { int v; };\n\
+         #if defined(V2) && defined(EARLY)\n}\n#endif\nstruct Z { int v; };\n\
+         #if defined(V2) && !defined(EARLY)\n}\n#endif\nstruct W { int v; };\n}\n",
+    );
+    let a = (
+        "a.cpp",
+        "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\nint fz($(legacy::Z) &z) { return z.v; }\n\
+         int fw($(legacy::W) &w) { return w.v; }\n",
+    );
+    let b = (
+        "b.cpp",
+        "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\nint gz($(legacy::Z) &z) { return z.v; }\n",
+    );
+    let c = (
+        "c.cpp",
+        "#include \"x.h\"\nint h($(legacy::v2::Y) &y) { return y.v; }\nint hz($(legacy::v2::Z) &z) { return z.v; }\n\
+         namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+    );
+    let obs: Vec<(&str, &[&str])> =
+        vec![("a.cpp", &[][..]), ("b.cpp", &["-DV2", "-DEARLY"][..]), ("c.cpp", &["-DV2"][..])];
+    for (tag, policy) in [
+        ("sff1_moving_close_stay_w", "stay legacy::W\n"),
+        ("sff1_moving_close_stay_y", "stay legacy::Y\n"),
+        ("sff1_moving_close_none", ""),
+    ] {
+        let r = run(tag, &[x, a, b, c], &obs, policy);
+        if policy.is_empty() {
+            assert!(r.rounds[0].is_empty(), "{tag}: {}", r.summary());
+            assert!(!r.stays("legacy::v2::Z") && !r.stays("legacy::W"), "{tag}: {}", r.summary());
+        } else {
+            assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+            assert!(all_stay(&r, "x.h") && stays_every(&r, "legacy::Z"), "{tag}: {}", r.summary());
+        }
+        assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+    }
+}
+
+// ===================================================================================
+// FR6 SF-F2: the intended behaviour of `nesting_split_roots`' second check.
+
+/// The re-check's `zzf_q2b_stayer_one_reading_inside`: the mover `Y` lies in `v2` in
+/// reading B, where `v2` also holds the S2 stayer `only2`. `Y`'s reading-A record (a root
+/// member) lies inside `v2`'s body, whose subtree holds a stayer: refused although `Y`
+/// itself never stays (the check's "or `j`'s subtree holds a stayer").
+#[test]
+fn render_sff2_stayer_one_reading_inside() {
+    let r = run(
+        "sff2_stayer_one_reading_inside",
+        &[
+            (
+                "x.h",
+                "namespace legacy {\n#ifdef V2\nnamespace v2 {\nint only2();\n#endif\nstruct Y { int v; };\n\
+                 #ifdef V2\n}\n#endif\n}\n",
+            ),
+            ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\n"),
+            (
+                "b.cpp",
+                "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\n\
+                 int c2() { return $(legacy::v2::only2)(); }\n\
+                 namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+            ),
+        ],
+        &two_tus(&[], &["-DV2"]),
+        "",
+    );
+    assert!(r.refused(0, "x.h", IS), "{}", r.summary());
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{}", r.summary());
+}
+
+/// The re-check's `zzf_q2g_walk_ancestors`: `Y`'s reading-A record starts after the nested
+/// `namespace d { ... }` closed inside `v2`, so the last opening before it is `d`, which
+/// does not hold it; the walk up to `v2` (whose subtree holds `only2`) flags the root.
+#[test]
+fn render_sff2_walk_ancestors() {
+    let r = run(
+        "sff2_walk_ancestors",
+        &[
+            (
+                "x.h",
+                "namespace legacy {\n#ifdef V2\nnamespace v2 {\nnamespace d { struct Dd { int v; }; }\n\
+                 int only2();\n#endif\nstruct Y { int v; };\n#ifdef V2\n}\n#endif\nstruct T { int v; };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\nint ft($(legacy::T) &t) { return t.v; }\n",
+            ),
+            (
+                "b.cpp",
+                "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\n\
+                 int c2() { return $(legacy::v2::only2)(); }\n\
+                 namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+            ),
+        ],
+        &two_tus(&[], &["-DV2"]),
+        "",
+    );
+    assert!(r.refused(0, "x.h", IS), "{}", r.summary());
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{}", r.summary());
+}
+
+/// MF-F1 (FR6), the class of the mover check's exemption: member specialisations and a
+/// member partial specialisation are ownership entities that are no unit (their unit is
+/// the class), so an owned moving class holding them is no `unit_unknown`.
+#[test]
+fn render_mff1_member_specialisations_are_not_units() {
+    let h = (
+        "h.h",
+        "namespace legacy {\ntemplate <class T> struct S {\n  void f();\n  static int x;\n\
+         template <class U> int mt(U) { return 0; }\n  template <class U> struct M {};\n\
+         template <class U> struct M<U *> { int p; };\n};\n\
+         template <> inline void S<int>::f() {}\ntemplate <> int S<int>::x = 1;\n\
+         template <> template <> inline int S<int>::mt<int>(int) { return 1; }\n\
+         template <> template <class U> struct S<int>::M { int q; };\n}\n",
+    );
+    let c = (
+        "c.cpp",
+        "#include \"h.h\"\nint g() { $(legacy::S)<int> s; s.f(); return s.mt(1) + $(legacy::S)<int>::x\n\
+         + $(legacy::S)<int>::M<char>{}.q + $(legacy::S)<long>::M<int *>{}.p; }\n",
+    );
+    for (tag, policy, moves) in [
+        ("mff1_member_specs_move", "", true),
+        ("mff1_member_specs_stay", "stay legacy::S\n", false),
+    ] {
+        let r = run(tag, &[h, c], &one("c.cpp"), policy);
+        assert_eq!(r.stays("legacy::S"), !moves, "{tag}: {}", r.summary());
     }
 }

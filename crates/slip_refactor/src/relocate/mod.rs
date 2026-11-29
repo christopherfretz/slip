@@ -89,8 +89,10 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 ///
 /// # Errors
 ///
-/// Returns `Err` if `rule` is invalid or if the unit was not parsed with
-/// declaration extents (`ParseOptions::written`).
+/// Returns `Err` if `rule` is invalid, if the unit was not parsed with
+/// declaration extents (`ParseOptions::written`), or (`unit_unknown`, MF-F1) if an
+/// owned unit is written in a namespace opened by one included file and closed by
+/// another, inside no opening of any file (`spec/migrate.md` §4.3).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -116,7 +118,7 @@ pub fn extract_facts_from_digest(
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
     let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
-    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
+    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 

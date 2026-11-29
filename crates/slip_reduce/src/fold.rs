@@ -221,6 +221,10 @@ pub enum FoldError {
     FixedPointLimit { limit: u64 },
     /// An owned stay-set key was not recorded as a unit in any `MembersFact` (`spec/migrate.md` §4.3, WA3).
     UnitUnknown { key: Digest, name: Option<String> },
+    /// An owned moving key (an owned entity under `from` outside the stay set) was not
+    /// recorded as a unit in any `MembersFact`: its uses would be requalified with nothing
+    /// moving its text (`spec/migrate.md` §4.3, the mirror of WA3; WP-175 fix round 6).
+    MoverUnknown { key: Digest, name: Option<String> },
     /// A file read from [`FileSource`] failed or was absent for a mixed block.
     FileRead { file: Vec<u8>, detail: String },
     /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, or any S7
@@ -276,6 +280,16 @@ impl fmt::Display for FoldError {
                     "fold: unit_unknown: owned stay-set unit {key} is not in any members fact"
                 ),
             },
+            FoldError::MoverUnknown { key, name } => match name {
+                Some(n) => write!(
+                    f,
+                    "fold: unit_unknown: owned moving unit {n} ({key}) is not in any members fact"
+                ),
+                None => write!(
+                    f,
+                    "fold: unit_unknown: owned moving unit {key} is not in any members fact"
+                ),
+            },
             FoldError::FileRead { file, detail } => {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
             }
@@ -324,6 +338,9 @@ struct BlockAcc {
     has_skipped_group: bool,
     /// Distinct `(namespace_path, in_included_root)` views observed across all blobs (WA2).
     views: BTreeSet<(Vec<Vec<u8>>, bool)>,
+    /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
+    /// close brace at different places by configuration); the bounds are their union.
+    bounds_conflict: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -693,19 +710,19 @@ fn fold_from_summary(
                             barriers: BTreeSet::new(),
                             has_skipped_group: false,
                             views: BTreeSet::new(),
+                            bounds_conflict: false,
                         });
+                        // SF-F1: one opening whose bounds differ by reading is one text
+                        // nested two ways: the union of its bounds, and a nesting split
+                        // at its root (below), never a hard error.
                         if acc.body_lo != op.body_lo
                             || acc.body_hi != op.body_hi
                             || acc.close_offset != op.close_offset
                         {
-                            return Err(FoldError::BadBlob {
-                                blob: blob_id,
-                                detail: format!(
-                                    "conflicting block bounds at {}:{}",
-                                    String::from_utf8_lossy(&blob.file),
-                                    op.open_offset
-                                ),
-                            });
+                            acc.bounds_conflict = true;
+                            acc.body_lo = acc.body_lo.min(op.body_lo);
+                            acc.body_hi = acc.body_hi.max(op.body_hi);
+                            acc.close_offset = acc.close_offset.max(op.close_offset);
                         }
                         for m in &op.members {
                             all_member_units.insert(m.key);
@@ -940,6 +957,30 @@ fn fold_from_summary(
         }
         entries_vec.push(StayEntry { key: *key, reasons: reasons_list });
     }
+    // MF-F1 (FR6), the mirror of WA3: an owned mover that no `MembersFact` records as a
+    // unit (in an opening or in `outside`) would be requalified at its uses with nothing
+    // moving its text (a root opening written by included headers). Fail closed.
+    // Specialisations and deduction guides are not checked here: one may be a class
+    // member whose unit is its class (`template<> void S<int>::f<int>()`), which the
+    // facts do not tell apart; the extract fails closed for those (`spec/migrate.md` §4.3).
+    let checked = |info: &EntityInfo| {
+        info.ever_owned
+            && !matches!(
+                info.kind,
+                KeyKind::Specialisation | KeyKind::PartialSpecialisation | KeyKind::DeductionGuide
+            )
+    };
+    for (key, info) in &entities {
+        if checked(info) && !stay_set.contains_key(key) && !all_member_units.contains(key) {
+            return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
+        }
+    }
+    for ((raw_key, file), info) in &local_entities {
+        let scoped = local_unit_key(raw_key, file);
+        if checked(info) && !stay_set.contains_key(&scoped) && !all_member_units.contains(&scoped) {
+            return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
+        }
+    }
     let stay_part = StaySetPart {
         entries: entries_vec,
         kept: kept_vec,
@@ -1082,13 +1123,28 @@ fn fold_from_summary(
             // macro written as `namespace v2 {` or as nothing) makes one member text a direct
             // member of different blocks in different readings: a wrap written for one
             // reading lands inside, or outside, an opening of the other.
-            let nesting_split = nesting_split_roots(
+            let mut nesting_split = nesting_split_roots(
                 &ordered,
                 &enclosing,
                 &root_of,
                 &total_stayers,
                 &|k: &Digest| stay_set.contains_key(k),
             );
+            // MF-F1 (FR6): an opening that holds, or sits inside, a namespace whose text
+            // is in no one file (`foreign_opening`) flags its root: the fold does not see
+            // that namespace's braces, so no wrap is written in the root's subtree and the
+            // root is kept whole once its movers are pinned. SF-F1: an opening whose
+            // bounds differ by reading flags its root when the root's subtree holds a
+            // stayer (with none, no wrap is written).
+            for i in 0..n {
+                let acc = ordered[i].1;
+                let r = root_of[i];
+                if acc.barriers.iter().any(|b| b.kind == BarrierKind::ForeignOpening)
+                    || (acc.bounds_conflict && total_stayers[r] > 0)
+                {
+                    nesting_split[r] = true;
+                }
+            }
 
             // SF3: read pre-image file bytes ONLY if at least one block in this file is Mixed,
             // and require those bytes to be present (never silently treat missing bytes as clean).

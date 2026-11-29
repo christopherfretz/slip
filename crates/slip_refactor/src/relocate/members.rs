@@ -87,7 +87,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &FriendTies,
-) -> BTreeMap<Vec<u8>, MembersFact> {
+) -> Result<BTreeMap<Vec<u8>, MembersFact>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
 
@@ -96,6 +96,11 @@ pub(super) fn collect(
     let mut candidates: Vec<OpeningCandidate> = Vec::new();
     let mut candidate_files: HashMap<DeclId, FileId> = HashMap::new();
     let mut opening_files: HashSet<FileId> = HashSet::new();
+    // MF-F1 (FR6): namespaces under `--from` whose text is not within one inclusion of
+    // one file (`open.h` = `namespace v2 {`, `close.h` = `}`). They are no opening of
+    // their own; their enclosing opening and every opening inside them carry a
+    // `foreign_opening` barrier, and their units are never that opening's direct members.
+    let mut foreign: Vec<DeclId> = Vec::new();
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -114,6 +119,10 @@ pub(super) fn collect(
             continue;
         }
         let Some(ext) = ast.decl_extents.get(d) else { continue };
+        if under_from && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body)) {
+            foreign.push(d);
+            continue;
+        }
         let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
             continue;
         };
@@ -233,8 +242,51 @@ pub(super) fn collect(
     let pp_by_file: HashMap<FileId, FilePpRecords> =
         unit.pp_record().map(|pp| bucket_pp_records(sm, pp, &opening_files)).unwrap_or_default();
 
+    // MF-F1: where the units of each foreign namespace are recorded (`(cand_idx, lo, hi)`,
+    // the part of its text in its enclosing opening's inclusion), and the barriers it puts.
+    let foreign_set: HashSet<DeclId> = foreign.iter().copied().collect();
+    let mut foreign_home: HashMap<DeclId, (usize, u64, u64)> = HashMap::new();
+    let mut cand_of_decl: HashMap<DeclId, usize> = HashMap::new();
+    let mut foreign_barriers: Vec<(usize, u64, u64)> = Vec::new();
+    if !foreign.is_empty() {
+        for (i, c) in candidates.iter().enumerate() {
+            if c.under_from {
+                cand_of_decl.insert(c.decl, i);
+            }
+        }
+        for &f in &foreign {
+            let Some(ci) = enclosing_candidate(ast, f, &cand_of_decl) else { continue };
+            let c = &candidates[ci];
+            let incs: &[(u64, u64)] = pp_by_file.get(&c.file).map_or(&[], |p| p.incs.as_slice());
+            let ext = ast.decl_extents.get(f);
+            let lo = ext.and_then(|e| map_into_inclusion(sm, e.full.lo, c.incl, incs, false));
+            let hi = ext.and_then(|e| map_into_inclusion(sm, e.full.hi, c.incl, incs, true));
+            let (lo, hi) = match (lo, hi) {
+                (Some(lo), Some(hi)) => {
+                    let lo = lo.clamp(c.body_lo, c.body_hi);
+                    (lo, hi.clamp(lo, c.body_hi))
+                }
+                _ => (c.body_lo, c.body_hi),
+            };
+            let (lo, hi) = if lo < hi { (lo, hi) } else { (c.body_lo, c.body_hi) };
+            foreign_barriers.push((ci, lo, hi));
+            if lo < hi {
+                foreign_home.insert(f, (ci, lo, hi));
+            }
+        }
+        // An opening inside a foreign namespace (`begin.h` = `namespace legacy {` around
+        // `namespace v2 { ... }` in `x.h`): its root is no opening of any file.
+        for (i, c) in candidates.iter().enumerate() {
+            if c.under_from && inside_foreign(ast, c.decl, &foreign_set) {
+                foreign_barriers.push((i, c.body_lo, c.body_hi));
+            }
+        }
+    }
     let mut states: Vec<OpeningState> =
         (0..candidates.len()).map(|_| OpeningState::default()).collect();
+    for (ci, lo, hi) in foreign_barriers {
+        states[ci].barriers_set.insert(MemberBarrier { lo, hi, kind: BarrierKind::ForeignOpening });
+    }
 
     // Pass 3a: collect direct member units (plus `#include`d units, W1, and whole-macro
     // nested openings, W2) from `ast.decls.members(d)`.
@@ -256,6 +308,10 @@ pub(super) fn collect(
             }
             let mk = ast.decls.get(m).kind();
             if mk == DeclKind::Namespace {
+                // MF-F1: a foreign namespace's units are recorded at its home (Pass 3b).
+                if foreign_set.contains(&m) {
+                    continue;
+                }
                 if candidate_files.get(&m) == Some(&file) {
                     // Nested namespace opening has its own NamespaceOpening record in this file
                     // (counted by offset containment during fold, B1/W3).
@@ -391,6 +447,33 @@ pub(super) fn collect(
                 | DeclKind::StaticAssert
                 | DeclKind::EnumConstant
         ) {
+            continue;
+        }
+        // MF-F1: a unit inside a foreign namespace (before any opening inside it) is
+        // recorded at the foreign namespace's home span, never as a direct member at its
+        // own span. With no home (the root written by headers: `begin.h` =
+        // `namespace legacy {`, `end.h` = `}`) no opening of any file holds its text, so
+        // nothing could move it: an owned unit there fails the extract closed.
+        if !foreign_set.is_empty()
+            && let Some(f) = foreign_owner(ast, raw_d, &cand_of_decl, &foreign_set)
+        {
+            if !is_synthetic_or_invalid(ast, raw_d) {
+                let unit_ent = namespace_scope_unit(ast, keys, raw_d);
+                if ns_cache.under_from(ast, unit_ent) {
+                    if let Some(&(ci, lo, hi)) = foreign_home.get(&f) {
+                        if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
+                            states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                        }
+                    } else if keys.owned(unit_ent) {
+                        let name = slip_digest::display_name(ast, unit_ent);
+                        return Err(format!(
+                            "unit_unknown: owned unit {name} is written in a namespace opened by \
+                             one included file and closed by another, inside no opening of any \
+                             file; nothing could move its text (spec/migrate.md §4.3)"
+                        ));
+                    }
+                }
+            }
             continue;
         }
         let is_explicit_inst = is_explicit_instantiation(ast, raw_d);
@@ -634,7 +717,7 @@ pub(super) fn collect(
             out.insert(file, MembersFact { openings, outside });
         }
     }
-    out
+    Ok(out)
 }
 
 /// True iff `d` is written outside every namespace under `--from`: its lexical scope
@@ -675,6 +758,128 @@ fn enclosing_namespace_in_other_file(ast: &Ast, sm: &SourceManager, d: DeclId) -
         cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
     }
     false
+}
+
+/// The parent of `d` in its lexical chain (its semantic parent when none is recorded).
+fn lexical_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx())
+}
+
+/// True iff `span`'s two ends are valid and lie in different inclusions (buffer
+/// ranges) once mapped out of macro expansions: the text is not within one inclusion of
+/// one file (MF-F1).
+fn spans_inclusions(sm: &SourceManager, span: Span) -> bool {
+    if !span.lo.is_valid() || !span.hi.is_valid() {
+        return false;
+    }
+    let lo = sm.expansion_loc(span.lo);
+    let hi = sm.expansion_loc(span.hi);
+    match (sm.entry_bounds(lo), sm.entry_bounds(hi)) {
+        (Some((a, _)), Some((b, _))) => a != b,
+        _ => false,
+    }
+}
+
+/// The nearest lexical ancestor of foreign namespace `f` that is an opening under
+/// `--from` of this translation unit (through foreign namespaces, linkage specifications
+/// and namespaces that are no opening), if any (MF-F1).
+fn enclosing_candidate(
+    ast: &Ast,
+    f: DeclId,
+    cand_of_decl: &HashMap<DeclId, usize>,
+) -> Option<usize> {
+    let mut cur = lexical_parent(ast, f);
+    for _ in 0..256 {
+        let c = cur?;
+        if let Some(&i) = cand_of_decl.get(&c) {
+            return Some(i);
+        }
+        if ast.decls.get(c).kind() == DeclKind::TranslationUnit {
+            return None;
+        }
+        cur = lexical_parent(ast, c);
+    }
+    None
+}
+
+/// True iff some lexical ancestor of opening `d` is a foreign namespace (MF-F1).
+fn inside_foreign(ast: &Ast, d: DeclId, foreign: &HashSet<DeclId>) -> bool {
+    let mut cur = lexical_parent(ast, d);
+    for _ in 0..256 {
+        let Some(c) = cur else { return false };
+        if foreign.contains(&c) {
+            return true;
+        }
+        if ast.decls.get(c).kind() == DeclKind::TranslationUnit {
+            return false;
+        }
+        cur = lexical_parent(ast, c);
+    }
+    false
+}
+
+/// The foreign namespace a declaration is written in, if a foreign namespace comes before
+/// any opening under `--from` in its lexical chain (MF-F1).
+fn foreign_owner(
+    ast: &Ast,
+    d: DeclId,
+    cand_of_decl: &HashMap<DeclId, usize>,
+    foreign: &HashSet<DeclId>,
+) -> Option<DeclId> {
+    let mut cur = lexical_parent(ast, d);
+    for _ in 0..256 {
+        let c = cur?;
+        if foreign.contains(&c) {
+            return Some(c);
+        }
+        if cand_of_decl.contains_key(&c) || ast.decls.get(c).kind() == DeclKind::TranslationUnit {
+            return None;
+        }
+        cur = lexical_parent(ast, c);
+    }
+    None
+}
+
+/// The offset in the inclusion based at `target` of `loc`, climbing `#include`s: the
+/// offset itself when `loc` is in that inclusion, else the start (or, with `at_end`, the
+/// end) of the `#include` directive through which it is reached (MF-F1).
+fn map_into_inclusion(
+    sm: &SourceManager,
+    loc: Loc,
+    target: Loc,
+    incs: &[(u64, u64)],
+    at_end: bool,
+) -> Option<u64> {
+    if !loc.is_valid() {
+        return None;
+    }
+    let mut cur = sm.expansion_loc(loc);
+    let mut via_include = false;
+    for _ in 0..64 {
+        let base = sm.entry_bounds(cur).map(|(lo, _)| lo)?;
+        let (_, off) = sm.offset_of(cur)?;
+        let off = u64::from(off);
+        if base == target {
+            if !via_include {
+                return Some(off);
+            }
+            let idx = incs.partition_point(|&(ilo, _)| ilo <= off);
+            if idx > 0 {
+                let (ilo, ihi) = incs[idx - 1];
+                if off <= ihi {
+                    return Some(if at_end { ihi } else { ilo });
+                }
+            }
+            return Some(off);
+        }
+        let inc = sm.include_loc(cur);
+        if !inc.is_valid() {
+            return None;
+        }
+        cur = sm.expansion_loc(inc);
+        via_include = true;
+    }
+    None
 }
 
 /// Buckets all preprocessor records in `pp` by `FileId` in one O(N) pass,
