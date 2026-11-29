@@ -4964,19 +4964,19 @@ template <class T> int g(T t) { return f(t); }\nnamespace b {\n#include \"h.inc\
     // site-9 proof's removal.
     #[test]
     fn fr3_mf2_converted_arg_lookup_refused_without_rule_13() {
-        let e12g = "#define B 1\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
+        let moved_req = "#define B 1\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
 template <void (*p)(int)> struct X { static constexpr bool v = (p == &f<int>); };\n\
 template <class T> requires (X<f>::v) int h(T);\n#ifndef B\nvoid f(int);\n#endif\n\
 template <class T> char h(T);\nint u = sizeof(h(1));\n\
 template <class T> requires (X<f>::v) int h(T) { return 0; }\n";
-        let e12a = "#define B 1\nvoid f(long);\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
+        let trailing_req = "#define B 1\nvoid f(long);\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
 template <void (*)(int)> struct X { static constexpr bool v = true; };\n\
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v);\nint u = (g(1), 0);\n\
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
         for (src, unit) in [
-            (e12g, "template <class> requires (X<f>::v) int h(type-parameter-0-0)"),
+            (moved_req, "template <class> requires (X<f>::v) int h(type-parameter-0-0)"),
             (
-                e12a,
+                trailing_req,
                 "template <class> void g(type-parameter-0-0) requires (sizeof(T) > 0 && X<f>::v)",
             ),
         ] {

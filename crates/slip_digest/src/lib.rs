@@ -295,6 +295,10 @@ pub enum Detail<'a> {
 
 /// How to walk.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches (names, rule use, the reach net, owned lists), set one at a time"
+)]
 pub struct Options<'a> {
     pub rules: &'a slip_model::keys::RuleTable,
     /// Which files of the image are read-only (`spec/verify.md` §2.1):
