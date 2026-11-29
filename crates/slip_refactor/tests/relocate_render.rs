@@ -2901,8 +2901,8 @@ fn key_either(r: &Done, name: &str) -> Digest {
     let bare = name.strip_prefix("legacy::").unwrap_or(name);
     let mut hits: BTreeSet<Digest> = BTreeSet::new();
     for (n, k) in &names {
-        let base = n.split('(').next().unwrap_or(n);
-        if base == name || base == bare {
+        let stem = n.split('(').next().unwrap_or(n);
+        if stem == name || stem == bare {
             hits.insert(*k);
         }
     }
@@ -3082,10 +3082,11 @@ fn render_mfh1_variants() {
 }
 
 #[allow(clippy::too_many_arguments, reason = "one variant of the matrix")]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, u, m and d")]
 fn mfh1_variant(
     tag: &str,
     decl: &str,
-    use_: &str,
+    reference: &str,
     def: &str,
     pos: &str,
     other_tu: bool,
@@ -3094,31 +3095,31 @@ fn mfh1_variant(
 ) {
     let call = if pos == "template" { "$(legacy::u)<int>()" } else { "$(legacy::u)()" };
     let body = match pos {
-        "lambda" => format!("{{ return [] {{ {decl} return {use_}; }}(); }}"),
-        "macro" => format!("{{ DECL_AA return {use_}; }}"),
-        _ => format!("{{ {decl} return {use_}; }}"),
+        "lambda" => format!("{{ return [] {{ {decl} return {reference}; }}(); }}"),
+        "macro" => format!("{{ DECL_AA return {reference}; }}"),
+        _ => format!("{{ {decl} return {reference}; }}"),
     };
     let in_header = matches!(pos, "header" | "template");
-    let user = match pos {
+    let writer = match pos {
         "header" => format!("inline int u() {body}\n"),
         "template" => format!("template <class T> int u() {body}\n"),
         "nsfirst" => format!("{decl}\nint u() {body}\n"),
         _ => format!("int u() {body}\n"),
     };
     let x = if in_header {
-        format!("namespace legacy {{\n{user}struct K {{ int v; }};\n}}\n")
+        format!("namespace legacy {{\n{writer}struct K {{ int v; }};\n}}\n")
     } else {
         "namespace legacy {\nint u();\nstruct K { int v; };\n}\n".to_owned()
     };
     let mac = if pos == "macro" { format!("#define DECL_AA {decl}\n") } else { String::new() };
     let mut u = format!("#include \"x.h\"\n{mac}");
     if in_header {
-        u.push_str(&format!("int uu() {{ return {call}; }}\n"));
+        let _ = writeln!(u, "int uu() {{ return {call}; }}");
     } else {
-        u.push_str(&format!("namespace legacy {{\n{user}}}\n"));
+        let _ = writeln!(u, "namespace legacy {{\n{writer}}}");
     }
     if !other_tu {
-        u.push_str(&format!("namespace legacy {{\n{def}\n}}\n"));
+        let _ = writeln!(u, "namespace legacy {{\n{def}\n}}");
     }
     let m = format!("#include \"x.h\"\nint main() {{ return {call} + $(legacy::K){{}}.v; }}\n");
     let d = format!("#include \"x.h\"\nnamespace legacy {{\n{def}\n}}\n");
@@ -3216,6 +3217,7 @@ fn render_sfh1_anonymous_union_members() {
 /// (`x.h`, TU a) and directly in the root (`y.h`, TU b) is one view: the N2 walk goes
 /// through the linkage block, so both readings record it as included in the root.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named v, x, y, a and b")]
 fn render_sfh2_linkage_block_around_include() {
     let v = ("v.h", "namespace detail {\nstruct D { int v; };\nstruct E { int v; };\n}\n");
     let x = (

@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use slip_digest::FixedAs;
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
@@ -104,11 +105,7 @@ pub(super) fn collect(
                 | DeclKind::StaticAssert
                 | DeclKind::UsingDirective
                 | DeclKind::LinkageSpec
-        ) || (is_synthetic_or_invalid(ast, d)
-            // SF-H1 (FR8): an anonymous union's member (`IndirectField`) is implicit, but
-            // is keyed and listed, and is no unit of its own (its unit is the union's).
-            && !(kind == DeclKind::IndirectField
-                && !ast.decls.get(d).has(DeclFlags::INVALID)))
+        ) || is_skipped_row(ast, kind, d)
         {
             continue;
         }
@@ -375,4 +372,14 @@ pub(super) fn collect(
         }
     }
     result
+}
+
+/// A synthetic or invalid declaration has no row of its own, except (SF-H1, FR8) an
+/// anonymous union's member (`IndirectField`): Kiln marks it implicit, but the digest
+/// lists it, and its metadata says it is no unit of its own (its unit is the union's).
+fn is_skipped_row(ast: &Ast, kind: DeclKind, d: DeclId) -> bool {
+    if kind == DeclKind::IndirectField {
+        return ast.decls.get(d).has(DeclFlags::INVALID);
+    }
+    is_synthetic_or_invalid(ast, d)
 }
