@@ -1,0 +1,26 @@
+plan 0101010101010101010101010101010101010101010101010101010101010101
+round 3
+declared 0202020202020202020202020202020202020202020202020202020202020202 rules d8f38ffe0e6a6ec78775691336139c88bac77a081d809f64cefebced634896e9
+image identity
+selected 2 of 10
+observer verified 2
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+ownership observers 2 of 2 conflicts 2 unkeyable 2
+ownership split 1001000000000000 old::hook(int) made /src/u1.cpp:5:5 rule 0 observers 1 first /src/u1.cpp fixed /src/dep/d.h:3:10 observers 1 first /src/u0.cpp
+  says the dependency still declares the old name: keep it with `kept`, or move the dependency's declaration as part of the edit
+ownership merge 1002000000000000 fresh::g(int) made /src/u1.cpp:14:5 rule 0 observers 1 first /src/u1.cpp fixed /src/own/own.h:1:10 through /src/dep/ro_inc.h observers 1 first /src/u0.cpp
+  says the moved entity lands on one a dependency already declares (or entered through a read-only file): rename it as it moves, or keep it with `kept`
+ownership unkeyable made 1003000000000000 /src/u1.cpp:8:5 rule 0 observers 1 first /src/u1.cpp
+  says its post-image key could not be formed, so the ownership fold cannot check it for a merge (fail closed)
+ownership unkeyable fixed 1004000000000000 fresh::deep::Z /src/dep/d.h:12:10 observers 1 first /src/u0.cpp
+  says its as-if-owned key could not be formed, so the ownership fold cannot check it for agreement (fail closed)
+verdict not verified

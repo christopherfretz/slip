@@ -1308,6 +1308,7 @@ fn list_lines(o: &Output) -> Vec<String> {
         let t = match f.as_ {
             slip_digest::FixedAs::T => "T",
             slip_digest::FixedAs::M => "M",
+            slip_digest::FixedAs::Unkeyable => "U",
         };
         format!("fixed {t} {}", f.name)
     }));
@@ -2301,6 +2302,33 @@ fn wp146_made_without_post() {
     assert_eq!(got, [("X".to_owned(), false)], "{made:?}");
 }
 
+/// WP-150 stage 3, item 9: a dependency entity whose as-if-owned (or chain)
+/// key cannot be formed is never silently dropped — it is emitted as
+/// `FixedAs::Unkeyable` so Stage 3 reports it and fails closed.
+/// Uses the same 205-deep namespace fixture `tests/own_lists/deep-no-post`,
+/// walked with every file read-only (`ReadOnly::EVERY_FILE`).
+#[test]
+fn wp150_fixed_unkeyable() {
+    let dir = common::manifest().join("tests/own_lists/deep-no-post");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let lines = lines_of(&dir).unwrap();
+    let fixed = common::with_side(&dir, Side::B, |input| {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let t = table(&lines, &pre, &plain).unwrap();
+        digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[]).fixed
+    })
+    .unwrap();
+    let got: Vec<(String, slip_digest::FixedAs)> = fixed
+        .iter()
+        .map(|f| (f.name.rsplit("::").next().unwrap_or("").to_owned(), f.as_))
+        .collect();
+    assert_eq!(got, [("X".to_owned(), slip_digest::FixedAs::Unkeyable)], "{fixed:?}");
+}
+
 /// One row of [`wp146_joins`]: the keys stage 3's join reads, by shape.
 enum Join {
     /// T: the made entry (case, name)'s `key` is the fixed T entry (case,
@@ -2345,6 +2373,7 @@ fn wp146_joins() {
                 let joined = match want_as {
                     slip_digest::FixedAs::T => m.key == f.key,
                     slip_digest::FixedAs::M => m.post == Some(f.key),
+                    slip_digest::FixedAs::Unkeyable => false,
                 };
                 if !joined {
                     problems
