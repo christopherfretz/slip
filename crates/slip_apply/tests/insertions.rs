@@ -5078,3 +5078,291 @@ fn fr7_split_through_a_copy_refused() {
     }
 }
 
+/// The insertion texts of fix round 8's tests: an operand, which keeps a
+/// wrong image compiling (the re-check's WA-h1), and a comment.
+const FR8_TEXTS: [&str; 2] = ["0", "/*INS*/"];
+
+/// Fix round 8 (the re-check's WA-h1, rule (A)): an insertion bound at a
+/// Kiln `>` split, every byte around it in place, and a change elsewhere
+/// that turns the `<` before the split from a template argument list into
+/// a less-than: FR7 accepted each, and with the operand `0` the image
+/// compiled as `c < n > 0 > 1` where the edits alone read a shift. Each is
+/// refused with the split's cause, `before` and `after`, with the operand
+/// and with a comment, and each set without its run builds:
+///
+/// - h1, h2, h3: the line itself rewritten (`B<c<` to `bool v = a<`, to
+///   `int z = 8 + `, and `B<` to `bool v = a<`, which keeps the list: an
+///   over-refusal);
+/// - h4: the `static_cast<` context replaced by a call `f(m<`;
+/// - h5: another line, the variable template made a variable, and its
+///   control (no edit), refused too;
+/// - h6: the declaration edited in another file (a header), each file's
+///   post-image asked for;
+/// - h7: insertions only, a wrap that shadows `c`.
+#[test]
+fn fr8_context_changed_elsewhere_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    for text in FR8_TEXTS {
+        let pre = "template <int N> constexpr int c = N;\ntemplate <int N> struct B {};\n\
+                   constexpr int n = 4;\nint a = 1;\nB<c<n>> y;\n";
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let g = fr3_find(pre, ">> y");
+        let b = fr3_find(pre, "B<c<n");
+        let one = || rep(g + 2, g + 4, lit(" 1"));
+        let shapes = [
+            ("h1", vec![rep(b, b + 4, lit("bool v = a<")), one()]),
+            ("h2", vec![rep(b, b + 4, lit("int z = 8 + ")), one()]),
+            ("h3", vec![rep(b, b + 2, lit("bool v = a<")), one()]),
+        ];
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            for (name, edits) in &shapes {
+                fr3_image(f, edits.clone(), vec![], 0).unwrap();
+                let name = format!("{name}-{text}-{side:?}");
+                fr4_refused(&name, f, edits.clone(), inss.clone(), 0, FR8_SPLIT);
+            }
+        }
+        // h4.
+        let pre = "template <int N> struct B { B(int) {} };\nconstexpr int n = 4;\n\
+                   int y = 1, m = 2;\nint f(bool);\nauto k = static_cast<B<n>>(y);\n";
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let g = fr3_find(pre, ">>(y)");
+        let s = fr3_find(pre, "static_cast<B<");
+        let edits = vec![rep(s, s + 14, lit("f(m<")), rep(g + 4, g + 5, lit("))"))];
+        fr3_image(f, edits.clone(), vec![], 0).unwrap();
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            let name = format!("h4-{text}-{side:?}");
+            fr4_refused(&name, f, edits.clone(), inss, 0, FR8_SPLIT);
+        }
+        // h5 and h7.
+        let pre =
+            "template <int N> constexpr int c = N;\nconstexpr int n = 4;\nbool z = c<n>> 1;\n";
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let g = fr3_find(pre, ">> 1");
+        let l1 = fr3_find(pre, "constexpr int n");
+        let remote = vec![rep(0, l1 - 1, lit("constexpr int c = 0;"))];
+        fr3_image(f, remote.clone(), vec![], 0).unwrap();
+        let bl = fr3_find(pre, "bool z");
+        let semi = pre.len() as u64 - 2;
+        let wrap = vec![
+            ins(bl, Side::Before, 0, (bl, bl + 4), lit("namespace q { constexpr int c = 0;")),
+            ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("}")),
+        ];
+        fr3_image(f, vec![], wrap.clone(), 0).unwrap();
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            fr4_refused(&format!("h5-ctl-{text}-{side:?}"), f, vec![], inss.clone(), 0, FR8_SPLIT);
+            let name = format!("h5-{text}-{side:?}");
+            fr4_refused(&name, f, remote.clone(), inss.clone(), 0, FR8_SPLIT);
+            let mut all = inss;
+            all.extend(wrap.iter().cloned());
+            fr4_refused(&format!("h7-{text}-{side:?}"), f, vec![], all, 0, FR8_SPLIT);
+        }
+        // h6.
+        let hdr = "template <int N> constexpr int c = N;\n";
+        let main = "#include \"h.h\"\nconstexpr int n = 4;\nbool z = c<n>> 1;\n";
+        let files: &[(&[u8], &[u8])] =
+            &[(b"/src/h.h", hdr.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+        let g = fr3_find(main, ">> 1");
+        let e = vec![rep_in(0, 0, hdr.len() as u64 - 1, lit("constexpr int c = 0;"))];
+        fr3_image(&files[..1], e.clone(), vec![], 0).unwrap();
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins_in(1, g + 1, side, 0, tok, lit(text))];
+            for of in [0, 1] {
+                let name = format!("h6-{of}-{text}-{side:?}");
+                fr4_refused(&name, files, e.clone(), inss.clone(), of, FR8_SPLIT);
+            }
+        }
+    }
+}
+
+/// Fix round 8 (the re-check's WA-h2 and S1, the shapes of its surviving
+/// mutants H2 and H4): made-in-id, `A<A< int>⏎INS⏎> x` where the token
+/// before the split comes from an edit-made copy inside an identity copy
+/// of the line; and a copy of `n>>` from a header into another file at the
+/// same offsets, carrying the header's insertion at the split, each
+/// file's post-image asked for. Refused with the split's cause, `before`
+/// and `after`, with the operand and with a comment.
+#[test]
+fn fr8_made_in_id_and_cross_file_copy_refused() {
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\nQ;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let g = fr3_find(pre, ">>");
+    let line = fr3_find(pre, "A<A<");
+    let end = fr3_find(pre, " x;") + 3;
+    let int = fr3_find(pre, "int>>");
+    let mut made = fr3_nest(0, &[(line, end)]);
+    made.push(rep(int, int + 3, vec![fr5_lit(" "), fr5_cp(0, int, int + 3)]));
+    let (plain, _) = fr3_image(f, made.clone(), vec![], 0).unwrap();
+    assert!(String::from_utf8_lossy(&plain).contains("\nA<A< int>> x;\n"));
+    let hdr = "template <int N> constexpr int c = N;\ntemplate <int N> struct B {};\n\
+               constexpr int n = 4;\nB<c<n>> y;\n";
+    let h = fr3_find(hdr, ">> y");
+    let lead = "int z = 8 + ";
+    let k = (h - 1) as usize - lead.len();
+    let main = format!("//{}\n{lead}QQQ 1;\n", "x".repeat(k - 3));
+    assert_eq!(fr3_find(&main, "QQQ"), h - 1);
+    let files: &[(&[u8], &[u8])] =
+        &[(b"/src/h.h", hdr.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+    let cross = vec![rep_in(1, h - 1, h + 2, vec![fr5_cp(0, h - 1, h + 2)])];
+    let (plain, _) = fr3_image(files, cross.clone(), vec![], 1).unwrap();
+    assert!(String::from_utf8_lossy(&plain).ends_with("int z = 8 + n>> 1;\n"));
+    for text in FR8_TEXTS {
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            let name = format!("made-in-id-{text}-{side:?}");
+            fr4_refused(&name, f, made.clone(), inss, 0, FR8_SPLIT);
+        }
+        for (side, tok) in fr7_sides(h) {
+            let inss = vec![ins_in(0, h + 1, side, 0, tok, lit(text))];
+            for of in [0, 1] {
+                let name = format!("cross-file-{of}-{text}-{side:?}");
+                fr4_refused(&name, files, cross.clone(), inss.clone(), of, FR8_SPLIT);
+            }
+        }
+    }
+}
+
+/// What a fix-round-8 variant must give: accepted, or refused with a cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fr8Want {
+    Accept,
+    Refuse(&'static str),
+}
+
+/// Fix round 8's variants: insertions bound at a `>` split and around
+/// one, in LF and CRLF, `after` and `before`, with the operand `0` and
+/// with a comment. Every run strictly inside a post-image `>>`, `>=` or
+/// `>>=` right after a leading `>` is refused with the split's cause:
+/// `>>`, `>=`, `>>=` (both cuts), a `>>` after a digraph `:>`, a `>>`
+/// through a trigraph splice `>??/⏎>` and after `int??/⏎`, and a `>>` in a
+/// macro's argument. A run inside the digraph `:>` is refused by the
+/// source check. Accepted, with LF and CRLF images alike: a run touching
+/// a punctuator's edge but not inside it (before the `>>`, `>=` or `>>=`
+/// and after it, bound to the punctuator's half or to the token beyond),
+/// a run between `:>` and `>` (`a<:0:>>1` is `a[0] > 1`: no split, N1),
+/// and a run at a source split that an edit undoes (the second `>`
+/// rewritten ` >`, so the post-image has no `>>` there).
+#[test]
+fn fr8_split_variants() {
+    use Fr8Want::{Accept, Refuse};
+    let a: &[u8] = b"/src/a.cc";
+    let gg = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let ge = "template <class T> int t = 0;\nvoid f() { t<int>=1; }\n";
+    let gge1 = "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\n";
+    let gge2 = "template <class T> int t = 0;\ntemplate <class T> struct A {};\n\
+                void f() { t<A<int>>=1; }\n";
+    let n1 = "int a[1] = {4};\nbool b = a<:0:>>1;\n";
+    let dg = "template <class T> struct A {};\nA<A<int<:2:>>> x;\n";
+    let tg = "template <class T> struct A {};\nA<A<int>??/\n> x;\n";
+    let tg_before = "template <class T> struct A {};\nA<A<int??/\n>> x;\n";
+    let mac = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
+    // (name, source, needle, its offset in the needle to `at`, side, the
+    // bound token's offsets from the needle's start, an edit replacing
+    // needle-relative bytes, what it gives)
+    type V<'s> =
+        (&'s str, &'s str, &'s str, u64, Side, (u64, u64), Option<(u64, u64, &'s str)>, Fr8Want);
+    let split = Refuse(FR8_SPLIT);
+    let cases: Vec<V> = vec![
+        ("gg-after", gg, ">> x", 1, Side::After, (0, 1), None, split),
+        ("gg-before", gg, ">> x", 1, Side::Before, (1, 2), None, split),
+        ("ge-after", ge, ">=1", 1, Side::After, (0, 1), None, split),
+        ("ge-before", ge, ">=1", 1, Side::Before, (1, 2), None, split),
+        ("gge1-after", gge1, ">>=", 1, Side::After, (0, 1), None, split),
+        ("gge1-before", gge1, ">>=", 1, Side::Before, (1, 3), None, split),
+        ("gge2-after", gge2, ">>=", 2, Side::After, (1, 2), None, split),
+        ("gge2-before", gge2, ">>=", 2, Side::Before, (2, 3), None, split),
+        ("digraph-gg-after", dg, ">> x", 1, Side::After, (0, 1), None, split),
+        ("digraph-gg-before", dg, ">> x", 1, Side::Before, (1, 2), None, split),
+        ("digraph-inside-after", n1, ":>>", 1, Side::After, (0, 1), None, Refuse(FR4_INSIDE)),
+        ("digraph-inside-before", n1, ":>>", 1, Side::Before, (1, 2), None, Refuse(FR4_INSIDE)),
+        ("trigraph-after", tg, ">??/", 1, Side::After, (0, 1), None, split),
+        ("trigraph-before", tg, ">??/", 5, Side::Before, (5, 6), None, split),
+        ("trigraph-prev-after", tg_before, ">> x", 1, Side::After, (0, 1), None, split),
+        ("trigraph-prev-before", tg_before, ">> x", 1, Side::Before, (1, 2), None, split),
+        ("macro-after", mac, ">>)", 1, Side::After, (0, 1), None, split),
+        ("macro-before", mac, ">>)", 1, Side::Before, (1, 2), None, split),
+        // Edges.
+        ("gg-edge-lo-before", gg, ">> x", 0, Side::Before, (0, 1), None, Accept),
+        ("gg-edge-lo-after", gg, "int>> x", 3, Side::After, (0, 3), None, Accept),
+        ("gg-edge-hi-after", gg, ">> x", 2, Side::After, (1, 2), None, Accept),
+        ("gg-edge-hi-before", gg, ">> x", 2, Side::Before, (3, 4), None, Accept),
+        ("ge-edge-lo-before", ge, ">=1", 0, Side::Before, (0, 1), None, Accept),
+        ("ge-edge-hi-after", ge, ">=1", 2, Side::After, (1, 2), None, Accept),
+        ("gge1-edge-lo-before", gge1, ">>=", 0, Side::Before, (0, 1), None, Accept),
+        ("gge1-edge-hi-after", gge1, ">>=", 3, Side::After, (1, 3), None, Accept),
+        ("macro-edge-hi-after", mac, ">>)", 2, Side::After, (1, 2), None, Accept),
+        ("n1-after", n1, ":>>", 2, Side::After, (0, 2), None, Accept),
+        ("n1-before", n1, ":>>", 2, Side::Before, (2, 3), None, Accept),
+        ("digraph-gg-edge-before", dg, ">> x", 0, Side::Before, (0, 1), None, Accept),
+        // A split undone by an edit of its second `>`.
+        ("gg-undone-after", gg, ">> x", 1, Side::After, (0, 1), Some((1, 2, " >")), Accept),
+        ("gg-undone-before", gg, ">> x", 1, Side::Before, (1, 2), Some((1, 2, " >")), Accept),
+    ];
+    let mut results = Vec::new();
+    for &(name, lf, needle, rel, side, (t_lo, t_hi), edit, want) in &cases {
+        for text in FR8_TEXTS {
+            let mut images = Vec::new();
+            for eol in ["\n", "\r\n"] {
+                let pre = lf.replace('\n', eol);
+                let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+                let n = fr3_find(&pre, &needle.replace('\n', eol));
+                let ie = ins(n + rel, side, 0, (n + t_lo, n + t_hi), lit(text));
+                let edits: Vec<Edit> =
+                    edit.iter().map(|&(lo, hi, by)| rep(n + lo, n + hi, lit(by))).collect();
+                let label = format!("{name} {eol:?} {text}");
+                let got = match fr3_image(f, edits, vec![ie], 0) {
+                    Ok((img, _)) => {
+                        images.push(String::from_utf8(img).unwrap().replace("\r\n", "\n"));
+                        Accept
+                    }
+                    Err(ApplyError::Invalid(m)) => {
+                        let cause = [FR8_SPLIT, FR4_INSIDE, FR4_TOKEN]
+                            .into_iter()
+                            .find(|c| m.contains(c))
+                            .unwrap_or_else(|| panic!("{label}: {m}"));
+                        Refuse(cause)
+                    }
+                    Err(e) => panic!("{label}: {e:?}"),
+                };
+                println!("RES {label}: {got:?}");
+                results.push((label.clone(), got));
+                assert_eq!(got, want, "{label}");
+            }
+            if want == Accept {
+                assert_eq!(images[0], images[1], "{name} {text}: LF and CRLF differ");
+            }
+        }
+    }
+    assert_eq!(results.len(), cases.len() * 4);
+    // The accepted comment images compile, and the run stays out of the
+    // punctuator.
+    let pre = gg;
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let g = fr3_find(pre, ">> x");
+    for (name, ie, edits, want) in [
+        ("edge-lo", ins(g, Side::Before, 0, (g, g + 1), lit("/*INS*/")), vec![], "A<A<int>> x;"),
+        (
+            "edge-hi",
+            ins(g + 2, Side::After, 0, (g + 1, g + 2), lit("/*INS*/")),
+            vec![],
+            "A<A<int>> x;",
+        ),
+        (
+            "undone",
+            ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/")),
+            vec![rep(g + 1, g + 2, lit(" >"))],
+            "A<A<int> > x;",
+        ),
+    ] {
+        let (img, _) = fr3_image(f, edits, vec![ie], 0).unwrap();
+        fr5_clang_e(&format!("fr8-{name}"), &img, &["-std=c++20"], want);
+    }
+    let f: &[(&[u8], &[u8])] = &[(a, n1.as_bytes())];
+    let m = fr3_find(n1, ":>>");
+    let ie = ins(m + 2, Side::Before, 0, (m + 2, m + 3), lit("/*INS*/"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap();
+    assert_eq!(String::from_utf8_lossy(&img), "int a[1] = {4};\nbool b = a<:0:>\n/*INS*/\n>1;\n");
+    fr5_clang_e("fr8-n1", &img, &["-std=c++20"], "bool b = a<:0:> >1;");
+}
