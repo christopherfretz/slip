@@ -2412,7 +2412,7 @@ fn wp172_followup_f3_f4_f5_silent_amendments_end_to_end() {
 
 /// WP-172 Stage 2 follow-ups round 2 (S2 & S3): end-to-end CLI verification
 /// of `members` overriding `Produced` (reported on stdout and `--existing-list`),
-/// wrong variants failing closed, partial flattening FL2p, nested and inline
+/// wrong variants failing closed, partial flattening `FL2p`, nested and inline
 /// namespaces beneath a produced space, F4 refusal, and reset at a matched
 /// descendant (R3c).
 #[allow(clippy::too_many_lines, reason = "end-to-end sweep of round-2 S2 and S3 variants")]
@@ -2524,7 +2524,7 @@ kept acme::s()
         assert!(stdout_s.contains("enumerated 0 2 1"), "stdout:\n{stdout_s}");
         let mlines = members_stdout(&d.stdout);
         assert_eq!(mlines.len(), 1, "expected 1 members line on stdout:\n{stdout_s}");
-        assert!(mlines[0].ends_with(" acme 2"), "stdout members line: {:?}", mlines);
+        assert!(mlines[0].ends_with(" acme 2"), "stdout members line: {mlines:?}");
         let rev_txt = std::fs::read_to_string(&rev).unwrap();
         assert!(rev_txt.contains(&mlines[0]), "review must carry same members line:\n{rev_txt}");
         assert!(rev_txt.contains("entity ") && rev_txt.contains("acme::y()"), "{rev_txt}");
@@ -2685,22 +2685,22 @@ kept acme::s()
 
         // F4 refusal on a produced space (`existing acme::sub` + `members acme::sub`):
         // refused with nothing written.
-        let text_f4 = fx.write(
+        let text_conflict = fx.write(
             "decl_f4.txt",
             "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nexisting acme::sub\nmembers acme::sub\n",
         );
-        let decl_f4 = fx.path("f4.decl");
-        let rev_f4 = fx.path("f4.rev");
-        let d_f4 = fx.slip(&[
+        let decl_conflict = fx.path("f4.decl");
+        let rev_conflict = fx.path("f4.rev");
+        let out_conflict = fx.slip(&[
             "declare",
             "--plan",
             &plan_id.to_string(),
             "--from",
-            s(&text_f4),
+            s(&text_conflict),
             "--out",
-            s(&decl_f4),
+            s(&decl_conflict),
             "--existing-list",
-            s(&rev_f4),
+            s(&rev_conflict),
             "--owned",
             s(&pre),
             "--root",
@@ -2710,8 +2710,8 @@ kept acme::s()
             "--store",
             s(&store),
         ]);
-        assert_code(&d_f4, 1, "r2-p1 f4 refused");
-        assert!(!decl_f4.exists() && !rev_f4.exists());
+        assert_code(&out_conflict, 1, "r2-p1 f4 refused");
+        assert!(!decl_conflict.exists() && !rev_conflict.exists());
     }
 
     // 2. Partial flatten FL2p (`relocate llvm::cl => :: llvm`) + `members llvm::cl`
