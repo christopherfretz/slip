@@ -4271,3 +4271,31 @@ fn fr2_na_fp_pragma_fallback_names_active_pragma() {
     let out = run("// FENV_ACCESS\n");
     assert!(matches!(out, ClaimOutcome::NotProved { .. }), "{out:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Reviewer mutant M2 (claims folded as manifestly constant-evaluated): a fold
+// that is not manifest continues past conversions a constant expression
+// rejects (clang's `EvaluateAsRValue` outside a constant context; Kiln's
+// `Op::Cce`). Their run-time values are known on the target, so the claims
+// are `Proved` with the non-manifest fold and not with a manifest one.
+
+#[test]
+fn fr2_m2_non_manifest_fold_continues_past_pointer_conversions() {
+    // Ground truth (clang 19, x86_64): both conditions are true at run time
+    // and neither is a constant expression (`.build/impl-186-fr2/cpp/m2.cpp`).
+    let conds = ["(long)(void*)0 == 0", "reinterpret_cast<unsigned long>((int*)0) == 0"];
+    let mut src = String::new();
+    for (i, c) in conds.iter().enumerate() {
+        let _ = writeln!(src, "int m{i}() {{ if ({c}) return 1; return 2; }}");
+    }
+    let mut claims = Vec::new();
+    for c in &conds {
+        claims.push(fr2_decided(place_of(&src, c), true, vec![]));
+        claims.push(fr2_decided(place_of(&src, c), false, vec![]));
+    }
+    let outs = fr2_outcomes(&src, &Declared::none(), claims);
+    for (i, c) in conds.iter().enumerate() {
+        assert!(fr2_is_proved(&outs[2 * i]), "{c} true: {:?}", outs[2 * i]);
+        assert!(!fr2_is_proved(&outs[2 * i + 1]), "{c} false: {:?}", outs[2 * i + 1]);
+    }
+}

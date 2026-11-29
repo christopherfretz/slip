@@ -4124,22 +4124,62 @@ a `Finding`.
 
 ### 11.3 Root-site discovery
 
-The trusted base finds every non-templated, statically dispatched `CallExpr` /
-`CXXMemberCallExpr` whose resolved canonical callee is uniquely named
-`shape.callee` in the translation unit (not in an anonymous namespace, and with
-exactly one canonical `FunctionDecl` of that qualified name across overloads,
-anonymous-namespace functions, template specialisations, and member-template
-instances) and whose arguments evaluate under **no** overrides to `shape.args`.
-Virtually dispatched calls are never root sites. When more than one canonical
-`FunctionDecl` in the translation unit shares `shape.callee`, claiming an
-assumed site for that callee reports `Finding(AmbiguousRootCallee)`. Each
-`RootSiteReport` lists the matched `CallExpr`'s `expr_id`, its `place`, `shape`,
-`value`, and every call inside its argument expressions (and receiver expression
-for member calls), because those calls are dropped with the root site (`08`
-§9.3 rule 4). When constructing an override value at a root site, the assumed
-value is typed by the callee's return type (with surrounding conversions applied
-by the evaluator); an out-of-range or wrong-kind assumed value is a
-`Finding(InvalidRootValue)` (`08` §7.2 rule 6).
+**What a root's name means (WP-186 FR2 W8).** A root's spelled qualified
+name `shape.callee` means what C++ qualified lookup of that name finds
+([basic.lookup.qual], [namespace.qual]) from the global namespace: each
+`::`-separated scope component names exactly one namespace or one
+non-templated class, and the last component is looked up in that scope
+together with its inline namespace set (and, conservatively, its unnamed
+namespaces). Then:
+
+- Lookup finding exactly one function (by canonical declaration) makes the
+  root name that function. Its name need not be the function's own
+  qualified name: `ns::g` names `ns::v1::g` when `v1` is an inline namespace
+  of `ns` and nothing else named `g` is found.
+- Lookup finding more than one function makes claiming an assumed site for
+  the root `Finding(AmbiguousRootCallee)`. More than one includes overloads,
+  a function together with a function template of the name, a member of an
+  inline namespace together with a same-named member of its enclosing
+  namespace, and a function brought in by a using-declaration together
+  with any other.
+- Where lookup cannot be decided exactly, the trusted base fails closed with
+  the same `Finding(AmbiguousRootCallee)`. These cases are: any
+  using-declaration of the name in the scope set (even of a single
+  function), and any using-directive in the scope set other than the
+  implicit one of an unnamed namespace (C++ consults nominated namespaces
+  only when the scope itself declares nothing of the name; the trusted base
+  does not model that rule).
+- The FR1 count of canonical `FunctionDecl`s with the qualified name
+  `shape.callee` (across overloads, unnamed-namespace functions, template
+  specialisations and member-template instances) is kept as a second fence:
+  more than one is also `Finding(AmbiguousRootCallee)`.
+
+**Root sites.** The trusted base finds every non-templated (§11.5), statically
+dispatched `CallExpr` / `CXXMemberCallExpr` whose resolved callee IS the
+unique function the root names (same canonical declaration) and whose
+arguments evaluate under **no** overrides to `shape.args`. A call is never a
+root site when any of the following holds:
+
+- it is virtually dispatched;
+- its callee has internal linkage or no linkage (a `static` function, a
+  function in or a member of a class in an unnamed namespace; FR2 SF2);
+- two declared roots of different spelled names that name this one function
+  (an `extern "C"` function declared in two namespaces) both match its
+  arguments with different values.
+
+Each `RootSiteReport` lists the matched `CallExpr`'s `expr_id`, its `place`,
+`shape` and `value`. It also lists every call inside the argument
+expressions (and the receiver expression for member calls), because those
+calls are dropped with the root site (`08` §9.3 rule 4).
+
+**Root values.** When constructing an override value at a root site, the
+assumed value is typed by the callee's return type, with surrounding
+conversions applied by the evaluator. An out-of-range or wrong-kind assumed
+value is a `Finding(InvalidRootValue)` (`08` §7.2 rule 6). This includes,
+for an unscoped enumeration without a fixed underlying type, a value
+outside its value range ([dcl.enum]/8; FR2 SF1). A return type the
+evaluator cannot represent (an integer type wider than 128 bits) makes the
+claim `NotProved(NotEvaluable)` and is never a finding.
 
 ### 11.4 Trusted-base evaluator and side-effect check
 
@@ -4156,7 +4196,17 @@ by the evaluator); an out-of-range or wrong-kind assumed value is a
   under `FENV_ACCESS ON`, `-frounding-math`, strict/trapping FP exceptions,
   directed/dynamic rounding, or `FLT_EVAL_METHOD != 0`. Mixed-signedness
   comparisons without an explicit conversion return `NotEvaluable`, and
-  `-fkiln-static-init-facts` is refused. Elsewhere the evaluator structurally
+  `-fkiln-static-init-facts` is refused. Where Kiln records no FP state for
+  an expression's scope, the unit's source text outside every skipped
+  preprocessor group is scanned for FP pragma words (`FENV_ACCESS`,
+  `FENV_ROUND`, `float_control`, `eval_method`, `clang` with `exceptions`). A
+  hit is `NotEvaluable` naming the word seen (FR2 N-a; fail closed: a word in
+  a comment counts). Integer types wider than 128 bits (`_BitInt(N)`,
+  `N > 128`, and enumerations over one) are `NotEvaluable` at every node,
+  constant and root value: they are never represented modulo 2^128 (FR2 W6).
+  A conversion to an unscoped enumeration without a fixed underlying type is
+  never given to Kiln's fold. Structurally, a value outside the enumeration's
+  value range is `NotEvaluable` ([expr.static.cast]/10). Elsewhere the evaluator structurally
   folds `!`, built-in `&&`, `||`, `?:` (short-circuiting built-ins ONLY; NEVER
   overloaded `CXXOperatorCallExpr`), `==`, `!=`, integer/enum comparisons, unary
   `+`/`-`/`~`, parens, safe casts, literals, enumerators, and constant
@@ -4173,9 +4223,33 @@ by the evaluator); an out-of-range or wrong-kind assumed value is a
 ### 11.5 Per-kind checks and outcomes
 
 Every claim returns one of `Proved(ProvedClaim)`, `Finding { reason, place }`,
-or `NotProved { reason, place }`. Any claim whose place lies inside a templated
-context (template pattern, specialisation, member template, or generic lambda)
-returns `NotProved`. `NotEvaluable`, side effects, disallowed shapes, GNU
+or `NotProved { reason, place }`.
+
+**Templated code (FR2 W7).** A place (the claim's, an assumed site's, or
+`same_value`'s landed place) is checkable only if every expression at it
+passes all three of these tests:
+
+- It was reached by the walk of a non-template declaration's body or
+  initialiser: a function body or constructor initialiser, a variable,
+  field, default-argument, bit-width or enumerator initialiser.
+- It was reached by no templated declaration's walk (a pattern, a
+  specialisation, or a member of either).
+- Neither it nor any expression ancestor, up past the claim's operator,
+  carries type, value or instantiation dependence.
+
+Otherwise the claim is `NotProved(DisallowedShape)`.
+
+- The positive set means expressions held only in types are never
+  checked, even in non-template code. Examples: template arguments, array
+  bounds, `decltype`, `noexcept`, alias targets, default template
+  arguments, base specifiers, trailing return types, requires-clauses,
+  concept definitions and deduction guides.
+- An expression Kiln built but attached to no tree at the same place
+  (for example the second lvalue-to-rvalue conversion Kiln makes on the
+  left operand of a binary operator) makes the place uncheckable too.
+- Explicit specialisations count as templated.
+
+The same rule decides which calls can be root sites (§11.3). `NotEvaluable`, side effects, disallowed shapes, GNU
 `StmtExpr` in any kept or dropped body/operand, reachable labels, coroutine
 operators, internal errors, and macros in dropped extents are ALWAYS
 `NotProved` (NEVER `Finding` and NEVER `Proved`).
