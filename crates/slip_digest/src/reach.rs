@@ -3,6 +3,7 @@
 //! `Ast::exprs` is either reached by the walk or accounted for by an explicit
 //! class; anything in no class fails closed.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use slip_kiln::kiln::ast::decl::{CtorInitKind, DeclFlags, DeclKind, FriendKind};
@@ -43,8 +44,13 @@ pub const REACH_NO_EXTENTS: Cause = Cause::Unaccounted("reach/no-extents");
 /// an include chain deeper than `MAX_INCLUDE_DEPTH`, no common inclusion,
 /// ends out of order), so no node is placed in a unit, and an unaccounted
 /// node refuses the translation unit under this cause, not under the
-/// generic [`SPELLING_UNREACHED`]. A broken locator with every node
-/// accounted refuses nothing.
+/// generic [`SPELLING_UNREACHED`]. The outward search giving up at
+/// `MAX_INCLUDE_DEPTH` for a node breaks it the same way. A broken locator
+/// places no node, so every node it would have accounted through its owner
+/// (with Rule 13 on, an orphan lookup charged to its owning unit) is
+/// unaccounted: in a real translation unit a broken locator refuses the
+/// whole TU, Rule 13 or not. It refuses nothing only when every node is
+/// accounted without an owner.
 pub const REACH_LOCATOR_BROKEN: Cause = Cause::Unaccounted("reach/locator-broken");
 
 /// The deepest include chain the reach locator follows (WP-122 FR4 N2): the
@@ -1926,7 +1932,8 @@ fn collect_unreached_raw(
         .into_iter()
         .map(|e| audit_one_unreached(&sema_ctx, written, &reached_folds, &failed_subst_spans, e))
         .collect();
-    (total_audited, out, locator.broken)
+    let broken = locator.broken || locator.gave_up.get();
+    (total_audited, out, broken)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2159,6 +2166,13 @@ struct UnitLocator {
     /// places none and every unaccounted node refuses the translation unit
     /// (WP-122 FR3 MF3), under [`REACH_LOCATOR_BROKEN`] (FR4 SF5).
     broken: bool,
+    /// The outward search for some node gave up at `MAX_INCLUDE_DEPTH`
+    /// before reaching the main file ([`Self::locate_rows`]): the node is
+    /// unplaced not because no unit holds it but because the chain could
+    /// not be followed, so its refusal is the broken locator's (WP-122 FR4
+    /// re-check e SF2), not `spelling/unreached`'s. Set during the audit,
+    /// read once after it.
+    gave_up: Cell<bool>,
 }
 
 impl UnitLocator {
@@ -2166,7 +2180,12 @@ impl UnitLocator {
         let ast = w.ast;
         let sm = w.sm;
         if !ast.decl_extents.is_on() {
-            return Self { by_file: BTreeMap::new(), by_macro: HashMap::new(), broken: false };
+            return Self {
+                by_file: BTreeMap::new(),
+                by_macro: HashMap::new(),
+                broken: false,
+                gave_up: Cell::new(false),
+            };
         }
         let mut main_by_entity: HashMap<DeclId, usize> = HashMap::new();
         let mut def_by_entity: HashMap<DeclId, usize> = HashMap::new();
@@ -2277,7 +2296,7 @@ impl UnitLocator {
         for rows in by_macro.values_mut() {
             rows.sort_by_key(|&(lo, hi, _)| (lo, hi.saturating_sub(lo)));
         }
-        Self { by_file, by_macro, broken }
+        Self { by_file, by_macro, broken, gave_up: Cell::new(false) }
     }
 
     /// The rows and offset at which `loc` is placed: the innermost macro
@@ -2311,10 +2330,14 @@ impl UnitLocator {
             }
             let inc = sm.include_loc(cur);
             if !inc.is_valid() {
-                break;
+                // The main file: no row holds the node.
+                return None;
             }
             cur = sm.expansion_loc(inc);
         }
+        // Gave up at the bound with inclusions left to follow: the node may
+        // be in a unit the search never reached (re-check e SF2).
+        self.gave_up.set(true);
         None
     }
 
@@ -5575,5 +5598,129 @@ template <class T> int c37(T t) { return (int)CAST(sizeof(make(t)) * 8, 1); }\ni
                 assert!(at[0].1 && at[0].2, "control: accepted through site-9: {ules:?}");
             });
         }
+    }
+
+    // Re-check e SF1 (kills E2, the site-9 record kept for unqualified names
+    // only; probes q2/bitint_* and q2/ei_noexcept_*): the site-9 record is the
+    // written name's location even when the name is qualified, so the orphan
+    // `UnresolvedLookupExpr` of `NA::NB::make(x)` and of `::make(x)` in a
+    // `_BitInt` width and in an explicit instantiation's `noexcept` is
+    // accepted through the site-9 arm. Clang: `sizeof(make(x))` is 4 in side
+    // A and 1 in side B, in both forms.
+    #[test]
+    fn fr4m_sf1_qualified_site9_names_are_recorded() {
+        let lib = "namespace lib { struct X {}; }\nnamespace NA { namespace NB {\n\
+template <class T> char make(T);\n#ifndef B\nint make(lib::X);\n#endif\n} }\n\
+template <class T> char make(T);\n#ifndef B\nint make(lib::X);\n#endif\nlib::X x;\n";
+        for q in ["NA::NB::", "::"] {
+            let bitint = format!("_BitInt(sizeof({q}make(x)) * 8) bi = 0;\n");
+            let ei = format!(
+                "template <class T> void g1(T) noexcept(true) {{}}\n\
+template void g1<int>(int) noexcept(sizeof({q}make(x)) >= 1);\n"
+            );
+            for body in [bitint, ei] {
+                for side in ["", "#define B 1\n"] {
+                    let src = format!("{side}{lib}{body}");
+                    let (line, text) = src
+                        .lines()
+                        .enumerate()
+                        .find(|(_, l)| l.contains(&format!("{q}make(x)")))
+                        .expect("the probed line");
+                    let col = text.find(&format!("{q}make(x)")).unwrap() + q.len() + 1;
+                    let lc = format!("{}:{col}", line + 1);
+                    parse_and_tables(&src, |input| {
+                        let ules = sema_resolved_ules(input, None);
+                        let at: Vec<_> = ules.iter().filter(|(l, _, _)| *l == lc).collect();
+                        assert!(!at.is_empty(), "{src}\n{lc}: {ules:?}");
+                        assert!(
+                            at.iter().all(|(_, p1, s)| *p1 && *s),
+                            "{src}\n{lc}: accepted through site-9: {ules:?}"
+                        );
+                        let rules = RuleTable::empty();
+                        audit(input, &opts(&rules, false))
+                            .check_accounted()
+                            .unwrap_or_else(|e| panic!("{src}\n{e:?}"));
+                    });
+                }
+            }
+        }
+    }
+
+    // Re-check e SF2 (probe q3/b_node_64): a node 64 inclusions below a
+    // declaration in the main file, whose extent the locator records. The
+    // outward search gives up at `MAX_INCLUDE_DEPTH` before reaching the
+    // main file, so the node is unplaced because the chain could not be
+    // followed: the net refuses the TU under `reach/locator-broken`, counted
+    // by `digest.reach.locator_broken`, not under `spelling/unreached`. At 63
+    // the node is placed (`fr4_n2_outward_search_follows_the_whole_include_chain`).
+    #[test]
+    fn fr4m_sf2_outward_search_giving_up_breaks_the_locator() {
+        let depth = MAX_INCLUDE_DEPTH;
+        let names: Vec<String> = (1..=depth).map(|i| format!("l{i}.inc")).collect();
+        let mut texts: Vec<String> =
+            (1..depth).map(|i| format!("#include \"l{}.inc\"\n", i + 1)).collect();
+        texts.push("f(T())\n".to_owned());
+        let main = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n\
+int other(int);\nint keep() { return other(1); }\n\
+namespace ns {\ntemplate <class T> requires (sizeof(\n#include \"l1.inc\"\n) == 1) struct S;\n}\n\
+namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n}\n";
+        let mut files: Vec<(&str, &str)> = vec![("main.cpp", main)];
+        files.extend(names.iter().map(String::as_str).zip(texts.iter().map(String::as_str)));
+        parse_files_and_tables(&files, |input| {
+            let rules = RuleTable::empty();
+            let counter = |o: &Output, name: &str| {
+                o.counters.iter().find(|c| c.name == name).map(|c| c.value)
+            };
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let rep = audit(input, &opts(&rules, false));
+            let on = crate::digest(input, &opts(&rules, true));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+            assert!(rep.locator_broken && rep.tu_wide_net, "gave up: broken");
+            let refused = refused_names(&on, REACH_LOCATOR_BROKEN);
+            assert_eq!(refused.len(), on.names.len(), "every unit: {:?}", on.causes);
+            assert!(refused_names(&on, SPELLING_UNREACHED).is_empty(), "{:?}", on.causes);
+            assert_eq!(counter(&on, "digest.reach.locator_broken"), Some(1));
+        });
+    }
+
+    // Re-check e SF3 (kills E5, the skipped `Derived` owner's unrecordable
+    // extent ignored): a bodyless declaration whose extent crosses more
+    // inclusions than `MAX_INCLUDE_DEPTH`, its unit `Derived` (skipped), still
+    // breaks the locator. Ignored, the unrecorded `Skipped` row would let the
+    // enclosing `ns` take the nodes inside it, which M3 forbids.
+    #[test]
+    fn fr4m_sf3_skipped_derived_unrecordable_extent_breaks_the_locator() {
+        let depth = 66;
+        let names: Vec<String> = (1..=depth).map(|i| format!("l{i}.inc")).collect();
+        let mut texts: Vec<String> =
+            (1..depth).map(|i| format!("#include \"l{}.inc\"\n", i + 1)).collect();
+        texts.push("template <class T>\n".to_owned());
+        let main = "int f(int);\nnamespace ns {\nint g() { return f(1); }\n\
+#include \"l1.inc\"\nrequires (sizeof(f(T())) == 4) struct S;\n}\n";
+        let mut files: Vec<(&str, &str)> = vec![("main.cpp", main)];
+        files.extend(names.iter().map(String::as_str).zip(texts.iter().map(String::as_str)));
+        parse_files_and_tables(&files, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, written_ref, output| {
+                let names: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                let all: Vec<&str> =
+                    written_ref.iter().map(|u| names.get(&u.key).copied().unwrap_or("?")).collect();
+                let is_s = |u: &Written| names.get(&u.key).is_some_and(|n| n.contains("ns::S"));
+                assert!(written_ref.iter().any(is_s), "{all:?}");
+                let mut written = written_ref.to_vec();
+                for u in &mut written {
+                    if is_s(u) {
+                        u.class = slip_model::digests::GroupClass::Derived;
+                    }
+                }
+                // Control: without `S`'s units only `S`'s extent could break it.
+                let without: Vec<Written> =
+                    written_ref.iter().filter(|u| !is_s(u)).cloned().collect();
+                assert!(!UnitLocator::build(w, &without).broken, "without S: {all:?}");
+                assert!(UnitLocator::build(w, &written).broken, "skipped: broken: {all:?}");
+            });
+        });
     }
 }
