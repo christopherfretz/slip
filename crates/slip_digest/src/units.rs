@@ -77,6 +77,9 @@ pub(crate) struct Written {
     /// unit emits unreferenced (`emitted.rs`, WP-155): `Unit::EMITTED`,
     /// part of no digest.
     pub emitted: bool,
+    /// Relaxed digest draft when `Relax` is on and at least one site fired
+    /// (`relax.rs`, WP-187).
+    pub relaxed: Option<crate::relax::RelaxedDraft>,
     /// Alternates offered by this written declaration (`ns_refs::alternates`,
     /// `spec/digest.md` §3.4, §11; WP-143): `(alt_key, alt_digest)` pairs.
     /// When two declarations write one unit `(class, file, key, digest)`,
@@ -756,26 +759,33 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let content = matches!(info(w.ast.decls.get(e).kind()).role, Role::Content(_));
     let outside = !content && outside_only(w, e);
     let read = if outside { canonical_decl(w, e) } else { w.representative(e) };
-    let (hashed, emits) = if content {
+    let (hashed, emits, relaxed) = if content {
         let h = w.content_hash(e);
-        (h, w.content_emits.get(&e).cloned().unwrap_or_default())
+        (
+            h,
+            w.content_emits.get(&e).cloned().unwrap_or_default(),
+            w.content_relaxed.get(&e).cloned(),
+        )
     } else {
         // `local::stream_source`, which numbering an owner reads from.
         let from = if outside { read } else { read_decl(w, e) };
         let saved = w.take_unit();
         w.unit.local.holder = Some(e);
         let mut s = Stream::new();
+        w.relax_begin(&s);
         w.decl_stream(&mut s, from, e);
         crate::enclosing::write(w, &mut s, e);
         // The list comes after the unit stream, whose end is `enclosing`
         // (digest-kinds §1.7, §4.4 "Spellings" item 6).
+        w.relax_mark_stream_end(&s);
         crate::own_spelling::write_unit_list(w, &mut s);
+        let relaxed = w.relax_finish(&s);
         let emits = std::mem::take(&mut w.unit.emits);
         w.unit = saved;
         #[cfg(test)]
         tests::count_read(e);
         let h = s.finish(UNIT_TAG);
-        (w.hashed(h), emits)
+        (w.hashed(h), emits, relaxed)
     };
     let (key, kind, key_cause) = match w.key(e) {
         KeyRes::Key { id, kind, cause } => (id, kind, cause),
@@ -829,6 +839,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         stays: false,
         denotes: None,
         emitted,
+        relaxed,
         alternates: Vec::new(),
     })
 }
@@ -1079,6 +1090,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        relaxed: None,
         alternates: Vec::new(),
     }
 }
