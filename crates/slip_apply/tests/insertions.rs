@@ -11,6 +11,10 @@
 
 #![forbid(unsafe_code)]
 
+#[allow(dead_code, reason = "a part of the shared helper")]
+#[path = "../../slip_kiln/tests/common/work_root.rs"]
+mod work_root;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::process::Command;
@@ -164,8 +168,8 @@ fn insert_rank_order() {
     assert_eq!(post, "// FIRST\n// SECOND\n// THIRD\nint x;\n");
 
     // Two insertions with different `at` clamped to the same copy boundary `c.lo`
-    // where `at_1 < at_2` has `rank_1 > rank_2`: apply MUST still order by `rank`
-    // rather than raw input order!
+    // where `at_1 < at_2` has `rank_1 > rank_2`: the copy keeps the root's
+    // order, by offset first (FR3, SF-D; `rank` orders one offset only).
     let pre2 = "  int x;\nSLOT\n";
     let slot_lo = pre2.find("SLOT").unwrap() as u64;
     let slot_hi = slot_lo + 4;
@@ -185,7 +189,20 @@ fn insert_rank_order() {
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
     let p2 = post2.find("// RANK_2").unwrap();
     let p10 = post2.find("// RANK_10").unwrap();
-    assert!(p2 < p10, "rank 2 must precede rank 10 in copy: {post2:?}");
+    assert!(p10 < p2, "offset 0 must precede offset 1 in the copy: {post2:?}");
+    let (set3, id3, mem3) = make_set(
+        b"/src/b.cc",
+        pre2.as_bytes(),
+        vec![],
+        vec![
+            ins(0, Side::Before, 10, (2, 5), lit("// RANK_10")),
+            ins(1, Side::Before, 2, (2, 5), lit("// RANK_2")),
+        ],
+    );
+    let root = String::from_utf8(build(&set3, id3, &mem3).unwrap().blobs[0].1.clone()).unwrap();
+    assert_eq!(root, "  // RANK_10\n  // RANK_2\n  int x;\nSLOT\n");
+    // The copy starts after the indentation, which it does not hold.
+    assert_eq!(post2, "  // RANK_10\n  // RANK_2\nint x;\n\n");
 }
 
 /// WP-174 named test: `insert-travels-with-copy` (also kills mutation 4).
@@ -393,8 +410,7 @@ fn insert_patch_form() {
 
     // Apply with `patch -p0` if installed and check exact post-image bytes.
     if Command::new("patch").arg("--version").output().is_ok() {
-        let dir = std::env::var_os("SLIP_TEST_ROOT")
-            .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+        let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("wp174-patch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
@@ -638,7 +654,7 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
     );
     let built_base = build(&set_base, id_base, &mem_base).unwrap();
     let post_base = String::from_utf8(built_base.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_base, "aa zz cc;\naa \nINS\nzz cc;\nYY;\n");
+    assert_eq!(post_base, "aa zz cc;\naa\nINS\n zz cc;\nYY;\n");
     assert_eq!(built_base.overlay.spellings.len(), 1);
     let ob = built_base.overlay.spellings[0];
     assert_eq!(&post_base[ob.lo as usize..ob.hi as usize], "INS");
@@ -656,7 +672,7 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
     );
     let built_x = build(&set_x, id_x, &mem_x).unwrap();
     let post_x = String::from_utf8(built_x.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_x, "aa zz cc;\naa \nINS\nzz cc;\nINS\nbb;\n");
+    assert_eq!(post_x, "aa zz cc;\naa\nINS\n zz cc;\nINS\nbb;\n");
     let ob_ranges: Vec<(usize, usize, Digest)> =
         built_x.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize, o.key)).collect();
     let text_ranges: Vec<(usize, usize, Digest)> =
@@ -952,7 +968,9 @@ fn insert_expansion_after_code_breaks_line() {
     let built2 = build(&set2, id2, &mem2).unwrap();
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
     assert!(!post2.contains("x = g;"), "must break line before `g;`: {post2:?}");
-    assert_eq!(post2, "x = \ng;\nfoo;\n");
+    // The space before `foo` stays before it (FR3: the white space ending the
+    // line before an insertion moves after it, at the root as in a copy).
+    assert_eq!(post2, "x =\ng;\n foo;\n");
 
     // 3. Nested copy chain spliced after code propagates leading_insert_eol.
     let pre3 = "foo;\nx = BAR;\n";
@@ -968,7 +986,7 @@ fn insert_expansion_after_code_breaks_line() {
     );
     let built3 = build(&set3, id3, &mem3).unwrap();
     let post3 = String::from_utf8(built3.blobs[0].1.clone()).unwrap();
-    assert_eq!(post3, "h\nfoo;\nx = \nh\nfoo;;\n");
+    assert_eq!(post3, "h\nfoo;\nx =\nh\n foo;;\n");
     let ob_ranges: Vec<(usize, usize)> =
         built3.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize)).collect();
     let h_ranges: Vec<(usize, usize)> =
@@ -2252,4 +2270,699 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
         let post = String::from_utf8(build(&set, id, &mem).unwrap().blobs[0].1.clone()).unwrap();
         assert_eq!(post, "  G;\n   \t\n  int x;\n");
     }
+}
+
+// ===================================================================
+// WP-174 fix round 3: one line structure for the root and every copy.
+//
+// The bug class: an insertion whose line structure differs between the
+// root path and a copy path, so that clang reads the two images
+// differently. Each test builds the root image (insertions only) and the
+// same insertions reached through identity copies cut at the shapes that
+// broke it, asserts the images and their obligations are byte-identical,
+// that every insertion starts a logical line of its own (an independent
+// reader of splices, as clang and Kiln read them), and that clang 19
+// accepts the image, which it does not when an insertion is joined to the
+// line before it.
+// ===================================================================
+
+const CLANG: &str = "clang++-19";
+
+/// A post-image and its obligations `(lo, hi, key)`.
+type Fr3Image = (Vec<u8>, Vec<(u64, u64, Digest)>);
+
+/// The post-image of file `of` and its obligations.
+fn fr3_image(
+    files: &[(&[u8], &[u8])],
+    edits: Vec<Edit>,
+    inss: Vec<InsertEdit>,
+    of: usize,
+) -> Result<Fr3Image, ApplyError> {
+    let (set, id, mem) = make_multi_set(files, edits, inss);
+    let built = build(&set, id, &mem)?;
+    let ofile = built
+        .overlay
+        .files
+        .iter()
+        .position(|f| f.path == files[of].0)
+        .expect("the file has an edit or an insertion");
+    let content = built.overlay.files[ofile].post.content;
+    let post = built.blobs.iter().find(|(c, _)| *c == content).unwrap().1.clone();
+    let spells = built
+        .overlay
+        .spellings
+        .iter()
+        .filter(|o| o.file == ofile as u64)
+        .map(|o| (o.lo, o.hi, o.key))
+        .collect();
+    Ok((post, spells))
+}
+
+/// Identity copies, one per range: `[lo, hi)` replaced by a copy of itself.
+fn fr3_nest(file: u64, ranges: &[(u64, u64)]) -> Vec<Edit> {
+    ranges
+        .iter()
+        .map(|&(lo, hi)| rep_in(file, lo, hi, vec![Piece::Copy(Place { file, lo, hi })]))
+        .collect()
+}
+
+/// A spelled piece keyed by `k`.
+fn fr3_sp(k: u8, text: &str) -> Vec<Piece> {
+    vec![Piece::Spelled { key: d(k), text: text.as_bytes().to_vec() }]
+}
+
+/// Whether a byte at `b.len()` starts a logical line (only white space
+/// since the last line ending no splice takes), for clang (which pairs
+/// `\n\r` after a backslash) and for Kiln (lone `\r`), both with
+/// trigraphs on. Independent of `slip_apply`'s own test.
+fn fr3_at_line_start(b: &[u8]) -> bool {
+    [true, false].iter().all(|&clang| {
+        let (mut i, mut bol) = (0, true);
+        while i < b.len() {
+            let after = if b[i] == b'\\' {
+                Some(i + 1)
+            } else if b[i..].starts_with(b"??/") {
+                Some(i + 3)
+            } else {
+                None
+            };
+            if let Some(a) = after {
+                let mut q = a;
+                while q < b.len() && matches!(b[q], b' ' | b'\t' | 0x0b | 0x0c) {
+                    q += 1;
+                }
+                if q < b.len() && matches!(b[q], b'\n' | b'\r') {
+                    let pair = q + 1 < b.len()
+                        && ((b[q] == b'\r' && b[q + 1] == b'\n')
+                            || (clang && b[q] == b'\n' && b[q + 1] == b'\r'));
+                    i = q + 1 + usize::from(pair);
+                    continue;
+                }
+            }
+            match b[i] {
+                b'\n' | b'\r' => bol = true,
+                b' ' | b'\t' | 0x0b | 0x0c => {}
+                _ => bol = false,
+            }
+            i += 1;
+        }
+        bol
+    })
+}
+
+/// Every occurrence of each text in `post` starts a logical line.
+fn fr3_own_lines(name: &str, post: &[u8], texts: &[&str]) {
+    for t in texts {
+        let t = t.as_bytes();
+        let hits: Vec<usize> = (0..post.len()).filter(|&i| post[i..].starts_with(t)).collect();
+        assert!(
+            !hits.is_empty(),
+            "{name}: {:?} not in {:?}",
+            String::from_utf8_lossy(t),
+            String::from_utf8_lossy(post)
+        );
+        for i in hits {
+            assert!(
+                fr3_at_line_start(&post[..i]),
+                "{name}: {:?} joined to the line before it in {:?}",
+                String::from_utf8_lossy(t),
+                String::from_utf8_lossy(post)
+            );
+        }
+    }
+}
+
+/// The root image of `pre` with `inss`, and the same through each wrapping
+/// of identity copies: byte-identical images, identical obligations, each
+/// at exactly its spelled text, and each insertion's text on a line of its
+/// own. Returns the root image.
+fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) -> Vec<u8> {
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre)];
+    let (root, root_spells) = fr3_image(files, vec![], inss.to_vec(), 0)
+        .unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+    let mut texts = Vec::new();
+    let mut want_spells = 0;
+    for ie in inss {
+        for p in &ie.pieces {
+            match p {
+                Piece::Literal(b) => texts.push(String::from_utf8(b.clone()).unwrap()),
+                Piece::Spelled { text, .. } => {
+                    texts.push(String::from_utf8(text.clone()).unwrap());
+                    want_spells += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(root_spells.len(), want_spells, "{name}: root obligations");
+    for &(lo, hi, key) in &root_spells {
+        let text = inss
+            .iter()
+            .flat_map(|ie| &ie.pieces)
+            .find_map(|p| match p {
+                Piece::Spelled { key: k, text } if *k == key => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(root[lo as usize..hi as usize], text[..], "{name}: obligation range");
+    }
+    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    fr3_own_lines(name, &root, &text_refs);
+    for (w, edits) in wraps.iter().enumerate() {
+        let (post, spells) = fr3_image(files, edits.clone(), inss.to_vec(), 0)
+            .unwrap_or_else(|e| panic!("{name}: wrap {w}: {e:?}"));
+        assert_eq!(
+            String::from_utf8_lossy(&post),
+            String::from_utf8_lossy(&root),
+            "{name}: wrap {w} {:?} differs from the root",
+            edits.iter().map(|e| (e.lo, e.hi)).collect::<Vec<_>>()
+        );
+        assert_eq!(spells, root_spells, "{name}: wrap {w}: obligations");
+    }
+    root
+}
+
+/// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
+/// directory of their own accepts the program. Skipped, saying so, without
+/// clang (unless `SLIP_REQUIRE_ALL=1`).
+fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
+    if Command::new(CLANG).arg("--version").output().is_err() {
+        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
+        return;
+    }
+    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("wp174-fr3-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (path, bytes) in files {
+        std::fs::write(dir.join(path), bytes).unwrap();
+    }
+    let out = Command::new(CLANG)
+        .args(["-fsyntax-only", "-Wno-backslash-newline-escape", "-Wno-trigraphs"])
+        .args(args)
+        .arg(files[0].0)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{name}: {CLANG} {args:?} refuses {:?}:\n{}",
+        String::from_utf8_lossy(files[0].1),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn fr3_find(pre: &str, needle: &str) -> u64 {
+    pre.find(needle).unwrap_or_else(|| panic!("{needle:?} in {pre:?}")) as u64
+}
+
+/// FR3 SF-A (and the depth-3 variant): a copy that starts at the line
+/// ending of a backslash-newline, LF, CRLF and a cut between `\r` and
+/// `\n`, at depth 1, 2 and 3, writes the insertion bound to the next line's
+/// first token as the root does: on a line of its own, never spliced to
+/// the line before.
+#[test]
+fn fr3_copy_from_splice_newline_matches_root() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a = 1; \\{eol}int b = 2;{eol}int c = G + b;{eol}");
+        let tok = fr3_find(&pre, "int b");
+        let hi = fr3_find(&pre, "int c");
+        let inss = vec![ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0x51, "#define G 2"))];
+        let bs = fr3_find(&pre, "\\");
+        // The copy starts at the line ending: its `\r`, and, in CRLF, its `\n`.
+        let starts: Vec<u64> = if eol == "\n" { vec![bs + 1] } else { vec![bs + 1, bs + 2] };
+        for lo in starts {
+            let wraps = vec![
+                fr3_nest(0, &[(lo, hi)]),
+                fr3_nest(0, &[(0, hi), (lo, hi)]),
+                fr3_nest(0, &[(lo, hi), (lo, tok + 3)]),
+                fr3_nest(0, &[(0, hi), (lo, hi), (lo, tok + 3)]),
+            ];
+            let name = format!("splice-copy-from-{lo}-{}", eol.len());
+            let root = fr3_same(&name, pre.as_bytes(), &inss, &wraps);
+            assert_eq!(
+                String::from_utf8(root.clone()).unwrap(),
+                format!(
+                    "int a = 1; \\{eol}{eol}#define G 2{eol}int b = 2;{eol}int c = G + b;{eol}"
+                )
+            );
+            fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 SF-B and the form-feed/vertical-tab variant: a backslash, then
+/// `[ \t\f\v]+`, then a line ending is a splice (clang and Kiln read one),
+/// before a lone insertion and inside a run, LF and CRLF, at the root and
+/// through copies cut after the backslash and at the line ending.
+#[test]
+fn fr3_spaced_splice_is_a_splice() {
+    for ws in [" ", " \t ", "\x0c", "\x0b", "\t\x0c "] {
+        for eol in ["\n", "\r\n"] {
+            let pre = format!("int a = 1; \\{ws}{eol}int b = 2;{eol}int c = G + H + b;{eol}");
+            let tok = fr3_find(&pre, "int b");
+            let hi = fr3_find(&pre, "int c");
+            let bs = fr3_find(&pre, "\\");
+            let nl = bs + 1 + ws.len() as u64;
+            let lone = vec![
+                ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0x52, "#define G 2")),
+                ins(tok, Side::Before, 1, (tok, tok + 3), fr3_sp(0x53, "#define H 3")),
+            ];
+            let wraps = vec![
+                fr3_nest(0, &[(bs + 1, hi)]),
+                fr3_nest(0, &[(nl, hi)]),
+                fr3_nest(0, &[(0, hi), (bs + 1, hi)]),
+            ];
+            let name = format!("spaced-splice-{}-{}", ws.escape_debug(), eol.len());
+            let root = fr3_same(&name, pre.as_bytes(), &lone, &wraps);
+            fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+            // Inside a run: the first insertion of two ends in a spaced splice.
+            let pre2 = format!("int b = 2;{eol}int c = G + H + b;{eol}");
+            let c2 = fr3_find(&pre2, "int c");
+            let run = vec![
+                ins(
+                    c2,
+                    Side::Before,
+                    0,
+                    (c2, c2 + 3),
+                    fr3_sp(0x54, &format!("int s = 1; // t \\{ws}")),
+                ),
+                ins(c2, Side::Before, 1, (c2, c2 + 3), fr3_sp(0x55, "#define G 2")),
+                ins(c2, Side::Before, 2, (c2, c2 + 3), fr3_sp(0x56, "#define H s")),
+            ];
+            let end2 = c2 + 5;
+            let root2 = fr3_same(
+                &format!("{name}-run"),
+                pre2.as_bytes(),
+                &run,
+                &[fr3_nest(0, &[(c2, end2)]), fr3_nest(0, &[(0, end2), (c2, end2)])],
+            );
+            fr3_clang(&format!("{name}-run"), &[("a.cc", &root2)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 SF-C (picked: an extra line ending, not a refusal): when the text of
+/// the last insertion of a run, or of a lone one, ends in `\` (with or
+/// without white space after it), a line ending follows it and a second
+/// one closes the splice, so the bound token's line is not joined to it;
+/// at the start of a line, after code, as an `after` insertion just before
+/// a line ending (where the line ending is otherwise left out), LF and
+/// CRLF, at the root and in copies, all identical.
+#[test]
+fn fr3_splice_after_last_insertion_is_closed() {
+    for eol in ["\n", "\r\n"] {
+        for tail in ["\\", "\\ ", "\\\t\x0c"] {
+            let tag = format!("{}-{}", tail.len(), eol.len());
+            // Lone, at the start of a line.
+            let pre = format!("int b = 2;{eol}int c = b;{eol}int d = c + s;{eol}");
+            let c = fr3_find(&pre, "int c");
+            let lone = vec![ins(
+                c,
+                Side::Before,
+                0,
+                (c, c + 3),
+                fr3_sp(0x61, &format!("int s = 1; // tail {tail}")),
+            )];
+            let hi = fr3_find(&pre, "int d");
+            let root = fr3_same(
+                &format!("last-lone-{tag}"),
+                pre.as_bytes(),
+                &lone,
+                &[fr3_nest(0, &[(c, hi)]), fr3_nest(0, &[(0, hi), (c, hi)])],
+            );
+            fr3_clang(&format!("last-lone-{tag}"), &[("a.cc", &root)], &["-std=c++20"]);
+            // The last of a run, after code.
+            let pre = format!("int b = 2; int c = b;{eol}int d = c + s + t;{eol}");
+            let c = fr3_find(&pre, "int c");
+            let run = vec![
+                ins(c, Side::Before, 0, (c, c + 3), fr3_sp(0x62, "int t = 0;")),
+                ins(
+                    c,
+                    Side::Before,
+                    1,
+                    (c, c + 3),
+                    fr3_sp(0x63, &format!("int s = 1; // tail {tail}")),
+                ),
+            ];
+            let hi = fr3_find(&pre, "int d");
+            let root = fr3_same(
+                &format!("last-run-{tag}"),
+                pre.as_bytes(),
+                &run,
+                &[fr3_nest(0, &[(c, hi)]), fr3_nest(0, &[(0, c + 3)])],
+            );
+            fr3_clang(&format!("last-run-{tag}"), &[("a.cc", &root)], &["-std=c++20"]);
+            // An `after` insertion just before a line ending.
+            let pre = format!("int b = 2;{eol}int c = b;{eol}int d = c + s;{eol}");
+            let semi = fr3_find(&pre, ";");
+            let after = vec![ins(
+                semi + 1,
+                Side::After,
+                0,
+                (semi, semi + 1),
+                fr3_sp(0x64, &format!("int s = 1; // tail {tail}")),
+            )];
+            let root = fr3_same(
+                &format!("last-after-{tag}"),
+                pre.as_bytes(),
+                &after,
+                &[fr3_nest(0, &[(0, semi + 1)]), fr3_nest(0, &[(0, fr3_find(&pre, "int d"))])],
+            );
+            fr3_clang(&format!("last-after-{tag}"), &[("a.cc", &root)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 SF-D: a copy keeps the root's order, `(at, side, rank)`, when two
+/// insertions at different offsets bound to one token clamp to one offset
+/// of the copy (the use after the definition).
+#[test]
+fn fr3_copy_keeps_root_order_across_clamped_offsets() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("  int b = 2;{eol}int c = s62 + b;{eol}");
+        let inss = vec![
+            ins(0, Side::Before, 1, (2, 5), fr3_sp(0x71, "#define G 1")),
+            ins(2, Side::Before, 0, (2, 5), fr3_sp(0x72, "int s62 = G;")),
+        ];
+        let end = fr3_find(&pre, ";") + 1;
+        let root = fr3_same(
+            &format!("order-{}", eol.len()),
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(2, end)]), fr3_nest(0, &[(1, end), (2, 5)]), fr3_nest(0, &[(2, 5)])],
+        );
+        assert_eq!(
+            String::from_utf8(root.clone()).unwrap(),
+            format!("  #define G 1{eol}  int s62 = G;{eol}  int b = 2;{eol}int c = s62 + b;{eol}")
+        );
+        fr3_clang(&format!("order-{}", eol.len()), &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 N-1: an `after` insertion at a copy's end, just before a line
+/// ending, gets no extra blank line in the copy (the line ending after the
+/// copy ends its line, as at the root); also at the end of a file.
+#[test]
+fn fr3_after_at_copy_end_before_line_end_matches_root() {
+    let pre = "  aa;\n  bb;\n";
+    let inss = vec![ins(5, Side::After, 0, (4, 5), fr3_sp(0x81, "G1;"))];
+    let root = fr3_same(
+        "after-at-copy-hi",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(2, 5)]), fr3_nest(0, &[(0, 5), (2, 5)])],
+    );
+    assert_eq!(root, b"  aa;\n  G1;\n  bb;\n");
+    for pre in ["int b = 2;\n", "int b = 2;\r\n", "int b = 2;"] {
+        let inss = vec![ins(10, Side::After, 0, (9, 10), fr3_sp(0x82, "int s5c = b;"))];
+        let root = fr3_same(
+            &format!("eof-{}", pre.len()),
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(0, 10)]), fr3_nest(0, &[(4, 10)])],
+        );
+        fr3_clang(&format!("eof-{}", pre.len()), &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 N-2: white space placement is the root's when a copy that begins
+/// with white space follows code, and when an insertion's offset lies in
+/// the white space before the copy (the `[ \t]*` ending the line before an
+/// insertion moves after it, wherever in that white space the insertion
+/// lands).
+#[test]
+fn fr3_copy_starting_with_space_after_code_matches_root() {
+    let pre = "  bb ) ;\n  cc;\n";
+    let inss = vec![ins(5, Side::Before, 0, (5, 6), fr3_sp(0x91, "Q1z;"))];
+    let root = fr3_same(
+        "space-copy-after-code",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(4, 15), (4, 5)]), fr3_nest(0, &[(4, 8)]), fr3_nest(0, &[(5, 8)])],
+    );
+    assert_eq!(root, b"  bb\n  Q1z;\n ) ;\n  cc;\n");
+    // The offset before the white space, the copy after it.
+    let pre = "int a = 1;  int b = a;\nint c = s + b;\n";
+    let b = fr3_find(pre, "int b");
+    let inss = vec![ins(10, Side::Before, 0, (b, b + 3), fr3_sp(0x92, "int s = 2;"))];
+    let root = fr3_same(
+        "at-before-copy-lo",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(b, b + 10)]), fr3_nest(0, &[(11, b + 10)])],
+    );
+    fr3_clang("at-before-copy-lo", &[("a.cc", &root)], &["-std=c++20"]);
+}
+
+/// FR3 variant: a splice inside a macro argument before the bound token;
+/// the copies start at the splice's line ending.
+#[test]
+fn fr3_splice_in_macro_argument() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!(
+            "#define ID(...) __VA_ARGS__{eol}constexpr int v = ID(1 + \\{eol}2);{eol}static_assert(v == 2, \"\");{eol}"
+        );
+        let two = fr3_find(&pre, "2);");
+        let bs = fr3_find(&pre, "\\");
+        let inss = vec![ins(two, Side::Before, 0, (two, two + 1), fr3_sp(0xa1, "3 -"))];
+        let end = two + 2;
+        let root = fr3_same(
+            &format!("macro-arg-{}", eol.len()),
+            pre.as_bytes(),
+            &inss,
+            &[
+                fr3_nest(0, &[(bs + 1, end)]),
+                fr3_nest(0, &[(bs + 1, end), (bs + 1, two + 1)]),
+                fr3_nest(0, &[(fr3_find(&pre, "ID(1"), end), (bs + 1, two + 1)]),
+            ],
+        );
+        fr3_clang(&format!("macro-arg-{}", eol.len()), &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variant: a splice at the end of a header reached through
+/// `#include`, with an `after` insertion at the header's end; the header's
+/// own post-image and its copy into another file are the same text.
+#[test]
+fn fr3_splice_at_end_of_included_file() {
+    for eol in ["\n", "\r\n"] {
+        let h = format!("int a = 1;{eol}int b = a; \\{eol}");
+        let main = format!("namespace n {{{eol}SLOT{eol}}}{eol}int d = n::c + n::b;{eol}");
+        let semi = fr3_find(&h, "a;") + 1;
+        let end = h.len() as u64;
+        let slot = fr3_find(&main, "SLOT");
+        let inss =
+            vec![ins_in(0, end, Side::After, 0, (semi, semi + 1), fr3_sp(0xb1, "int c = b;"))];
+        let files: &[(&[u8], &[u8])] =
+            &[(b"/src/h.h", h.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+        let edits =
+            vec![rep_in(1, slot, slot + 4, vec![Piece::Copy(Place { file: 0, lo: 0, hi: end })])];
+        let (hpost, hspells) = fr3_image(files, edits.clone(), inss.clone(), 0).unwrap();
+        let (mpost, mspells) = fr3_image(files, edits, inss, 1).unwrap();
+        let hs = String::from_utf8(hpost.clone()).unwrap();
+        assert_eq!(hs, format!("int a = 1;{eol}int b = a; \\{eol}{eol}int c = b;{eol}"));
+        assert_eq!(
+            String::from_utf8(mpost.clone()).unwrap(),
+            format!("namespace n {{{eol}{hs}{eol}}}{eol}int d = n::c + n::b;{eol}")
+        );
+        let shift = slot;
+        assert_eq!(hspells.len(), 1);
+        assert_eq!(mspells, vec![(hspells[0].0 + shift, hspells[0].1 + shift, hspells[0].2)]);
+        fr3_own_lines("include-end", &hpost, &["int c = b;"]);
+        fr3_clang(
+            &format!("include-h-{}", eol.len()),
+            &[
+                ("a.cc", format!("#include \"h.h\"{eol}int d = c + b;{eol}").as_bytes()),
+                ("h.h", &hpost),
+            ],
+            &["-std=c++20"],
+        );
+        fr3_clang(&format!("include-main-{}", eol.len()), &[("main.cc", &mpost)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variant: `??/` then a line ending is a splice when trigraphs are on
+/// (C++14 with `-trigraphs`; Kiln has the option), and only text when they
+/// are off (C++17 and later); apply does not know which, so it closes the
+/// line either way, and both readings put the insertion on a line of its
+/// own.
+#[test]
+fn fr3_trigraph_splice() {
+    for eol in ["\n", "\r\n"] {
+        let pre =
+            format!("int b = 2;{eol}int a = 1; // c ??/{eol}int c = 3;{eol}int d = G + b;{eol}");
+        let c = fr3_find(&pre, "int c");
+        let hi = fr3_find(&pre, "int d");
+        let q = fr3_find(&pre, "??/");
+        let inss = vec![ins(c, Side::Before, 0, (c, c + 3), fr3_sp(0xc1, "#define G 2"))];
+        let name = format!("trigraph-{}", eol.len());
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(q + 3, hi)]), fr3_nest(0, &[(0, hi), (q + 3, hi)])],
+        );
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++14", "-trigraphs"]);
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variant: a copy that starts in the middle of one CRLF (at its `\n`)
+/// and ends in the middle of another (before its `\n`), with insertions
+/// before the next line's token and after the last token.
+#[test]
+fn fr3_copy_cut_mid_crlf_at_both_ends() {
+    let pre = "int a = 1; \\\r\nint b = 2;\r\nint c = G + b + t;\r\n";
+    let tok = fr3_find(pre, "int b");
+    let semi = fr3_find(pre, "2;") + 1;
+    let lo = fr3_find(pre, "\\") + 2;
+    let hi = semi + 2;
+    for at_after in [semi + 1, semi + 2] {
+        let inss = vec![
+            ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0xd1, "#define G 2")),
+            ins(at_after, Side::After, 0, (semi, semi + 1), fr3_sp(0xd2, "int t = 0;")),
+        ];
+        let name = format!("mid-crlf-{at_after}");
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[
+                fr3_nest(0, &[(lo, hi)]),
+                fr3_nest(0, &[(0, hi), (lo, hi)]),
+                fr3_nest(0, &[(lo - 1, hi + 1), (lo, hi)]),
+            ],
+        );
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variants: two runs meeting at one offset (an `after` insertion
+/// ending a copy and a `before` one starting the next), and `before` and
+/// `after` insertions at one offset at the root and in one copy.
+#[test]
+fn fr3_runs_meeting_at_one_offset() {
+    for eol in ["\n", "\r\n"] {
+        for gap in ["", " "] {
+            let pre = format!("int a = 1;{gap}int b = 2;{eol}int c = s1 + s2 + b;{eol}");
+            let m = fr3_find(&pre, "int b");
+            let semi = fr3_find(&pre, ";");
+            let at = semi + 1;
+            let end = fr3_find(&pre, "2;") + 2;
+            let inss = vec![
+                ins(at, Side::After, 0, (semi, semi + 1), fr3_sp(0xe1, "int s1 = a;")),
+                ins(at, Side::Before, 0, (m, m + 3), fr3_sp(0xe2, "int s2 = 3;")),
+            ];
+            let split = vec![rep(
+                0,
+                end,
+                vec![
+                    Piece::Copy(Place { file: 0, lo: 0, hi: at }),
+                    Piece::Copy(Place { file: 0, lo: at, hi: end }),
+                ],
+            )];
+            let name = format!("meet-{}-{}", gap.len(), eol.len());
+            let root = fr3_same(
+                &name,
+                pre.as_bytes(),
+                &inss,
+                &[
+                    split,
+                    fr3_nest(0, &[(0, at), (at, end)]),
+                    fr3_nest(0, &[(0, end)]),
+                    fr3_nest(0, &[(0, end), (semi, m + 3)]),
+                ],
+            );
+            fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 variant: an insertion whose own bytes hold a splice in the middle
+/// (a directive continued on a second line, and a declaration split by a
+/// CRLF splice) is written as given, at the root and in copies.
+#[test]
+fn fr3_insertion_with_inner_splice() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a = 1; \\{eol}int b = 2;{eol}int c = G + s + b;{eol}");
+        let tok = fr3_find(&pre, "int b");
+        let hi = fr3_find(&pre, "int c");
+        let inss = vec![
+            ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0xf1, "#define G \\\n  2")),
+            ins(tok, Side::Before, 1, (tok, tok + 3), fr3_sp(0xf2, "int s = 1 + \\\r\n 1;")),
+        ];
+        let name = format!("inner-splice-{}", eol.len());
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(tok - eol.len() as u64, hi)]), fr3_nest(0, &[(0, hi), (tok, hi)])],
+        );
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 (SF-B in the directive check, the lone `\r`, and `??/`): a directive
+/// continued by a spaced splice, by `\` and a lone `\r`, or by `??/` (under
+/// trigraphs, which apply cannot rule out), and a directive after a lone
+/// `\r`, are directives for the check: an insertion inside one, or with
+/// one between it and its token, is refused.
+#[test]
+fn fr3_directive_continuations_refused() {
+    let cases: &[(&str, &str, bool)] = &[
+        ("spaced", "#define A 1 \\ \nint b = 2;\n", true),
+        ("spaced-crlf", "#define A 1 \\\t\r\nint b = 2;\r\n", true),
+        ("lone-cr-splice", "#define A 1 \\\rint b = 2;\n", true),
+        ("trigraph", "#define A 1 ??/\nint b = 2;\n", true),
+        ("after-lone-cr", "int a;\r#define A 1\nint b = 2;\n", false),
+    ];
+    for &(name, pre, inside) in cases {
+        let tok = fr3_find(pre, "int b");
+        let at = if inside { tok } else { 6 };
+        let inss = vec![ins(at, Side::Before, 0, (tok, tok + 3), lit("int s;"))];
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        match fr3_image(files, vec![], inss, 0) {
+            Err(ApplyError::Invalid(m)) => assert!(m.contains("directive"), "{name}: {m}"),
+            other => panic!("{name}: not refused: {other:?}"),
+        }
+    }
+    // Controls: the same shapes with nothing continued are accepted.
+    for pre in ["#define A 1\nint b = 2;\n", "#define A 1 ?? /\nint b = 2;\n"] {
+        let tok = fr3_find(pre, "int b");
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        fr3_image(files, vec![], vec![ins(tok, Side::Before, 0, (tok, tok + 3), lit("int s;"))], 0)
+            .unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
+    }
+}
+
+/// FR3 N-3: `Layout::landings` and `Layout::for_each_spelled` refuse a
+/// layout with insertions, as the free `landings` does, and call nothing.
+#[test]
+fn fr3_layout_landings_refuse_insertions() {
+    let pre = "int a;\nint b = foo(x);\n";
+    let foo = fr3_find(pre, "foo");
+    let (set, _, _) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(foo, foo + 3, fr3_sp(1, "bar"))],
+        vec![ins(0, Side::Before, 0, (0, 3), lit("g;"))],
+    );
+    let lay = layout(&set).unwrap();
+    assert!(matches!(lay.landings(), Err(LayoutError::Invalid(m)) if m.contains("insertions")));
+    let mut called = false;
+    let r = lay.for_each_spelled(|_| called = true);
+    assert!(matches!(r, Err(LayoutError::Invalid(m)) if m.contains("insertions")));
+    assert!(!called);
+    assert!(matches!(landings(&set), Err(LayoutError::Invalid(m)) if m.contains("insertions")));
+    // Without insertions both answer.
+    let (set, _, _) =
+        make_set(b"/src/a.cc", pre.as_bytes(), vec![rep(foo, foo + 3, fr3_sp(1, "bar"))], vec![]);
+    let lay = layout(&set).unwrap();
+    assert_eq!(lay.landings().unwrap().spelled.len(), 1);
+    let mut n = 0;
+    lay.for_each_spelled(|_| n += 1).unwrap();
+    assert_eq!(n, 1);
 }

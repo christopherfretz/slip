@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use slip_model::edits::{KeyId, Piece, Side};
+use slip_model::editset::InsertEdit;
 use slip_model::landings::{Layout, POST_MAX};
 
 use crate::ApplyError;
@@ -22,33 +23,59 @@ use crate::build::read_checked;
 /// Spelled text that landed: `[lo, hi)` in the bytes it is part of, and its key.
 pub(crate) type Landing = (u64, u64, KeyId);
 
-/// An expansion, or the text of a range: its bytes and (when insertions are
-/// present) its landings, ascending.
+/// An expansion, or the text of a range: its bytes, (when insertions are
+/// present) its landings, ascending, and the marks of the runs of insertions
+/// written in it.
+///
+/// The bytes of an expansion hold no line structure of its own around an
+/// insertion: each insertion is its bound token's indentation and its text,
+/// and [`Mark`]s say where each run of insertions and each insertion of it
+/// starts and ends. The line breaks around them, and the indentation moved
+/// past them, are decided once, by [`settle`], over the post-image's whole
+/// bytes, so an insertion is written alike whether its file's own text or a
+/// copy (at any depth, cut anywhere) reaches it (WP-174 decision 7, fix
+/// round 3).
 #[derive(Debug, Default)]
 pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
-    /// When an expansion begins with an insertion (no `\n` and no non-whitespace
-    /// byte before that first insertion in the expansion buffer), `(eol, split)`
-    /// where `eol` is the line ending to prepend if spliced onto a line that
-    /// already has code (or follows a backslash-newline splice), and `split` is
-    /// the byte offset in `bytes` immediately after the leading insertion batch
-    /// where any displaced leading `[ \t]*` from the enclosing line is restored.
-    pub leading_insert: Option<(&'static [u8], usize)>,
+    marks: Vec<(usize, Mark)>,
 }
 
-/// Returns `true` when the line beginning at `line_start` is a continuation of
-/// the preceding physical line via a C/C++ backslash-newline splice (`\\\n` or
-/// `\\\r\n`).
-fn preceded_by_line_splice(bytes: &[u8], line_start: usize) -> bool {
-    if line_start == 0 {
-        return false;
+/// A line-structure mark at an offset of an expansion's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// A run of insertions at one offset starts; the line ending of its
+    /// first insertion's bound token's line.
+    Open(&'static [u8]),
+    /// An insertion of the run starts (its indentation follows).
+    Item,
+    /// That insertion ends; the line ending of its bound token's line.
+    End(&'static [u8]),
+    /// The run ends.
+    Close,
+}
+
+/// Whether text written after `bytes` would continue the last line of
+/// `bytes` through a line splice (`spec/edits.md` §7.1): after at most one
+/// line ending (`\n`, `\r`, `\r\n` or `\n\r`), `bytes` ends in a `\\` or a
+/// `??/` followed by `[ \t\f\v]*`. Clang and Kiln both read `\\`, then
+/// horizontal white space, then a line ending as a splice (clang warns);
+/// `??/` is one when trigraphs are on, and apply does not know whether
+/// they are, so it counts as one. The line ending is any of clang's
+/// (which pairs `\n\r` as well as `\r\n` after a backslash) and Kiln's
+/// (which reads a lone `\r` as one).
+pub(crate) fn splice_open(bytes: &[u8]) -> bool {
+    let mut i = bytes.len();
+    match bytes {
+        [.., b'\r', b'\n'] | [.., b'\n', b'\r'] => i -= 2,
+        [.., b'\n' | b'\r'] => i -= 1,
+        _ => {}
     }
-    let mut prev = line_start - 1;
-    if prev > 0 && bytes[prev - 1] == b'\r' {
-        prev -= 1;
+    while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | 0x0b | 0x0c) {
+        i -= 1;
     }
-    prev > 0 && bytes[prev - 1] == b'\\'
+    bytes[..i].ends_with(b"\\") || bytes[..i].ends_with(b"??/")
 }
 
 impl Expansion {
@@ -60,73 +87,154 @@ impl Expansion {
         Ok(())
     }
 
-    fn append(
-        &mut self,
-        other: &Expansion,
-        in_expansion: bool,
-        limit: u64,
-        path: &[u8],
-    ) -> Result<(), ApplyError> {
-        let mut pending_ws = Vec::new();
-        let mut split = 0usize;
-        if let Some((eol, other_split)) = other.leading_insert {
-            let line_start = self.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-            let tail = &self.bytes[line_start..];
-            let at_bol = tail.is_empty();
-            let only_ws_no_spell = !at_bol
-                && tail.iter().all(|&b| b == b' ' || b == b'\t')
-                && self.spells.last().is_none_or(|s| s.1 <= line_start as u64);
-            let spliced = preceded_by_line_splice(&self.bytes, line_start);
-            if only_ws_no_spell {
-                pending_ws = self.bytes.split_off(line_start);
-                split = other_split;
-            }
-            let started_after_code = !at_bol && !only_ws_no_spell;
-            if spliced || started_after_code {
-                self.push_bytes(eol, limit, path)?;
-            }
-            if in_expansion && !started_after_code {
-                if !spliced && line_start == 0 {
-                    debug_assert!(self.bytes.is_empty());
-                    self.leading_insert.get_or_insert((eol, other_split));
-                } else if let Some((prev_eol, prev_split)) = self.leading_insert
-                    && prev_split == line_start
-                {
-                    self.leading_insert = Some((prev_eol, self.bytes.len() + other_split));
-                }
-            }
-        }
-        if (self.bytes.len() as u64)
-            .saturating_add(other.bytes.len() as u64)
-            .saturating_add(pending_ws.len() as u64)
-            > limit
-        {
+    fn mark(&mut self, mark: Mark) {
+        self.marks.push((self.bytes.len(), mark));
+    }
+
+    /// Appends `other`'s bytes, landings and marks, shifted.
+    fn append(&mut self, other: &Expansion, limit: u64, path: &[u8]) -> Result<(), ApplyError> {
+        if (self.bytes.len() as u64).saturating_add(other.bytes.len() as u64) > limit {
             return Err(ApplyError::TooLarge(path.to_vec()));
         }
-        if pending_ws.is_empty() {
-            if !other.spells.is_empty() {
-                let shift = self.bytes.len() as u64;
-                self.spells
-                    .extend(other.spells.iter().map(|&(lo, hi, k)| (lo + shift, hi + shift, k)));
-            }
-            self.bytes.extend_from_slice(&other.bytes);
-        } else {
-            let shift1 = self.bytes.len() as u64;
-            let shift2 = shift1 + pending_ws.len() as u64;
-            let split_u64 = split as u64;
-            if !other.spells.is_empty() {
-                self.spells.extend(other.spells.iter().map(|&(lo, hi, k)| {
-                    debug_assert!(hi <= split_u64 || lo >= split_u64);
-                    let shift = if hi <= split_u64 { shift1 } else { shift2 };
-                    (lo + shift, hi + shift, k)
-                }));
-            }
-            self.bytes.extend_from_slice(&other.bytes[..split]);
-            self.bytes.extend_from_slice(&pending_ws);
-            self.bytes.extend_from_slice(&other.bytes[split..]);
+        let shift = self.bytes.len();
+        self.spells.extend(
+            other.spells.iter().map(|&(lo, hi, k)| (lo + shift as u64, hi + shift as u64, k)),
+        );
+        self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
+        self.bytes.extend_from_slice(&other.bytes);
+        Ok(())
+    }
+
+    /// Writes `eol` again while a line splice is open at the end, so what
+    /// follows starts a logical line of its own (at most twice: a lone `\r`
+    /// after a backslash takes two).
+    fn close_splices(&mut self, eol: &[u8], limit: u64, path: &[u8]) -> Result<(), ApplyError> {
+        let mut n = 0;
+        while splice_open(&self.bytes) {
+            self.push_bytes(eol, limit, path)?;
+            n += 1;
+            debug_assert!(n <= 2, "a line splice is closed by two line endings at most");
         }
         Ok(())
     }
+
+    /// Copies `raw[from..to]` and the landings that start in it.
+    fn copy_raw(
+        &mut self,
+        raw: &Expansion,
+        next_spell: &mut usize,
+        (from, to): (usize, usize),
+        limit: u64,
+        path: &[u8],
+    ) -> Result<(), ApplyError> {
+        // Signed: white space held back before a run makes `self` shorter.
+        let shift = self.bytes.len() as i64 - from as i64;
+        self.push_bytes(&raw.bytes[from..to], limit, path)?;
+        while let Some(&(lo, hi, k)) = raw.spells.get(*next_spell) {
+            if lo >= to as u64 && to < raw.bytes.len() {
+                break;
+            }
+            if hi > to as u64 {
+                return Err(ApplyError::Invalid(format!(
+                    "{}: spelled text crosses the start or end of an insertion",
+                    String::from_utf8_lossy(path)
+                )));
+            }
+            let at = |x: u64| u64::try_from(x as i64 + shift).unwrap_or(u64::MAX);
+            self.spells.push((at(lo), at(hi), k));
+            *next_spell += 1;
+        }
+        Ok(())
+    }
+}
+
+/// One open run of insertions while [`settle`] writes it.
+#[derive(Debug)]
+struct Run {
+    /// The run follows code on its line (a line break was written before it).
+    after_code: bool,
+    /// The `[ \t]*` that ended the line before the run, written after it.
+    pending_ws: Vec<u8>,
+    /// The line ending of the insertion that ended last, not yet written.
+    eol: Option<&'static [u8]>,
+}
+
+/// Writes the line structure of every run of insertions in `raw`, the whole
+/// post-image (`spec/edits.md` §7.1, "Insertions"). For each run, in order:
+///
+/// - The `[ \t]*` that ends the line before it (and holds no spelled text)
+///   moves after the run. If code is left on that line, a line break
+///   follows it; then line breaks close any open line splice.
+/// - Each insertion is its indentation and text, then its line ending,
+///   then line breaks closing any splice its text leaves open. The line
+///   ending of the last one is left out when the run follows code and the
+///   next byte is a line ending (it ends the line), unless its text leaves
+///   a splice open.
+///
+/// Two runs with no byte between them (two copies meeting at one offset)
+/// are one run. Landings move with their bytes; none lies in moved white
+/// space.
+fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyError> {
+    let mut out = Expansion {
+        bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
+        spells: Vec::with_capacity(raw.spells.len()),
+        marks: Vec::new(),
+    };
+    let mut runs: Vec<Run> = Vec::new();
+    let mut next_spell = 0;
+    let mut cur = 0;
+    let mut k = 0;
+    while let Some(&(at, mark)) = raw.marks.get(k) {
+        out.copy_raw(raw, &mut next_spell, (cur, at), limit, path)?;
+        cur = at;
+        k += 1;
+        match mark {
+            Mark::Open(eol) => {
+                let line_start = out.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+                let keep = out.spells.last().map_or(0, |s| s.1 as usize).max(line_start);
+                let mut ws = out.bytes.len();
+                while ws > keep && matches!(out.bytes[ws - 1], b' ' | b'\t') {
+                    ws -= 1;
+                }
+                let pending_ws = out.bytes.split_off(ws);
+                let after_code = ws > line_start;
+                if after_code {
+                    out.push_bytes(eol, limit, path)?;
+                }
+                out.close_splices(eol, limit, path)?;
+                runs.push(Run { after_code, pending_ws, eol: None });
+            }
+            Mark::Item => {
+                let run = runs.last_mut().expect("an insertion is inside a run");
+                if let Some(eol) = run.eol.take() {
+                    out.push_bytes(eol, limit, path)?;
+                    out.close_splices(eol, limit, path)?;
+                }
+            }
+            Mark::End(eol) => {
+                runs.last_mut().expect("an insertion is inside a run").eol = Some(eol);
+            }
+            Mark::Close => {
+                if matches!(raw.marks.get(k), Some(&(a, Mark::Open(_))) if a == at) {
+                    k += 1;
+                    continue;
+                }
+                let run = runs.pop().expect("a run closes once");
+                let eol = run.eol.expect("a run holds an insertion");
+                let next_ends_line = matches!(raw.marks.get(k), Some(&(a, Mark::End(_))) if a == at)
+                    || matches!(raw.bytes.get(at), Some(b'\n' | b'\r'));
+                if !(run.after_code && next_ends_line && !splice_open(&out.bytes)) {
+                    out.push_bytes(eol, limit, path)?;
+                }
+                out.close_splices(eol, limit, path)?;
+                out.push_bytes(&run.pending_ws, limit, path)?;
+            }
+        }
+    }
+    debug_assert!(runs.is_empty(), "every run of insertions is closed");
+    out.copy_raw(raw, &mut next_spell, (cur, raw.bytes.len()), limit, path)?;
+    debug_assert_eq!(next_spell, raw.spells.len(), "every landing is moved");
+    Ok(out)
 }
 
 /// The state kept across the post-images of one build: per-node marks,
@@ -230,11 +338,14 @@ impl<'a, 'b> Work<'a, 'b> {
         let roots = &lay.children[lay.root(f)];
         let root_ins = &lay.root_inserts[f];
         let mut post = Expansion::default();
-        self.text(&mut post, &bytes[&f], roots, root_ins, (0, size), false, path)?;
+        self.text(&mut post, &bytes[&f], roots, root_ins, (0, size), path)?;
         debug_assert!(
             needed.iter().all(|&e| self.expansions[e].is_none()),
             "every expansion was used"
         );
+        if !post.marks.is_empty() {
+            post = settle(&post, self.post_max, path)?;
+        }
         Ok((post.bytes, post.spells))
     }
 
@@ -278,7 +389,6 @@ impl<'a, 'b> Work<'a, 'b> {
                         lay.carried(&c),
                         &lay.carried_inserts[ci],
                         (c.lo, c.hi),
-                        true,
                         path,
                     )?;
                 }
@@ -289,9 +399,9 @@ impl<'a, 'b> Work<'a, 'b> {
 
     /// Appends the text of `[lo, hi)` of `file` to `out`: its bytes with
     /// each edit of `carried` replaced by its expansion and each insertion of
-    /// `carried_ins` written on a line of its own in `(side, rank)` order
-    /// (`after` before `before`) with its bound token's indentation.
-    #[allow(clippy::too_many_arguments)]
+    /// `carried_ins` (sorted by `(at, side, rank)`) placed at its offset,
+    /// clamped to `[lo, hi)`, as a marked run ([`settle`] writes the line
+    /// structure).
     fn text(
         &mut self,
         out: &mut Expansion,
@@ -299,50 +409,29 @@ impl<'a, 'b> Work<'a, 'b> {
         carried: &[usize],
         carried_ins: &[usize],
         (lo, hi): (u64, u64),
-        in_expansion: bool,
         path: &[u8],
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
         let limit = self.post_max;
         let mut at = lo;
         let mut ins_i = 0;
+        let clamped = |node: usize| lay.insert_edit(node).at.clamp(lo, hi);
         for &m in carried {
             let edit = lay.edit(m);
-            while ins_i < carried_ins.len() {
-                let pos = lay.insert_edit(carried_ins[ins_i]).at.clamp(lo, hi);
-                if pos > edit.lo {
-                    break;
-                }
+            while ins_i < carried_ins.len() && clamped(carried_ins[ins_i]) <= edit.lo {
+                let pos = clamped(carried_ins[ins_i]);
                 out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
                 at = pos;
                 let end = ins_i
-                    + carried_ins[ins_i..]
-                        .iter()
-                        .take_while(|&&node| lay.insert_edit(node).at.clamp(lo, hi) == pos)
-                        .count();
-                let next_byte = if pos < edit.lo {
-                    file.get(pos as usize).copied()
-                } else {
-                    self.expansions[m]
-                        .as_ref()
-                        .and_then(|x| x.bytes.first().copied())
-                        .or_else(|| file.get(edit.hi as usize).copied())
-                };
-                self.emit_insertions(
-                    out,
-                    file,
-                    &carried_ins[ins_i..end],
-                    next_byte,
-                    in_expansion,
-                    path,
-                )?;
+                    + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
+                self.emit_insertions(out, file, &carried_ins[ins_i..end], path)?;
                 ins_i = end;
             }
             out.push_bytes(&file[at as usize..edit.lo as usize], limit, path)?;
             let x = self.expansions[m]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("edit {m} is expanded before it is used"));
-            out.append(x, in_expansion, limit, path)?;
+            out.append(x, limit, path)?;
             self.uses[m] -= 1;
             if self.uses[m] == 0 {
                 self.expansions[m] = None;
@@ -350,96 +439,46 @@ impl<'a, 'b> Work<'a, 'b> {
             at = edit.hi;
         }
         while ins_i < carried_ins.len() {
-            let pos = lay.insert_edit(carried_ins[ins_i]).at.clamp(lo, hi);
+            let pos = clamped(carried_ins[ins_i]);
             out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
             at = pos;
             let end = ins_i
-                + carried_ins[ins_i..]
-                    .iter()
-                    .take_while(|&&node| lay.insert_edit(node).at.clamp(lo, hi) == pos)
-                    .count();
-            let next_byte = if pos < hi { file.get(pos as usize).copied() } else { None };
-            self.emit_insertions(
-                out,
-                file,
-                &carried_ins[ins_i..end],
-                next_byte,
-                in_expansion,
-                path,
-            )?;
+                + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
+            self.emit_insertions(out, file, &carried_ins[ins_i..end], path)?;
             ins_i = end;
         }
         out.push_bytes(&file[at as usize..hi as usize], limit, path)
     }
 
-    /// Emits a non-empty batch of insertions landing at one offset, already
-    /// sorted by `(side, rank)` (`After` before `Before`), each on a line of
-    /// its own with the indentation of the line of its bound token.
+    /// Places a non-empty run of insertions at one offset, already sorted by
+    /// `(at, side, rank)`: each is the indentation of its bound token's line
+    /// and its expansion, between marks that [`settle`] reads.
     fn emit_insertions(
         &mut self,
         out: &mut Expansion,
         file: &[u8],
         batch: &[usize],
-        next_byte: Option<u8>,
-        in_expansion: bool,
         path: &[u8],
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
         let limit = self.post_max;
-        let line_start = out.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-        let tail = &out.bytes[line_start..];
-        let at_bol = tail.is_empty();
-        let only_ws_no_spell = !at_bol
-            && tail.iter().all(|&b| b == b' ' || b == b'\t')
-            && out.spells.last().is_none_or(|s| s.1 <= line_start as u64);
-        let spliced = preceded_by_line_splice(&out.bytes, line_start);
-
-        let pending_ws =
-            if only_ws_no_spell { out.bytes.split_off(line_start) } else { Vec::new() };
-        let started_after_code = !at_bol && !only_ws_no_spell;
-        let need_leading_eol = spliced || started_after_code;
         let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
-        let prev_leading_eol = out.leading_insert.map(|(e, _)| e);
-        let extend_leading = in_expansion
-            && !started_after_code
-            && ((!spliced && line_start == 0)
-                || out.leading_insert.is_some_and(|(_, s)| s == line_start));
-        if need_leading_eol {
-            out.push_bytes(first_eol, limit, path)?;
-        }
-
-        for (idx, &node) in batch.iter().enumerate() {
-            let ie = lay.insert_edit(node);
-            let (indent, eol) = indent_and_eol(file, ie.token.lo);
-            if idx > 0 && preceded_by_line_splice(&out.bytes, out.bytes.len()) {
-                out.push_bytes(eol, limit, path)?;
-            }
+        out.mark(Mark::Open(first_eol));
+        for &node in batch {
+            let (indent, eol) = indent_and_eol(file, lay.insert_edit(node).token.lo);
+            out.mark(Mark::Item);
             out.push_bytes(indent, limit, path)?;
             let x = self.expansions[node]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("insertion {node} is expanded before it is used"));
-            out.append(x, in_expansion, limit, path)?;
+            out.append(x, limit, path)?;
             self.uses[node] -= 1;
             if self.uses[node] == 0 {
                 self.expansions[node] = None;
             }
-            let is_last = idx + 1 == batch.len();
-            if !is_last || !started_after_code || !matches!(next_byte, Some(b'\n' | b'\r')) {
-                out.push_bytes(eol, limit, path)?;
-            }
+            out.mark(Mark::End(eol));
         }
-        if extend_leading {
-            // An expansion buffer starts empty, so `at_bol` inside it does not
-            // know whether the outer post-image is at beginning of line.
-            // Remember (or extend) the line ending and the end of the leading
-            // insertion prefix so `Expansion::append` breaks the line after
-            // code/splice and restores any displaced leading indentation after
-            // the entire leading insertion block.
-            out.leading_insert = Some((prev_leading_eol.unwrap_or(first_eol), out.bytes.len()));
-        }
-        if !pending_ws.is_empty() {
-            out.push_bytes(&pending_ws, limit, path)?;
-        }
+        out.mark(Mark::Close);
         Ok(())
     }
 }
@@ -475,11 +514,21 @@ fn check_file_directives(
     if lo == hi {
         return Ok(());
     }
-    let dirs = scan_directives(bytes);
+    // Apply does not know whether trigraphs are on, so a directive under
+    // either reading counts (`??/` then a line ending continues one only
+    // when they are).
+    let readings = [scan_directives(bytes, false), scan_directives(bytes, true)];
+    for dirs in &readings {
+        check_directives(dirs, lo, &ins_ed[lo..hi])?;
+    }
+    Ok(())
+}
+
+fn check_directives(dirs: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Result<(), ApplyError> {
     if dirs.is_empty() {
         return Ok(());
     }
-    for (idx, ie) in ins_ed[lo..hi].iter().enumerate() {
+    for (idx, ie) in ins.iter().enumerate() {
         let edit_idx = lo + idx;
         let (gap_lo, gap_hi) = match ie.side {
             Side::Before => (ie.at, ie.token.lo),
@@ -507,24 +556,37 @@ fn check_file_directives(
 /// Scans `bytes` for C/C++ preprocessing directives, returning their sorted,
 /// disjoint byte spans `[dir_lo, dir_hi)` (from `#` or `%:`, up to excluding
 /// the terminating `\n`). Skips comments, string literals, raw string
-/// literals, char literals and backslash-newline splices.
+/// literals, char literals and line splices: `\\` (or, with `trigraphs`,
+/// `??/`), then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`, as Kiln and clang
+/// read them. A lone `\r` ends a line, as in clang and Kiln; a directive
+/// is taken to run to the next `\n`, which only widens it.
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)]
-fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
+fn scan_directives(bytes: &[u8], trigraphs: bool) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
     let n = bytes.len();
     let mut i = 0usize;
     let mut at_bol = true;
 
     let splice_len = |p: usize| -> usize {
-        if p + 1 < n && bytes[p] == b'\\' {
-            if bytes[p + 1] == b'\n' {
-                return 2;
-            }
-            if p + 2 < n && bytes[p + 1] == b'\r' && bytes[p + 2] == b'\n' {
-                return 3;
-            }
+        let after = if bytes[p] == b'\\' {
+            p + 1
+        } else if trigraphs && bytes[p..].starts_with(b"??/") {
+            p + 3
+        } else {
+            return 0;
+        };
+        let mut q = after;
+        while q < n && matches!(bytes[q], b' ' | b'\t' | 0x0b | 0x0c) {
+            q += 1;
         }
-        0
+        match (bytes.get(q), bytes.get(q + 1)) {
+            // Not `\n\r`: clang pairs it, Kiln reads the `\r` as a line
+            // ending that a directive may follow, and the narrower splice is
+            // the one that finds every directive.
+            (Some(b'\r'), Some(b'\n')) => q + 2 - p,
+            (Some(b'\n' | b'\r'), _) => q + 1 - p,
+            _ => 0,
+        }
     };
 
     while i < n {
@@ -534,12 +596,12 @@ fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
             continue;
         }
         let b = bytes[i];
-        if b == b'\n' {
+        if b == b'\n' || b == b'\r' {
             i += 1;
             at_bol = true;
             continue;
         }
-        if matches!(b, b' ' | b'\t' | b'\r' | b'\x0b' | b'\x0c') {
+        if matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c') {
             i += 1;
             continue;
         }
@@ -552,9 +614,7 @@ fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
                     i += sl;
                     continue;
                 }
-                if bytes[i] == b'\n' {
-                    i += 1;
-                    at_bol = true;
+                if bytes[i] == b'\n' || bytes[i] == b'\r' {
                     break;
                 }
                 i += 1;
@@ -566,7 +626,7 @@ fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
             i += 2;
             let mut saw_nl = false;
             while i < n {
-                if bytes[i] == b'\n' {
+                if bytes[i] == b'\n' || bytes[i] == b'\r' {
                     saw_nl = true;
                     i += 1;
                 } else if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
@@ -635,7 +695,7 @@ fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
                         } else if bytes[i] == q {
                             i += 1;
                             break;
-                        } else if bytes[i] == b'\n' {
+                        } else if bytes[i] == b'\n' || bytes[i] == b'\r' {
                             break;
                         } else {
                             i += 1;
@@ -707,7 +767,7 @@ fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
                 } else if bytes[i] == q {
                     i += 1;
                     break;
-                } else if bytes[i] == b'\n' {
+                } else if bytes[i] == b'\n' || bytes[i] == b'\r' {
                     break;
                 } else {
                     i += 1;
@@ -743,6 +803,97 @@ mod tests {
         fn identity(&self, _: &[u8]) -> io::Result<Option<(u64, u64)>> {
             Ok(None)
         }
+    }
+
+    /// Whether a byte written after `b` starts a logical line (only white
+    /// space since the last line ending that no splice takes), read as
+    /// clang reads (`\\`, `[ \t\f\v]*`, then `\n`, `\r`, `\r\n` or `\n\r`)
+    /// or as Kiln reads (the same without `\n\r`), with or without
+    /// trigraphs (`??/` for `\\`).
+    fn reads_bol(b: &[u8], clang: bool, trigraphs: bool) -> bool {
+        reads(b, clang, trigraphs).0
+    }
+
+    /// [`reads_bol`], and whether the last byte of `b` is part of a splice.
+    fn reads(b: &[u8], clang: bool, trigraphs: bool) -> (bool, bool) {
+        let (mut i, mut bol, mut last_spliced) = (0, true, false);
+        while i < b.len() {
+            let after = if b[i] == b'\\' {
+                Some(i + 1)
+            } else if trigraphs && b[i..].starts_with(b"??/") {
+                Some(i + 3)
+            } else {
+                None
+            };
+            if let Some(a) = after {
+                let mut q = a;
+                while q < b.len() && matches!(b[q], b' ' | b'\t' | 0x0b | 0x0c) {
+                    q += 1;
+                }
+                if q < b.len() && matches!(b[q], b'\n' | b'\r') {
+                    let pair = q + 1 < b.len()
+                        && ((b[q] == b'\r' && b[q + 1] == b'\n')
+                            || (clang && b[q] == b'\n' && b[q + 1] == b'\r'));
+                    i = q + 1 + usize::from(pair);
+                    last_spliced = true;
+                    continue;
+                }
+            }
+            match b[i] {
+                b'\n' | b'\r' => bol = true,
+                b' ' | b'\t' | 0x0b | 0x0c => {}
+                _ => bol = false,
+            }
+            last_spliced = false;
+            i += 1;
+        }
+        (bol, last_spliced)
+    }
+
+    /// FR3 (SF-B, SF-C and the lone `\r`): every buffer over an alphabet of
+    /// code, `\\`, `??/`, horizontal white space and line endings, up to 6
+    /// bytes, once broken (a line ending when it does not end in one) and
+    /// with its splices closed, is at the start of a logical line for clang
+    /// and Kiln, trigraphs on and off; and `splice_open` is false when no
+    /// reader takes the final line ending into a splice, so no line ending
+    /// is added there.
+    #[test]
+    fn splice_open_matches_clang_and_kiln_readers() {
+        const ALPHABET: &[u8] = b"x\\ \x0c\r\n?/";
+        let readers = [(true, false), (true, true), (false, false), (false, true)];
+        let mut b = Vec::new();
+        let mut checked = 0u64;
+        for len in 0..=6u32 {
+            for mut code in 0..(ALPHABET.len() as u64).pow(len) {
+                b.clear();
+                for _ in 0..len {
+                    b.push(ALPHABET[(code % ALPHABET.len() as u64) as usize]);
+                    code /= ALPHABET.len() as u64;
+                }
+                for eol in [&b"\n"[..], b"\r\n"] {
+                    let mut x = Expansion { bytes: b.clone(), ..Expansion::default() };
+                    if !matches!(x.bytes.last(), None | Some(b'\n' | b'\r')) {
+                        x.push_bytes(eol, u64::MAX, b"t").unwrap();
+                    }
+                    x.close_splices(eol, u64::MAX, b"t").unwrap();
+                    for &(clang, tri) in &readers {
+                        assert!(
+                            reads_bol(&x.bytes, clang, tri),
+                            "{:?} then {:?}: not at a line start (clang {clang}, trigraphs {tri})",
+                            String::from_utf8_lossy(&b),
+                            String::from_utf8_lossy(&x.bytes)
+                        );
+                    }
+                    checked += 1;
+                }
+                if matches!(b.last(), Some(b'\n' | b'\r'))
+                    && readers.iter().all(|&(c, t)| !reads(&b, c, t).1)
+                {
+                    assert!(!splice_open(&b), "{:?}", String::from_utf8_lossy(&b));
+                }
+            }
+        }
+        assert!(checked > 500_000, "{checked}");
     }
 
     #[test]
