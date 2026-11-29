@@ -137,12 +137,20 @@ pub(super) fn collect(
         // instantiations (WA3), and declared-only hidden friends (`09` §2 & §4 S2/S4, WA5).
         // A hidden friend (declared only inside a class with `FriendKind::Undeclared` on
         // every redeclaration) belongs to its lexical class's namespace-scope unit.
-        let unit_decl = if is_func && is_hidden_friend(ast, d, e) {
+        let mut unit_decl = if is_func && is_hidden_friend(ast, d, e) {
             let lex = ast.decls.lexical_ctx(d).expect("hidden friend has lexical record");
             namespace_scope_unit(ast, keys, lex)
         } else {
             namespace_scope_unit(ast, keys, d)
         };
+        // MF3 (FR4): an instantiation of a hidden friend function template maps to the
+        // template, which is itself a hidden friend: its unit is its lexical class's (WA5).
+        if is_func
+            && unit_decl != e
+            && let Some(class) = hidden_friend_template_class(ast, unit_decl)
+        {
+            unit_decl = namespace_scope_unit(ast, keys, class);
+        }
         if unit_decl == e {
             entry.declared_only.insert(key_id);
         } else if let Ok(unit_key) = keys.key_id(unit_decl)
@@ -475,6 +483,26 @@ fn is_hidden_friend(ast: &Ast, d: DeclId, e: DeclId) -> bool {
         return false;
     }
     ast.redecls_of(e).all(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)
+}
+
+/// For a function template `t` declared only by friend declarations (every
+/// redeclaration, or its pattern, `FriendKind::Undeclared`) in a class, that class.
+fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
+    if ast.decls.get(t).kind() != DeclKind::FunctionTemplate {
+        return None;
+    }
+    let friend_of = |x: DeclId| {
+        let undeclared = |y: DeclId| ast.decls.get(y).misc().friend() == FriendKind::Undeclared;
+        let pattern = ast.template_info(x).and_then(|i| i.pattern);
+        undeclared(x) || pattern.is_some_and(undeclared)
+    };
+    if !ast.redecls_of(t).all(friend_of) {
+        return None;
+    }
+    let lexical_record =
+        |x: DeclId| ast.decls.lexical_ctx(x).filter(|&c| ast.decls.record(c).is_some());
+    let pattern = ast.template_info(t).and_then(|i| i.pattern);
+    lexical_record(t).or_else(|| pattern.and_then(lexical_record))
 }
 
 /// Mirrors `slip_digest/src/units.rs` `is_var_definition` ([basic.def]/2),

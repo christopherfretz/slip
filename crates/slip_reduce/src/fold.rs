@@ -338,7 +338,18 @@ fn is_tu_source_path(path: &[u8]) -> bool {
     };
     matches!(
         &path[dot + 1..],
-        b"cpp" | b"cc" | b"cxx" | b"c++" | b"C" | b"c" | b"m" | b"mm" | b"cu"
+        b"cpp"
+            | b"cc"
+            | b"cxx"
+            | b"c++"
+            | b"cp"
+            | b"cppm"
+            | b"ixx"
+            | b"C"
+            | b"c"
+            | b"m"
+            | b"mm"
+            | b"cu"
     )
 }
 
@@ -533,7 +544,8 @@ fn fold_from_summary(
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
-    // WA3: every unit key recorded in at least one `MembersFact`.
+    // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
+    // opening or (MF3) as a unit written outside every opening (`outside_opening`).
     let mut all_member_units: HashSet<Digest> = HashSet::new();
     // SF2': per-blob declared-only members and incomplete flags so `incomplete` applies
     // ONLY per observer to the declared-only members that observer saw.
@@ -661,6 +673,7 @@ fn fold_from_summary(
                     let fact = MembersFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob { blob: blob_id, detail: format!("members row: {e}") }
                     })?;
+                    all_member_units.extend(fact.outside.iter().copied());
                     let file_blocks = blocks_by_file.entry(blob.file.clone()).or_default();
                     for op in fact.openings {
                         let acc = file_blocks.entry(op.open_offset).or_insert_with(|| BlockAcc {
@@ -833,9 +846,11 @@ fn fold_from_summary(
         // S7 (`09` §4 S7): bidirectional "iff" propagation between a primary template and its
         // specialisations, partial specialisations, deduction guides and explicit instantiations.
         for node in std::mem::take(&mut s7_frontier) {
+            // A key that already stays (for any reason) gets no S7 reason from its
+            // neighbour: so a dependent pinned by S2 is `[S2]`, not `[S2, S7]` (FR4 note).
             if let Some(dependents) = primary_to_dependents.get(&node) {
                 for &dep in dependents {
-                    if !stay_set.get(&dep).is_some_and(|rs| rs.contains(&StayReason::S7Primary)) {
+                    if !stay_set.contains_key(&dep) {
                         additions.push((dep, StayReason::S7Primary));
                     }
                 }
@@ -958,7 +973,13 @@ fn fold_from_summary(
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
-            let ordered: Vec<(u64, &BlockAcc)> = blocks.iter().map(|(&o, a)| (o, a)).collect();
+            // MF2: an opening that no observer sees under `--from` (every view is a
+            // context-dependent view outside it) is not a block of the migration.
+            let ordered: Vec<(u64, &BlockAcc)> = blocks
+                .iter()
+                .filter(|(_, a)| a.views.iter().any(|(p, _)| p.starts_with(&options.rule.from)))
+                .map(|(&o, a)| (o, a))
+                .collect();
             let n = ordered.len();
 
             // Partition each opening's direct members into stayers and movers.
@@ -1119,6 +1140,28 @@ fn fold_from_summary(
                                 .or_default()
                                 .extend(mvs.iter().copied());
                             refused_spans_all[i].insert((lo, hi));
+                        }
+                    }
+                }
+
+                // MF1 (FR4): one member text read as a stayer and as a mover (several
+                // inclusions of one header in one TU, or several observers) that no
+                // `#include` or macro barrier explains: no wrap can split one text, so
+                // `refuse(include_split)` pinning the movers at that span.
+                {
+                    let stayer_spans: BTreeSet<(u64, u64)> =
+                        direct_stayers[i].iter().map(|s| (s.lo, s.hi)).collect();
+                    for mv in &direct_movers[i] {
+                        let sp = (mv.lo, mv.hi);
+                        if stayer_spans.contains(&sp)
+                            && !include_spans.contains(&sp)
+                            && !macro_spans.contains(&sp)
+                        {
+                            refusal_maps[i]
+                                .entry((mv.lo, mv.hi, BlockRefusalKind::IncludeSplit))
+                                .or_default()
+                                .insert(mv.key);
+                            refused_spans_all[i].insert(sp);
                         }
                     }
                 }

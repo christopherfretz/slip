@@ -196,6 +196,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     };
     let used = UsedDeclaredOnlyFact { used: vec![d(6)], incomplete: false };
     let mem = MembersFact {
+        outside: Vec::new(),
         openings: vec![NamespaceOpening {
             namespace_path: vec![b"legacy".to_vec()],
             is_inline: false,
@@ -345,6 +346,33 @@ fn fact_blob_and_payload_reader_guards() {
 
     // MembersFact: empty, out-of-order offsets, member outside body, unlisted BarrierKind.
     let mut e = Encoder::new();
+    e.count(0).count(0);
+    assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // FR4 MF3: a fact holding only outside-opening units is valid; unsorted ones are not.
+    let only_outside = MembersFact { openings: Vec::new(), outside: vec![d(1), d(2)] };
+    assert_eq!(MembersFact::from_bytes(&only_outside.to_bytes()).unwrap(), only_outside);
+    let mut e = Encoder::new();
+    e.count(0).count(2).digest(&d(2)).digest(&d(1));
+    assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // FR4 MF1/MF2: two views of one opening (same offset, different path) are valid in
+    // ascending view order; the same view twice is not.
+    let view = |path: &[&[u8]], inc: u8, e: &mut Encoder| {
+        e.count(path.len());
+        for c in path {
+            e.bytes(c);
+        }
+        e.u8(0).uv(0).uv(10).uv(20).uv(21).count(0).count(0).u8(0).u8(inc);
+    };
+    let mut e = Encoder::new();
+    e.count(2);
+    view(&[b"legacy"], 0, &mut e);
+    view(&[b"other", b"legacy"], 1, &mut e);
+    e.count(0);
+    assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap().openings.len(), 2);
+    let mut e = Encoder::new();
+    e.count(2);
+    view(&[b"legacy"], 0, &mut e);
+    view(&[b"legacy"], 0, &mut e);
     e.count(0);
     assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();

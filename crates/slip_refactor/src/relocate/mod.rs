@@ -11,13 +11,13 @@ mod members;
 mod ownership;
 mod primaries;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
@@ -115,8 +115,9 @@ pub fn extract_facts_from_digest(
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
-    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
-    let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
+    let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 
     // Group rows by canonical file path.
@@ -398,6 +399,63 @@ impl<'a> FileCache<'a> {
         let (path_opt, class) = self.get(file);
         Some((path_opt.clone()?, *class))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Friend ties (`09` §7 U4 as amended by WP-175 FR4, WB4)
+
+/// Entities whose declaration in this observer is an unqualified friend declaration
+/// not visible to ordinary lookup (`FriendKind::Undeclared`: the entity's first
+/// declaration, or a redeclaration while it is still hidden) in class `C`, tied to
+/// `C`'s unit: same side, both ways (S7-style "iff").
+#[derive(Default)]
+pub(super) struct FriendTies {
+    /// `(friend unit key, class unit key, file of the friend declaration)`.
+    pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,
+    /// Class unit key -> friend unit keys it writes.
+    pub by_class: HashMap<Digest, BTreeSet<Digest>>,
+}
+
+/// Collects the [`FriendTies`] of one translation unit: functions, function templates,
+/// classes and class templates under `--from` first declared by a friend declaration.
+pub(super) fn friend_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> FriendTies {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut out = FriendTies::default();
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.misc().friend() != FriendKind::Undeclared || is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let Some(class) = ast.decls.lexical_ctx(d) else { continue };
+        if ast.decls.record(class).is_none() {
+            continue;
+        }
+        // A friend function template's (or class template's) pattern stands for its template.
+        let target = ast.described_template(d).unwrap_or(d);
+        let friend_ent = namespace_scope_unit(ast, keys, target);
+        if !ns_cache.under_from(ast, friend_ent) {
+            continue;
+        }
+        let class_ent = namespace_scope_unit(ast, keys, class);
+        if class_ent == friend_ent || !ns_cache.under_from(ast, class_ent) {
+            continue;
+        }
+        let Some(fk) = unit_key(ast, sm, keys, file_cache, friend_ent) else { continue };
+        let Some(ck) = unit_key(ast, sm, keys, file_cache, class_ent) else { continue };
+        if fk == ck {
+            continue;
+        }
+        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else { continue };
+        out.by_class.entry(ck).or_default().insert(fk);
+        out.links.insert((fk, ck, file));
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------

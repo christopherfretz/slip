@@ -1076,15 +1076,35 @@ pub struct NamespaceOpening {
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MembersFact {
-    /// Non-empty, strictly ascending by `open_offset`.
+    /// Strictly ascending by `(open_offset, namespace_path, in_included_root)`:
+    /// one entry per distinct view of an opening in this observer (MF1: the
+    /// members of every inclusion with that view are unioned). Views whose
+    /// path is not under `from` (an owned opening included inside another
+    /// namespace, MF2) carry no members and no barriers.
     pub openings: Vec<NamespaceOpening>,
+    /// Units under `from` declared in this file **outside any opening** under
+    /// `from` (a qualified file-scope declaration such as
+    /// `template <> struct legacy::P<int> {};` or `void legacy::C::f() {}`):
+    /// strictly ascending keys (status `outside_opening`, `09` §5.1 M5;
+    /// their rendering is R7's requalification of the declarator).
+    pub outside: Vec<Digest>,
+}
+
+/// Ordering key of a [`NamespaceOpening`] inside a [`MembersFact`].
+fn opening_order(op: &NamespaceOpening) -> (u64, &[Vec<u8>], bool) {
+    (op.open_offset, op.namespace_path.as_slice(), op.in_included_root)
 }
 
 impl MembersFact {
     /// Checks invariants.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.openings.is_empty() {
-            return Err("MembersFact has no openings");
+        if self.openings.is_empty() && self.outside.is_empty() {
+            return Err("MembersFact has no openings and no outside units");
+        }
+        for (i, k) in self.outside.iter().enumerate() {
+            if i > 0 && self.outside[i - 1] >= *k {
+                return Err("MembersFact outside units are not strictly ascending");
+            }
         }
         for (i, op) in self.openings.iter().enumerate() {
             if op.namespace_path.is_empty()
@@ -1098,8 +1118,10 @@ impl MembersFact {
             {
                 return Err("NamespaceOpening offsets are out of order");
             }
-            if i > 0 && self.openings[i - 1].open_offset >= op.open_offset {
-                return Err("MembersFact openings are not strictly ascending by open_offset");
+            if i > 0 && opening_order(&self.openings[i - 1]) >= opening_order(op) {
+                return Err(
+                    "MembersFact openings are not strictly ascending by (open_offset, view)",
+                );
             }
             for (j, m) in op.members.iter().enumerate() {
                 if !(op.body_lo <= m.lo && m.lo < m.hi && m.hi <= op.body_hi) {
@@ -1146,6 +1168,10 @@ impl MembersFact {
             }
             e.u8(u8::from(op.has_skipped_group)).u8(u8::from(op.in_included_root));
         }
+        e.count(self.outside.len());
+        for k in &self.outside {
+            e.digest(k);
+        }
         e.into_bytes()
     }
 
@@ -1158,9 +1184,6 @@ impl MembersFact {
         let mut d = Decoder::new(bytes);
         let list_at = d.offset();
         let n = d.count()?;
-        if n == 0 {
-            return Err(malformed(list_at, "MembersFact has no openings"));
-        }
         let mut openings: Vec<NamespaceOpening> = Vec::with_capacity(n.min(256));
         for i in 0..n {
             let op_at = d.offset();
@@ -1192,12 +1215,6 @@ impl MembersFact {
             let close_offset = d.uv()?;
             if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
                 return Err(malformed(op_at, "NamespaceOpening offsets are out of order"));
-            }
-            if i > 0 && openings[i - 1].open_offset >= open_offset {
-                return Err(malformed(
-                    op_at,
-                    "MembersFact openings are not strictly ascending by open_offset",
-                ));
             }
             let mn = d.count()?;
             let mut members = Vec::with_capacity(mn.min(512));
@@ -1254,7 +1271,7 @@ impl MembersFact {
                 1 => true,
                 _ => return Err(malformed(inc_root_at, "boolean byte is not 0 or 1")),
             };
-            openings.push(NamespaceOpening {
+            let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
                 open_offset,
@@ -1265,10 +1282,33 @@ impl MembersFact {
                 barriers,
                 has_skipped_group,
                 in_included_root,
-            });
+            };
+            if i > 0 && opening_order(&openings[i - 1]) >= opening_order(&op) {
+                return Err(malformed(
+                    op_at,
+                    "MembersFact openings are not strictly ascending by (open_offset, view)",
+                ));
+            }
+            openings.push(op);
+        }
+        let on = d.count()?;
+        let mut outside: Vec<Digest> = Vec::with_capacity(on.min(1024));
+        for i in 0..on {
+            let k_at = d.offset();
+            let k = d.digest()?;
+            if i > 0 && outside[i - 1] >= k {
+                return Err(malformed(
+                    k_at,
+                    "MembersFact outside units are not strictly ascending",
+                ));
+            }
+            outside.push(k);
+        }
+        if openings.is_empty() && outside.is_empty() {
+            return Err(malformed(list_at, "MembersFact has no openings and no outside units"));
         }
         d.finish()?;
-        Ok(MembersFact { openings })
+        Ok(MembersFact { openings, outside })
     }
 
     /// Wraps as a [`FactRow`].

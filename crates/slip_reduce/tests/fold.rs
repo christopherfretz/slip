@@ -144,7 +144,7 @@ fn members_row(keys: &[Digest]) -> FactRow {
             }
         })
         .collect();
-    MembersFact { openings }.into_row()
+    MembersFact { openings, outside: Vec::new() }.into_row()
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +242,7 @@ fn basis_digest_stable_under_observer_order() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -798,6 +799,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -954,6 +956,7 @@ fn fold_rejects_bad_shards_and_blobs() {
             b"/src/a.h".to_vec(),
             vec![
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -977,6 +980,7 @@ fn fold_rejects_bad_shards_and_blobs() {
             b"/src/a.h".to_vec(),
             vec![
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -1446,6 +1450,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -1480,6 +1485,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
@@ -1620,6 +1626,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -1707,6 +1714,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -1755,6 +1763,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -2212,6 +2221,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
@@ -2267,6 +2277,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
@@ -2321,6 +2332,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
@@ -2389,6 +2401,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -2442,6 +2455,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                         is_inline: false,
@@ -2482,6 +2496,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
             b"/src/n3.h".to_vec(),
             vec![
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -2551,6 +2566,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
             b"/src/x.h".to_vec(),
             vec![
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
@@ -2575,6 +2591,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
             b"/src/x.h".to_vec(),
             vec![
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec(), b"legacy".to_vec()],
                         is_inline: false,
@@ -2649,6 +2666,162 @@ fn fold_wa3_unit_unknown_fails_closed_for_owned_stay_key() {
     assert!(err.to_string().contains("unit_unknown"), "{err}");
 }
 
+/// One opening of `/src/x.h` at offset 0 seen under `path`, with `members` at `(lo, hi, key)`.
+fn x_opening(
+    path: &[&str],
+    in_included_root: bool,
+    members: &[(u64, u64, Digest)],
+) -> NamespaceOpening {
+    NamespaceOpening {
+        namespace_path: path.iter().map(|c| c.as_bytes().to_vec()).collect(),
+        is_inline: false,
+        open_offset: 0,
+        body_lo: 18,
+        body_hi: 60,
+        close_offset: 61,
+        members: members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect(),
+        barriers: Vec::new(),
+        has_skipped_group: false,
+        in_included_root,
+    }
+}
+
+/// FR4 MF3: a unit recorded only in `MembersFact.outside` (written at file scope with a
+/// qualified name) has the accepted status `outside_opening`: staying, it is no longer
+/// `unit_unknown`, and it adds no block.
+#[test]
+fn fold_fr4_outside_opening_unit_is_known() {
+    let (k_known, k_outside) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/c.cpp".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k_outside],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![x_opening(&["legacy"], false, &[(19, 30, k_known)])],
+                    outside: vec![k_outside],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(out.stay_set.get(&k_outside), Some(&[StayReason::S2DeclaredOnly][..]));
+    let fp = out.file_parts.get(b"/src/c.cpp".as_slice()).unwrap();
+    assert_eq!(fp.blocks.len(), 1);
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
+}
+
+/// FR4 MF2: a view outside `--from` (`namespace other { #include "x.h" }`) is a view of the
+/// block: with a view under `--from` it disagrees and refuses `include_split` unless the
+/// block stays; alone it is no block of the migration.
+#[test]
+fn fold_fr4_view_outside_from() {
+    let k_y = d(1);
+    let mut store = BTreeMap::new();
+    let b_from = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![
+                MembersFact {
+                    openings: vec![x_opening(&["legacy"], false, &[(19, 30, k_y)])],
+                    outside: Vec::new(),
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let b_other = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![
+                MembersFact {
+                    openings: vec![x_opening(&["other", "legacy"], true, &[])],
+                    outside: Vec::new(),
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let both = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![b_from]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b_other]))),
+        ],
+    };
+    let out = fold(&both, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].refusals.len(), 1);
+    assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_y]);
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_y];
+    let out = fold(&both, &store, &NoFiles, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert!(fp.blocks[0].refusals.is_empty());
+
+    let alone =
+        VecShards { items: vec![(d(0x20), Some(make_shard(d(0x20), true, vec![b_other])))] };
+    let out = fold(&alone, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    assert!(out.file_parts.get(b"/src/x.h".as_slice()).is_none_or(|p| p.blocks.is_empty()));
+}
+
+/// FR4 MF1: one member text read as a stayer and as a mover (two inclusions of one header
+/// in one TU, or two observers) with no `#include` or macro barrier to explain it: no wrap
+/// splits one text, so it refuses `include_split` pinning the mover.
+#[test]
+fn fold_fr4_one_text_stayer_and_mover_refuses() {
+    let (k_stay, k_move, k_other) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![
+                MembersFact {
+                    openings: vec![x_opening(
+                        &["legacy"],
+                        false,
+                        &[(19, 30, k_stay), (19, 30, k_move), (31, 50, k_other)],
+                    )],
+                    outside: Vec::new(),
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    // The pre-image bytes a `Mixed` block needs: the opening, blank members, the close.
+    let mut text = b"namespace legacy {".to_vec();
+    text.resize(61, b' ');
+    text.extend_from_slice(b"}\n");
+    let files: BTreeMap<Vec<u8>, Vec<u8>> = [(b"/src/x.h".to_vec(), text)].into_iter().collect();
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_stay];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(19, 30, BlockRefusalKind::IncludeSplit, vec![k_move])]);
+    opts = FoldOptions::new(rule());
+    opts.pins = vec![k_stay, k_move];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(fp.blocks[0].refusals.is_empty());
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+}
+
 /// WA4 (`09` §4 S7): bidirectional "iff" propagation — when an explicit specialisation stays
 /// by S2, its primary stays too, and sibling dependents (other specialisations / guides) follow.
 #[test]
@@ -2680,10 +2853,8 @@ fn fold_wa4_s7_bidirectional_iff_propagation() {
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
     let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
-    assert_eq!(
-        out.stay_set.get(&k_spec_s2),
-        Some(&[StayReason::S2DeclaredOnly, StayReason::S7Primary][..])
-    );
+    // FR4 note: the S2 specialisation keeps only its own reason; S7 does not echo back to it.
+    assert_eq!(out.stay_set.get(&k_spec_s2), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&k_prim), Some(&[StayReason::S7Primary][..]));
     assert_eq!(out.stay_set.get(&k_partial), Some(&[StayReason::S7Primary][..]));
     assert_eq!(out.stay_set.get(&k_guide), Some(&[StayReason::S7Primary][..]));
@@ -2710,6 +2881,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                 }
                 .into_row(),
                 MembersFact {
+                    outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],

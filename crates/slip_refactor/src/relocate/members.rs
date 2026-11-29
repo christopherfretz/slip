@@ -22,7 +22,9 @@ use slip_model::migrate::{
     BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
 };
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
+use super::{
+    FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
+};
 
 /// One bucketed conditional directive record in a file.
 struct CondRecord {
@@ -47,6 +49,12 @@ struct FilePpRecords {
 struct OpeningCandidate {
     decl: DeclId,
     file: FileId,
+    /// Base `Loc` of the inclusion (buffer range) holding the opening (MF1: one
+    /// header included several times in one TU gives one candidate per inclusion).
+    incl: Loc,
+    /// `false` for a view whose path is not under `--from` (MF2): an owned opening
+    /// included inside another namespace. Such a view records no members.
+    under_from: bool,
     file_path: Vec<u8>,
     ns_path: Vec<Vec<u8>>,
     is_inline: bool,
@@ -75,6 +83,7 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+    ties: &FriendTies,
 ) -> BTreeMap<Vec<u8>, MembersFact> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -89,7 +98,12 @@ pub(super) fn collect(
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
         }
-        if !ns_cache.under_from(ast, d) {
+        // MF2: an opening not under `--from` is still a view of an owned block when
+        // it is context-dependent (some enclosing namespace lies in an includer, e.g.
+        // `namespace other { #include "x.h" }`): the same text is under `--from` when
+        // `x.h` is included at file scope, and an edit there would break this view.
+        let under_from = ns_cache.under_from(ast, d);
+        if !under_from && !enclosing_namespace_in_other_file(ast, sm, d) {
             continue;
         }
         let ns_path = ns_cache.path_with_anon(ast, d);
@@ -150,7 +164,8 @@ pub(super) fn collect(
 
         // N2: check whether any enclosing lexical namespace under `--from` lies in a
         // different file (i.e. this file was `#include`d inside the root opening).
-        let mut in_included_root = false;
+        // A view outside `--from` (MF2) is context-dependent by construction.
+        let mut in_included_root = !under_from;
         let mut lex = ast.decls.lexical_ctx(d);
         for _ in 0..64 {
             let Some(parent) = lex else { break };
@@ -169,11 +184,18 @@ pub(super) fn collect(
         }
 
         let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
-        opening_files.insert(file);
-        candidate_files.insert(d, file);
+        let open_loc =
+            if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
+        let incl = sm.entry_bounds(open_loc).map_or(open_loc, |(lo, _)| lo);
+        if under_from {
+            opening_files.insert(file);
+            candidate_files.insert(d, file);
+        }
         candidates.push(OpeningCandidate {
             decl: d,
             file,
+            incl,
+            under_from,
             file_path,
             ns_path,
             is_inline,
@@ -185,15 +207,13 @@ pub(super) fn collect(
         });
     }
 
-    if candidates.is_empty() {
-        return BTreeMap::new();
-    }
-
     // N1: for C++17 nested form (`namespace legacy::a::b {`), multiple `Namespace` decls
-    // share `(file, open_offset)`; deterministically retain the innermost one (longest path).
-    let mut deduped: BTreeMap<(FileId, u64), OpeningCandidate> = BTreeMap::new();
+    // share `(inclusion, open_offset)`; deterministically retain the innermost one (longest
+    // path). MF1: the key is the inclusion, not the file, so every inclusion of one header
+    // in this TU keeps its own candidate (its own members and its own view).
+    let mut deduped: BTreeMap<(Loc, u64), OpeningCandidate> = BTreeMap::new();
     for cand in candidates {
-        let key = (cand.file, cand.open_offset);
+        let key = (cand.incl, cand.open_offset);
         match deduped.get(&key) {
             Some(prev) if prev.ns_path.len() > cand.ns_path.len() => {}
             _ => {
@@ -202,6 +222,8 @@ pub(super) fn collect(
         }
     }
     let candidates: Vec<OpeningCandidate> = deduped.into_values().collect();
+    // Outside-opening units (MF3) per owned file path.
+    let mut outside_by_file: BTreeMap<Vec<u8>, BTreeSet<Digest>> = BTreeMap::new();
 
     // Pass 2 (MF2): bucket PpRecord entries by `FileId` in ONE O(N) pass, keeping ONLY
     // files that actually contain owned namespace openings under `--from`.
@@ -215,6 +237,9 @@ pub(super) fn collect(
     // nested openings, W2) from `ast.decls.members(d)`.
     let mut seen_3a_direct: HashSet<DeclId> = HashSet::new();
     for (cand_idx, cand) in candidates.iter().enumerate() {
+        if !cand.under_from {
+            continue;
+        }
         let d = cand.decl;
         let file = cand.file;
         let body_lo = cand.body_lo;
@@ -372,24 +397,42 @@ pub(super) fn collect(
         let exp_lo =
             if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
         let Some((mf, _)) = sm.offset_of(exp_lo) else { continue };
-        let in_opening_file = file_openings.contains_key(&mf);
+        // MF1: openings are indexed per inclusion (buffer range), not per file.
         let entry_key = sm.entry_bounds(exp_lo).map_or(exp_lo, |(lo, _)| lo);
+        let slots = file_openings.get(&entry_key);
         let inc_targets = inc_targets_cache
             .entry(entry_key)
             .or_insert_with(|| compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file));
-        if !in_opening_file && inc_targets.is_empty() {
+        let span = file_span_offsets(sm, ext.full).filter(|&(sf, _, _)| sf == mf);
+        let inner = match (slots, span) {
+            (Some(slots), Some((_, mlo, mhi))) => innermost_opening(slots, mlo, mhi),
+            _ => None,
+        };
+        if inner.is_none() && inc_targets.is_empty() {
+            // MF3: a unit under `--from` written in an owned file outside every opening
+            // under `--from` (a qualified file-scope declaration) gets the accepted status
+            // `outside_opening`: its side follows its entity; R7 respells its declarator.
+            if file_cache.is_owned(mf)
+                && !is_synthetic_or_invalid(ast, raw_d)
+                && (is_explicit_inst || written_outside_from(ast, ns_cache, raw_d))
+            {
+                let unit_ent = namespace_scope_unit(ast, keys, raw_d);
+                if ns_cache.under_from(ast, unit_ent)
+                    && let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent)
+                    && let Some(path) = file_cache.path(mf).map(<[u8]>::to_vec)
+                {
+                    outside_by_file.entry(path).or_default().insert(key);
+                }
+            }
             continue;
         }
         if is_synthetic_or_invalid(ast, raw_d) {
             continue;
         }
 
-        // 1. Direct containment inside an opening in `mf`.
-        if in_opening_file
-            && let Some((span_file, mlo, mhi)) = file_span_offsets(sm, ext.full)
-            && span_file == mf
-            && let Some(slots) = file_openings.get(&mf)
-            && let Some(cand_idx) = innermost_opening(slots, mlo, mhi)
+        // 1. Direct containment inside an opening in `mf`'s inclusion.
+        if let Some((_, mlo, mhi)) = span
+            && let Some(cand_idx) = inner
         {
             let is_macro = ext.full.lo.is_macro() || ext.full.hi.is_macro();
             let already_covered = if is_explicit_inst && is_macro {
@@ -437,11 +480,42 @@ pub(super) fn collect(
     }
 
     // Pass 3c: binary-search bucketed PP records per opening and assemble `MembersFact` per file.
-    let mut by_file: BTreeMap<Vec<u8>, BTreeMap<u64, NamespaceOpening>> = BTreeMap::new();
+    // MF1: inclusions of one opening with the same view merge into one entry (members,
+    // barriers and skipped groups unioned); each distinct view keeps its own entry.
+    type ViewKey = (u64, Vec<Vec<u8>>, bool);
+    let mut by_file: BTreeMap<Vec<u8>, BTreeMap<ViewKey, NamespaceOpening>> = BTreeMap::new();
     for (cand, mut st) in candidates.into_iter().zip(states) {
         let file = cand.file;
         let body_lo = cand.body_lo;
         let body_hi = cand.body_hi;
+        if !cand.under_from {
+            // MF2: a view outside `--from` records only its path (no members, no barriers).
+            let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);
+            by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
+                namespace_path: cand.ns_path,
+                is_inline: cand.is_inline,
+                open_offset: cand.open_offset,
+                body_lo,
+                body_hi,
+                close_offset: cand.close_offset,
+                members: Vec::new(),
+                barriers: Vec::new(),
+                has_skipped_group: false,
+                in_included_root: cand.in_included_root,
+            });
+            continue;
+        }
+        // WB4: an entity first declared by a friend declaration in class `C` is written
+        // by `C`'s text: record it as a member at each of `C`'s spans.
+        if !ties.by_class.is_empty() {
+            let extra: Vec<MemberUnit> = st
+                .members_set
+                .iter()
+                .filter_map(|m| ties.by_class.get(&m.key).map(|fs| (m.lo, m.hi, fs)))
+                .flat_map(|(lo, hi, fs)| fs.iter().map(move |&key| MemberUnit { lo, hi, key }))
+                .collect();
+            st.members_set.extend(extra);
+        }
 
         // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
         let merged_members = merge_non_contained_spans(st.member_spans);
@@ -506,28 +580,99 @@ pub(super) fn collect(
             }
         }
 
-        let opening = NamespaceOpening {
-            namespace_path: cand.ns_path,
-            is_inline: cand.is_inline,
-            open_offset: cand.open_offset,
-            body_lo,
-            body_hi,
-            close_offset: cand.close_offset,
-            members: st.members_set.into_iter().collect(),
-            barriers: st.barriers_set.into_iter().collect(),
-            has_skipped_group,
-            in_included_root: cand.in_included_root,
-        };
-        by_file.entry(cand.file_path).or_default().insert(cand.open_offset, opening);
+        let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);
+        match by_file.entry(cand.file_path).or_default().entry(key) {
+            std::collections::btree_map::Entry::Vacant(v) => {
+                v.insert(NamespaceOpening {
+                    namespace_path: cand.ns_path,
+                    is_inline: cand.is_inline,
+                    open_offset: cand.open_offset,
+                    body_lo,
+                    body_hi,
+                    close_offset: cand.close_offset,
+                    members: st.members_set.into_iter().collect(),
+                    barriers: st.barriers_set.into_iter().collect(),
+                    has_skipped_group,
+                    in_included_root: cand.in_included_root,
+                });
+            }
+            std::collections::btree_map::Entry::Occupied(mut o) => {
+                let op = o.get_mut();
+                let members: BTreeSet<MemberUnit> =
+                    std::mem::take(&mut op.members).into_iter().chain(st.members_set).collect();
+                let barriers: BTreeSet<MemberBarrier> =
+                    std::mem::take(&mut op.barriers).into_iter().chain(st.barriers_set).collect();
+                op.members = members.into_iter().collect();
+                op.barriers = barriers.into_iter().collect();
+                op.has_skipped_group |= has_skipped_group;
+            }
+        }
+    }
+
+    // WB4: friend-first entities of a class written outside every opening are outside too.
+    if !ties.by_class.is_empty() {
+        for keys_here in outside_by_file.values_mut() {
+            let extra: Vec<Digest> = keys_here
+                .iter()
+                .filter_map(|k| ties.by_class.get(k))
+                .flat_map(|fs| fs.iter().copied())
+                .collect();
+            keys_here.extend(extra);
+        }
     }
 
     let mut out = BTreeMap::new();
-    for (file, openings) in by_file {
-        if !openings.is_empty() {
-            out.insert(file, MembersFact { openings: openings.into_values().collect() });
+    let files: BTreeSet<Vec<u8>> = by_file.keys().chain(outside_by_file.keys()).cloned().collect();
+    for file in files {
+        let openings: Vec<NamespaceOpening> =
+            by_file.remove(&file).map(|m| m.into_values().collect()).unwrap_or_default();
+        let outside: Vec<Digest> =
+            outside_by_file.remove(&file).map(|s| s.into_iter().collect()).unwrap_or_default();
+        if !openings.is_empty() || !outside.is_empty() {
+            out.insert(file, MembersFact { openings, outside });
         }
     }
     out
+}
+
+/// True iff `d` is written outside every namespace under `--from`: its lexical scope
+/// (through transparent linkage specifications) is the translation unit or a namespace
+/// not under `--from`, never a class, a function or a namespace under `--from` (MF3).
+fn written_outside_from(ast: &Ast, ns_cache: &mut NsCache<'_>, d: DeclId) -> bool {
+    let mut cur = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());
+    for _ in 0..64 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::TranslationUnit => return true,
+            DeclKind::Namespace => return !ns_cache.under_from(ast, c),
+            DeclKind::LinkageSpec | DeclKind::Export => {
+                cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// True iff some enclosing lexical namespace of namespace `d` lies in another file than
+/// `d` (the file was `#include`d inside a namespace of an includer; MF2).
+fn enclosing_namespace_in_other_file(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+    let Some((file, _)) = loc_offset(sm, ast.decls.get(d).loc()) else { return false };
+    let mut cur = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());
+    for _ in 0..256 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::TranslationUnit => return false,
+            DeclKind::Namespace => {
+                if loc_offset(sm, ast.decls.get(c).loc()).is_some_and(|(f, _)| f != file) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+    }
+    false
 }
 
 /// Buckets all preprocessor records in `pp` by `FileId` in one O(N) pass,
@@ -644,13 +789,15 @@ struct FileOpeningSlot {
     parent: Option<usize>,
 }
 
-/// Builds per-file sorted opening containment indices with O(K) parent links (WA1).
-fn build_file_opening_index(
-    candidates: &[OpeningCandidate],
-) -> HashMap<FileId, Vec<FileOpeningSlot>> {
-    let mut by_file: HashMap<FileId, Vec<FileOpeningSlot>> = HashMap::new();
+/// Builds per-inclusion sorted opening containment indices with O(K) parent links
+/// (WA1; keyed by the inclusion's base `Loc`, MF1). Views outside `--from` are left out.
+fn build_file_opening_index(candidates: &[OpeningCandidate]) -> HashMap<Loc, Vec<FileOpeningSlot>> {
+    let mut by_file: HashMap<Loc, Vec<FileOpeningSlot>> = HashMap::new();
     for (cand_idx, cand) in candidates.iter().enumerate() {
-        by_file.entry(cand.file).or_default().push(FileOpeningSlot {
+        if !cand.under_from {
+            continue;
+        }
+        by_file.entry(cand.incl).or_default().push(FileOpeningSlot {
             cand_idx,
             body_lo: cand.body_lo,
             body_hi: cand.body_hi,
@@ -698,7 +845,7 @@ fn innermost_opening(slots: &[FileOpeningSlot], lo: u64, hi: u64) -> Option<usiz
 fn compute_include_targets(
     sm: &SourceManager,
     start_loc: Loc,
-    file_openings: &HashMap<FileId, Vec<FileOpeningSlot>>,
+    file_openings: &HashMap<Loc, Vec<FileOpeningSlot>>,
     pp_by_file: &HashMap<FileId, FilePpRecords>,
 ) -> Vec<(usize, u64, u64)> {
     let mut out = Vec::new();
@@ -715,7 +862,8 @@ fn compute_include_targets(
         let Some((inc_file, inc_off)) = sm.offset_of(inc_exp) else {
             break;
         };
-        if let Some(slots) = file_openings.get(&inc_file)
+        let inc_base = sm.entry_bounds(inc_exp).map_or(inc_exp, |(lo, _)| lo);
+        if let Some(slots) = file_openings.get(&inc_base)
             && let Some(pp) = pp_by_file.get(&inc_file)
         {
             let off = u64::from(inc_off);

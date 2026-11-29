@@ -13,8 +13,8 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::migrate::{MigrateRule, PrimariesFact, PrimaryLink};
 
 use super::{
-    FileCache, NsCache, deduction_guide_template, is_synthetic_or_invalid, namespace_scope_unit,
-    unit_key,
+    FileCache, FriendTies, NsCache, deduction_guide_template, is_synthetic_or_invalid,
+    namespace_scope_unit, unit_key,
 };
 
 pub(super) fn collect(
@@ -23,10 +23,20 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+    ties: &FriendTies,
 ) -> BTreeMap<Vec<u8>, PrimariesFact> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut by_file: BTreeMap<Vec<u8>, BTreeSet<PrimaryLink>> = BTreeMap::new();
+
+    // WB4 (`09` §7 U4 as amended): a friend-first entity is tied to its class both ways,
+    // carried as an S7 link (the fold's S7 is an "iff").
+    for (friend, class, file) in &ties.links {
+        by_file
+            .entry(file.clone())
+            .or_default()
+            .insert(PrimaryLink { dependent: *friend, primary: *class });
+    }
 
     for d in ast.decls.ids() {
         if is_synthetic_or_invalid(ast, d) {
