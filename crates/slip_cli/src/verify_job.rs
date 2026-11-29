@@ -918,6 +918,10 @@ struct Post {
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
+    /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
+    /// step 1's walk dropped because no rule matched a key of the unit,
+    /// under a rule table that is not empty.
+    ownership_pending: Option<slip_model::ownership::Pending>,
 }
 
 impl Post {
@@ -931,6 +935,8 @@ impl Post {
         counters.extend(walk_counters(&output));
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
+        let ownership_pending =
+            output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
@@ -963,6 +969,7 @@ impl Post {
             relaxed_units: output.relaxed,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
+            ownership_pending,
         }
     }
 
@@ -1005,6 +1012,7 @@ impl Post {
             relaxed_units: _,
             relaxed,
             relaxed_stats,
+            ownership_pending,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1067,8 +1075,22 @@ impl Post {
         out.existing_use = existing_use;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.ownership_pending = ownership_pending;
         out
     }
+}
+
+/// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`
+/// §8, `spec/verify.md` §9.3; WP-180 fix round 4, MF-D1): the causes as the
+/// walk prints them, sorted and without duplicates, and the opener.
+fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::Pending {
+    let mut causes: Vec<String> =
+        p.causes.iter().map(|c| clip_message(&c.to_string()).to_owned()).collect();
+    causes.sort();
+    causes.dedup();
+    let (file, line, column) = p.opener.clone().unwrap_or_default();
+    let (line, column) = if line == 0 || column == 0 { (0, 0) } else { (line, column) };
+    slip_model::ownership::Pending { causes, file, line, column }
 }
 
 /// Groups the walk's `made` and `fixed` entries by `(file, through)`,

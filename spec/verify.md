@@ -414,14 +414,35 @@ is a **dependency entity** if
   `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
   limit (iv)). A taken group that reads an owned macro and makes no
   directive influences nothing (`skipped-v08`). When the walk cannot place
-  a directive in order (an instance it cannot reach), every skipped group
-  of the case is a hit. Both causes depend on the table: a translation
-  unit none of whose keys a rule matches has the causes of the walk
-  under the empty table (`spec/digest.md` §3.4), so the walk holds them
-  pending and applies them only where some rule matched a key of the
-  translation unit, an unmapped dependency key included
-  (`spec/landed/verify/WP-180.md` §9, "Deferral";
+  a directive in order (an instance it cannot reach; a `push_macro`,
+  `pop_macro` or `#undef` in no known context; a `#define`, `#undef`,
+  `push_macro` or `pop_macro` at a macro location whose outermost
+  invocation holds a conditional directive, as a
+  `_Pragma("push_macro(..)")` under an `#ifdef` in a macro argument,
+  which the order puts at the invocation, before that `#ifdef`:
+  `skipped-w01*`, WP-180 fix round 4), every skipped group of the case
+  is a hit. Both causes depend on the table: a translation
+  unit none of whose keys a rule matches has the digests of the walk
+  under the empty table (`spec/digest.md` §3.4), so the walk holds the
+  causes pending and applies them to `<order>` only where some rule
+  matched a key of the translation unit, an unmapped dependency key
+  included (`spec/landed/verify/WP-180.md` §9, "Deferral";
   `skipped-v17`, `ownership_observers.rs::wp180_fr3_shared_header_refuses_only_the_matching_tu`).
+  A first match after the walk decided (a route that keys after it)
+  stops the walk (`walk/late-first-match`), in every build. The
+  deferral is of a class to keep in view, **a per-translation-unit
+  deferral whose premise is made false by the very content it guards**
+  (WP-180 fix round 4, MF-D1): the skipped group can hide the only part
+  of the translation unit a rule would match (a read-only header that
+  skips its `#include` of an owned header because of an owned feature
+  macro, which the dependency's own build includes and compiles
+  against). So the causes it drops are not lost: the verify job carries
+  them, with the opener, outside the digests, in the post shard's
+  section 44 `ownership_pending` (`spec/model.md` §8), and a run any of
+  whose observers' shards carries one is not verified, the report
+  locating each opener (§9.3, §9.4; `ownership_observers.rs::wp180_fr4_*`).
+  The digests are unchanged (the empty table's, `tests/inert`); only
+  the run's verdict reads the section.
   Once Kiln records inclusion directives inside
   skipped groups, a later package narrows both checks to groups that
   contain one; Kiln WP-3728's narrowing, at a later pin move, also
@@ -628,7 +649,9 @@ answer ("Open questions", "A dependency's header no observer includes").
 A former third hole (S17 direct-first) — **a guard-skipped inclusion**,
 where a file entered directly first was later `#include`d by a read-only
 file and skipped by its include guard or `#pragma once` — is addressed
-per translation unit by WP-180 (`spec/landed/verify/WP-180.md`) using
+by WP-180 (`spec/landed/verify/WP-180.md`): per translation unit, and,
+for a skipped-group cause the deferral drops in a translation unit no
+rule matches a key of, at the run (section 44, §9.3), using
 Kiln's preprocessing record inclusions table (`SkippedOnce`,
 `SkippedGuard`, `Imported`, `AfterDepthLimit`, header-unit `import`,
 own-macro non-MI guards, and the transitive closure above), together
@@ -3235,7 +3258,13 @@ empty message.
   DECL_INIT() void legacy_##init();`, invoked in owned code, S16), which
   is owned. WP-116's run-level check is to close the second only (§2.1).
   (A guard-skipped read-only inclusion of an owned header, S17
-  direct-first, is addressed per observer by §2.1, WP-180, subject to
+  direct-first, is addressed by §2.1, WP-180: per observer where a rule
+  matches a key of the observer's translation unit, and at the run
+  where none does, since the skipped group may hide the only key a rule
+  would match (*a per-translation-unit deferral whose premise is made
+  false by the very content it guards*, WP-180 fix round 4: the dropped
+  causes are carried in section 44 and make the run not verified,
+  §9.3). Both are subject to
   the named limits of §2.1 and §9.2: unparsed skipped bodies, interim
   over-refusal of the classic `#ifndef ... #else ... #endif` non-MI
   form, a condition that reads a macro defined or left undefined by any
@@ -3726,6 +3755,16 @@ determinate, the walk applies two fail-closed checks (including
    guards (`skipped-xmacro-default-def-init`,
    `skipped-xmacro-default-def-enum`) determinate.
 
+Both causes are deferred (§2.1, `spec/digest.md` §3.4): applied to
+`<order>` only in a translation unit where a rule matches a key, and
+otherwise carried in the post shard's section 44 to the run, which is
+then not verified (§9.3). Deciding them per translation unit alone is
+*a per-translation-unit deferral whose premise is made false by the
+very content it guards* (WP-180 fix round 4, MF-D1): the group skipped
+can be what holds the only key a rule matches
+(`ownership_observers.rs::wp180_fr4_x1_only_witness_matches_nothing`,
+`wp180_fr4_x1c_dependency_signature_in_the_skipped_group`).
+
 Once Kiln records inclusion directives inside skipped groups, a later
 package narrows both checks to skipped groups that contain one. *Named
 limits*: (a) *classic non-MI over-refusal*: a tainted header using
@@ -3826,7 +3865,9 @@ the declaration has no namespace rule (neither changed set sites nor
 `rule_use`, or has any `strings > 0` when the image is not an overlay with
 spans, and one whose `spellings`
 is absent although the overlay has obligations, present although it has
-none, or refused by the fold (§10.4). A shard a worker wrote without a
+none, or refused by the fold (§10.4), and an `ok` shard with an
+`ownership_pending` section (section 44, `spec/model.md` §8; WP-180 fix
+round 4) when the run has no rules. A shard a worker wrote without a
 `binding` is never this run's, whatever the image and the rules (the
 exception M1's runs had, a tree image and no rule, was removed with the
 job's writing of `binding` in every shard: `spec/landed/verify/WP-114.md`).
@@ -3861,18 +3902,40 @@ already keeps the run from being verified.
 
 - **verified**: at least one observer was selected; every selected
   observer is `verified` or `unchanged`; *no selected observer is stale;
-  every obligation passed (§10.3); and the ownership fold found no
-  conflict and no unkeyable entry (§9.6)*;
+  every obligation passed (§10.3); the ownership fold found no
+  conflict and no unkeyable entry (§9.6); and no observer's shard has an
+  `ownership_pending` section*;
 - **not verified**: some observer is `mismatch` or `not_parsed`; *or
   some observer is stale; or some obligation failed or was seen by no
   observer (§10.3); or the ownership fold found a conflict or an
-  unkeyable entry (§9.6)*;
+  unkeyable entry (§9.6); or some observer's shard (this run's, `ok`,
+  whatever its verdict) has an `ownership_pending` section*;
 - **incomplete**: neither of those.
 
-A stale observer, a failed obligation, and an ownership conflict or
-unkeyable entry are facts about the post-image, like a `mismatch`: they
-make the run not verified also when other observers are `unverifiable`
-or `failed`.
+A stale observer, a failed obligation, an ownership conflict or
+unkeyable entry, and an `ownership_pending` section are facts about the
+post-image, like a `mismatch`: they make the run not verified also when
+other observers are `unverifiable` or `failed`.
+
+**The ownership causes a translation unit dropped** (section 44, WP-180
+fix round 4, MF-D1). Step 1's walk of the post-image under the run's
+rules (§5.2) is the only walk that applies the table. Where it holds the
+skipped-group causes of §2.1 rule (2) pending and no rule matches a key
+of the translation unit, it drops them from `<order>` (`spec/digest.md`
+§3.4: the digests are the empty table's) and the job writes them, with
+the first opener (`file`, `line`, `column`; 0, 0 when not located), in
+the shard's `ownership_pending` section. Its verdict is unchanged: a
+`verified` verdict with the section stays `verified` for the observer,
+and the run is not verified by the section (above). The section is
+read from every `ok` shard of this run, whatever its verdict, after the
+shard passes the checks of "This run's shard". Section 44 is critical
+(`spec/model.md` §5): a reader that predates it refuses the shard
+("unknown critical section"), so no older reader takes it as a shard
+without the finding; a shard without the finding is byte for byte what
+it was before the section existed. A consumer that turns the
+observers' results into a verdict reads it through the report:
+`slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
+the run's verdict to `slip transform`'s conclusion.
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
 Stale pairs, used rules and seen `kept` keys are read from the
@@ -3902,7 +3965,9 @@ the M1 document. Members added, each present only when it applies:
 "agreement": { "rules": <n>,                               when Declared.rules is not empty
                "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n> }, … ],
                "unused": [ <index>, … ],
-               "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ] }  /* omitted when empty; WP-143 */
+               "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ],  /* omitted when empty; WP-143 */
+               "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
+                                        "file": <path>, "line": <n>, "column": <n> }, … ] }  /* omitted when empty; WP-180 fix round 4 */
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
@@ -3930,6 +3995,7 @@ image overlay <overlay id>                       in place of the `image` lines o
 agreement rules <n> stale <n> unused <n>         when there are rules; `stale <n>` counts pairs
 stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `stale: <n> more (see the report)`
 unused rule <index>
+ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)

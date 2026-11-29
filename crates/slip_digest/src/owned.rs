@@ -1521,6 +1521,42 @@ impl Walk<'_> {
         }
     }
 
+    /// What makes the owned lists (`owned_lists::lists`, WP-172) incomplete
+    /// on the ownership side (WP-180 fix round 4, M2 of WP-172 stage 2's
+    /// review): every inclusion taint of the walk (`owned/no-inclusions`,
+    /// `owned/incomplete-inclusions`, `owned/unmatched-skipped-inclusion`),
+    /// whenever it was pushed, and [`NO_INCLUSIONS`] for an `Unmatched`
+    /// state without one (every file answers read-only there, so the lists
+    /// would be short with no cause); and every pending skipped-group cause
+    /// (the lists are formed under the empty table, where no rule matches,
+    /// so they are never applied).
+    pub(crate) fn list_causes(&self) -> Vec<Cause> {
+        let inclusion = [NO_INCLUSIONS, INCOMPLETE_INCLUSIONS, UNMATCHED_SKIPPED];
+        let mut out: Vec<Cause> =
+            self.taints.iter().map(|&(_, c)| c).filter(|c| inclusion.contains(c)).collect();
+        if matches!(self.owned_state.skipped, SkippedInclusions::Unmatched) && out.is_empty() {
+            out.push(NO_INCLUSIONS);
+        }
+        out.extend(self.owned_state.pending.iter().copied());
+        out
+    }
+
+    /// The pending skipped-group causes and their opener when the walk did
+    /// not apply them (no rule matched a key of the translation unit):
+    /// [`crate::Output::ownership_pending`] (WP-180 fix round 4, MF-D1).
+    pub(crate) fn dropped_pending(&self) -> Option<crate::OwnershipPending> {
+        if self.owned_state.pending_applied || self.owned_state.pending.is_empty() {
+            return None;
+        }
+        let mut causes: Vec<Cause> = Vec::new();
+        for &c in &self.owned_state.pending {
+            if !causes.contains(&c) {
+                causes.push(c);
+            }
+        }
+        Some(crate::OwnershipPending { causes, opener: self.owned_state.pending_opener.clone() })
+    }
+
     /// The includer file of `row` and whether its directive site is on a
     /// read-only chain (with the first read-only cutter file) or a clear chain
     /// (with the `rebuilt` entries of the includer and its chain).

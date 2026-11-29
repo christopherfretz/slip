@@ -393,6 +393,13 @@ impl Walk<'_> {
         if self.rule_applies(d, view) {
             self.map_rule(key)
         } else {
+            // No test kills this note's removal (WP-180 fix round 4, SF-D4):
+            // every key that reaches it before the decision is, in the
+            // suites, also an entity's own key that `rule_use::unmapped`
+            // notes. That is not a proof (a namespace's dependency-view key
+            // can differ from its own key where an ancestor is mapped), so
+            // it stays: a redundant note costs nothing, a missing one drops
+            // the pending causes.
             self.note_key(&key);
             key
         }

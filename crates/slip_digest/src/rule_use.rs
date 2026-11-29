@@ -292,8 +292,13 @@ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
 
 /// Namespace `e`'s key in the dependency (unmapped) view (`Walk::key_in`
 /// with `Some(false)`): record the rule that produces it, if any (WP-144).
+///
+/// It notes no match (WP-180 fix round 4, SF-D4: the call was redundant,
+/// and no test could kill its removal): its one caller passes the key
+/// `Walk::map_key` just returned, which noted any match of the key it was
+/// given (`note_key` where no rule applies, and the key is returned
+/// unchanged; `map_rule` where one does).
 pub(crate) fn in_dep_view(w: &mut Walk<'_>, e: DeclId, key: &Key) {
-    w.note_key(key);
     if w.rule_use.is_none() {
         return;
     }

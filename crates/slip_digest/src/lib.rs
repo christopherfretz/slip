@@ -418,6 +418,28 @@ pub struct Output {
     /// owned lists are incomplete and must not be trusted by enumeration.
     /// Empty when `Options::owned_lists` is false or `rules` is not empty.
     pub owned_causes: Vec<Cause>,
+    /// The skipped-group causes of `<order>` the walk dropped because no
+    /// rule matched a key of the translation unit (`spec/verify.md` §2.1
+    /// rule (2), "The deferral and the run"; `spec/digest.md` §3.4; WP-180
+    /// fix round 4, MF-D1), with their opener: never in the digests, so
+    /// they stay the empty table's, and read by the run (`slip verify`'s
+    /// report and every consumer of it), which is not verified while any
+    /// observer carries one. `None` under the empty table, when no such
+    /// cause was found, and when the causes were applied to `<order>`.
+    pub ownership_pending: Option<OwnershipPending>,
+}
+
+/// The skipped-group finding a walk dropped under the deferral of
+/// `spec/digest.md` §3.4 ([`Output::ownership_pending`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipPending {
+    /// The dropped causes, in the order the walk found them, without
+    /// duplicates: `ownership/skipped-group-in-tainted-file`,
+    /// `ownership/skipped-group-reads-owned-macro`.
+    pub causes: Vec<Cause>,
+    /// The `(subject_path, line, column)` of the first skipped group's
+    /// opener; `None` when the record gave it no line.
+    pub opener: Option<(Vec<u8>, u64, u64)>,
 }
 
 impl Output {

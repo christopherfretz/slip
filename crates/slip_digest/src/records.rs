@@ -672,6 +672,7 @@ mod tests {
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
+            ownership_pending: None,
         }
     }
 
@@ -751,6 +752,7 @@ mod tests {
                     owned_lists: Vec::new(),
                     owned_unkeyed: 0,
                     owned_causes: Vec::new(),
+                    ownership_pending: None,
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),

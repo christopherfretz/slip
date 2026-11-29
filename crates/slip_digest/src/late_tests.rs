@@ -13,26 +13,28 @@ use std::cell::Cell;
 use super::Walk;
 
 thread_local! {
-    /// Hold back the matches made before `apply_taints`.
+    /// Hold back the matches made before `apply_taints` (the test's switch,
+    /// read by every walk on the thread).
     static HIDE: Cell<bool> = const { Cell::new(false) };
-    /// A match was held back.
-    static HIDDEN: Cell<bool> = const { Cell::new(false) };
-    /// The walk is past `apply_taints`.
-    static LATE: Cell<bool> = const { Cell::new(false) };
     /// How many times a walk ran again for a late match.
     static RERUNS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// A walk starts.
-pub(super) fn start() {
-    LATE.with(|c| c.set(false));
-    HIDDEN.with(|c| c.set(false));
+/// One walk's state (`Walk::late_test`): per walk, so that a walk run
+/// inside another (a probe, `records::key_again`) neither sees nor clears
+/// the outer walk's (WP-180 fix round 4, N-D4).
+#[derive(Debug, Default)]
+pub(crate) struct State {
+    /// A match was held back.
+    hidden: Cell<bool>,
+    /// The walk is past `apply_taints`.
+    late: Cell<bool>,
 }
 
 /// Whether `Walk::note_match` holds this match back.
-pub(super) fn hide(_w: &Walk<'_>) -> bool {
-    if HIDE.with(Cell::get) && !LATE.with(Cell::get) {
-        HIDDEN.with(|c| c.set(true));
+pub(super) fn hide(w: &Walk<'_>) -> bool {
+    if HIDE.with(Cell::get) && !w.late_test.late.get() {
+        w.late_test.hidden.set(true);
         return true;
     }
     false
@@ -40,8 +42,8 @@ pub(super) fn hide(_w: &Walk<'_>) -> bool {
 
 /// `apply_taints` is done: a match held back is made now, late.
 pub(super) fn late(w: &Walk<'_>) {
-    LATE.with(|c| c.set(true));
-    if HIDDEN.with(|c| c.replace(false)) {
+    w.late_test.late.set(true);
+    if w.late_test.hidden.replace(false) {
         w.note_match();
     }
 }
@@ -54,7 +56,7 @@ pub(super) fn rerun() {
 mod tests {
     use super::{HIDE, RERUNS};
     use crate::{Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles};
-    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
     use slip_model::transform::Ownership;
 
     const SKIPPED: &str = "ownership/skipped-group-reads-owned-macro";
@@ -72,11 +74,10 @@ mod tests {
         .unwrap()
     }
 
-    /// The walks of `main.cpp` (which defines `Y_H` and declares
-    /// `legacy::T`) over read-only `dep/dep.h` (whose `#ifndef DEP_SKIP`
-    /// is skipped by a macro derived from `Y_H`), under each table, with
-    /// [`HIDE`] as `hide`; and the reruns.
-    fn walks(tables: &[&RuleTable], hide: bool) -> (Vec<Output>, u32) {
+    /// `main.cpp` (which defines `Y_H` and declares `legacy::T`) over
+    /// read-only `dep/dep.h` (whose `#ifndef DEP_SKIP` is skipped by a
+    /// macro derived from `Y_H`), parsed, for `f`.
+    fn fixture(f: impl FnOnce(&Input<'_>, &ReadOnlyFiles)) {
         let files = [
             (
                 "dep/dep.h",
@@ -96,8 +97,6 @@ mod tests {
             include: &[""],
             std: "c++20",
         };
-        let mut outs = Vec::new();
-        let mut reruns = 0;
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "parse errors");
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
@@ -117,27 +116,38 @@ mod tests {
                 if s.is_empty() { s } else { [b"/t/".as_slice(), &s].concat() }
             };
             let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
+            f(&input, &ro);
+        })
+        .expect("the snippet parses");
+    }
+
+    fn options<'a>(t: &'a RuleTable, ro: &'a ReadOnlyFiles) -> Options<'a> {
+        Options {
+            rules: t,
+            read_only: ReadOnly::files(ro),
+            existing: &[],
+            existing_local: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: true,
+            owned_lists: false,
+        }
+    }
+
+    /// The walks of the fixture under each table, with [`HIDE`] as `hide`;
+    /// and the reruns.
+    fn walks(tables: &[&RuleTable], hide: bool) -> (Vec<Output>, u32) {
+        let mut outs = Vec::new();
+        let mut reruns = 0;
+        fixture(|input, ro| {
             HIDE.with(|c| c.set(hide));
             RERUNS.with(|c| c.set(0));
             for t in tables {
-                outs.push(crate::digest(
-                    &input,
-                    &Options {
-                        rules: t,
-                        read_only: ReadOnly::files(&ro),
-                        existing: &[],
-                        existing_local: &[],
-                        detail: Detail::All,
-                        names: true,
-                        rule_use: true,
-                        owned_lists: false,
-                    },
-                ));
+                outs.push(crate::digest(input, &options(t, ro)));
             }
             HIDE.with(|c| c.set(false));
             reruns = RERUNS.with(std::cell::Cell::get);
-        })
-        .expect("the snippet parses");
+        });
         (outs, reruns)
     }
 
@@ -157,6 +167,92 @@ mod tests {
         assert_eq!(o[1].causes, o[2].causes);
         assert_eq!(o[1].skipped_group_opener, None);
         assert_eq!(reruns, 0);
+        // WP-180 fix round 4, MF-D1: the cause the rule that matches
+        // nothing drops is carried outside the digests, with its opener
+        // (`#ifndef DEP_SKIP`, line 4); applied, or under the empty table,
+        // nothing is.
+        assert_eq!(o[0].ownership_pending, None);
+        let pending = o[1].ownership_pending.as_ref().expect("the dropped cause is carried");
+        let causes: Vec<String> = pending.causes.iter().map(ToString::to_string).collect();
+        assert_eq!(causes, [format!("unsupported {SKIPPED}")]);
+        let (file, line, column) = pending.opener.clone().expect("its opener");
+        assert_eq!((String::from_utf8_lossy(&file).as_ref(), line, column), ("dep/dep.h", 4, 1));
+        assert_eq!(o[2].ownership_pending, None);
+        assert_eq!(o[1].digests, o[2].digests, "the digests are the empty table's");
+    }
+
+    /// SF-D2: a first match after the decision fails the walk, in release
+    /// builds as in debug ones (`assert!`, not `debug_assert!`): here in
+    /// the caller's closure of `run_decided`, the window the decision
+    /// leaves.
+    #[test]
+    #[should_panic(expected = "walk/late-first-match")]
+    fn wp180_fr4_a_first_match_after_the_decision_fails_closed() {
+        let none = table("nowhere");
+        fixture(|input, ro| {
+            let key = Key {
+                kind: KeyKind::Namespace,
+                parent: Parent::Root,
+                name: Name::Identifier(b"nowhere".to_vec()),
+                disc: None,
+            };
+            super::super::run_decided(input, &options(&none, ro), &[], None, false, |w, _, _| {
+                w.note_key(&key);
+            });
+        });
+    }
+
+    /// A match after the decision by a walk that matched before it is no
+    /// first match: no failure.
+    #[test]
+    fn wp180_fr4_a_later_match_after_an_early_one_is_fine() {
+        let legacy = table("legacy");
+        fixture(|input, ro| {
+            let key = Key {
+                kind: KeyKind::Namespace,
+                parent: Parent::Root,
+                name: Name::Identifier(b"legacy".to_vec()),
+                disc: None,
+            };
+            let o = super::super::run_decided(
+                input,
+                &options(&legacy, ro),
+                &[],
+                None,
+                false,
+                |w, _, o| {
+                    w.note_key(&key);
+                    o
+                },
+            );
+            assert!(refused(&o));
+        });
+    }
+
+    /// N-D4: the late-test state is the walk's own. A walk made inside
+    /// another, while the outer one holds a match back, neither makes the
+    /// outer's match nor clears it; the outer makes it at its own
+    /// `apply_taints`.
+    #[test]
+    fn wp180_fr4_a_nested_walk_keeps_its_own_late_state() {
+        let legacy = table("legacy");
+        fixture(|input, _| {
+            HIDE.with(|c| c.set(true));
+            let outer = super::super::Walk::new(input, &legacy);
+            outer.note_match();
+            assert!(!outer.rule_matched.get(), "held back");
+            {
+                let inner = super::super::Walk::new(input, &legacy);
+                super::late(&inner);
+                assert!(!inner.rule_matched.get(), "the inner walk held nothing back");
+                assert!(!outer.rule_matched.get(), "nor made the outer's match");
+                inner.note_match();
+                assert!(inner.rule_matched.get(), "past its apply_taints, it matches");
+            }
+            super::late(&outer);
+            HIDE.with(|c| c.set(false));
+            assert!(outer.rule_matched.get(), "the outer walk makes its held match");
+        });
     }
 
     /// The coordinator's variant (a): the rule's only match comes after

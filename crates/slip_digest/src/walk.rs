@@ -270,8 +270,13 @@ pub(crate) struct Walk<'a> {
     pub rule_matched: std::cell::Cell<bool>,
     /// Set once the walk has decided the pending taints (`run_decided`):
     /// a first match after it would be a cause decided before every match
-    /// was known (debug assertion in [`Walk::note_match`]).
+    /// was known, and stops the walk in every build (`walk/late-first-match`,
+    /// [`Walk::note_match`]; WP-180 fix round 4, SF-D2).
     pub rule_decided: std::cell::Cell<bool>,
+    /// The test-only state of `late_tests`, per walk (WP-180 fix round 4,
+    /// N-D4: a thread-local leaked into nested walks).
+    #[cfg(test)]
+    pub(crate) late_test: late_tests::State,
     /// Entities queued as units.
     pub queued: HashSet<DeclId>,
     /// The worklist, in the order units are written.
@@ -513,6 +518,8 @@ impl<'a> Walk<'a> {
             taints: Vec::new(),
             rule_matched: std::cell::Cell::new(false),
             rule_decided: std::cell::Cell::new(false),
+            #[cfg(test)]
+            late_test: late_tests::State::default(),
             queued: HashSet::new(),
             queue: Vec::new(),
             unit: UnitState::default(),
@@ -974,14 +981,22 @@ impl Walk<'_> {
         }
     }
 
+    /// A first match after the decision (`Walk::rule_decided`) stops the
+    /// walk in release builds as in debug ones (WP-180 fix round 4, SF-D2):
+    /// the pending causes were decided without it, and the only code left
+    /// to run is the caller's closure of [`run_decided`], whose result is
+    /// of any type (no cause can be put into it) and which runs once (the
+    /// walk cannot run again with the causes forced). No source of the
+    /// suites reaches it (`spec/landed/verify/WP-180.md` §9, "Deferral").
     fn note_match(&self) {
         #[cfg(test)]
         if late_tests::hide(self) {
             return;
         }
-        debug_assert!(
+        assert!(
             self.rule_matched.get() || !self.rule_decided.get(),
-            "a rule matched a key after the walk decided its pending taints"
+            "walk/late-first-match: a rule matched a key of the translation unit after the walk \
+             decided its pending ownership causes"
         );
         self.rule_matched.set(true);
     }
@@ -1032,8 +1047,6 @@ fn run_decided<R>(
     force: bool,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    #[cfg(test)]
-    late_tests::start();
     let mut w = Walk::new(input, options.rules);
     w.read_only = options.read_only;
     w.existing = options.existing;
@@ -1117,6 +1130,9 @@ fn run_decided<R>(
         return run_decided(input, options, kept, relax, true, f);
     }
     let kept = kept_use;
+    // The causes the decision dropped (no rule matched a key of the unit):
+    // outside the digests, for the run (WP-180 fix round 4, MF-D1).
+    let ownership_pending = w.dropped_pending();
     let mut output = Output {
         digests,
         counters,
@@ -1138,6 +1154,7 @@ fn run_decided<R>(
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
+        ownership_pending,
     };
     // Structural inertness: `output` is already built before forming the owned
     // lists, so nothing here can feed into any other field of `Output`, while

@@ -348,7 +348,7 @@ fn collect_def_origins(
 }
 
 /// A directive of the record, before it is placed in the order.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Item {
     Cond(u32),
     Def(u32),
@@ -770,12 +770,117 @@ fn build_stream(
     };
     walk(&mut events, Slots::BUILTIN, &mut visited);
     walk(&mut events, Slots::MAIN, &mut visited);
-    let mut unordered = false;
+    // A directive of a macro location placed at its invocation, which
+    // holds a conditional (WP-180 fix round 4, SF-D1).
+    let mut unordered = directive_in_invocation_with_cond(record, sm, names, &def_map);
     for slot in 2..slots.len() {
         if !visited[slot] && !per[slot].is_empty() {
-            unordered |= slot != slots.unknown();
+            unordered |= rest_unordered(slot, &per[slot], slots.unknown());
             walk(&mut events, slot, &mut visited);
         }
     }
     PpStream { events, reads, defs, names: names.len() as u32, conds: max_cond, unordered }
+}
+
+/// Whether the directives of slot `slot`, not reached by the walk of the
+/// instances, make the stream unordered: those of an instance always; those
+/// of the unknown slot (`unknown`) when one is a `push_macro`, `pop_macro`
+/// or `#undef` (WP-180 fix round 4, SF-D5), an event that changes which
+/// definition a later condition reads, so that it cannot be put after
+/// everything else. The unknown slot's conditionals and definitions keep
+/// their place at the end: a conditional reads the definitions it read,
+/// and a definition that no event ends is one the stream already has.
+fn rest_unordered(slot: usize, items: &[(u32, u32, Item)], unknown: usize) -> bool {
+    slot != unknown || items.iter().any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_)))
+}
+
+/// Whether a `#define`, `#undef`, `push_macro` or `pop_macro` of a name
+/// some condition reads is at a macro location whose invocation (the
+/// outermost, [`SourceManager::expansion_span`]) holds a conditional
+/// directive (WP-180 fix round 4, SF-D1). [`place_items`] places such a
+/// directive at the start of its invocation, so a conditional written
+/// inside the invocation (around or after it, in a macro argument: a
+/// `_Pragma("push_macro(..)")` under an `#ifdef` in the argument) would come
+/// after it in the stream although it came first in the translation unit.
+/// The standard leaves directives in macro arguments undefined
+/// (\[cpp.replace.general\]); clang accepts them (`-Wembedded-directive`).
+/// An invocation range that cannot be found counts as one that does.
+fn directive_in_invocation_with_cond(
+    record: &PpRecord,
+    sm: &SourceManager,
+    names: &HashMap<Symbol, u32>,
+    def_map: &[u32],
+) -> bool {
+    let mut at: Vec<Loc> = Vec::new();
+    for (i, def) in record.defs().iter().enumerate() {
+        if def.hash.is_macro() && def_map[i] != NO_DEF {
+            at.push(def.hash);
+        }
+    }
+    for u in record.undefs() {
+        if u.hash.is_macro() && names.contains_key(&u.name) {
+            at.push(u.hash);
+        }
+    }
+    for ev in record.stack_events() {
+        if ev.at.is_macro() && names.contains_key(&ev.name) {
+            at.push(ev.at);
+        }
+    }
+    if at.is_empty() {
+        return false;
+    }
+    let mut conds: Vec<u32> =
+        record.conds().iter().map(|c| sm.expansion_loc(c.hash).to_raw()).collect();
+    conds.sort_unstable();
+    at.iter().any(|&loc| {
+        let span = sm.expansion_span(loc);
+        !span.lo.is_valid()
+            || !span.hi.is_valid()
+            || any_within(&conds, span.lo.to_raw(), span.hi.to_raw())
+    })
+}
+
+/// Whether sorted `points` holds one in `lo..hi`.
+fn any_within(points: &[u32], lo: u32, hi: u32) -> bool {
+    let i = points.partition_point(|&p| p < lo);
+    points.get(i).is_some_and(|&p| p < hi)
+}
+
+#[cfg(test)]
+mod fr4_tests {
+    use super::{Item, any_within, rest_unordered};
+
+    /// SF-D5 (WP-180 fix round 4): the unknown slot's `push_macro`,
+    /// `pop_macro` and `#undef` make the stream unordered; its
+    /// conditionals, definitions and instance markers do not; an instance
+    /// not reached always does. Whether the unknown slot is ever filled by
+    /// a real translation unit is not known (no source of the suites
+    /// does), hence the unit test.
+    #[test]
+    fn the_unknown_slot_is_unordered_by_its_stack_and_undef_events() {
+        let unknown = 7;
+        let at = |items: &[Item]| -> Vec<(u32, u32, Item)> {
+            items.iter().enumerate().map(|(i, &it)| (i as u32, i as u32, it)).collect()
+        };
+        for quiet in [&[Item::Cond(0)][..], &[Item::Def(0)], &[Item::Row(0), Item::Image(0)]] {
+            assert!(!rest_unordered(unknown, &at(quiet), unknown), "{quiet:?}");
+            assert!(rest_unordered(3, &at(quiet), unknown), "an instance: {quiet:?}");
+        }
+        for loud in [&[Item::Stack(0)][..], &[Item::Undef(0)], &[Item::Cond(0), Item::Stack(1)]] {
+            assert!(rest_unordered(unknown, &at(loud), unknown), "{loud:?}");
+        }
+    }
+
+    /// SF-D1: the search of a conditional within an invocation range
+    /// (`lo..hi`, `hi` one past its last byte).
+    #[test]
+    fn a_point_within_a_range() {
+        let points = [10, 20, 30];
+        assert!(any_within(&points, 10, 11));
+        assert!(any_within(&points, 15, 21));
+        assert!(!any_within(&points, 11, 20));
+        assert!(!any_within(&points, 31, 99));
+        assert!(!any_within(&[], 0, 99));
+    }
 }
