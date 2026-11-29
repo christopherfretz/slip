@@ -3094,6 +3094,55 @@ int run(ops_o::Outer o, ops_o::Outer::Inner i, ops_o::Outer::E e) {
     });
 }
 
+/// Part 4 of `assert_both_orders_results`: `<` and `>` rewritten via `<=>`.
+fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
+    // 4. `<` and `>` rewritten via `<=>` returning `OrdRes` each produce 2 entries
+    //    per expression (primary `<=>` + secondary `<`/`>` on `OrdRes` vs `0`).
+    //    WP-191 fix round 2 MF-A: the primary is the MEMBER `Outer::operator<=>`
+    //    (Kiln's member rows carry no ADL set, §18.13.7, although non-member ADL
+    //    ran), so its set is `Unknown(NoKilnSet)` in both orders; the
+    //    non-reversed secondary is the member `OrdRes::operator<` (also
+    //    `Unknown(NoKilnSet)`), the reversed one `0 < r` the non-member
+    //    `ord_ns::operator<(int, OrdRes)`, `Known` with `ord_ns` from Kiln's row.
+    for tok in ["<", ">"] {
+        let ops = walked_with_text(u, src, tok);
+        assert_eq!(ops.len(), 4, "expected 2x2 entries (primary + secondary) for `{tok}`");
+        let is_spaceship =
+            |d: DeclId| u.ast().decls.get(d).name().as_operator() == Some(OO::Spaceship);
+        let count_primary = |want_rev: bool| {
+            ops.iter()
+                .filter(|o| {
+                    matches!(
+                        o.callee,
+                        OperatorCallee::Function { decl, rewritten: true, reversed, how: Lookup::Member, .. }
+                            if reversed == want_rev && is_spaceship(decl)
+                    ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
+                })
+                .count()
+        };
+        let secondary_known = ops
+            .iter()
+            .filter(|o| {
+                matches!(o.callee, OperatorCallee::Function { decl, how, .. } if how != Lookup::Member && !is_spaceship(decl))
+                    && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns))
+            })
+            .count();
+        let secondary_member = ops
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.callee,
+                    OperatorCallee::Function { decl, how: Lookup::Member, .. } if !is_spaceship(decl)
+                ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
+            })
+            .count();
+        assert_eq!(count_primary(false), 1, "expected 1 non-reversed primary `<=>` for `{tok}`");
+        assert_eq!(count_primary(true), 1, "expected 1 reversed primary `<=>` for `{tok}`");
+        assert_eq!(secondary_known, 1, "expected 1 non-member secondary for `{tok}`: {ops:#?}");
+        assert_eq!(secondary_member, 1, "expected 1 member secondary for `{tok}`: {ops:#?}");
+    }
+}
+
 fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
     let first_base_ns = find_ns(u, "base_a");
     let second_base_ns = find_ns(u, "base_b");
@@ -3163,51 +3212,8 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
         assert!(rev_known.classes.contains(&first_base_rec));
     }
 
-    // 4. `<` and `>` rewritten via `<=>` returning `OrdRes` each produce 2 entries
-    //    per expression (primary `<=>` + secondary `<`/`>` on `OrdRes` vs `0`).
-    //    WP-191 fix round 2 MF-A: the primary is the MEMBER `Outer::operator<=>`
-    //    (Kiln's member rows carry no ADL set, §18.13.7, although non-member ADL
-    //    ran), so its set is `Unknown(NoKilnSet)` in both orders; the
-    //    non-reversed secondary is the member `OrdRes::operator<` (also
-    //    `Unknown(NoKilnSet)`), the reversed one `0 < r` the non-member
-    //    `ord_ns::operator<(int, OrdRes)`, `Known` with `ord_ns` from Kiln's row.
-    for tok in ["<", ">"] {
-        let ops = walked_with_text(u, src, tok);
-        assert_eq!(ops.len(), 4, "expected 2x2 entries (primary + secondary) for `{tok}`");
-        let is_spaceship =
-            |d: DeclId| u.ast().decls.get(d).name().as_operator() == Some(OO::Spaceship);
-        let count_primary = |want_rev: bool| {
-            ops.iter()
-                .filter(|o| {
-                    matches!(
-                        o.callee,
-                        OperatorCallee::Function { decl, rewritten: true, reversed, how: Lookup::Member, .. }
-                            if reversed == want_rev && is_spaceship(decl)
-                    ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
-                })
-                .count()
-        };
-        let secondary_known = ops
-            .iter()
-            .filter(|o| {
-                matches!(o.callee, OperatorCallee::Function { decl, how, .. } if how != Lookup::Member && !is_spaceship(decl))
-                    && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns))
-            })
-            .count();
-        let secondary_member = ops
-            .iter()
-            .filter(|o| {
-                matches!(
-                    o.callee,
-                    OperatorCallee::Function { decl, how: Lookup::Member, .. } if !is_spaceship(decl)
-                ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
-            })
-            .count();
-        assert_eq!(count_primary(false), 1, "expected 1 non-reversed primary `<=>` for `{tok}`");
-        assert_eq!(count_primary(true), 1, "expected 1 reversed primary `<=>` for `{tok}`");
-        assert_eq!(secondary_known, 1, "expected 1 non-member secondary for `{tok}`: {ops:#?}");
-        assert_eq!(secondary_member, 1, "expected 1 member secondary for `{tok}`: {ops:#?}");
-    }
+    // 4. See `assert_rewritten_lt_gt`.
+    assert_rewritten_lt_gt(u, src, ord_ns);
 
     // 5. `o != 5` (non-reversed) vs `5 != o` (reversed): both select the member
     //    `Outer::operator==` rewritten, so both sets are `Unknown(NoKilnSet)`.

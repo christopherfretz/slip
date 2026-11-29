@@ -964,6 +964,33 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         self.work[mark..].reverse();
     }
 
+    /// WP-191 fix round 2 SF-5: `explicit(bool)` and the mem-initializers
+    /// of a constructor in a template pattern (kept apart from
+    /// `ctor_inits`, Kiln `PatternMemInits`). The explicit-specifier is
+    /// walked in Phase 1 only: an instantiated constructor's
+    /// `explicit(bool)` row is keyed on its class spec, not on the
+    /// constructor, so Phase 2 leaves it to the unmatched pass.
+    fn push_explicit_and_pattern_inits(&mut self, d: DeclId) {
+        let ast = self.ast;
+        if self.row_spec.is_none()
+            && let Some(&x) = ast.decls.cold.explicit_expr.get(d)
+        {
+            self.work.push(WorkItem::Expr(x));
+        }
+        if let Some(pm) = ast.pattern_mem_inits(d) {
+            for i in &pm.inits {
+                match &i.init {
+                    PatternMemInitArgs::Paren { args, .. } => {
+                        for &a in args {
+                            self.work.push(WorkItem::Expr(a));
+                        }
+                    }
+                    PatternMemInitArgs::List(l) => self.work.push(WorkItem::Expr(*l)),
+                }
+            }
+        }
+    }
+
     fn push_decl_kind_children(&mut self, d: DeclId, kind: DeclKind) {
         let ast = self.ast;
         if kind.is_function() {
@@ -985,29 +1012,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 for ci in ast.ctor_inits(d) {
                     self.work.push(WorkItem::Expr(ci.init));
                 }
-                // WP-191 fix round 2 SF-5: `explicit(bool)` and the
-                // mem-initializers of a constructor in a template pattern
-                // (kept apart from `ctor_inits`, Kiln `PatternMemInits`).
-                // Phase 1 only: an instantiated constructor's
-                // `explicit(bool)` row is keyed on its class spec, not on the
-                // constructor, so Phase 2 leaves it to the unmatched pass.
-                if self.row_spec.is_none()
-                    && let Some(&x) = ast.decls.cold.explicit_expr.get(d)
-                {
-                    self.work.push(WorkItem::Expr(x));
-                }
-                if let Some(pm) = ast.pattern_mem_inits(d) {
-                    for i in pm.inits.iter() {
-                        match &i.init {
-                            PatternMemInitArgs::Paren { args, .. } => {
-                                for &a in args.iter() {
-                                    self.work.push(WorkItem::Expr(a));
-                                }
-                            }
-                            PatternMemInitArgs::List(l) => self.work.push(WorkItem::Expr(*l)),
-                        }
-                    }
-                }
+                self.push_explicit_and_pattern_inits(d);
                 if let Some(b) = f.body {
                     self.work.push(WorkItem::Stmt(b));
                 }
@@ -1342,6 +1347,30 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         }
     }
 
+    /// Phase 2 nodes that stand for a visited Kiln row (WP-191 fix round 2
+    /// MF-C): a fold's expansion (`ParenExpr`), an empty unary fold's value
+    /// (`true`, `false`, `void()` at its `...`) and a rebuilt `->`.
+    fn note_rebuilt_in_spec(&mut self, e: ExprId, kind: ExprKind) {
+        match kind {
+            ExprKind::ParenExpr => self.note_fold_expansion(e),
+            ExprKind::MemberExpr => self.note_rebuilt_arrow(e),
+            _ => self.note_empty_fold_value(self.ast.exprs.get(e).loc()),
+        }
+    }
+
+    /// An empty unary fold's value, synthesized at its `...`: the fold's
+    /// operator tokens were visited and are non-overloadable there.
+    fn note_empty_fold_value(&mut self, loc: Loc) {
+        if let Some(&lparen) = self.fold_ellipses.get(&loc)
+            && let Some(info) = self.fold_info.get(&lparen)
+        {
+            let tokens = info.tokens.clone();
+            for t in tokens {
+                self.note_nonoverloadable(t);
+            }
+        }
+    }
+
     fn visit_expr(&mut self, e: ExprId) {
         if !self.seen_exprs.insert(e) {
             return;
@@ -1395,12 +1424,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 self.handle_call_expr(e);
                 self.push_expr_children(e);
             }
-            ExprKind::CXXDependentScopeMemberExpr => {
+            ExprKind::CXXDependentScopeMemberExpr | ExprKind::CXXPseudoDestructorExpr => {
                 self.handle_dependent_member(e);
-                self.push_expr_children(e);
-            }
-            ExprKind::CXXPseudoDestructorExpr => {
-                self.handle_pseudo_destructor(e);
                 self.push_expr_children(e);
             }
             ExprKind::CXXFoldExpr => {
@@ -1435,27 +1460,13 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 // produce spurious operators.
                 self.work.push(WorkItem::Expr(ex.pseudo_syntactic(e, &ast.lists)));
             }
-            ExprKind::ParenExpr if self.row_spec.is_some() => {
-                self.note_fold_expansion(e);
-                self.push_expr_children(e);
-            }
-            ExprKind::CXXBoolLiteralExpr | ExprKind::CXXScalarValueInitExpr
+            ExprKind::ParenExpr
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CXXScalarValueInitExpr
+            | ExprKind::MemberExpr
                 if self.row_spec.is_some() =>
             {
-                // An empty unary fold's value, synthesized at its `...`.
-                let loc = n.loc();
-                if let Some(&lparen) = self.fold_ellipses.get(&loc)
-                    && let Some(info) = self.fold_info.get(&lparen)
-                {
-                    let tokens = info.tokens.clone();
-                    for t in tokens {
-                        self.note_nonoverloadable(t);
-                    }
-                }
-                self.push_expr_children(e);
-            }
-            ExprKind::MemberExpr if self.row_spec.is_some() => {
-                self.note_rebuilt_arrow(e);
+                self.note_rebuilt_in_spec(e, kind);
                 self.push_expr_children(e);
             }
             ExprKind::GenericSelectionExpr => {
@@ -2088,6 +2099,10 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let ast = self.ast;
         let ex = &ast.exprs;
         let n = *ex.get(e);
+        if n.kind() == ExprKind::CXXPseudoDestructorExpr {
+            self.handle_pseudo_destructor(e);
+            return;
+        }
         // `n.aux() & 1 != 0` marks `->` (vs `.`).
         if n.aux() & 1 == 0 {
             return;
@@ -2238,68 +2253,68 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         // No `operator co_await` selected (the awaitable is its own awaiter).
         if !is_overloadable_expr(ast, awaitable) {
             self.note_nonoverloadable(n.loc());
-        } else {
-            let (op_range, callee, assoc) = if self.check_unplaceable(n.loc()) {
-                (
-                    self.token_span(n.loc()),
-                    OperatorCallee::Unknown(CAUSE_UNPLACEABLE_KILN_ROW),
-                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-                )
-            } else if self.has_resolved_kiln_row(n.loc()) {
-                if self.check_kiln_rows && self.current_spec.is_none() {
-                    debug_assert!(
-                        false,
-                        "walked built-in CoawaitExpr at {:?} unexpectedly has a Kiln Role::Operator row",
-                        n.loc()
-                    );
-                }
-                (
-                    self.token_span(n.loc()),
-                    OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW),
-                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-                )
-            } else if let Some(bi) = self.find_kiln_builtin(n.loc()) {
-                // A `SPEC_BUILTIN` row with no ADL set (Kiln K2): non-member
-                // `operator co_await` lookup ran, so `Unknown(NoKilnSet)`.
-                let walk_assoc =
-                    associated_set_of_exprs_cached(ast, &[awaitable], &mut self.assoc_cache);
-                let assoc = cross_check_assoc(bi.adl.as_ref(), walk_assoc, false);
-                (bi.range, OperatorCallee::Builtin, assoc)
-            } else if self.current_spec.is_some() {
-                if self.kiln_builtin_ops.contains_key(&n.loc()) {
-                    return;
-                }
-                // Phase 2: Kiln §18.13.6 records `SPEC_BUILTIN` when an
-                // instantiated `DependentCoawaitExpr` selects no operator; a
-                // missing row must fail closed (WP-191 MF2).
-                (
-                    self.token_span(n.loc()),
-                    OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
-                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-                )
-            } else {
-                // Phase 1: Kiln §18.13.6 intentionally records no entry for a
-                // non-dependent `co_await` whose awaitable is its own awaiter
-                // (the AST confirms no `operator co_await` call). Non-member
-                // `operator co_await` lookup still ran ADL on the awaitable,
-                // and Kiln gives no set: the walk's alone is not trusted
-                // (WP-191 fix round 2 MF-A, W3).
-                (
-                    self.token_span(n.loc()),
-                    OperatorCallee::Builtin,
-                    AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
-                )
-            };
-            self.push_out(OperatorExpr {
-                expr: Some(e),
-                spec: self.current_spec,
-                kind: OperatorKind::Coawait,
-                expr_range,
-                op_range,
-                callee,
-                assoc,
-            });
+            return;
         }
+        let (op_range, callee, assoc) = if self.check_unplaceable(n.loc()) {
+            (
+                self.token_span(n.loc()),
+                OperatorCallee::Unknown(CAUSE_UNPLACEABLE_KILN_ROW),
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            )
+        } else if self.has_resolved_kiln_row(n.loc()) {
+            if self.check_kiln_rows && self.current_spec.is_none() {
+                debug_assert!(
+                    false,
+                    "walked built-in CoawaitExpr at {:?} unexpectedly has a Kiln Role::Operator row",
+                    n.loc()
+                );
+            }
+            (
+                self.token_span(n.loc()),
+                OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW),
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            )
+        } else if let Some(bi) = self.find_kiln_builtin(n.loc()) {
+            // A `SPEC_BUILTIN` row with no ADL set (Kiln K2): non-member
+            // `operator co_await` lookup ran, so `Unknown(NoKilnSet)`.
+            let walk_assoc =
+                associated_set_of_exprs_cached(ast, &[awaitable], &mut self.assoc_cache);
+            let assoc = cross_check_assoc(bi.adl.as_ref(), walk_assoc, false);
+            (bi.range, OperatorCallee::Builtin, assoc)
+        } else if self.current_spec.is_some() {
+            if self.kiln_builtin_ops.contains_key(&n.loc()) {
+                return;
+            }
+            // Phase 2: Kiln §18.13.6 records `SPEC_BUILTIN` when an
+            // instantiated `DependentCoawaitExpr` selects no operator; a
+            // missing row must fail closed (WP-191 MF2).
+            (
+                self.token_span(n.loc()),
+                OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            )
+        } else {
+            // Phase 1: Kiln §18.13.6 intentionally records no entry for a
+            // non-dependent `co_await` whose awaitable is its own awaiter
+            // (the AST confirms no `operator co_await` call). Non-member
+            // `operator co_await` lookup still ran ADL on the awaitable,
+            // and Kiln gives no set: the walk's alone is not trusted
+            // (WP-191 fix round 2 MF-A, W3).
+            (
+                self.token_span(n.loc()),
+                OperatorCallee::Builtin,
+                AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
+            )
+        };
+        self.push_out(OperatorExpr {
+            expr: Some(e),
+            spec: self.current_spec,
+            kind: OperatorKind::Coawait,
+            expr_range,
+            op_range,
+            callee,
+            assoc,
+        });
     }
 
     fn handle_dependent_coawait(&mut self, e: ExprId) {
