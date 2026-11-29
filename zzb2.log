@@ -1,0 +1,134 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_digest)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_script)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_refactor)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 13.70s
+     Running tests/zz_r188b.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188b-2bf69be5163a5e3c)
+
+running 5 tests
+test zz_ctrl_nostring ... ZZB ctrl-nested-F-nostring: expect=Verified verdict=Verified strings=0 findings=[] reason=""
+ZZB ctrl-gtest-nostring: expect=Verified verdict=Verified strings=0 findings=[] reason=""
+ok
+test zz_q1b_two_runs ... ZZD Post NA line 298
+ZZD Pre STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD held pre={0, 1} post={0, 1} edits=2
+ZZB q1b-sep-splice: expect=Verified(string same) verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD Pre STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD held pre={0, 1} post={0, 1} edits=2
+ZZB q1b-sep-newline-comment: expect=Verified(string same) verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD Pre STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD held pre={1, 0} post={0, 1} edits=2
+ZZB q1b-sep-empty-comment: expect=Verified(string same) verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD Pre STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD held pre={1, 0} post={1, 0} edits=2
+ZZB q1b-sep-two-spaces-tab: expect=Verified(string same) verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD Pre STRING parts=["U(static_cast<)", "M", "U( )", "M", "U(::*>(nullptr) == nullptr)"] marks=[0, 1]
+ZZD held pre={1, 0} post={1, 0} edits=2
+ZZB q1b-pre-comment-post-plain: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U(()+)", "M", "U(())"] marks=[0, 1]
+ZZD Pre STRING parts=["M", "U(()+)", "M", "U(())"] marks=[0, 1]
+ZZD held pre={1, 0} post={0, 1} edits=2
+ZZB q1b-plus-honest: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U(()+ )", "M", "U(())"] marks=[0, 1]
+ZZD Pre STRING parts=["M", "U(()+)", "M", "U(())"] marks=[0, 1]
+ZZD held pre={1, 0} post={0, 1} edits=2
+ZZB q1b-plus-space-before-second: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ok
+test zz_q1c_nested ... ZZD Post STRING parts=["U(F()", "M", "U()())"] marks=[0]
+ZZD Pre STRING parts=["U(F()", "M", "U()())"] marks=[0]
+ZZD held pre={} post={0} edits=1
+ZZB q1c-honest: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["U(F( )", "M", "U()())"] marks=[0]
+ZZD Pre STRING parts=["U(F()", "M", "U()())"] marks=[0]
+ZZD held pre={} post={0} edits=1
+ZZB q1c-space-before-in-F: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["U(F()", "M", "U( )())"] marks=[0]
+ZZD Pre STRING parts=["U(F()", "M", "U()())"] marks=[0]
+ZZD held pre={} post={0} edits=1
+ZZB q1c-space-after-in-F: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["M", "U(())"] marks=[0]
+ZZD held pre={} post={0} edits=1
+ZZB q1c2-honest: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["M", "U(())"] marks=[0]
+ZZD held pre={} post={0} edits=1
+ZZB q1c2-space-before-in-F: expect=Verified-or-fail-closed(string same per clang) verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["M", "U( ())"] marks=[0]
+ZZD Pre STRING parts=["M", "U(())"] marks=[0]
+ZZD held pre={} post={0} edits=1
+ZZB q1c2-space-after-F-call: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ok
+test zz_q1d_edges ... ZZD Post STRING parts=["U(0==)", "M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["U(0 ==)", "M", "U(())"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q1d-abut-remove-inner-sep: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["M", "U(()==0)"] marks=[0]
+ZZD Pre STRING parts=["M", "U(() ==0)"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q1d-sep-plus-part-token: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["U(&)", "M", "U(==nullptr)"] marks=[0]
+ZZD Pre STRING parts=["U(&)", "M", "U( ==nullptr)"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q1d-sep-after-run-plus-part-token: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1d-sep-after-run-split-token: expect=Mismatch verdict=NONE Outcome { status: Diagnosed, errors: 1, warnings: 0, message: "/build/slip-helper/zz-188b/slip_cli/zz_r188b.64589.18ec97570b21c84e/wp188-q1d-sep-after-run-split-token-64589-18/s/a.cpp:8:22: expected expression" } strings=0 findings=[] reason=""
+ok
+test zz_q2_honest ... ZZD Post STRING parts=["M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["M", "U(())"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-assert: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U( () == 1)"] marks=[0]
+ZZD Pre STRING parts=["M", "U( () == 1)"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-assert-spaces: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U(()==1&&)", "M", "U(())"] marks=[0, 1]
+ZZD Pre STRING parts=["M", "U(()==1&&)", "M", "U(())"] marks=[0, 1]
+ZZD held pre={0, 1} post={1, 0} edits=2
+ZZB q2-assert-nospace-two: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["M", "U(())"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-assert-global-qual: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["U(1==)", "M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["U(1==)", "M", "U(())"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-assert-add-global: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U(() == 1)"] marks=[0]
+ZZD Pre STRING parts=["M", "U(() == 1)"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-assert-multiline: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["M", "U(() == 1)"] marks=[0]
+ZZD Pre STRING parts=["M", "U(() == 1)"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-assert-spaced-name: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD held pre={0} post={0} edits=1
+ZZB q2-eq: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD held pre={0} post={0} edits=1
+ZZB q2-eq-nospace: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD held pre={0} post={0} edits=1
+ZZB q2-eq-spaces: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD held pre={0, 1} post={1, 0} edits=2
+ZZB q2-eq-both: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD held pre={0} post={0} edits=1
+ZZB q2-true-msg: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD held pre={0} post={0} edits=1
+ZZB q2-true-msg-spaces: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD held pre={0} post={0} edits=1
+ZZB q2-true-unexplained: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZD Post STRING parts=["M", "U( ( ) == 0)"] marks=[0]
+ZZD Pre STRING parts=["M", "U( ( ) == 0)"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-ASSERT-spaces: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZD Post STRING parts=["U(0==)", "M", "U(())"] marks=[0]
+ZZD Pre STRING parts=["U(0==)", "M", "U(())"] marks=[0]
+ZZD held pre={0} post={0} edits=1
+ZZB q2-ASSERT-add-global-nospace: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1.86s
+
+EXIT 0

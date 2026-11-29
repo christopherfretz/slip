@@ -1,0 +1,118 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-188/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 3.89s
+     Running tests/zz_r188.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188-eb6ca3d43d5b7285)
+
+running 21 tests
+
+thread 'zz_a3_ws_insert_before_marked_run_apply' (64455) panicked at crates/slip_cli/tests/zz_r188.rs:323:24:
+called `Result::unwrap()` on an `Err` value: "sections.set.edits[1]: an edit's range is empty"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zz_a3_ws_insert_before_marked_run_apply ... FAILED
+ZZ a4: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+test zz_a4_control ... ok
+ZZ a2: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ a1test zz_a2_ws_after_marked_run_apply ... ok: verdict=Mismatch
+ findings=[Changed] reason=Some("") relaxed_strings=None
+test zz_a1_ws_before_marked_run_apply ... okZZ a5
+: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+test zz_a5_ws_between_unmarked ... ok
+ZZ b1: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ b2test zz_b1_post_range_parens ... ok: verdict=Mismatch
+ findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ c1: verdict=test zz_b2_post_range_extra_code ... okVerified findings=
+[] reason=Some("") relaxed_strings=Some([2])
+ZZ c2test zz_c1_va_args ... ok: verdict=Mismatch
+ findings=[Changed] reason=Some("") relaxed_strings=None
+test zz_c2_twice_concat ... ok
+
+thread 'zz_c3_expect_eq_same' (64685) panicked at crates/slip_cli/tests/zz_r188.rs:442:32:
+called `Option::unwrap()` on a `None` value
+test zz_c3_expect_eq_same ... FAILED
+ZZ c6: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ c4test zz_c6_hash_and_paste ... ok: verdict=Mismatch
+ findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ c5: verdict=test zz_c4_other_arg ... okMismatch findings=
+[Changed] reason=Some("") relaxed_strings=None
+ZZ c7: verdict=test zz_c5_xstr_macro_name ... okVerified findings=
+[] reason=Some("") relaxed_strings=Some([2])
+test zz_c7_raw_string_arg ... ok
+ZZ c8: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+test zz_c8_splice_in_token ... ok
+ZZ d2: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ q3 errors=0
+KILN "a + b"	AST=Some("a + b")test zz_d2_adl ... ok
+KILN "a"	AST=Some("a")
+
+KILN "a b"	AST=Some("a b")
+KILN "a +b"	AST=Some("a +b")
+KILN "\"q\\\"x\\\\y\""	AST=Some("\"q\\\"x\\\\y\"")
+KILN "'\\''"	AST=Some("'\\''")
+KILN "'\"'"	AST=Some("'\"'")
+KILN "R\"(a\\b\"c)\""	AST=Some("R\"(a\\b\"c)\"")
+ZZ d1: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+KILN "u8\"x\\n\""	AST=Some("u8\"x\\n\"")
+test zz_d1_binding_two_copies ... okKILN "L'x'"	AST=Some("L'x'")
+
+KILN "a b"	AST=Some("a b")
+KILN "f(1, 2)"	AST=Some("f(1, 2)")
+KILN "a->b"	AST=Some("a->b")
+KILN "x<y<int>>"	AST=Some("x<y<int>>")
+KILN "::legacy::f"	AST=Some("::legacy::f")
+KILN "operator=="	AST=Some("operator==")
+KILN "1.0e+10"	AST=Some("1.0e+10")
+KILN "0x1p-3"	AST=Some("0x1p-3")
+KILN "a ## b"	AST=Some("a ## b")
+KILN "a b"	AST=Some("a b")
+KILN "legacy"	AST=Some("legacy")
+KILN "\"a\" \"b\""	AST=Some("\"a\" \"b\"")
+KILN ""	AST=Some("")
+KILN ""	AST=Some("")
+KILN "a b"	AST=Some("a b")
+KILN "\"é\""	AST=Some("\"é\"")
+KILN "<:"	AST=Some("<:")
+KILN "%:"	AST=Some("%:")
+KILN "OBJ"	AST=Some("OBJ")
+KILN "legacy::f"	AST=Some("legacy::f")
+KILN "a + b"	AST=Some("a + b")
+KILN "a,b , c"	AST=Some("a,b , c")
+KILN ""	AST=Some("")
+KILN "R\"x(q)\" )x\""	AST=Some("R\"x(q)\" )x\"")
+KILN ""	AST=Some("")
+KILN "a ? b : c"	AST=Some("a ? b : c")
+KILN "\"\\\\\""	AST=Some("\"\\\\\"")
+KILN "\"\\u00e9\""	AST=Some("\"\\u00e9\"")
+KILN "caf\u00e9"	AST=Some("café")
+ZZ g4: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+KILN "a + b"	AST=Some("a + b")
+ZZ q3c-tid: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+test zz_g4_misaligned_unmarked ... okZZ q4 honest: verdict=Verified
+ findings=[] reason=Some("") relaxed_strings=Some([1])
+KILN "\"x\""	AST=Some("\"x\"")
+KILN "a +b"	AST=Some("a +b")
+test zz_q3_dump_stringised ... ok
+ZZ q4 missing-span: verdict=Unverifiable findings=[] reason=Some("overlay: spans do not match the contents") relaxed_strings=None
+ZZ q3c-tname: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ q4 shifted: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q3c-op: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+ZZ q4 whole: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q4 trunc 1: Err("Corrupt at byte 262: integrity trailer does not match")
+ZZ q4 trunc 8: Err("Corrupt at byte 255: integrity trailer does not match")
+ZZ q4 trunc 40: Err("Corrupt at byte 223: integrity trailer does not match")
+ZZ q4 trunc 147: Err("Corrupt at byte 116: integrity trailer does not match")
+ZZ q4 trunc 294: Err("Truncated at byte 1: shorter than a header, end byte and trailer")
+ZZ q4 overlap validate: Err("sections.overlay.files[0].spans[1]: spans are not strictly ascending and disjoint in both coordinates")
+ZZ q4 oob validate: Err("sections.overlay.files[0].spans[0]: a span's pre range is inverted or past pre.size")
+test zz_q4_forged ... ok
+ZZ q3c-glob-inner: verdict=Mismatch findings=[Changed] reason=Some("") relaxed_strings=None
+ZZ q3c-glob-whole: verdict=Verified findings=[] reason=Some("") relaxed_strings=Some([1])
+test zz_q3c_spans ... ok
+
+failures:
+
+failures:
+    zz_a3_ws_insert_before_marked_run_apply
+    zz_c3_expect_eq_same
+
+test result: FAILED. 19 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_r188`

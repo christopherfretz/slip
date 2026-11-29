@@ -1,0 +1,72 @@
+    Finished `test` profile [unoptimized] target(s) in 0.14s
+     Running tests/zz_r188b.rs (/build/slip-helper/target-rev-188/debug/deps/zz_r188b-2bf69be5163a5e3c)
+
+running 6 tests
+ZZB q1a-start-add-space: expect=Verified(string exact) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1b-sep-splice: expect=Verified(string same) verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1c-honest: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1d-abut-remove-inner-sep: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1a-start-add-comment: expect=Verified(string exact) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1c-space-before-in-F: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1b-sep-newline-comment: expect=Verified(string same) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1d-sep-plus-part-token: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1a-start-add-newline-comment: expect=Verified(string exact) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1b-sep-empty-comment: expect=Verified(string same) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1c-space-after-in-F: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1d-sep-after-run-plus-part-token: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+
+thread 'zz_q1d_edges' (35619) panicked at crates/slip_cli/tests/zz_r188b.rs:486:28:
+needle `==` occ 2 not found
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ZZB q1a-start-remove-space: expect=Verified(string exact) verdict=Verifiedtest zz_q1d_edges ... FAILED strings=1
+ findings=[] reason=""
+ZZB q1a-end-add-space: expect=Verified(string exact) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1b-sep-two-spaces-tab: expect=Verified(string same) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1c2-honest: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB f1-ins-both-sides: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1a-end-add-comment: expect=Verified(string exact) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1b-pre-comment-post-plain: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q1c2-space-before-in-F: expect=Verified-or-fail-closed(string same per clang) verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB f2-del-and-widened-post: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1a-end-remove-splice: expect=Verified(string exact) verdict=Verified strings=1 findings=[] reason=""
+ZZB q1b-plus-honest: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB f2b-del-and-widened-post-honest-ob: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1c2-space-after-F-call: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+test zz_q1c_nested ... ok
+ZZB q1a-comma-after-add-space: expect=Verified(string exact) verdict=Verified strings=2 findings=[] reason=""
+ZZB f3-literal-both-sides: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q1b-plus-space-before-second: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+test zz_q1b_two_runs ... ok
+ZZB q1a-comma-before-add-space: expect=Verified(string exact) verdict=Verified strings=2 findings=[] reason=""
+ZZB f4-straddle-two-spans: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-assert: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q1a-start-plus-inner-space: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+test zz_q1a_start_end_outside ... ok
+ZZB f4b-straddle-last-token: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+test zz_q1e_forged ... ok
+ZZB q2-assert-spaces: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-assert-nospace-two: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-assert-global-qual: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-assert-add-global: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-assert-multiline: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-assert-spaced-name: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-eq: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-eq-nospace: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-eq-spaces: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-eq-both: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-true-msg: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-true-msg-spaces: expect=Verified verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-true-unexplained: expect=Mismatch verdict=Mismatch strings=0 findings=[Changed] reason=""
+ZZB q2-ASSERT-spaces: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+ZZB q2-ASSERT-add-global-nospace: expect=Verified verdict=Verified strings=1 findings=[] reason=""
+test zz_q2_honest ... ok
+
+failures:
+
+failures:
+    zz_q1d_edges
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_r188b`
+EXIT 101
