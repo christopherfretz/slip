@@ -564,7 +564,8 @@ fn record_insert_span(
     }
 }
 
-#[cfg(debug_assertions)]
+// Not `cfg(debug_assertions)`: `debug_assert!` type-checks its argument in
+// release builds too, so the function must exist there.
 fn spans_match_bytes(pre: &[u8], post: &[u8], spans: &[OverlaySpan]) -> bool {
     let mut pre_cur = 0usize;
     let mut post_cur = 0usize;
