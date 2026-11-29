@@ -8,9 +8,9 @@
 //! `build-script-executed` `env` pairs such as `SLIP_KILN_PIN`), orders them
 //! longest-first using `<target>/slip-ci-times.json`, and executes them
 //! concurrently through [`slip_exec::process::Child`] under
-//! `N = min(SLIP_CI_JOBS (default 4), memory.max / per-binary cap)` with the
+//! `N = min(SLIP_CI_JOBS (default 4), memory.max / SLIP_CI_EST_RSS_KB)` with the
 //! make FIFO jobserver as an additional bound and [`slip_exec::signals`]
-//! cleanup on `SIGINT`/`SIGTERM`.
+//! cleanup on `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGQUIT`.
 
 use slip_exec::admission;
 use slip_exec::jobserver::{self, Pool, Token};
@@ -35,9 +35,10 @@ pub const TIMES_FILE: &str = "slip-ci-times.json";
 /// Default upper bound on concurrent test binaries when `SLIP_CI_JOBS` is unset.
 pub const DEFAULT_CI_JOBS: usize = 4;
 
-/// Default per-binary memory budget in KiB (4 GiB) when `SLIP_TEST_RSS_CAP_KB`
-/// is unset.
-pub const DEFAULT_PER_BINARY_CAP_KB: u64 = 4 * 1024 * 1024;
+/// Default per-binary scheduling RSS estimate in KiB (2 GiB) when
+/// `SLIP_CI_EST_RSS_KB` is unset (separate from the per-binary kill cap
+/// `SLIP_TEST_RSS_CAP_KB`; `kiln` binaries peak around 1.5 GiB tree RSS).
+pub const DEFAULT_CI_EST_RSS_KB: u64 = 2 * 1024 * 1024;
 
 /// Default interval between periodic "still running" heartbeat lines.
 pub const DEFAULT_HEARTBEAT: Duration = Duration::from_mins(1);
@@ -101,6 +102,7 @@ pub struct TargetMeta {
     pub kind: Vec<String>,
     pub src_path: PathBuf,
     pub test: bool,
+    pub required_features: Vec<String>,
 }
 
 /// Package metadata extracted from `cargo metadata --no-deps --format-version 1`.
@@ -115,7 +117,25 @@ pub struct PackageMeta {
     pub homepage: Option<String>,
     pub repository: Option<String>,
     pub license: Option<String>,
+    pub features: BTreeMap<String, Vec<String>>,
     pub targets: Vec<TargetMeta>,
+}
+
+/// A `test: true` target skipped because one or more of its `required-features`
+/// are not enabled for the step's feature set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedTarget {
+    pub package: String,
+    pub target: String,
+    pub missing_features: Vec<String>,
+}
+
+/// Expected runnable test targets and any targets skipped due to disabled
+/// `required-features`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpectedTargets {
+    pub expected: BTreeSet<TargetKey>,
+    pub skipped_by_features: Vec<SkippedTarget>,
 }
 
 /// Workspace metadata used to populate `CARGO_PKG_*`, locate `<target>`, and
@@ -432,81 +452,195 @@ pub fn parse_metadata(text: &str) -> Result<WorkspaceMeta, String> {
     };
     let mut packages = BTreeMap::new();
     for pkg in arr {
-        let (Some(id), Some(name), Some(version), Some(manifest_path)) = (
-            pkg.get("id").and_then(Value::as_str),
-            pkg.get("name").and_then(Value::as_str),
-            pkg.get("version").and_then(Value::as_str),
-            pkg.get("manifest_path").and_then(Value::as_str),
-        ) else {
-            return Err(
-                "cargo metadata: package missing `id`, `name`, `version`, or `manifest_path`"
-                    .into(),
-            );
-        };
-        let authors = pkg
-            .get("authors")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default();
-        let Some(targets_arr) = pkg.get("targets").and_then(Value::as_array) else {
-            return Err(format!("cargo metadata: package `{name}` missing `targets` array"));
-        };
-        let mut targets = Vec::with_capacity(targets_arr.len());
-        for t in targets_arr {
-            let (Some(tname), Some(src_path), Some(test_flag)) = (
-                t.get("name").and_then(Value::as_str),
-                t.get("src_path").and_then(Value::as_str),
-                t.get("test").and_then(Value::as_bool),
-            ) else {
-                return Err(format!(
-                    "cargo metadata: package `{name}` target missing `name`, `src_path`, or `test`"
-                ));
-            };
-            let Some(kind_arr) = t.get("kind").and_then(Value::as_array) else {
-                return Err(format!(
-                    "cargo metadata: package `{name}` target `{tname}` missing `kind`"
-                ));
-            };
-            let mut kind = Vec::with_capacity(kind_arr.len());
-            for item in kind_arr {
-                let Some(k) = item.as_str() else {
-                    return Err(format!(
-                        "cargo metadata: package `{name}` target `{tname}` non-string `kind`"
-                    ));
-                };
-                kind.push(k.to_owned());
-            }
-            targets.push(TargetMeta {
-                name: tname.to_owned(),
-                kind,
-                src_path: PathBuf::from(src_path),
-                test: test_flag,
-            });
-        }
-        let meta = PackageMeta {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            version: version.to_owned(),
-            manifest_path: PathBuf::from(manifest_path),
-            authors,
-            description: pkg.get("description").and_then(Value::as_str).map(str::to_owned),
-            homepage: pkg.get("homepage").and_then(Value::as_str).map(str::to_owned),
-            repository: pkg.get("repository").and_then(Value::as_str).map(str::to_owned),
-            license: pkg.get("license").and_then(Value::as_str).map(str::to_owned),
-            targets,
-        };
+        let meta = parse_package_meta(pkg)?;
         packages.insert(meta.id.clone(), meta);
     }
     Ok(WorkspaceMeta { target_directory, workspace_default_members, packages })
 }
 
-/// Computes the exact set of targets with `test == true` expected from
+fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
+    let (Some(id), Some(name), Some(version), Some(manifest_path)) = (
+        pkg.get("id").and_then(Value::as_str),
+        pkg.get("name").and_then(Value::as_str),
+        pkg.get("version").and_then(Value::as_str),
+        pkg.get("manifest_path").and_then(Value::as_str),
+    ) else {
+        return Err(
+            "cargo metadata: package missing `id`, `name`, `version`, or `manifest_path`".into()
+        );
+    };
+    let authors = pkg
+        .get("authors")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let features = parse_package_features(pkg, name)?;
+    let Some(targets_arr) = pkg.get("targets").and_then(Value::as_array) else {
+        return Err(format!("cargo metadata: package `{name}` missing `targets` array"));
+    };
+    let mut targets = Vec::with_capacity(targets_arr.len());
+    for t in targets_arr {
+        targets.push(parse_target_meta(t, name)?);
+    }
+    Ok(PackageMeta {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        version: version.to_owned(),
+        manifest_path: PathBuf::from(manifest_path),
+        authors,
+        description: pkg.get("description").and_then(Value::as_str).map(str::to_owned),
+        homepage: pkg.get("homepage").and_then(Value::as_str).map(str::to_owned),
+        repository: pkg.get("repository").and_then(Value::as_str).map(str::to_owned),
+        license: pkg.get("license").and_then(Value::as_str).map(str::to_owned),
+        features,
+        targets,
+    })
+}
+
+fn parse_package_features(
+    pkg: &Value,
+    name: &str,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let Some(v) = pkg.get("features") else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(obj) = v.as_object() else {
+        return Err(format!("cargo metadata: package `{name}` `features` is not an object"));
+    };
+    let mut map = BTreeMap::new();
+    for (fname, fdeps) in obj {
+        let Some(dep_arr) = fdeps.as_array() else {
+            return Err(format!(
+                "cargo metadata: package `{name}` feature `{fname}` is not an array"
+            ));
+        };
+        let mut deps = Vec::with_capacity(dep_arr.len());
+        for item in dep_arr {
+            let Some(d) = item.as_str() else {
+                return Err(format!(
+                    "cargo metadata: package `{name}` feature `{fname}` has non-string entry"
+                ));
+            };
+            deps.push(d.to_owned());
+        }
+        map.insert(fname.clone(), deps);
+    }
+    Ok(map)
+}
+
+fn parse_target_meta(t: &Value, pkg_name: &str) -> Result<TargetMeta, String> {
+    let (Some(tname), Some(src_path), Some(test_flag)) = (
+        t.get("name").and_then(Value::as_str),
+        t.get("src_path").and_then(Value::as_str),
+        t.get("test").and_then(Value::as_bool),
+    ) else {
+        return Err(format!(
+            "cargo metadata: package `{pkg_name}` target missing `name`, `src_path`, or `test`"
+        ));
+    };
+    let Some(kind_arr) = t.get("kind").and_then(Value::as_array) else {
+        return Err(format!(
+            "cargo metadata: package `{pkg_name}` target `{tname}` missing `kind`"
+        ));
+    };
+    let mut kind = Vec::with_capacity(kind_arr.len());
+    for item in kind_arr {
+        let Some(k) = item.as_str() else {
+            return Err(format!(
+                "cargo metadata: package `{pkg_name}` target `{tname}` non-string `kind`"
+            ));
+        };
+        kind.push(k.to_owned());
+    }
+    let required_features = match t.get("required-features") {
+        Some(v) => {
+            let Some(rf_arr) = v.as_array() else {
+                return Err(format!(
+                    "cargo metadata: package `{pkg_name}` target `{tname}` `required-features` is not an array"
+                ));
+            };
+            let mut rfs = Vec::with_capacity(rf_arr.len());
+            for item in rf_arr {
+                let Some(rf) = item.as_str() else {
+                    return Err(format!(
+                        "cargo metadata: package `{pkg_name}` target `{tname}` non-string `required-features`"
+                    ));
+                };
+                rfs.push(rf.to_owned());
+            }
+            rfs
+        }
+        None => Vec::new(),
+    };
+    Ok(TargetMeta {
+        name: tname.to_owned(),
+        kind,
+        src_path: PathBuf::from(src_path),
+        test: test_flag,
+        required_features,
+    })
+}
+
+/// Computes the set of features enabled for `pkg` under default features plus
+/// any `extra_features` (or without `default` when `no_default_features`).
+fn enabled_features(
+    pkg: &PackageMeta,
+    extra_features: &[&str],
+    no_default_features: bool,
+) -> BTreeSet<String> {
+    let mut enabled = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    if !no_default_features && pkg.features.contains_key("default") {
+        queue.push_back("default".to_owned());
+    }
+    for &f in extra_features {
+        if !f.is_empty() {
+            queue.push_back(f.to_owned());
+        }
+    }
+    while let Some(feat) = queue.pop_front() {
+        if !enabled.insert(feat.clone()) {
+            continue;
+        }
+        if let Some(deps) = pkg.features.get(&feat) {
+            for dep in deps {
+                if dep.starts_with("dep:") {
+                    continue;
+                }
+                if let Some((dep_name, _)) = dep.split_once('/') {
+                    let is_weak = dep_name.ends_with('?');
+                    let clean = dep_name.trim_end_matches('?');
+                    if !is_weak && pkg.features.contains_key(clean) {
+                        queue.push_back(clean.to_owned());
+                    }
+                } else {
+                    queue.push_back(dep.clone());
+                }
+            }
+        }
+    }
+    enabled
+}
+
+/// Computes the exact set of runnable targets with `test == true` expected from
 /// `cargo metadata` for the selected packages (`selected_packages` empty means
-/// `workspace_default_members`, matching `cargo test` with no `-p`).
+/// `workspace_default_members`, matching `cargo test` with no `-p`), using each
+/// package's default features. Targets whose `required-features` are not
+/// enabled are skipped and recorded in [`ExpectedTargets::skipped_by_features`].
 pub fn expected_test_targets(
     meta: &WorkspaceMeta,
     selected_packages: &[&str],
-) -> Result<BTreeSet<TargetKey>, String> {
+) -> Result<ExpectedTargets, String> {
+    expected_test_targets_with_features(meta, selected_packages, &[], false)
+}
+
+/// [`expected_test_targets`] with explicit feature selection.
+pub fn expected_test_targets_with_features(
+    meta: &WorkspaceMeta,
+    selected_packages: &[&str],
+    extra_features: &[&str],
+    no_default_features: bool,
+) -> Result<ExpectedTargets, String> {
     let mut selected: Vec<&PackageMeta> = Vec::new();
     if selected_packages.is_empty() {
         if meta.workspace_default_members.is_empty() {
@@ -535,33 +669,72 @@ pub fn expected_test_targets(
     }
 
     let mut expected = BTreeSet::new();
+    let mut skipped_by_features = Vec::new();
     for pkg in selected {
+        let enabled = enabled_features(pkg, extra_features, no_default_features);
         for target in &pkg.targets {
-            if target.test {
-                expected.insert(TargetKey {
-                    package_id: pkg.id.clone(),
-                    name: target.name.clone(),
-                    kind: target.kind.clone(),
-                    src_path: target.src_path.clone(),
-                });
+            if !target.test {
+                continue;
             }
+            let missing_features: Vec<String> = target
+                .required_features
+                .iter()
+                .filter(|rf| !enabled.contains(*rf))
+                .cloned()
+                .collect();
+            if !missing_features.is_empty() {
+                skipped_by_features.push(SkippedTarget {
+                    package: pkg.name.clone(),
+                    target: target.name.clone(),
+                    missing_features,
+                });
+                continue;
+            }
+            expected.insert(TargetKey {
+                package_id: pkg.id.clone(),
+                name: target.name.clone(),
+                kind: target.kind.clone(),
+                src_path: target.src_path.clone(),
+            });
         }
     }
     if expected.is_empty() {
         return Err("cargo metadata reported 0 targets with `test: true` for this step".into());
     }
-    Ok(expected)
+    Ok(ExpectedTargets { expected, skipped_by_features })
 }
 
-/// Cross-checks that `specs` contains every `test: true` target from `meta`
-/// (within `selected_packages`) **exactly once**, with no missing, duplicate,
-/// or unexpected targets, and at least 1 binary.
+/// Formats a clear note naming targets skipped due to disabled
+/// `required-features`, or `None` when none were skipped.
+pub fn format_skipped_features_note(step_name: &str, skipped: &[SkippedTarget]) -> Option<String> {
+    if skipped.is_empty() {
+        return None;
+    }
+    let word = if skipped.len() == 1 { "target" } else { "targets" };
+    let items: Vec<String> = skipped
+        .iter()
+        .map(|s| {
+            format!("{}::{} (requires {})", s.package, s.target, s.missing_features.join(", "))
+        })
+        .collect();
+    Some(format!(
+        "{step_name}: note: skipped {} test {word} with disabled required-features: {}",
+        skipped.len(),
+        items.join("; ")
+    ))
+}
+
+/// Cross-checks that `specs` contains every runnable `test: true` target from
+/// `meta` (within `selected_packages`, skipping targets whose
+/// `required-features` are not enabled) **exactly once**, with no missing,
+/// duplicate, or unexpected targets, and at least 1 binary.
 pub fn verify_specs_match_metadata(
     specs: &[BinarySpec],
     meta: &WorkspaceMeta,
     selected_packages: &[&str],
-) -> Result<BTreeSet<TargetKey>, String> {
-    let expected = expected_test_targets(meta, selected_packages)?;
+) -> Result<ExpectedTargets, String> {
+    let expected_targets = expected_test_targets(meta, selected_packages)?;
+    let expected = &expected_targets.expected;
     if specs.is_empty() {
         return Err(format!(
             "discovered 0 test binaries, expected {} from cargo metadata",
@@ -604,7 +777,7 @@ pub fn verify_specs_match_metadata(
             missing.join(", ")
         ));
     }
-    Ok(expected)
+    Ok(expected_targets)
 }
 
 /// Verifies after execution that every expected test target ran exactly once.
@@ -794,12 +967,17 @@ pub fn read_cgroup_memory_max() -> Option<u64> {
 }
 
 /// Computes the concurrency bound
-/// `N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / per_binary_cap).max(1)`.
+/// `N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / est_rss_bytes).max(1)`.
 ///
-/// Fails closed if `SLIP_CI_JOBS` or `SLIP_TEST_RSS_CAP_KB` is set to an
-/// invalid or zero value.
+/// Scheduling uses `SLIP_CI_EST_RSS_KB` (default [`DEFAULT_CI_EST_RSS_KB`] =
+/// 2 GiB, separate from the per-binary kill cap `SLIP_TEST_RSS_CAP_KB`).
+/// Setting `SLIP_CI_EST_RSS_KB=0` disables the memory bound (`memory_cap = None`).
+/// `SLIP_TEST_RSS_CAP_KB` is validated as a non-negative integer (`0` means no
+/// memory bound from the kill cap); non-numeric values for any of the three
+/// variables and `SLIP_CI_JOBS=0` fail closed.
 pub fn resolve_concurrency(
     ci_jobs_var: Option<&str>,
+    est_rss_kb_var: Option<&str>,
     rss_cap_kb_var: Option<&str>,
     cgroup_memory_max: Option<u64>,
     available_cores: usize,
@@ -818,23 +996,34 @@ pub fn resolve_concurrency(
         }
     };
 
-    let per_binary_kb = match rss_cap_kb_var {
-        None => DEFAULT_PER_BINARY_CAP_KB,
+    // SF-C: validate `SLIP_TEST_RSS_CAP_KB` when set; `0` means no bound from
+    // the kill cap, while non-numeric / empty / negative values fail closed.
+    if let Some(raw) = rss_cap_kb_var {
+        let trimmed = raw.trim();
+        let _parsed = trimmed.parse::<u64>().map_err(|_| {
+            format!("invalid SLIP_TEST_RSS_CAP_KB `{raw}`: expected non-negative integer (KiB)")
+        })?;
+    }
+
+    // SF-D: schedule concurrency on `SLIP_CI_EST_RSS_KB` (default 2 GiB; 0 = unbounded).
+    let est_rss_kb = match est_rss_kb_var {
+        None => Some(DEFAULT_CI_EST_RSS_KB),
         Some(raw) => {
             let trimmed = raw.trim();
             let parsed = trimmed.parse::<u64>().map_err(|_| {
-                format!("invalid SLIP_TEST_RSS_CAP_KB `{raw}`: expected positive integer (KiB)")
+                format!("invalid SLIP_CI_EST_RSS_KB `{raw}`: expected non-negative integer (KiB)")
             })?;
-            if parsed == 0 {
-                return Err(format!("invalid SLIP_TEST_RSS_CAP_KB `{raw}`: must be >= 1"));
-            }
-            parsed
+            if parsed == 0 { None } else { Some(parsed) }
         }
     };
 
-    let per_binary_bytes = per_binary_kb.saturating_mul(1024).max(1);
-    let memory_cap = cgroup_memory_max
-        .map(|mem| usize::try_from(mem / per_binary_bytes).unwrap_or(usize::MAX).max(1));
+    let memory_cap = match (cgroup_memory_max, est_rss_kb) {
+        (Some(mem), Some(kb)) => {
+            let est_bytes = kb.saturating_mul(1024).max(1);
+            Some(usize::try_from(mem / est_bytes).unwrap_or(usize::MAX).max(1))
+        }
+        _ => None,
+    };
     let max_parallel = memory_cap.map_or(ci_jobs, |mc| ci_jobs.min(mc)).max(1);
 
     Ok(ConcurrencyLimit { max_parallel, ci_jobs, memory_cap })
@@ -906,15 +1095,32 @@ pub fn parse_runner(value: &str) -> Option<Vec<OsString>> {
 }
 
 /// Resolves the target triple (`CARGO_BUILD_TARGET` if set, else `rustc -vV`'s
-/// `host:` line).
+/// `host:` line), consulting only `env` (never leaking ambient `PATH` or
+/// `RUSTC` when `env` provides explicit values).
 pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
     if let Some(target) =
         env("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
     {
         return Some(target);
     }
-    let rustc = env("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
-    let out = Command::new(rustc).arg("-vV").output().ok()?;
+    let rustc_raw =
+        env("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
+    let path_env = env("PATH");
+    let rustc_prog = if Path::new(&rustc_raw).components().count() == 1 {
+        let paths = path_env.as_deref()?;
+        std::env::split_paths(paths)
+            .map(|dir| dir.join(&rustc_raw))
+            .find(|cand| is_executable_file(cand))?
+            .into_os_string()
+    } else {
+        rustc_raw
+    };
+    let mut cmd = Command::new(rustc_prog);
+    cmd.arg("-vV");
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
+    let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -1509,9 +1715,10 @@ pub fn order_longest_first(binaries: &mut [BinarySpec], times: &BTreeMap<String,
     });
 }
 
-/// Installs [`slip_exec::signals`] (idempotently) so `SIGINT`/`SIGTERM` kills
-/// all live child process groups, releases all held jobserver tokens, and
-/// removes temporary output directories before exiting with the signal.
+/// Installs [`slip_exec::signals`] (idempotently) so `SIGINT`/`SIGTERM`/
+/// `SIGHUP`/`SIGQUIT` kills all live child process groups, releases all held
+/// jobserver tokens, and removes temporary output directories before exiting
+/// with the signal.
 pub fn install_signal_handlers() {
     let _ = signals::install(Box::new(|| {
         let dirs: Vec<PathBuf> = {
@@ -1522,6 +1729,82 @@ pub fn install_signal_handlers() {
             let _ = std::fs::remove_dir_all(dir);
         }
     }));
+}
+
+/// Parses a scratch directory name of the exact form `xtask-ci-out-<pid>-<seq>`
+/// (canonical decimal `pid > 0` and `seq`), returning `pid`.
+fn parse_scratch_dir_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("xtask-ci-out-")?;
+    let (pid_str, seq_str) = rest.split_once('-')?;
+    let pid: u32 = pid_str.parse().ok()?;
+    if pid == 0 || pid.to_string() != pid_str {
+        return None;
+    }
+    let seq: u64 = seq_str.parse().ok()?;
+    if seq.to_string() != seq_str {
+        return None;
+    }
+    Some(pid)
+}
+
+/// Whether process `pid` is currently alive. Uses `/proc/<pid>` on Linux
+/// (matching `slip_exec::store`, zero `unsafe`) and `kill -0` on non-Linux Unix.
+fn pid_is_alive(pid: u32) -> bool {
+    if Path::new("/proc/self").exists() {
+        return Path::new("/proc").join(pid.to_string()).exists();
+    }
+    #[cfg(unix)]
+    {
+        match Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            Ok(st) => st.success(),
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// Removes stale `xtask-ci-out-<dead pid>-*` directories under `base` left
+/// behind by previously killed runs (e.g. `SIGKILL`). Never touches entries
+/// belonging to our own process, live processes, symlinks, or unrelated names.
+/// Returns the number of stale directories removed.
+pub fn sweep_stale_scratch_dirs(base: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return 0;
+    };
+    let my_pid = std::process::id();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Some(pid) = parse_scratch_dir_pid(name_str) else {
+            continue;
+        };
+        if pid == my_pid || pid_is_alive(pid) {
+            continue;
+        }
+        if std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 struct ScratchDirGuard {
@@ -1541,6 +1824,7 @@ impl ScratchDirGuard {
             .unwrap_or_else(|| {
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("target")
             });
+        let _ = sweep_stale_scratch_dirs(&root);
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = root.join(format!("xtask-ci-out-{}-{seq}", std::process::id()));
         std::fs::create_dir_all(&dir)?;

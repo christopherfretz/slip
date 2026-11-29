@@ -104,11 +104,16 @@ impl Fixture {
         f
     }
 
-    /// An empty new directory.
+    /// An empty new directory, under `$SLIP_TEST_ROOT/xtask` when
+    /// `SLIP_TEST_ROOT` is set and absolute (else `std::env::temp_dir()`).
     pub fn empty(tag: &str) -> Fixture {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("slip-xtask-{tag}-{}-{n}", std::process::id()));
+        let base = std::env::var_os("SLIP_TEST_ROOT")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map_or_else(std::env::temp_dir, |p| p.join("xtask"));
+        let root = base.join(format!("slip-xtask-{tag}-{}-{n}", std::process::id()));
         if root.exists() {
             std::fs::remove_dir_all(&root).unwrap();
         }

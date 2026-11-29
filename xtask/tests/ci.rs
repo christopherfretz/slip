@@ -170,6 +170,17 @@ impl FakeEnv {
         Self { f, cargo, log, meta, test_json, kiln_json, target_dir, markers, cargo_home }
     }
 
+    fn step_env(&self) -> ci::StepEnv {
+        let mut env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+        if let Some(rustc) = std::env::var_os("RUSTC") {
+            env.runner_env.push((OsString::from("RUSTC"), rustc));
+        }
+        env.test_root = Some(self.f.root().to_path_buf());
+        env.cargo_target_dir = Some(self.target_dir.clone());
+        env.cargo_home = Some(self.cargo_home.clone());
+        env
+    }
+
     fn xtask_cmd(&self, a: &[&str], fail: &str) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
         cmd.arg("ci")
@@ -183,8 +194,11 @@ impl FakeEnv {
             .env("FAKE_CARGO_META", &self.meta)
             .env("FAKE_CARGO_TEST_JSON", &self.test_json)
             .env("FAKE_CARGO_KILN_JSON", &self.kiln_json)
+            .env_remove("SLIP_BLESS")
             .env_remove("SLIP_CI_JOBS")
+            .env_remove("SLIP_CI_EST_RSS_KB")
             .env_remove("SLIP_TEST_RSS_CAP_KB")
+            .env_remove("CARGO_BUILD_TARGET")
             .env_remove("MAKEFLAGS");
         // Strip any host runner vars so tests control runner resolution explicitly.
         for (k, _) in std::env::vars_os() {
@@ -395,8 +409,9 @@ fn s2_full_gate_order() {
     let env = FakeEnv::new("full", &[("alpha", "echo alpha-ok")]);
     let wrap = env.wrapped("");
     let opts = ci::parse_args(&[]).unwrap();
+    let step_env = env.step_env();
     let mut out = Vec::new();
-    let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &mut out);
+    let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out);
     let out = String::from_utf8(out).unwrap();
     assert!(ok, "{out}");
     assert_eq!(
@@ -444,8 +459,9 @@ fn s2_lint_step_fails_on_violations() {
     let f = Fixture::new("lintstep");
     f.write("docs/x.md", "[a](missing.md)\n");
     let opts = Options { steps: vec!["lint"], keep_going: false };
+    let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let mut out = Vec::new();
-    assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &mut out));
+    assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
     assert_eq!(
         String::from_utf8(out).unwrap(),
         "==> lint\ndocs/x.md:1: doc-links: link `missing.md` points at no file\nlint: FAILED\n\
@@ -458,8 +474,9 @@ fn s2_lint_step_fails_on_violations() {
 fn s2_missing_cargo_fails_the_step() {
     let f = Fixture::new("nocargo");
     let opts = Options { steps: vec!["fmt"], keep_going: false };
+    let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let mut out = Vec::new();
-    assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &mut out));
+    assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.starts_with("==> fmt\ncannot run `/nonexistent/cargo fmt --all --check`: "),
@@ -498,9 +515,10 @@ fn s2_transform_step_without_tests() {
     let env = FakeEnv::new("transform-none", &[("alpha", "echo ok")]);
     let wrap = env.wrapped("");
     let opts = Options { steps: vec!["transform"], keep_going: false };
+    let step_env = env.step_env();
     for _ in 0..2 {
         let mut out = Vec::new();
-        assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &mut out));
+        assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
         assert_eq!(
             normalise_gate_lines(&String::from_utf8(out).unwrap()),
             [
@@ -522,9 +540,10 @@ fn s2_transform_step_with_a_test() {
     let env = FakeEnv::new("transform-one", &[("alpha", "echo ok")]);
     env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
     let opts = Options { steps: vec!["transform"], keep_going: false };
+    let step_env = env.step_env();
     let wrap = env.wrapped("");
     let mut out = Vec::new();
-    assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &mut out));
+    assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
     assert_eq!(
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> transform", "transform: ok (Ts)", "ci: ok"]
@@ -532,7 +551,7 @@ fn s2_transform_step_with_a_test() {
     assert_eq!(std::fs::read_to_string(&env.log).unwrap(), "xtask transform\n");
     let wrap = env.wrapped("transform");
     let mut out = Vec::new();
-    assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &mut out));
+    assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
     assert_eq!(
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> transform", "transform: FAILED", "ci: FAILED (transform)"]
@@ -545,9 +564,10 @@ fn s2_transform_step_with_a_test() {
 fn s2_clang_lint_step() {
     let env = FakeEnv::new("clang-lint-step", &[("alpha", "echo ok")]);
     let opts = Options { steps: vec!["clang-lint"], keep_going: false };
+    let step_env = env.step_env();
     let wrap = env.wrapped("");
     let mut out = Vec::new();
-    assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &mut out));
+    assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
     assert_eq!(
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> clang-lint", "clang-lint: ok (Ts)", "ci: ok"]
@@ -555,7 +575,7 @@ fn s2_clang_lint_step() {
     assert_eq!(std::fs::read_to_string(&env.log).unwrap(), "xtask transform --clang-lint\n");
     let wrap = env.wrapped("--clang-lint");
     let mut out = Vec::new();
-    assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &mut out));
+    assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
     assert_eq!(
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> clang-lint", "clang-lint: FAILED", "ci: FAILED (clang-lint)"]
@@ -633,8 +653,10 @@ fn wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file() {
 // runner, and an unresolvable runner fails the step.
 #[test]
 fn wp206_m12_runner_env_and_config_wrap_binaries() {
-    let host_triple =
-        test_runner::target_triple(&|name| std::env::var_os(name)).expect("host rustc -vV triple");
+    let host_triple = test_runner::target_triple(&|name| {
+        matches!(name, "PATH" | "RUSTC").then(|| std::env::var_os(name)).flatten()
+    })
+    .expect("host rustc -vV triple");
     let runner_var = test_runner::runner_env_var(&host_triple);
 
     // 1. Env runner wraps binaries and appears in step header.
@@ -656,7 +678,7 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
     );
 
     // 2. `.cargo/config.toml` runner wraps binaries when env var is absent,
-    //    and env var overrides `.cargo/config.toml` when both are set.
+    //    using an isolated `StepEnv` (MF-A: unaffected by ambient process env).
     let env2 = FakeEnv::new("m12-cfg", &[("alpha", "echo alpha-ok")]);
     let cfg_log = env2.f.path("cfg.log");
     let cfg_wrapper = write_script(
@@ -673,8 +695,9 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
     );
     let wrap2 = env2.wrapped("");
     let opts = Options { steps: vec!["test"], keep_going: false };
+    let step_env2 = env2.step_env();
     let mut buf = Vec::new();
-    let ok = ci::run(&opts, env2.f.root(), wrap2.as_os_str(), &mut buf);
+    let ok = ci::run(&opts, env2.f.root(), wrap2.as_os_str(), &step_env2, &mut buf);
     let text = String::from_utf8(buf).unwrap();
     assert!(ok, "{text}");
     assert!(text.contains(&format!("runner={}", cfg_wrapper.display())), "{text}");
@@ -757,7 +780,9 @@ fn wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent() {
     assert!(env.markers.join("kiln_check").exists());
 }
 
-// MF1 end-to-end: `SLIP_CI_JOBS` bounds N in step header; invalid values fail.
+// MF1 / SF-C / SF-D end-to-end: `SLIP_CI_JOBS` & `SLIP_CI_EST_RSS_KB` control
+// concurrency, `SLIP_TEST_RSS_CAP_KB=0` and `SLIP_CI_EST_RSS_KB=0` mean no
+// memory bound (accepted), and non-numeric values fail closed.
 #[test]
 fn wp206_mf1_ci_jobs_env_respected_and_invalid_fails() {
     let env = FakeEnv::new("mf1-ci", &[("alpha", "echo ok")]);
@@ -766,14 +791,66 @@ fn wp206_mf1_ci_jobs_env_respected_and_invalid_fails() {
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("(N=2, ci_jobs=2,"), "{stdout}");
 
-    for (var, val) in
-        [("SLIP_CI_JOBS", "0"), ("SLIP_CI_JOBS", "nope"), ("SLIP_TEST_RSS_CAP_KB", "0")]
-    {
+    // SF-C: `SLIP_TEST_RSS_CAP_KB=0` means no bound from the cap (must NOT fail).
+    let out_cap0 =
+        env.xtask_cmd(&["--step", "test"], "").env("SLIP_TEST_RSS_CAP_KB", "0").output().unwrap();
+    let stdout_cap0 = String::from_utf8(out_cap0.stdout).unwrap();
+    assert_eq!(out_cap0.status.code(), Some(0), "SLIP_TEST_RSS_CAP_KB=0 must pass: {stdout_cap0}");
+
+    // SF-D: `SLIP_CI_EST_RSS_KB=0` disables the memory bound (`mem_cap=unbounded`).
+    let out_est0 =
+        env.xtask_cmd(&["--step", "test"], "").env("SLIP_CI_EST_RSS_KB", "0").output().unwrap();
+    let stdout_est0 = String::from_utf8(out_est0.stdout).unwrap();
+    assert_eq!(out_est0.status.code(), Some(0), "SLIP_CI_EST_RSS_KB=0 must pass: {stdout_est0}");
+    assert!(stdout_est0.contains("mem_cap=unbounded"), "{stdout_est0}");
+
+    for (var, val) in [
+        ("SLIP_CI_JOBS", "0"),
+        ("SLIP_CI_JOBS", "nope"),
+        ("SLIP_TEST_RSS_CAP_KB", "nope"),
+        ("SLIP_CI_EST_RSS_KB", "nope"),
+    ] {
         let out_bad = env.xtask_cmd(&["--step", "test"], "").env(var, val).output().unwrap();
         let stdout_bad = String::from_utf8(out_bad.stdout).unwrap();
         assert_eq!(out_bad.status.code(), Some(1), "{var}={val} must fail: {stdout_bad}");
         assert!(stdout_bad.contains(var), "{stdout_bad}");
     }
+}
+
+// MF-A + SF-B + SF-D end-to-end: `StepEnv` controls all concurrency/cgroup
+// inputs without touching ambient process state, and targets with disabled
+// `required-features` are skipped with a clear note.
+#[test]
+fn wp206_mfa_step_env_and_sfb_required_features_note() {
+    let env = FakeEnv::new("mfa-sfb", &[("alpha", "echo alpha-ok")]);
+    // Inject a second `test: true` target requiring an unenabled feature into meta.json.
+    let meta_raw = std::fs::read_to_string(&env.meta).unwrap();
+    let extra_target = r#",{"name":"gpu_only","kind":["test"],"src_path":"/fake/tests/gpu_only.rs","test":true,"required-features":["gpu_feature"]}"#;
+    let needle = r#""test":true}]"#;
+    assert!(meta_raw.contains(needle), "{meta_raw}");
+    let updated_meta = meta_raw.replacen(needle, &format!(r#""test":true}}{extra_target}]"#), 1);
+    std::fs::write(&env.meta, updated_meta).unwrap();
+
+    // Explicit `StepEnv`: 8 GiB cgroup, 4 GiB estimate -> mem_cap=2, N=2 (even if
+    // ambient env has poisoned `SLIP_CI_JOBS=0` or `CARGO_TARGET_*_RUNNER`).
+    let mut step_env = env.step_env();
+    step_env.ci_jobs = Some("4".to_owned());
+    step_env.est_rss_kb = Some((4 * 1024 * 1024).to_string());
+    step_env.rss_cap_kb = Some("0".to_owned());
+    step_env.cgroup_memory_max = Some(8 * (1u64 << 30));
+
+    let wrap = env.wrapped("");
+    let opts = Options { steps: vec!["test"], keep_going: false };
+    let mut buf = Vec::new();
+    let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
+    let text = String::from_utf8(buf).unwrap();
+    assert!(ok, "{text}");
+    assert!(text.contains("(N=2, ci_jobs=4, mem_cap=2,"), "{text}");
+    assert!(
+        text.contains("skipped 1 test target with disabled required-features:")
+            && text.contains("fake_default::gpu_only (requires gpu_feature)"),
+        "expected skipped required-features note:\n{text}"
+    );
 }
 
 #[allow(dead_code)]

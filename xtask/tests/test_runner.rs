@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use xtask::test_runner::{
-    self, BinarySpec, ConcurrencyLimit, FailureReason, PackageMeta, RunOptions, TargetKey,
-    TargetMeta, WorkspaceMeta,
+    self, BinaryResult, BinarySpec, ConcurrencyLimit, FailureReason, PackageMeta, RunOptions,
+    RunSummary, SkippedTarget, TargetKey, TargetMeta, WorkspaceMeta,
 };
 
 fn script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
@@ -82,24 +82,28 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
             homepage: None,
             repository: Some("https://example.invalid/slip".to_owned()),
             license: Some("MIT OR Apache-2.0".to_owned()),
+            features: BTreeMap::new(),
             targets: vec![
                 TargetMeta {
                     name: "build-script-build".to_owned(),
                     kind: vec!["custom-build".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/build.rs"),
                     test: false,
+                    required_features: Vec::new(),
                 },
                 TargetMeta {
                     name: "slip_kiln".to_owned(),
                     kind: vec!["lib".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/src/lib.rs"),
                     test: true,
+                    required_features: Vec::new(),
                 },
                 TargetMeta {
                     name: "ranges".to_owned(),
                     kind: vec!["test".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/tests/ranges.rs"),
                     test: true,
+                    required_features: Vec::new(),
                 },
             ],
         },
@@ -116,18 +120,21 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
             homepage: None,
             repository: None,
             license: None,
+            features: BTreeMap::new(),
             targets: vec![
                 TargetMeta {
                     name: "slip".to_owned(),
                     kind: vec!["bin".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_cli/src/main.rs"),
                     test: true,
+                    required_features: Vec::new(),
                 },
                 TargetMeta {
                     name: "cli".to_owned(),
                     kind: vec!["test".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_cli/tests/cli.rs"),
                     test: true,
+                    required_features: Vec::new(),
                 },
             ],
         },
@@ -249,7 +256,8 @@ fn wp206_metadata_cross_check_rejects_missing_duplicate_and_extra() {
     );
 
     let expected = test_runner::verify_specs_match_metadata(&specs, &meta, &[]).unwrap();
-    assert_eq!(expected.len(), 4);
+    assert_eq!(expected.expected.len(), 4);
+    assert!(expected.skipped_by_features.is_empty());
     assert!(
         test_runner::verify_specs_match_metadata(&specs, &meta, &["slip_kiln", "slip_cli"]).is_ok()
     );
@@ -330,60 +338,110 @@ fn wp206_parser_and_metadata_fail_closed() {
     assert_eq!(summary.binaries_run, 0);
 }
 
-/// MF1: `N = min(SLIP_CI_JOBS (default 4), memory.max / per_binary_cap)` and
+/// MF1 / SF-C / SF-D: `N = min(SLIP_CI_JOBS (default 4), memory.max / SLIP_CI_EST_RSS_KB)`
+/// (default `SLIP_CI_EST_RSS_KB` = 2 GiB, separate from kill cap `SLIP_TEST_RSS_CAP_KB`),
+/// `SLIP_TEST_RSS_CAP_KB=0` and `SLIP_CI_EST_RSS_KB=0` mean no memory bound, and
 /// adversarial variants across FIFO (0, 1, 4, 16 tokens) and non-FIFO modes.
 #[test]
 fn wp206_concurrency_formula_and_variants() {
     const GIB: u64 = 1 << 30;
-    // Default: 16 GiB cgroup, unset SLIP_TEST_RSS_CAP_KB (4 GiB default) -> N = 4.
+    // Default: 16 GiB cgroup, unset SLIP_CI_EST_RSS_KB (2 GiB default) -> mem_cap=8, N=4.
     assert_eq!(
-        test_runner::resolve_concurrency(None, None, Some(16 * GIB), 24).unwrap(),
-        ConcurrencyLimit { max_parallel: 4, ci_jobs: 4, memory_cap: Some(4) }
+        test_runner::resolve_concurrency(None, None, None, Some(16 * GIB), 24).unwrap(),
+        ConcurrencyLimit { max_parallel: 4, ci_jobs: 4, memory_cap: Some(8) }
     );
     // SLIP_CI_JOBS=1 and SLIP_CI_JOBS=2.
     assert_eq!(
-        test_runner::resolve_concurrency(Some("1"), None, Some(16 * GIB), 24).unwrap().max_parallel,
+        test_runner::resolve_concurrency(Some("1"), None, None, Some(16 * GIB), 24)
+            .unwrap()
+            .max_parallel,
         1
     );
     assert_eq!(
-        test_runner::resolve_concurrency(Some("2"), None, Some(16 * GIB), 24).unwrap().max_parallel,
+        test_runner::resolve_concurrency(Some("2"), None, None, Some(16 * GIB), 24)
+            .unwrap()
+            .max_parallel,
         2
     );
-    // Memory cap tighter than SLIP_CI_JOBS: 16 GiB / 6 GiB = 2 < 4.
+    // SF-D: a 6 GiB per-binary kill cap (`SLIP_TEST_RSS_CAP_KB`) is separate
+    // from scheduling estimate (`SLIP_CI_EST_RSS_KB`, default 2 GiB), so N stays 4.
     let six_gib_kb = (6 * 1024 * 1024).to_string();
     assert_eq!(
-        test_runner::resolve_concurrency(None, Some(&six_gib_kb), Some(16 * GIB), 24).unwrap(),
+        test_runner::resolve_concurrency(None, None, Some(&six_gib_kb), Some(16 * GIB), 24)
+            .unwrap(),
+        ConcurrencyLimit { max_parallel: 4, ci_jobs: 4, memory_cap: Some(8) }
+    );
+    // SF-D: explicit `SLIP_CI_EST_RSS_KB` tighter than `SLIP_CI_JOBS`: 16 GiB / 6 GiB = 2 < 4.
+    assert_eq!(
+        test_runner::resolve_concurrency(None, Some(&six_gib_kb), None, Some(16 * GIB), 24)
+            .unwrap(),
         ConcurrencyLimit { max_parallel: 2, ci_jobs: 4, memory_cap: Some(2) }
     );
-    // Even if SLIP_CI_JOBS=8, 16 GiB / 6 GiB caps N at 2.
+    // Even if SLIP_CI_JOBS=8, 16 GiB / 6 GiB estimate caps N at 2.
     assert_eq!(
-        test_runner::resolve_concurrency(Some("8"), Some(&six_gib_kb), Some(16 * GIB), 24)
+        test_runner::resolve_concurrency(Some("8"), Some(&six_gib_kb), None, Some(16 * GIB), 24)
             .unwrap()
             .max_parallel,
         2
     );
-    // Memory cap smaller than 1 binary still floors at 1.
+    // Default 2 GiB estimate on a 6 GiB container caps N at 3.
     assert_eq!(
-        test_runner::resolve_concurrency(None, Some("33554432"), Some(16 * GIB), 24)
+        test_runner::resolve_concurrency(None, None, None, Some(6 * GIB), 24).unwrap(),
+        ConcurrencyLimit { max_parallel: 3, ci_jobs: 4, memory_cap: Some(3) }
+    );
+    // Estimate larger than cgroup memory still floors at 1.
+    assert_eq!(
+        test_runner::resolve_concurrency(None, Some("33554432"), None, Some(16 * GIB), 24)
             .unwrap()
             .max_parallel,
         1
+    );
+    // SF-C: `SLIP_TEST_RSS_CAP_KB=0` is accepted (no memory bound from the cap).
+    assert_eq!(
+        test_runner::resolve_concurrency(None, None, Some("0"), Some(16 * GIB), 24).unwrap(),
+        ConcurrencyLimit { max_parallel: 4, ci_jobs: 4, memory_cap: Some(8) }
+    );
+    // SF-D: `SLIP_CI_EST_RSS_KB=0` disables the memory bound (`memory_cap = None`).
+    assert_eq!(
+        test_runner::resolve_concurrency(Some("6"), Some("0"), Some("0"), Some(4 * GIB), 24)
+            .unwrap(),
+        ConcurrencyLimit { max_parallel: 6, ci_jobs: 6, memory_cap: None }
     );
     // memory.max == "max" (None): unconstrained by memory.
     assert_eq!(
-        test_runner::resolve_concurrency(None, Some(&six_gib_kb), None, 24).unwrap(),
+        test_runner::resolve_concurrency(None, Some(&six_gib_kb), None, None, 24).unwrap(),
         ConcurrencyLimit { max_parallel: 4, ci_jobs: 4, memory_cap: None }
     );
     // Small core count bounds default ci_jobs.
-    assert_eq!(test_runner::resolve_concurrency(None, None, None, 2).unwrap().max_parallel, 2);
-    // Invalid SLIP_CI_JOBS and SLIP_TEST_RSS_CAP_KB fail closed.
+    assert_eq!(
+        test_runner::resolve_concurrency(None, None, None, None, 2).unwrap().max_parallel,
+        2
+    );
+    // Invalid SLIP_CI_JOBS (including 0) fails closed.
     for bad in ["", "   ", "0", "-2", "abc"] {
-        assert!(test_runner::resolve_concurrency(Some(bad), None, Some(16 * GIB), 24).is_err());
-        assert!(test_runner::resolve_concurrency(None, Some(bad), Some(16 * GIB), 24).is_err());
+        assert!(
+            test_runner::resolve_concurrency(Some(bad), None, None, Some(16 * GIB), 24).is_err(),
+            "SLIP_CI_JOBS={bad:?} must fail"
+        );
     }
+    // Non-numeric SLIP_TEST_RSS_CAP_KB and SLIP_CI_EST_RSS_KB fail closed (0 is valid).
+    for bad in ["", "   ", "-2", "abc"] {
+        assert!(
+            test_runner::resolve_concurrency(None, Some(bad), None, Some(16 * GIB), 24).is_err(),
+            "SLIP_CI_EST_RSS_KB={bad:?} must fail"
+        );
+        assert!(
+            test_runner::resolve_concurrency(None, None, Some(bad), Some(16 * GIB), 24).is_err(),
+            "SLIP_TEST_RSS_CAP_KB={bad:?} must fail"
+        );
+    }
+}
 
-    // MF1 critical regression test (Probe P7): 16-token FIFO with max_parallel=4
-    // MUST NEVER exceed 4 concurrent binaries (previously ran 17!).
+/// MF1 critical regression test (Probe P7): 16-token FIFO with `max_parallel=4`
+/// MUST NEVER exceed 4 concurrent binaries (previously ran 17!), and a 0-token
+/// FIFO completes sequentially using the implicit token.
+#[test]
+fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
     let f = Fixture::new("mf1-16tok");
     let active = f.path("active");
     let peaks = f.path("peaks");
@@ -564,9 +622,10 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
 const SIG_PROBE_ENV: &str = "SLIP_TEST_RUNNER_SIG_PROBE";
 const SIG_PROBE_DIR: &str = "SLIP_TEST_RUNNER_SIG_PROBE_DIR";
 const SIG_PROBE_FIFO: &str = "SLIP_TEST_RUNNER_SIG_PROBE_FIFO";
+const SIG_PROBE_SCRATCH: &str = "SLIP_TEST_RUNNER_SIG_PROBE_SCRATCH";
 
-/// Re-executed helper test for MF2 signal cleanup tests. No-op unless
-/// `SLIP_TEST_RUNNER_SIG_PROBE` is set.
+/// Re-executed helper test for MF2 / SF-A / O5 signal cleanup tests. No-op
+/// unless `SLIP_TEST_RUNNER_SIG_PROBE` is set.
 #[test]
 fn wp206_signal_probe_entry() {
     let (Ok(mode), Some(dir)) = (std::env::var(SIG_PROBE_ENV), std::env::var_os(SIG_PROBE_DIR))
@@ -574,6 +633,8 @@ fn wp206_signal_probe_entry() {
         return;
     };
     let dir = PathBuf::from(dir);
+    let scratch_dir =
+        std::env::var_os(SIG_PROBE_SCRATCH).map_or_else(|| dir.clone(), PathBuf::from);
     let pool = match std::env::var_os(SIG_PROBE_FIFO) {
         Some(p) if !p.is_empty() => Pool::from_fifo(Path::new(&p)).unwrap(),
         _ => Pool::none(),
@@ -600,7 +661,7 @@ fn wp206_signal_probe_entry() {
     };
     let mut out = Vec::new();
     let mut opts = RunOptions::new(4, None);
-    opts.scratch_base = Some(&dir);
+    opts.scratch_base = Some(&scratch_dir);
     let _ = test_runner::run_binaries_with_options(specs, &pool, &opts, &mut out);
 }
 
@@ -615,7 +676,9 @@ fn pid_alive_with_marker(pid: u32, marker: &str) -> bool {
 fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     let f = Fixture::new(tag);
     let pids_dir = f.path("pids");
+    let scratch_dir = f.path("scratch");
     std::fs::create_dir_all(&pids_dir).unwrap();
+    std::fs::create_dir_all(&scratch_dir).unwrap();
     let marker = format!("slip-runner-sig-{}", f.root().file_name().unwrap().to_string_lossy());
 
     if mode == "race-finish" {
@@ -653,8 +716,10 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     let exe = std::env::current_exe().unwrap();
     let mut cmd = Command::new(&exe);
     cmd.args(["--exact", "wp206_signal_probe_entry", "--nocapture"])
+        .current_dir(f.root())
         .env(SIG_PROBE_ENV, mode)
         .env(SIG_PROBE_DIR, f.root())
+        .env(SIG_PROBE_SCRATCH, &scratch_dir)
         .env_remove("MAKEFLAGS")
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -716,6 +781,10 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     // Give the OS a brief moment to finish reaping grandchildren, then verify
     // zero spawned children or grandchildren remain alive.
     assert_no_survivors(tag, sig, &pids_dir, &marker);
+
+    // SF-E (kills O5): scratch base directory must be completely empty after signal.
+    let leftovers: Vec<_> = std::fs::read_dir(&scratch_dir).unwrap().flatten().collect();
+    assert!(leftovers.is_empty(), "{tag}: scratch dir not cleaned on signal {sig}: {leftovers:?}");
 }
 
 fn assert_no_survivors(tag: &str, sig: i32, pids_dir: &Path, marker: &str) {
@@ -741,13 +810,16 @@ fn assert_no_survivors(tag: &str, sig: i32, pids_dir: &Path, marker: &str) {
     }
 }
 
-/// MF2: SIGTERM and SIGINT mid-run kill all children & grandchildren and
-/// return 100% of jobserver tokens (both FIFO and non-FIFO modes, plus
+/// MF2 & SF-A & SF-E (kills O5): SIGTERM, SIGINT, SIGHUP, and SIGQUIT mid-run
+/// kill all children & grandchildren, return 100% of jobserver tokens, and
+/// leave the scratch directory empty (both FIFO and non-FIFO modes, plus
 /// finishing-right-at-SIGTERM race).
 #[test]
 fn wp206_signal_cleanup_returns_tokens_and_kills_children() {
     run_signal_case("mf2-sigterm-fifo", 15, true, "long");
     run_signal_case("mf2-sigint-fifo", 2, true, "long");
+    run_signal_case("sfa-sighup-fifo", 1, true, "long");
+    run_signal_case("sfa-sigquit-fifo", 3, true, "long");
     run_signal_case("mf2-sigterm-nofifo", 15, false, "long");
     run_signal_case("mf2-sigterm-race", 15, true, "race-finish");
 }
@@ -1180,7 +1252,7 @@ fn wp206_verdict_is_order_independent_and_times_file_works() {
     assert_eq!(r1.ok, r2.ok);
     assert!(!r1.ok);
     assert_eq!(r1.binaries_run, r2.binaries_run);
-    let norm = |r: &test_runner::RunSummary| -> BTreeMap<String, Option<FailureReason>> {
+    let norm = |r: &RunSummary| -> BTreeMap<String, Option<FailureReason>> {
         r.results.iter().map(|x| (x.name.clone(), x.failure.clone())).collect()
     };
     assert_eq!(norm(&r1), norm(&r2));
@@ -1269,10 +1341,253 @@ fn wp206_real_workspace_metadata_expected_targets_both_steps() {
     let meta = test_runner::parse_metadata(&String::from_utf8(out.stdout).unwrap()).unwrap();
     let test_expected = test_runner::expected_test_targets(&meta, &[]).unwrap();
     let kiln_expected = test_runner::expected_test_targets(&meta, xtask::ci::KILN_CRATES).unwrap();
-    assert!(test_expected.len() >= 70, "expected >=70 test targets, got {}", test_expected.len());
-    assert!(kiln_expected.len() >= 70, "expected >=70 kiln targets, got {}", kiln_expected.len());
     assert!(
-        test_expected.is_disjoint(&kiln_expected),
+        test_expected.expected.len() >= 70,
+        "expected >=70 test targets, got {}",
+        test_expected.expected.len()
+    );
+    assert!(
+        kiln_expected.expected.len() >= 70,
+        "expected >=70 kiln targets, got {}",
+        kiln_expected.expected.len()
+    );
+    assert!(
+        test_expected.expected.is_disjoint(&kiln_expected.expected),
         "test and kiln target sets must be disjoint"
+    );
+}
+
+/// SF-A: stale `xtask-ci-out-<dead pid>-*` directories are swept at step start
+/// while live-PID, own-PID, and unrelated entries are preserved.
+#[test]
+fn wp206_sfa_stale_scratch_sweep_removes_dead_keeps_live() {
+    let f = Fixture::new("sfa-sweep");
+    let scratch = f.path("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+
+    // Spawn and reap a short child to obtain a guaranteed-dead PID.
+    let mut dead_child = Command::new("true").spawn().unwrap();
+    let dead_pid = dead_child.id();
+    assert!(dead_child.wait().unwrap().success());
+
+    // Keep a live child running for the duration of the sweep.
+    let mut live_child = Command::new("sleep").arg("30").spawn().unwrap();
+    let live_pid = live_child.id();
+    let my_pid = std::process::id();
+
+    let stale = scratch.join(format!("xtask-ci-out-{dead_pid}-0"));
+    let stale_file = stale.join("job-0.stdout");
+    let own = scratch.join(format!("xtask-ci-out-{my_pid}-999"));
+    let live = scratch.join(format!("xtask-ci-out-{live_pid}-0"));
+    let other = scratch.join("unrelated-dir");
+    let bad_pid = scratch.join("xtask-ci-out-notapid-0");
+    for d in [&stale, &own, &live, &other, &bad_pid] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(&stale_file, b"leftover").unwrap();
+
+    let removed = test_runner::sweep_stale_scratch_dirs(&scratch);
+    assert_eq!(removed, 1, "exactly one stale dead-PID scratch dir should be removed");
+    assert!(!stale.exists(), "stale dead-PID dir must be removed");
+    assert!(own.is_dir(), "own-PID dir must be kept");
+    assert!(live.is_dir(), "live-PID dir must be kept");
+    assert!(other.is_dir(), "unrelated dir must be kept");
+    assert!(bad_pid.is_dir(), "non-numeric pid dir must be kept");
+
+    // Step start (`run_binaries_with_options`) also sweeps stale dirs automatically.
+    std::fs::create_dir_all(&stale).unwrap();
+    let ok = script(&f, "bin/ok", "echo ok\n");
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(1, None);
+    opts.scratch_base = Some(&scratch);
+    let summary = test_runner::run_binaries_with_options(
+        vec![spec_for("ok", ok)],
+        &Pool::none(),
+        &opts,
+        &mut out,
+    );
+    assert!(summary.ok);
+    assert!(!stale.exists(), "stale dir must be swept at step start");
+    assert!(live.is_dir(), "live-PID dir must remain after step start");
+
+    let _ = live_child.kill();
+    let _ = live_child.wait();
+}
+
+/// SF-B: `required-features` skips targets whose features are not enabled for
+/// the step's feature set, includes targets enabled via default (including
+/// transitive) features, and formats a clear note naming skipped targets.
+#[test]
+fn wp206_sfb_required_features_skips_disabled_and_names_them() {
+    let json = r#"{
+        "target_directory": "/build/target",
+        "workspace_default_members": ["path+file:///ws/pkg#0.0.0"],
+        "packages": [{
+            "id": "path+file:///ws/pkg#0.0.0",
+            "name": "pkg",
+            "version": "0.1.0",
+            "manifest_path": "/ws/pkg/Cargo.toml",
+            "authors": [],
+            "features": {
+                "default": ["feat_a"],
+                "feat_a": ["feat_b"],
+                "feat_b": [],
+                "extra": []
+            },
+            "targets": [
+                {"name": "always", "kind": ["test"], "src_path": "/ws/pkg/tests/always.rs", "test": true},
+                {"name": "needs_a", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_a.rs", "test": true, "required-features": ["feat_a"]},
+                {"name": "needs_b", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_b.rs", "test": true, "required-features": ["feat_b"]},
+                {"name": "needs_extra", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_extra.rs", "test": true, "required-features": ["extra"]},
+                {"name": "needs_both", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_both.rs", "test": true, "required-features": ["feat_a", "extra"]}
+            ]
+        }]
+    }"#;
+    let meta = test_runner::parse_metadata(json).unwrap();
+    let res = test_runner::expected_test_targets(&meta, &[]).unwrap();
+    let names: Vec<&str> = res.expected.iter().map(|k| k.name.as_str()).collect();
+    assert_eq!(names, ["always", "needs_a", "needs_b"]);
+    assert_eq!(
+        res.skipped_by_features,
+        vec![
+            SkippedTarget {
+                package: "pkg".to_owned(),
+                target: "needs_extra".to_owned(),
+                missing_features: vec!["extra".to_owned()],
+            },
+            SkippedTarget {
+                package: "pkg".to_owned(),
+                target: "needs_both".to_owned(),
+                missing_features: vec!["extra".to_owned()],
+            },
+        ]
+    );
+    let note = test_runner::format_skipped_features_note("test", &res.skipped_by_features).unwrap();
+    assert!(note.contains("skipped 2 test targets"), "{note}");
+    assert!(note.contains("pkg::needs_extra (requires extra)"), "{note}");
+    assert!(note.contains("pkg::needs_both (requires extra)"), "{note}");
+
+    // Enabling `extra` explicitly includes all 5 targets and yields no note.
+    let all =
+        test_runner::expected_test_targets_with_features(&meta, &[], &["extra"], false).unwrap();
+    assert_eq!(all.expected.len(), 5);
+    assert!(all.skipped_by_features.is_empty());
+    assert_eq!(test_runner::format_skipped_features_note("test", &all.skipped_by_features), None);
+
+    // Malformed `required-features` fails closed.
+    let bad = r#"{"packages":[{"id":"p","name":"p","version":"0.0.0","manifest_path":"/p/Cargo.toml","targets":[{"name":"t","kind":["test"],"src_path":"/p/t.rs","test":true,"required-features":"extra"}]}]}"#;
+    assert!(test_runner::parse_metadata(bad).is_err());
+}
+
+/// SF-E: direct unit tests of `verify_results_match_expected` for all 4 error
+/// classes (missing, duplicate, extra, 0) plus happy path and missing metadata.
+#[test]
+fn wp206_sfe_verify_results_match_expected_all_four_cases() {
+    let key = |name: &str| TargetKey {
+        package_id: "path+file:///pkg#0.0.0".to_owned(),
+        name: name.to_owned(),
+        kind: vec!["test".to_owned()],
+        src_path: PathBuf::from(format!("/pkg/tests/{name}.rs")),
+    };
+    let res_for = |name: &str, tk: Option<TargetKey>| BinaryResult {
+        name: name.to_owned(),
+        timing_key: format!("pkg::test::{name}"),
+        display_path: format!("tests/{name}.rs"),
+        target_key: tk,
+        duration: Duration::from_millis(10),
+        failure: None,
+    };
+    let make_summary = |results: Vec<BinaryResult>| RunSummary {
+        ok: true,
+        binaries_run: results.len(),
+        longest: None,
+        results,
+        failures: Vec::new(),
+    };
+
+    let k_a = key("alpha");
+    let k_b = key("beta");
+    let k_c = key("gamma");
+    let exp_ab: std::collections::BTreeSet<TargetKey> = [k_a.clone(), k_b.clone()].into();
+    let exp_a: std::collections::BTreeSet<TargetKey> = [k_a.clone()].into();
+
+    // Happy path.
+    let ok_sum =
+        make_summary(vec![res_for("alpha", Some(k_a.clone())), res_for("beta", Some(k_b.clone()))]);
+    assert!(test_runner::verify_results_match_expected(&ok_sum, &exp_ab).is_ok());
+
+    // 1. Missing: expected {alpha, beta}, ran only [alpha].
+    let missing_sum = make_summary(vec![res_for("alpha", Some(k_a.clone()))]);
+    let err = test_runner::verify_results_match_expected(&missing_sum, &exp_ab).unwrap_err();
+    assert!(err.contains("ran 1 test binaries") && err.contains("expected 2"), "{err}");
+
+    // 2. Duplicate: expected {alpha, beta}, ran [alpha, alpha] (same length 2!).
+    let dup_sum = make_summary(vec![
+        res_for("alpha", Some(k_a.clone())),
+        res_for("alpha", Some(k_a.clone())),
+    ]);
+    let err = test_runner::verify_results_match_expected(&dup_sum, &exp_ab).unwrap_err();
+    assert!(err.contains("ran more than once"), "{err}");
+
+    // 3. Extra (both extra count and same-count mismatch).
+    let extra_sum = make_summary(vec![
+        res_for("alpha", Some(k_a.clone())),
+        res_for("gamma", Some(k_c.clone())),
+    ]);
+    let err = test_runner::verify_results_match_expected(&extra_sum, &exp_a).unwrap_err();
+    assert!(err.contains("ran 2 test binaries") && err.contains("expected 1"), "{err}");
+
+    let wrong_sum = make_summary(vec![res_for("gamma", Some(k_c))]);
+    let err = test_runner::verify_results_match_expected(&wrong_sum, &exp_a).unwrap_err();
+    assert!(err.contains("did not match expected set") && err.contains("alpha"), "{err}");
+
+    // 4. Zero: expected {alpha}, ran [].
+    let zero_sum = make_summary(Vec::new());
+    let err = test_runner::verify_results_match_expected(&zero_sum, &exp_a).unwrap_err();
+    assert!(err.contains("ran 0 test binaries"), "{err}");
+
+    // Missing target_key metadata.
+    let no_key_sum = make_summary(vec![res_for("alpha", None)]);
+    let err = test_runner::verify_results_match_expected(&no_key_sum, &exp_a).unwrap_err();
+    assert!(err.contains("missing target metadata"), "{err}");
+}
+
+/// SF-E (kills O1): scratch base directory is completely empty after both a
+/// passing run and a failing run (and a spawn-error run).
+#[test]
+fn wp206_sfe_scratch_empty_after_pass_and_fail() {
+    let f = Fixture::new("sfe-scratch-empty");
+    let pass_bin = script(&f, "bin/pass", "echo ok\n");
+    let fail_bin = script(&f, "bin/fail", "echo boom >&2\nexit 1\n");
+
+    for (label, specs) in [
+        ("pass", vec![spec_for("pass", pass_bin)]),
+        ("fail", vec![spec_for("fail", fail_bin)]),
+        ("spawn-err", vec![spec_for("missing", f.path("bin/no-such-bin"))]),
+    ] {
+        let scratch = f.path(&format!("scratch-{label}"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(1, None);
+        opts.scratch_base = Some(&scratch);
+        let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+        assert_eq!(summary.ok, label == "pass", "{label}");
+        let leftovers: Vec<_> = std::fs::read_dir(&scratch).unwrap().flatten().collect();
+        assert!(leftovers.is_empty(), "{label}: leftover scratch entries: {leftovers:?}");
+    }
+}
+
+/// MF-A: `target_triple` consults only its explicit env callback and never
+/// leaks ambient process `PATH` or `CARGO_BUILD_TARGET`.
+#[test]
+fn wp206_mfa_target_triple_does_not_leak_ambient_env() {
+    // Empty env cannot find bare `rustc` via ambient PATH.
+    assert_eq!(test_runner::target_triple(&|_| None), None);
+    // Explicit `CARGO_BUILD_TARGET` is honoured without invoking rustc.
+    assert_eq!(
+        test_runner::target_triple(&|k| {
+            (k == "CARGO_BUILD_TARGET").then(|| OsString::from("wasm32-unknown-unknown"))
+        }),
+        Some("wasm32-unknown-unknown".to_owned())
     );
 }

@@ -30,6 +30,7 @@
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
 use slip_exec::jobserver;
+use slip_exec::process::{Child, Io, Killed, Limits};
 use slip_exec::signals;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -105,15 +106,89 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     Ok(Options { steps, keep_going })
 }
 
+/// Explicit process environment inputs for [`run`], isolating the gate and
+/// its tests from ambient process state (environment variables, cgroup limits,
+/// `CARGO_TARGET_*_RUNNER`, `MAKEFLAGS`, `SLIP_TEST_ROOT`, `HOME`/`CARGO_HOME`).
+#[derive(Debug, Clone, Default)]
+pub struct StepEnv {
+    /// `SLIP_BLESS` value, if set.
+    pub bless: Option<OsString>,
+    /// `SLIP_CI_JOBS` value, if set.
+    pub ci_jobs: Option<String>,
+    /// `SLIP_CI_EST_RSS_KB` value, if set (scheduling RSS estimate in KiB; `0` = unbounded).
+    pub est_rss_kb: Option<String>,
+    /// `SLIP_TEST_RSS_CAP_KB` value, if set (per-binary kill cap in KiB; `0` = no cap).
+    pub rss_cap_kb: Option<String>,
+    /// Effective cgroup memory limit in bytes (`memory.max`), if capped.
+    pub cgroup_memory_max: Option<u64>,
+    /// Available logical CPU cores.
+    pub available_cores: usize,
+    /// `MAKEFLAGS` value, if set.
+    pub makeflags: Option<String>,
+    /// `SLIP_TEST_ROOT` directory for per-run scratch files, if set and non-empty.
+    pub test_root: Option<PathBuf>,
+    /// `CARGO_TARGET_DIR` fallback when `cargo metadata` has no `target_directory`.
+    pub cargo_target_dir: Option<PathBuf>,
+    /// `CARGO_HOME` (or `$HOME/.cargo`) searched for `.cargo/config.toml`.
+    pub cargo_home: Option<PathBuf>,
+    /// Environment entries consulted by runner resolution (`CARGO_TARGET_*_RUNNER`,
+    /// `CARGO_BUILD_TARGET`, `RUSTC`, `PATH`).
+    pub runner_env: Vec<(OsString, OsString)>,
+}
+
+impl StepEnv {
+    /// Captures all gate inputs from the current process environment and host
+    /// cgroup / CPU configuration.
+    pub fn from_process() -> Self {
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".cargo"))
+            });
+        Self {
+            bless: std::env::var_os(BLESS),
+            ci_jobs: std::env::var("SLIP_CI_JOBS").ok(),
+            est_rss_kb: std::env::var("SLIP_CI_EST_RSS_KB").ok(),
+            rss_cap_kb: std::env::var("SLIP_TEST_RSS_CAP_KB").ok(),
+            cgroup_memory_max: test_runner::read_cgroup_memory_max(),
+            available_cores: jobserver::available_cores(),
+            makeflags: std::env::var("MAKEFLAGS").ok(),
+            test_root: std::env::var_os("SLIP_TEST_ROOT")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            cargo_target_dir: std::env::var_os("CARGO_TARGET_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            cargo_home,
+            runner_env: std::env::vars_os().collect(),
+        }
+    }
+
+    /// Constructs a clean environment with no ambient `SLIP_*`, `MAKEFLAGS`,
+    /// `CARGO_TARGET_*_RUNNER`, `CARGO_HOME`, or cgroup limits, carrying only
+    /// `path` (for locating `rustc` / runners) and `available_cores = 4`.
+    pub fn isolated(path: Option<OsString>) -> Self {
+        let mut runner_env = Vec::new();
+        if let Some(p) = path {
+            runner_env.push((OsString::from("PATH"), p));
+        }
+        Self { available_cores: 4, runner_env, ..Self::default() }
+    }
+}
+
 /// The cargo to run: `$CARGO`, else `cargo`.
 pub fn cargo() -> OsString {
     std::env::var_os("CARGO").filter(|c| !c.is_empty()).unwrap_or_else(|| "cargo".into())
 }
 
-/// Runs the gate over the repository at `root` with `cargo`, writing the
-/// gate's lines to `out`; returns whether every step passed.
-pub fn run(opts: &Options, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> bool {
-    if let Some(refusal) = bless_refusal(std::env::var_os(BLESS).as_deref()) {
+/// Runs the gate over the repository at `root` with `cargo` and explicit
+/// [`StepEnv`], writing the gate's lines to `out`; returns whether every step
+/// passed.
+pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut dyn Write) -> bool {
+    if let Some(refusal) = bless_refusal(env.bless.as_deref()) {
         let _ = writeln!(out, "{refusal}");
         let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
         let _ = out.flush();
@@ -124,7 +199,7 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> b
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, root, cargo, out);
+        let outcome = run_step(name, root, cargo, env, out);
         if outcome.ok {
             let secs = start.elapsed().as_secs_f64();
             match outcome.test_stats {
@@ -177,7 +252,13 @@ impl StepOutcome {
     }
 }
 
-fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> StepOutcome {
+fn run_step(
+    name: &str,
+    root: &Path,
+    cargo: &OsStr,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> StepOutcome {
     let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
     match name {
@@ -203,13 +284,13 @@ fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> Step
             &[&["clippy"][..], &clippy_tail].concat(),
             out,
         )),
-        "test" => run_test_step("test", root, cargo, &[], out),
+        "test" => run_test_step("test", root, cargo, &[], env, out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
             if !cargo_ok(cargo, root, &clippy, out) {
                 return StepOutcome::failed();
             }
-            run_test_step("kiln", root, cargo, KILN_CRATES, out)
+            run_test_step("kiln", root, cargo, KILN_CRATES, env, out)
         }
         // spec/harness.md §2: `cargo xtask transform` over the tests of
         // `tests/transform/`, and today's line while there are none.
@@ -240,6 +321,7 @@ fn run_test_step(
     root: &Path,
     cargo: &OsStr,
     selected_packages: &[&str],
+    env: &StepEnv,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
@@ -270,9 +352,7 @@ fn run_test_step(
     let target_dir = meta
         .target_directory
         .clone()
-        .or_else(|| {
-            std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-        })
+        .or_else(|| env.cargo_target_dir.clone())
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
@@ -280,17 +360,24 @@ fn run_test_step(
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
 
-    let expected = match test_runner::verify_specs_match_metadata(&specs, &meta, selected_packages)
-    {
-        Ok(exp) => exp,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
-    };
+    let expected_targets =
+        match test_runner::verify_specs_match_metadata(&specs, &meta, selected_packages) {
+            Ok(exp) => exp,
+            Err(e) => {
+                let _ = writeln!(out, "error: {e}");
+                let _ = out.flush();
+                return StepOutcome::failed();
+            }
+        };
 
-    let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root) {
+    if let Some(note) =
+        test_runner::format_skipped_features_note(step_name, &expected_targets.skipped_by_features)
+    {
+        let _ = writeln!(out, "{note}");
+        let _ = out.flush();
+    }
+
+    let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
         Ok(rt) => rt,
         Err(e) => {
             let _ = writeln!(out, "error: {e}");
@@ -304,15 +391,14 @@ fn run_test_step(
     let _ = writeln!(out, "{header}");
     let _ = out.flush();
 
-    let scratch_base = std::env::var_os("SLIP_TEST_ROOT")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| target_dir.clone(), PathBuf::from);
+    let scratch_base = env.test_root.clone().unwrap_or_else(|| target_dir.clone());
     let mut run_opts = test_runner::RunOptions::new(max_parallel, runner.as_deref());
     run_opts.scratch_base = Some(&scratch_base);
     let summary = test_runner::run_binaries_with_options(specs, &pool, &run_opts, out);
 
     let mut count_ok = true;
-    if let Err(e) = test_runner::verify_results_match_expected(&summary, &expected) {
+    if let Err(e) = test_runner::verify_results_match_expected(&summary, &expected_targets.expected)
+    {
         let _ = writeln!(out, "error: {e}");
         let _ = out.flush();
         count_ok = false;
@@ -342,47 +428,71 @@ fn run_test_step(
 
 type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit, Option<Vec<OsString>>);
 
-fn resolve_step_runtime(root: &Path) -> Result<StepRuntime, String> {
-    let ci_jobs_var = std::env::var("SLIP_CI_JOBS").ok();
-    let rss_cap_var = std::env::var("SLIP_TEST_RSS_CAP_KB").ok();
+fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, String> {
     let limit = test_runner::resolve_concurrency(
-        ci_jobs_var.as_deref(),
-        rss_cap_var.as_deref(),
-        test_runner::read_cgroup_memory_max(),
-        jobserver::available_cores(),
+        env.ci_jobs.as_deref(),
+        env.est_rss_kb.as_deref(),
+        env.rss_cap_kb.as_deref(),
+        env.cgroup_memory_max,
+        env.available_cores.max(1),
     )?;
-    let makeflags = std::env::var("MAKEFLAGS").ok();
-    let (pool, max_parallel) = test_runner::resolve_pool(makeflags.as_deref(), limit.max_parallel);
-
-    let env_vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let cargo_home =
-        std::env::var_os("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|h| PathBuf::from(h).join(".cargo"))
-        });
-    let runner = test_runner::resolve_runner(root, cargo_home.as_deref(), &env_vars)?;
+    let (pool, max_parallel) =
+        test_runner::resolve_pool(env.makeflags.as_deref(), limit.max_parallel);
+    let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env)?;
     Ok((pool, max_parallel, limit, runner))
 }
 
 fn query_metadata(cargo: &OsStr, root: &Path) -> Result<WorkspaceMeta, String> {
     let args = ["metadata", "--no-deps", "--format-version", "1"];
-    let mut cmd = cargo_command(cargo, root, &args);
-    let output = cmd
-        .output()
+    let cmd = cargo_command(cargo, root, &args);
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
+    let mut child = Child::spawn(&cmd, io, &Limits::default())
         .map_err(|e| format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" ")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut out_pipe = child.take_stdout();
+    let mut err_pipe = child.take_stderr();
+    let (out_res, err_res) = std::thread::scope(|s| {
+        let h_out = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = out_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        let h_err = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = err_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        (
+            h_out
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stdout reader thread panicked"))),
+            h_err
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stderr reader thread panicked"))),
+        )
+    });
+    let status = child.wait().map_err(|e| {
+        format!("cannot wait for `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "))
+    })?;
+    let stdout = out_res.map_err(|e| {
+        format!("error reading stdout from `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "))
+    })?;
+    let stderr_bytes = err_res.unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
         let detail =
             if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
         return Err(format!(
             "`{} {}` failed ({}){detail}",
             cargo.to_string_lossy(),
             args.join(" "),
-            output.status
+            status
         ));
     }
-    let text = String::from_utf8(output.stdout)
+    let text = String::from_utf8(stdout)
         .map_err(|e| format!("non-UTF-8 stdout from cargo metadata: {e}"))?;
     test_runner::parse_metadata(&text)
 }
@@ -424,25 +534,39 @@ fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
 
 fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
     let _ = out.flush();
-    let mut cmd = cargo_command(cargo, root, args);
-    match cmd.status() {
-        Ok(status) => status.success(),
+    let cmd = cargo_command(cargo, root, args);
+    let io = Io { stdin: Stdio::inherit(), stdout: Stdio::inherit(), stderr: Stdio::inherit() };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+        Ok(c) => c,
         Err(e) => {
             let _ =
                 writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            return false;
+        }
+    };
+    match child.wait() {
+        Ok(status) => status.success(),
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "cannot wait for `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
             false
         }
     }
 }
 
-/// Runs `cargo` with inherited stderr (so compiler progress and rendered
-/// diagnostics stream normally) and captures stdout, returning `Some(stdout)`
-/// only on exit status 0 with valid UTF-8 and no pipe-read error.
+/// Runs `cargo` through [`slip_exec::process::Child`] with inherited stderr
+/// (so compiler progress and rendered diagnostics stream normally) and
+/// captures stdout, returning `Some(stdout)` only on exit status 0 with valid
+/// UTF-8 and no pipe-read error.
 fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> Option<String> {
     let _ = out.flush();
-    let mut cmd = cargo_command(cargo, root, args);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
-    let mut child = match cmd.spawn() {
+    let cmd = cargo_command(cargo, root, args);
+    let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
         Err(e) => {
             let _ =
@@ -451,9 +575,9 @@ fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) 
         }
     };
     let mut buf = Vec::new();
-    let read_err = child.stdout.take().and_then(|mut stdout| stdout.read_to_end(&mut buf).err());
+    let read_err = child.take_stdout().and_then(|mut stdout| stdout.read_to_end(&mut buf).err());
     if let Some(e) = read_err {
-        let _ = child.kill();
+        child.kill(Killed::Signal);
         let _ = child.wait();
         let _ = writeln!(
             out,
@@ -502,8 +626,12 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
             return signals::finish(ExitCode::from(2));
         }
     };
+    let env = StepEnv::from_process();
     let mut stdout = std::io::stdout();
-    let code =
-        if run(&opts, root, &cargo(), &mut stdout) { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    let code = if run(&opts, root, &cargo(), &env, &mut stdout) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    };
     signals::finish(code)
 }
