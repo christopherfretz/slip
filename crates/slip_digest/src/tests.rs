@@ -297,7 +297,7 @@ fn collisions() {
         written(5, 1, KeyKind::Variable),
     ];
     assert_eq!(mark_collisions(&mut w), 2);
-    let causes: Vec<_> = w.iter().map(super::units::Written::cause).collect();
+    let causes: Vec<_> = w.iter().map(Written::cause).collect();
     let c = Some(Cause::Collision);
     assert_eq!(causes, vec![c, c, None, None, None, None, c, c, None]);
 }
