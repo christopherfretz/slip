@@ -1,0 +1,697 @@
+##### slip_digest --lib
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.61s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-186d/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 367 tests
+test attrs::tests::flag_bits_are_distinct ... ok
+test attrs::tests::diagnose_if_bits_are_kilns_constants ... ok
+test attrs::tests::kinds_are_the_generated_rows ... ok
+test attrs::tests::kinds_are_kilns_constants ... ok
+test attrs::tests::operands_are_the_generated_rows ... ok
+test attrs::tests::inherited_bit_is_kilns ... ok
+test attrs::tests::s10_1_annotate ... ok
+test attrs::tests::s10_1_builtin ... ok
+test attrs::tests::kiln_instantiates_parameter_attributes ... ok
+test attrs::tests::s10_1_chain_order ... ok
+test attrs::tests::s10_1_cleanup_is_the_function ... ok
+test attrs::tests::s10_1_constructor_priority ... ok
+test attrs::tests::s10_1_bits_with_their_operands ... ok
+test attrs::tests::s10_1_diagnose_if ... ok
+test attrs::tests::s10_1_expression_operands ... ok
+test attrs::tests::s10_1_lists_per_declaration ... ok
+test attrs::tests::s10_1_loop_hints ... ok
+test attrs::tests::s10_1_message_is_an_expression_operand ... ok
+test attrs::tests::s10_1_param_chain_leaves_out_block_scope ... ok
+test attrs::tests::s10_1_pragma_clang_section ... ok
+test attrs::tests::s10_1_sanitizer_set ... ok
+test attrs::tests::s10_1_param_chain_order ... ok
+test attrs::tests::s10_1_statement_attributes ... ok
+test attrs::tests::s10_1_x86_interrupt ... ok
+test attrs::tests::s10_1_string_operands ... ok
+test claims::eval::tests::mixed_signedness_comparison_is_not_evaluable ... ok
+test attrs::tests::s10_5_annotations ... ok
+test attrs::tests::s10_5_param_annotations_over_the_chain ... ok
+test decl::tests::a_declaration_begins_with_its_kind ... ok
+test decl::tests::the_implicit_bit_is_written ... ok
+test decl::tests::a_local_class_member_holds_its_specification ... ok
+test decl::tests::the_name_independent_bit_is_written ... ok
+test decl_class::tests::base_spec_rows_in_and_out ... ok
+test decl_class::tests::ctor_init_bad_targets ... ok
+test decl_class::tests::ctor_init_rows_in_and_out ... ok
+test decl_class::tests::ctor_init_writes_each_kind ... ok
+test decl_class::tests::class_key_pair_differs_in_the_bases_only ... ok
+test decl_class::tests::definition_bits_follow_the_table ... ok
+test decl_class::tests::definition_class_writes_empty_forms ... ok
+test decl_class::tests::invalid_member_makes_its_class_indeterminate ... ok
+test decl_class::tests::local_class_lists_no_implicit_member_and_no_closure ... ok
+test attrs::tests::s10_1_unaccounted_words ... ok
+test decl_class::tests::local_types_of_instantiated_functions_are_written_in_full ... ok
+test decl_class::tests::record_rows_are_the_tables ... ok
+test decl_class::tests::field_init_absent_when_instantiated_from_a_pattern ... ok
+test decl_class::tests::enum_type_pairs_change_one_type ... ok
+test decl_class::tests::templ_ends_the_typedef_and_enum_records ... ok
+test decl_class::tests::virtual_overrides_sorting_and_base_order ... ok
+test decl_class::tests::virtual_overrides_using_and_uninstantiated ... ok
+test decl_func::tests::a_missing_payload_is_unaccounted ... ok
+test decl_func::tests::a_variable_type_is_the_completed_one ... ok
+test decl_func::tests::defaulted_after_friend_instantiation ... ok
+test decl_func::tests::definition_class ... ok
+test decl_func::tests::fn_spec_bits_in_table_order ... ok
+test decl_func::tests::fn_spec_defaulted_tag ... ok
+test decl_func::tests::definition_class_body_is_in_definition ... ok
+test decl_func::tests::param_default_merge ... ok
+test decl_func::tests::param_flag_bits_are_written ... ok
+test decl_func::tests::linkage_is_an_optional_language ... ok
+test decl_func::tests::rebuild_keeps_every_accounted_bit ... ok
+test decl_func::tests::parameters_of_the_chain_share_ordinals ... ok
+test decl_scope::tests::asm_label_is_read_from_the_first_declaration ... ok
+test decl_func::tests::the_initialiser_comes_from_its_holder ... ok
+test decl_scope::tests::ctor_inits_of_an_instantiation_is_in_definition ... ok
+test decl_scope::tests::friend_target_of_another_kind_is_unaccounted ... ok
+test decl_scope::tests::friends_are_sorted_and_deduplicated ... ok
+test decl_scope::tests::gnu_lib_twin_is_written ... ok
+test decl_scope::tests::lexical_ctx_is_absent_through_transparent_scopes ... ok
+test decl_scope::tests::lexical_ctx_of_a_member_defined_on_use ... ok
+test decl_scope::tests::lexical_ctx_is_present_where_the_rule_says ... ok
+test decl_scope::tests::namespace_inline_is_merged_over_reopenings ... ok
+test decl_scope::tests::lexical_ctx_of_an_undefined_entity_ignores_declaration_order ... ok
+test demand::tests::a_dropped_stream_holds_nothing ... ok
+test demand::tests::a_held_local_type_leaves_out_only_its_members ... ok
+test demand::tests::default_argument_numbers_parameters_as_the_function ... ok
+test demand::tests::immediates_inside_a_type_are_not_listed ... ok
+test demand::tests::immediates_keep_the_walks_cause ... ok
+test demand::tests::inherited_constructor_stream_is_the_two_refs ... ok
+test demand::tests::inheriting_constructor_is_implicit_everywhere ... ok
+test demand::tests::inherited_constructor_is_not_in_the_own_unit ... ok
+test demand::tests::key_function_stream_is_the_ref ... ok
+test demand::tests::member_template_specialisation_reads_its_patterns ... ok
+test demand::tests::key_function_unit_is_keyed_under_its_class ... ok
+test demand::tests::value_lists_temporaries_in_mangling_order ... ok
+test demand::tests::value_is_read_from_the_initialisers_holder ... ok
+test demand::tests::unheld_reads_what_kiln_instantiated ... ok
+test enclosing::tests::wp066_linkage_of_unnamed_namespace_members ... ok
+test expr::rows::every_fp_round_is_written ... ok
+test expr::rows::every_non_odr_use_is_written ... ok
+test expr::rows::every_common_row_is_written ... ok
+test expr::rows::every_char_and_string_kind_is_written ... ok
+test expr::rows::every_overloaded_operator_of_a_call_is_written ... ok
+test decl_class::tests::pair_tests_show_their_row_in_the_record ... ok
+test expr::rows::opaque_values_are_numbered ... ok
+test expr::tests::a_type_digest_ignores_the_expression_state ... ok
+test expr::tests::dump_source ... ignored, a tool for writing tests: SLIP_EXPR_DUMP=<file> --ignored --nocapture
+test expr::rows::every_flag_row_is_written ... ok
+test expr::tests::frames_fit_the_stack ... ok
+test expr_dep::tests::a_profile_puts_the_state_back ... ok
+test expr::rows::every_storage_duration_is_written ... ok
+test expr_dep::tests::a_raw_name_is_the_declarations_name ... ok
+test expr_dep::tests::expansion_select_form_and_depth ... ok
+test expr_dep::tests::an_instantiated_initialiser_writes_the_substituted_parameter ... ok
+test expr_dep::tests::fold_oper_lookups_by_form ... ok
+test expr_dep::tests::function_parameter_pack_expansion ... ok
+test expr_dep::tests::param_ref_writes_depth_and_position ... ok
+test expr_dep::tests::profile_parameters_are_positional ... ok
+test expr_dep::tests::requires_parameters_are_numbered_in_the_profile ... ok
+test expr_dep::tests::size_of_pack_partial_arguments_are_written ... ok
+test expr_dep::tests::stored_results ... ok
+test expr::rows::every_other_row_is_written ... ok
+test expr_dep::tests::subst_pack_arguments ... ok
+test expr_dep::tests::subst_reference_parameter_bit ... ok
+test expr::tests::past_the_node_limit_is_too_deep ... ok
+test expr_init::tests::block_scope_redeclaration_writes_its_default ... ok
+test expr_init::tests::default_arg_rewritten_has_an_entry ... ok
+test expr_init::tests::nested_array_init_loops_are_linear ... ok
+test expr::rows::every_unary_op_is_written ... ok
+test expr_init::tests::nested_braces_are_written ... ok
+test expr_init::tests::nested_designated_lists ... ok
+test expr_init::tests::nested_ranges_grow_with_the_outer_length_only ... ok
+test expr_init::tests::print_rows ... ignored, a tool: SLIP_ROWS_DIR=<root>/<Short>/<row> --ignored --nocapture
+test expr_init::tests::rewritten_operands_are_in_the_semantic_form ... ok
+test expr_init::tests::shared_nodes ... ignored, a tool: --ignored --nocapture
+test expr::rows::every_binary_op_is_written ... ok
+test expr_misc::reach_tests::a_default_past_the_limit_is_a_cause ... ok
+test expr_misc::reach_tests::the_nesting_limit_does_not_depend_on_the_order ... ok
+test expr_init::tests::unaccounted_b_words ... ok
+test expr_misc::tests::addr_label_rows ... ok
+test expr_misc::tests::atomic_numbering_is_kilns ... ok
+test expr_misc::tests::array_trait_rows ... ok
+test expr_misc::tests::atomic_rows ... ok
+test expr_misc::tests::choose_rows ... ok
+test expr_misc::tests::coawait_operand_is_in_common ... ok
+test expr_misc::tests::coawait_operand_change_differs ... ok
+test expr_misc::tests::coawait_writes_common_once ... ok
+test expr_misc::tests::crafted_words_are_unaccounted ... ok
+test expr_misc::tests::coawait_rows ... ok
+test expr_misc::tests::crafted_words_are_unaccounted_2 ... ok
+test expr_misc::tests::expression_trait_rows ... ok
+test expr_misc::tests::generic_rows ... ok
+test expr_misc::tests::nested_offsetof_is_linear ... ok
+test expr_misc::tests::noexcept_rows ... ok
+test expr_misc::tests::offsetof_components_rows ... ok
+test expr_misc::tests::offsetof_index_not_in_the_list ... ok
+test expr_misc::tests::offsetof_index_positions ... ok
+test expr_misc::tests::offsetof_invalid_record_is_an_error ... ok
+test expr_misc::tests::offsetof_layout_rows ... ok
+test expr_misc::tests::offsetof_rows ... ok
+test expr_misc::tests::position_names_are_not_written ... ok
+test expr_misc::tests::predefined_aux ... ok
+test expr_misc::tests::pseudo_object_rows ... ok
+test expr_misc::tests::pseudo_object_writes_operands_once ... ok
+test expr::rows::every_cast_kind_is_written ... ok
+test expr_misc::tests::shuffle_rows ... ok
+test expr_misc::tests::source_loc_aux ... ok
+test expr_misc::tests::stmt_expr_rows ... ok
+test expr_misc::tests::type_trait_rows ... ok
+test expr_misc::tests::typeid_rows ... ok
+test expr_misc::tests::unknown_values_are_unaccounted ... ok
+test expr_misc::tests::unary_trait_rows ... ok
+test expr_misc::tests::va_arg_rows ... ok
+test expr_misc::tests::vector_rows ... ok
+test expr_init::tests::nested_rewritten_comparisons_are_linear ... ok
+test expr_profile::tests::a_left_out_found_set_marks_the_unit ... ok
+test expr_profile::tests::a_local_use_carries_out_of_nested_profiles ... ok
+test expr_profile::tests::each_input_propagates_callback_panic - should panic ... ok
+test decl_class::tests::definition_bit_pairs_flip_their_bit ... ok
+test expr_profile::tests::each_side_propagates_callback_panic - should panic ... ok
+test expr_profile::tests::lambdas_in_signatures_collide ... ok
+test expr_profile::tests::a_left_out_found_set_in_a_unit_is_written ... ok
+test expr_profile::tests::a_chain_at_the_depth_limit_is_linear ... ok
+test expr_profile::tests::the_mark_does_not_depend_on_which_key_came_first ... ok
+test expr_profile::tests::the_f1_pairs_are_determinate ... ok
+test fp::tests::an_unknown_mask_bit_is_unaccounted ... ok
+test expr_profile::tests::the_nets_hold_on_their_own_sources ... ok
+test fp::tests::every_row_is_written ... ok
+test fp::tests::mask_bits_are_kilns ... ok
+test fp::tests::the_empty_override ... ok
+test keys::tests::the_key_of_an_operator_holds_its_row ... ok
+test keys::tests::wp131_names_that_follow_their_pattern ... ok
+test local::tests::a_block_scope_entity_with_linkage_is_a_ref ... ok
+test local::tests::a_block_scope_parameter_writes_its_attributes ... ok
+test local::tests::a_consteval_block_in_a_block ... ok
+test local::tests::a_detached_stream_reads_no_holder ... ok
+test local::tests::a_consteval_block_owns_its_closure ... ok
+test local::tests::a_lambda_in_a_key_or_a_type ... ok
+test local::tests::a_lambda_parameter_in_a_default_argument_is_deeper ... ok
+test local::tests::a_name_only_declaration_writes_nothing ... ok
+test local::tests::a_nested_prototype_parameter_is_not_direct ... ok
+test local::tests::a_numbering_numbers_one_owner ... ok
+test local::tests::a_parameter_writes_its_ordinal_first ... ok
+test local::tests::a_pattern_parameter_named_by_a_specialisation ... ok
+test local::tests::a_static_assert_has_no_ordinal ... ok
+test local::tests::a_written_argument_does_not_read_the_unit_that_met_it_first ... ok
+test local::tests::derived_units_under_a_local_type ... ok
+test expr_init::tests::enumerations_flags_and_optionals ... ok
+test local::tests::local_types_are_numbered_and_strangers_unaccounted ... ok
+test local::tests::outer_references_by_owner_and_index ... ok
+test local::tests::a_requires_parameter_is_not_a_function_parameter ... ok
+test local::tests::run_files_propagates_callback_panic - should panic ... ok
+test local::tests::the_common_case_numbers_nothing ... ok
+test local::tests::the_owner_of_each_closure_more ... ok
+test local::tests::the_order_of_units_does_not_matter ... ok
+test expr_profile::tests::the_bytes_are_pinned ... ok
+test local::tests::wp136_number_all_skips_failed_substitution ... ok
+test local::tests::the_owner_of_each_closure ... ok
+test names::tests::local_class_argument ... ok
+test names::tests::specialisation_arguments_are_qualified ... ok
+test names::tests::walk_names_inline_namespace_and_unnamed_arguments ... ok
+test ns_refs::tests::record_dir_merges_probe_cause_in_both_orders ... ok
+test operands::ledger::tests::an_unclaimed_entry_makes_order_indeterminate ... ok
+test operands::ledger::tests::sweep_counts_what_no_unit_decided ... ok
+test operands::census::tests::every_stored_written_type_has_a_row ... ok
+test operands::slots::tests::slots_reaches_every_field ... ok
+test operands::tests::an_operand_unit_inherits_its_parents_cause_after_the_walk ... ok
+test operands::tests::a_specialisation_row_is_decided_on_its_pattern_entrys_holder ... ok
+test order::tests::a_member_explicit_specialisation_without_initialiser_is_not_listed ... ok
+test order::tests::a_structured_binding_is_listed_once ... ok
+test order::tests::an_anonymous_union_object_is_listed ... ok
+test order::tests::definitions_are_listed_in_order ... ok
+test order::tests::instantiations_are_not_listed ... ok
+test order::tests::members_of_a_member_class_explicit_specialisation_are_listed ... ok
+test order::tests::no_modules_no_imports ... ok
+test order::tests::the_stream_is_the_keys_in_definition_order ... ok
+test other::tests::a_translation_unit_without_modules_writes_empty_forms ... ok
+test other::tests::an_exported_declaration_writes_its_owner ... ok
+test other::tests::textual_activation_writes_empty_forms ... ok
+test expr_misc::tests::nested_coawait_is_linear ... ok
+test other::tests::the_global_module_fragment_is_not_the_purview ... ok
+test own_spelling::tests::a_converted_argument_with_no_written_form_is_a_cause ... ok
+test own_spelling::tests::a_converted_value_inside_a_pack_is_seen ... ok
+test own_spelling::tests::a_fold_in_an_alias_holds_its_oper_set_and_is_determinate ... ok
+test own_spelling::tests::a_marked_canonical_operand_is_unaccounted ... ok
+test own_spelling::tests::a_use_through_an_alias_lists_the_alias ... ok
+test own_spelling::tests::an_alias_whose_only_spelling_is_a_cause_is_listed ... ok
+test own_spelling::tests::an_alias_holds_its_set_and_its_user_the_ref ... ok
+test own_spelling::tests::an_alias_whose_spelling_is_indeterminate_is_listed ... ok
+test own_spelling::tests::an_instantiated_member_reads_the_patterns_found_set ... ok
+test own_spelling::tests::the_order_of_two_partial_specialisations_changes_no_digest ... ok
+test order::tests::redeclarations_cost_linear_time ... ok
+test own_spelling::tests::the_set_is_written_sorted_and_without_duplicates ... ok
+test own_spelling::tests::the_order_of_two_spellings_changes_no_digest ... ok
+test owned::tests::read_only_files_maps_through_the_subject_path ... ok
+test owned::tests::read_only_files_needs_the_real_path ... ok
+test owned::tests::read_only_files_three_classes ... ok
+test owned::tests::the_two_constants_and_a_predicate ... ok
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+test expr_init::tests::a_long_list_is_linear ... ok
+test records::tests::a_fallback_key_has_no_key ... ok
+test records::tests::a_unit_whose_key_cannot_be_computed_again_is_err ... ok
+test records::tests::a_unit_whose_key_has_another_id_is_err ... ok
+test records::tests::counterfactual_oracle_catches_missing_cause ... ok
+test records::tests::counterfactual_oracle_real_key_cycle ... ok
+test own_spelling::tests::the_sources_tried_for_rule_5_reach_what_is_listed ... ok
+test records::tests::counterfactual_oracle_toggles_key_cycle ... ok
+test relax::tests::finish_panics_on_inverted_edit - should panic ... ok
+test relax::tests::finish_panics_on_out_of_bounds_edit - should panic ... ok
+test relax::tests::finish_panics_on_overlapping_edits - should panic ... ok
+test relax::tests::from_written_refs_fails_closed_when_unrecorded_non_empty ... ok
+test rule_use::tests::a_forgotten_view_is_no_level ... ok
+test rule_use::tests::last_trace_wins ... ok
+test spelling::tests::s10_2_rule1_every_role ... ok
+test spelling::tests::s3_4_part_keys_are_no_origins_keys ... ok
+test stmt::tests::asm_bits_are_kilns ... ok
+test stmt::tests::every_asm_bit_is_written ... ok
+test stmt::tests::frames_fit_the_stack ... ok
+test stmt::tests::the_contract_semantic_slot_is_written ... ok
+test stmt::tests::the_expansion_bit_and_depth_are_written ... ok
+test stmt::tests::the_implicit_coreturn_bit_is_written ... ok
+test stmt::tests::the_return_candidate_is_written ... ok
+test stream::tests::causes_and_the_hash ... ok
+test stream::tests::flag_words_gather_bits_in_row_order ... ok
+test stream::tests::optionals_and_lists_delimit_themselves ... ok
+test stream::tests::primitives_are_the_wire_encodings ... ok
+test templ::tests::param_object_writes_the_value ... ok
+test tests::a_block_scope_c_function_is_c_linkage ... ok
+test tests::a_flag_word_past_64_rows_is_unaccounted ... ok
+test tests::a_key_below_a_cycle_is_not_memoised ... ok
+test tests::a_key_does_not_touch_the_unit ... ok
+test tests::a_key_keeps_its_parents_cause ... ok
+test tests::a_unit_without_a_key_is_kept ... ok
+test tests::a_walk_is_repeatable ... ok
+test tests::collisions ... ok
+test tests::counters ... ok
+test tests::deferrable_absence_is_resolved ... ok
+test tests::depth_is_bounded ... ok
+test tests::detail_in_its_four_forms ... ok
+test tests::groups_by_file_and_class ... ok
+test tests::names ... ok
+test tests::order_unit_key ... ok
+test tests::part_collisions ... ok
+test tests::record_row_names_guard_the_flag_words ... ok
+test tests::rules_merge_a_namespace ... ok
+test tests::rules_relocate_a_namespace ... ok
+test tests::wp140_a_view_unit_only_where_its_key_differs ... ok
+test trace::tests::s6_1_panic_in_the_second_writing ... ok
+test trace::tests::s6_1_place_of_an_instantiation ... ok
+test trace::tests::s6_1_traces_of_every_unit ... ok
+test trace::tests::s6_1_unstable_unit_has_no_trace ... ok
+test units::tests::an_unheld_instantiation_fails_closed ... ok
+test units::tests::canonical_candidate_has_least_key ... ok
+test expr_init::tests::a_range_is_one_run ... ok
+test units::tests::canonical_candidates_hold_nothing ... ok
+test units::tests::entity_declared_by_instantiation ... ok
+test units::tests::friend_member_of_instantiation_is_not_outside ... ok
+test units::tests::friend_of_local_class_in_instantiation_is_outside ... ok
+test units::tests::friend_of_two_instantiations_is_one_unit ... ok
+test units::tests::friend_template_declared_by_instantiation_is_definition_class ... ok
+test units::tests::instantiated_out_of_line_definition_is_left_out ... ok
+test units::tests::instantiated_outside_class_predicate ... ok
+test units::tests::member_like_friends_move_alone ... ok
+test units::tests::only_a_hider_written_in_source_counts ... ok
+test units::tests::wp136_its_kin_all_seven_cases ... ok
+test units::tests::wp136_kind4_and_unmarked_error ... ok
+test units::tests::wp136_kind6_other_trapped_is_decl_trapped ... ok
+test units::tests::wp136_kinds_1_to_3 ... ok
+test units::tests::wp136_lambda_and_kind5 ... ok
+test units::tests::wp136_ref_to_failed_substitution_is_unaccounted ... ok
+test units::tests::wp136_subst_failed_depth_limit_fails_closed_and_empty_fast_path ... ok
+test units::tests::wp136_unit_class_and_query_skip_failed_substitution ... ok
+test value::name_value_tests::wp115_every_impl_object_has_its_file ... ok
+test value::name_value_tests::wp115_impl_objects_by_holder ... ok
+test value::name_value_tests::wp115_overloads_of_one_macro_fall_back_to_the_bytes ... ok
+test value::tests::a_content_digest_does_not_depend_on_the_unit ... ok
+test value::tests::a_label_difference_is_its_labels_and_size ... ok
+test value::tests::a_label_is_its_local_ordinal ... ok
+test value::tests::a_pointer_to_a_constant_is_its_content ... ok
+test value::tests::a_reflection_is_unsupported ... ok
+test value::tests::a_temporary_is_its_extending_declaration_and_index ... ok
+test value::tests::an_absolute_address_is_its_offset ... ok
+test value::tests::an_aggregate_by_its_rows ... ok
+test value::tests::an_encoding_by_its_row ... ok
+test value::tests::every_float_kind_by_its_row ... ok
+test value::tests::float_bits_are_exact ... ok
+test value::tests::int_bits_are_the_normalised_words ... ok
+test value::tests::nesting_is_bounded ... ok
+test value::tests::null_and_member_kinds_by_their_rows ... ok
+test value::tests::shared_constants_are_written_once ... ok
+test value::tests::string_literals_by_content_and_encoding ... ok
+test value::tests::the_type_of_a_scalar_by_its_row ... ok
+test value::tests::type_info_is_its_type ... ok
+test value::tests::values_do_not_depend_on_interning_order ... ok
+test value::tests::work_is_bounded ... ok
+test walk::backref_tests::a_back_reference_in_a_unit_stream_counts_from_its_first_node ... ok
+test walk::backref_tests::a_node_in_another_state_is_written_again ... ok
+test walk::backref_tests::a_node_shared_by_a_dependent_pattern_and_its_expansions ... ok
+test walk::backref_tests::a_node_written_again_is_a_back_reference ... ok
+test walk::backref_tests::a_skipped_paren_is_keyed_as_its_operand ... ok
+test walk::backref_tests::a_statement_and_an_expression_of_one_number_are_two_nodes ... ok
+test walk::backref_tests::a_unit_written_inside_another_is_the_same ... ok
+test walk::backref_tests::inner_streams_neither_see_nor_lose_the_memo ... ok
+test walk::backref_tests::measure_shapes ... ignored, a measure: --ignored --nocapture
+test walk::backref_tests::opaque_values_come_first ... ok
+test walk::backref_tests::shared_node_in_two_states ... ok
+test walk::backref_tests::shared_nodes_under_a_relocation_rule ... ok
+test walk::backref_tests::statements_and_expressions_are_counted_in_one_sequence ... ok
+test walk::backref_tests::the_content_unit_pair_shares_nodes ... ok
+test records::tests::counterfactual_oracle_unions_cf_all_hits ... ok
+test walk::backref_tests::the_shapes_are_linear ... ok
+test units::tests::canonical_candidate_read_once ... ok
+test records::tests::counterfactual_oracle_toggles_beyond_16 ... ok
+test own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry ... ok
+test expr_profile::tests::the_bytes_are_a_function_of_kilns_profile ... ok
+test local::tests::the_walk_declares_what_the_numbering_found ... ok
+test own_spelling::tests::a_list_changes_only_the_units_that_write_one ... ok
+
+test result: ok. 363 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 34.12s
+
+##### END slip_digest --lib exit=0
+##### slip_digest --test claims
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 4.79s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186d/debug/deps/claims-d6d014de9380c57c)
+
+running 73 tests
+test claim_decided_do_while_false_holds ... ok
+test claim_decided_do_while_true_not_justified ... ok
+test claim_constant_holds ... ok
+test claim_decided_holds ... ok
+test claim_decided_co_await_in_dropped_part_not_justified ... ok
+test claim_decided_for_with_init_not_justified ... ok
+test claim_configuration_dependent_listed ... ok
+test claim_decided_init_statement_not_justified ... ok
+test claim_decided_do_while_break_in_body_not_justified ... ok
+test claim_decided_while_false_holds ... ok
+test claim_decided_label_in_untaken_branch_not_justified ... ok
+test claim_decided_while_true_not_justified ... ok
+test claim_drop_holds_macro_not_justified ... ok
+test claim_if_consteval_not_folded ... ok
+test claim_is_constant_evaluated_not_folded ... ok
+test claim_neutral_holds ... ok
+test claim_neutral_user_operator_fails ... ok
+test claim_not_evaluable_is_not_proved ... ok
+test claim_other_value_is_a_finding ... ok
+test claim_same_value_const_integral_constant_initialiser_holds ... ok
+test claim_same_value_array_fails ... ok
+test claim_same_value_dynamic_initialisation_fails ... ok
+test claim_same_value_holds ... ok
+test claim_same_value_long_double_padding_ignored ... ok
+test claim_same_value_negative_zero_fails ... ok
+test claim_same_value_nullptr_holds ... ok
+test claim_same_value_other_type_fails ... ok
+test claim_same_value_pointer_fails ... ok
+test claim_side_effect_not_justified ... ok
+test claim_undeclared_assumption_fails ... ok
+test fr1_n2_static_init_facts_refused ... ok
+test fr1_s3_p10_enum_and_unsigned_comparison ... ok
+test fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic ... ok
+test fr1_n7_regression_pins ... ok
+test fr1_s1_p19_implicit_mode_dependent_paths ... ok
+test fr1_s5_side_effects_both_positions_kill_e1_e3_e4_e5 ... ok
+test fr1_w2_p01_root_value_typed_by_call_not_outer_cast ... ok
+test fr1_w2_adversarial_variants ... ok
+test fr1_w1_p18a_p18b_p18c_templates_not_proved ... ok
+test fr1_w3_p02_p18d_ambiguous_callees_and_virtual_dispatch ... ok
+test fr1_w3_s4_negative_root_matching_kills_r1_r2_r3 ... ok
+test fr1_w1_adversarial_template_variants ... ok
+test fr1_w5_adversarial_stmt_expr_variants ... ok
+test fr2_m2_non_manifest_fold_continues_past_pointer_conversions ... ok
+test fr1_w4_adversarial_fp_variants ... ok
+test fr1_w5_p06_stmt_expr_refused_in_both_scans_and_positions ... ok
+test fr1_w3_adversarial_variants ... ok
+test fr2_sf3_const_store_restored_after_caught_panic ... ok
+test fr2_na_fp_pragma_fallback_names_active_pragma ... ok
+test fr2_sf5_nw5_stmt_expr_refused_by_effects_scan_alone ... ok
+test fr2_sf5_o1_enumerator_value_typed_by_enum ... ok
+test fr1_w4_p08_fenv_rounding_strict_fp_and_flt_eval_method ... ok
+test fr2_sf2_internal_linkage_roots_refused ... ok
+test fr2_sf5_o6_assumed_site_in_template_not_proved ... ok
+test fr1_w2_s2_root_value_range_and_kind_validation ... ok
+test fr2_sf5_o5_landed_place_in_template_not_proved ... ok
+test fr2_sf1_enum_value_range ... ok
+test fr2_w6_wide_bitint_ops_not_evaluable ... ok
+test fr2_w8_q03a_using_declaration_overload ... ok
+test fr3_nb_bool_root_value_for_enum_with_bool_underlying_type ... ok
+test fr3_sf2_orphan_duplicate_has_its_own_message ... ok
+test fr3_wa1_conditions_and_layout_reading_builtins ... ok
+test fr3_sf1_inline_namespace_overload_is_ambiguous ... ok
+test fr3_wa1_layout_the_bridge_cannot_supply_not_evaluable ... ok
+test fr3_wa2_d02_kept_type_differs_refused ... ok
+test fr2_w7_type_held_template_contexts_not_proved ... ok
+test fr2_w6_class1_variants ... ok
+test root_site_absent_fails ... ok
+test root_lists_calls_inside ... ok
+test root_site_listed ... ok
+test fr2_w8_class3_variants ... ok
+test fr3_wa2_kept_operand_type_and_category ... ok
+test fr2_w7_class2_variants ... ok
+
+test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+##### END slip_digest --test claims exit=0
+##### slip_digest --test fold_differential
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 3.99s
+     Running tests/fold_differential.rs (/build/slip-helper/target-rev-186d/debug/deps/fold_differential-59d3e1a7bedecd3e)
+
+running 9 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+
+thread 'classify_parse_err_never_swallows_panics' (1069) panicked at crates/slip_digest/tests/fold_differential.rs:196:9:
+intentional adversarial callback panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test classify_parse_err_never_swallows_panics ... ok
+test fold_differential_wide_integers ... ok
+fold_differential summary: sides=8222 clean=8207 skip_modules=15 skip_missing_include=0 skip_expected_errors=0 skip_other=0 panics=0 internal_errors=0 exprs=95311 mode_indep=89463 both_agree=33927 both_none=55453 kiln_only=4 checker_only=79 disagreements=0 | structural_agree=31379 structural_disagreements=0 kiln_only_vs_structural=2552 structural_only=73 both_none_vs_structural=55459
+fold_differential one-sided: demand/LetData/value (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: demand/LetData/value (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ColdExprData/default_arg_rewritten (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ColdExprData/default_arg_rewritten (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ColdExprData/default_arg_rewritten (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/DeclKind/LifetimeExtendedTemporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/DeclKind/LifetimeExtendedTemporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/ExprKind/MaterializeTemporaryExpr (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (A) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 65, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 36893488147419103232 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (B) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 66, bits: 36893488147419103232 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (A) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 65, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 1 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (B) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 1, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.a (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.a (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.aux-storage (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.b (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/LetData/extending (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/LetData/extending (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/PtrBase/Temporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/StorageDuration/Automatic (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Automatic (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/FullExpression (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Static (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Static (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Thread (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Thread (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only CStyleCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only CStyleCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only ImplicitCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only ParenExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only CStyleCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only CStyleCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only ImplicitCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only ParenExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-group (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-group (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-group (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-group (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-t3 (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-t3 (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/resolved-value-temporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/_/resolved-value-temporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only BinaryOperator [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only BinaryOperator [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only ParenExpr [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only ParenExpr [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/value-enum-type (A) checker_only CXXFunctionalCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/value-enum-type (B) checker_only CXXFunctionalCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: emitted/_/plain-boundary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: emitted/_/plain-boundary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: equal/_/operands-iife-bitint (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 8, bits: 0 }
+fold_differential one-sided: equal/_/operands-iife-bitint (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 8, bits: 0 }
+fold_differential one-sided: resolved/value/temporary-with-value (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: resolved/value/temporary-with-value (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: resolved/value/temporary-without-value (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: resolved/value/temporary-without-value (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (A) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (A) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 1 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (B) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (B) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 1 }
+test fold_differential ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.88s
+
+##### END slip_digest --test fold_differential exit=0
+##### slip_model --test claims
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 0.91s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186d/debug/deps/claims-840fa40eeab88a3a)
+
+running 6 tests
+test declared_assumptions_rejects_empty_section_3 ... ok
+test declared_assumptions_rejects_unsorted_duplicate_empty_and_non_canonical_float ... ok
+test typed_claims_binary_and_json_round_trip ... ok
+test declared_assumptions_binary_and_json_round_trip ... ok
+test typed_claims_reject_unsorted_and_duplicate_assumed_sites ... ok
+test declared_without_assumptions_omits_section_3 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+##### END slip_model --test claims exit=0
+##### slip_model --test declared
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 1.22s
+     Running tests/declared.rs (/build/slip-helper/target-rev-186d/debug/deps/declared-168c5fd15f1141f8)
+
+running 33 tests
+test a_key_in_several_lists ... ok
+test declared_v5_rejects_each_token_check ... ok
+test encodings_before_order ... ok
+test declared_v4_reader_version_and_rules ... ok
+test declared_v5_tokens_round_trip_and_version_rule ... ok
+test declared_v3_round_trip ... ok
+test declared_v4_round_trip ... ok
+test declared_v4_reader_order_and_paths ... ok
+test every_key_kind_round_trips_in_a_container ... ok
+test declared_v3_rejects_each_bad_rebuilt ... ok
+test ignorable_section_kept_by_dump ... ok
+test new_rejects_each_list_unsorted_or_duplicated ... ok
+test golden_declared_v4_binary_and_json ... ok
+test none_is_empty_lists_and_no_files ... ok
+test golden_declared_binary_and_json ... ok
+test rejects_bad_names_in_a_file ... ok
+test golden_declared_v5_binary_and_json ... ok
+test rejects_files_absent_with_rules_and_present_without ... ok
+test rejects_each_list_unsorted_or_duplicated ... ok
+test rejects_missing_section ... ok
+test rejects_other_json_forms ... ok
+test rejects_rules_unsorted ... ok
+test rejects_kept_unsorted_or_duplicated ... ok
+test rejects_two_rules_with_one_match ... ok
+test rejects_unknown_section ... ok
+test rejects_each_bad_ownership ... ok
+test rejects_version_1_with_a_rule ... ok
+test rejects_wrong_kind ... ok
+test rejects_wrong_version ... ok
+test rules_id_covers_files ... ok
+test rules_id_v3 ... ok
+test rules_id_v4 ... ok
+test version_1_without_a_rule_is_read ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+##### END slip_model --test declared exit=0
+##### slip_model --test formats
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 1.54s
+     Running tests/formats.rs (/build/slip-helper/target-rev-186d/debug/deps/formats-e2cb790252e31bf5)
+
+running 48 tests
+test invariant_counters_sorted ... ok
+test invariant_configuration_names_unique ... ok
+test invariant_env_sorted ... ok
+test invariant_excluded_configuration_in_range ... ok
+test invariant_counter_names ... ok
+test invariant_excluded_sorted ... ok
+test golden_shard ... ok
+test golden_run_record ... ok
+test golden_plan ... ok
+test invariant_failed_shard_has_no_counters ... ok
+test invariant_failed_shard_has_no_inputs ... ok
+test invariant_inputs_sorted_by_path ... ok
+test invariant_message_empty_for_ok ... ok
+test invariant_message_at_most_4096_bytes ... ok
+test invariant_observer_has_an_origin ... ok
+test invariant_no_pair_twice ... ok
+test invariant_observer_id_matches_command ... ok
+test invariant_observer_ids_unique ... ok
+test invariant_origin_configuration_in_range ... ok
+test invariant_plan_order_cost ... ok
+test invariant_origins_sorted ... ok
+test invariant_plan_order_tie_break ... ok
+test json_kind_and_version ... ok
+test json_member_order ... ok
+test json_missing_member ... ok
+test json_scalar_forms ... ok
+test json_unknown_member ... ok
+test kind_and_version ... ok
+test model_8_clip_message_cuts_at_a_character_boundary ... ok
+test json_wrong_type ... ok
+test observer_id_fixed_and_sensitive ... ok
+test json_non_canonical_forms_rejected ... ok
+test observer_record_round_trip ... ok
+test opt_tag_must_be_0_or_1 ... ok
+test phase_round_trip ... ok
+test plan_bytes_exact ... ok
+test required_sections ... ok
+test run_cut_short_before_round ... ok
+test run_record_bytes_exact ... ok
+test plan_round_trips ... ok
+test run_record_round_trips ... ok
+test s7_s9_enumeration_names_and_all ... ok
+test shard_bytes_exact ... ok
+test trailing_bytes_in_a_section ... ok
+test unknown_critical_sections ... ok
+test unlisted_enumeration_values ... ok
+test unknown_ignorable_section ... ok
+test shard_round_trips ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+##### END slip_model --test formats exit=0
+##### slip_verify --test claims
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 0.56s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186d/debug/deps/claims-cc35ca70587197de)
+
+running 2 tests
+test match_assumed_sites_rejects_non_root_site ... ok
+test validate_claim_rejects_undeclared_and_mismatched_assumptions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+##### END slip_verify --test claims exit=0
+REGDONE

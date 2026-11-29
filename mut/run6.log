@@ -1,0 +1,54 @@
+M2 manifest fold: KILLED by fr2_m2_non_manifest_fold_continues_past_pointer_conversions
+R2 root arg values ignored: KILLED by records::tests::counterfactual_oracle_unions_cf_all_hits, fr1_w3_s4_negative_root_matching_kills_r1_r2_r3
+K1 fold preconditions dropped: KILLED by fr1_s5_side_effects_both_positions_kill_e1_e3_e4_e5, fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic, fr2_w6_wide_bitint_ops_not_evaluable, fr2_w6_class1_variants, fr2_sf1_enum_value_range
+E1 temp dtor ignored: KILLED by fr1_s5_side_effects_both_positions_kill_e1_e3_e4_e5
+nW3 ambiguity finding off: KILLED by fr1_w3_adversarial_variants, fr1_w3_p02_p18d_ambiguous_callees_and_virtual_dispatch, fr2_w8_q03a_using_declaration_overload, fr2_w8_class3_variants, fr3_sf1_inline_namespace_overload_is_ambiguous
+nW3v virtual dispatch accepted: KILLED by fr1_w3_p02_p18d_ambiguous_callees_and_virtual_dispatch, fr1_w3_adversarial_variants
+nW4 fp_env_unsafe off: KILLED by fr1_w4_adversarial_fp_variants, fr1_w4_p08_fenv_rounding_strict_fp_and_flt_eval_method
+nW5 stmt-expr refusal in effects off: KILLED by fr2_sf5_nw5_stmt_expr_refused_by_effects_scan_alone
+nM1 catch_unwind removed: KILLED by fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic, fr2_sf3_const_store_restored_after_caught_panic
+O1 enumerator coercion removed: KILLED by records::tests::counterfactual_oracle_toggles_beyond_16, fr2_sf5_o1_enumerator_value_typed_by_enum
+O2 unsigned root max check off: KILLED by fr1_w2_s2_root_value_range_and_kind_validation
+R1 root arity ignored: KILLED by fr1_w3_s4_negative_root_matching_kills_r1_r2_r3
+R3 root callee unqualified: KILLED by fr1_w3_s4_negative_root_matching_kills_r1_r2_r3, fr2_w8_q03a_using_declaration_overload, fr2_w8_class3_variants
+nW1 claim-place template check off: KILLED by fr1_w1_adversarial_template_variants, fr1_w1_p18a_p18b_p18c_templates_not_proved, fr2_w7_type_held_template_contexts_not_proved, fr2_w7_class2_variants, fr3_sf2_orphan_duplicate_has_its_own_message
+O3 anon-namespace callee accepted: SURVIVED
+O4 fp pragma text fallback off: KILLED by records::tests::counterfactual_oracle_toggles_beyond_16, fr1_w4_adversarial_fp_variants, fr2_na_fp_pragma_fallback_names_active_pragma
+O5 landed-place template check off: KILLED by records::tests::counterfactual_oracle_unions_cf_all_hits, fr2_sf5_o5_landed_place_in_template_not_proved
+O6 assumed-site template check off: KILLED by fr2_sf5_o6_assumed_site_in_template_not_proved
+O7 dependence layer off: KILLED by fr2_w7_type_held_template_contexts_not_proved
+O8 walk-set layers off (deps only): KILLED by fr1_w1_adversarial_template_variants, fr1_w1_p18a_p18b_p18c_templates_not_proved, fr2_sf5_o5_landed_place_in_template_not_proved, fr2_sf5_o6_assumed_site_in_template_not_proved, fr3_sf2_orphan_duplicate_has_its_own_message, fr2_w7_class2_variants
+W6 undone (all width guards off): KILLED by fr2_w6_class1_variants, fr2_w6_wide_bitint_ops_not_evaluable, fold_differential_wide_integers, fold_differential
+W6a node-type guard off: KILLED by fr2_w6_class1_variants, fr2_w6_wide_bitint_ops_not_evaluable
+W6b root-value width guard off: KILLED by fr2_w6_class1_variants
+W7 NotReached layer off (no positive set): KILLED by fr3_sf2_orphan_duplicate_has_its_own_message, fr2_w7_class2_variants
+W7b dependence of self only, not ancestors: KILLED by fr2_w7_type_held_template_contexts_not_proved
+W7c root-site template check off: KILLED by fr1_w1_p18a_p18b_p18c_templates_not_proved
+W8 lookup ambiguity ignored: KILLED by records::tests::counterfactual_oracle_unions_cf_all_hits, fr2_w8_class3_variants, fr2_w8_q03a_using_declaration_overload, fr3_sf1_inline_namespace_overload_is_ambiguous
+W8b step-2a lookup count ignored: KILLED by fr1_w3_adversarial_variants, fr2_w8_q03a_using_declaration_overload, fr3_sf1_inline_namespace_overload_is_ambiguous, fr2_w8_class3_variants
+W8c contradictory same-function roots accepted: KILLED by fr2_w8_class3_variants
+SF1 root enum value range off: KILLED by fr2_sf1_enum_value_range
+SF1b ranged-enum cast: fold precondition and structural check off: KILLED by fr2_sf1_enum_value_range
+SF2 internal linkage accepted: KILLED by fr2_sf2_internal_linkage_roots_refused
+SF3 ConstStore not restored: KILLED by fr2_sf3_const_store_restored_after_caught_panic
+N-a inactive groups not skipped: KILLED by fr2_na_fp_pragma_fallback_names_active_pragma, fold_differential
+N-a2 message names FENV_ACCESS: KILLED by fr2_na_fp_pragma_fallback_names_active_pragma
+X1 reach: templated walk feeds the positive set: KILLED by fr1_w1_adversarial_template_variants, fr1_w1_p18a_p18b_p18c_templates_not_proved, fr2_sf5_o5_landed_place_in_template_not_proved, fr2_sf5_o6_assumed_site_in_template_not_proved, fr2_w7_class2_variants
+X2 enum range = underlying type range: KILLED by fr2_sf1_enum_value_range, fold_differential
+X3 enum signed range off by one: KILLED by fr2_sf1_enum_value_range
+X4 enum unsigned range one bit too wide: KILLED by fr2_sf1_enum_value_range
+X5 lookup: no inline/anonymous child scopes: SURVIVED
+X6 lookup: explicit using-directives not counted: SURVIVED
+X7 W6 only in casts (node, const and root guards off): KILLED by fr2_w6_class1_variants, fr2_w6_wide_bitint_ops_not_evaluable
+X8 contradictory roots only by same spelling: KILLED by fr2_w8_class3_variants
+F1 WA1 allowlist admits every record: KILLED by fr3_wa1_conditions_and_layout_reading_builtins, fr3_wa1_layout_the_bridge_cannot_supply_not_evaluable
+F2 WA1 lets _BitInt through: KILLED by fr3_wa1_conditions_and_layout_reading_builtins, fr3_wa1_layout_the_bridge_cannot_supply_not_evaluable
+F3 WA2 compares types only, ignores value category: KILLED by records::tests::counterfactual_oracle_toggles_beyond_16, fr3_wa2_kept_operand_type_and_category
+F4 WA2 check removed: KILLED by fr3_wa2_kept_operand_type_and_category, fr3_wa2_d02_kept_type_differs_refused
+Y1 layout: attributed typedef admitted (sugar not checked): KILLED by fr3_wa1_conditions_and_layout_reading_builtins
+Y2 WA2: user-defined conversion peeled like an implicit node: KILLED by fr3_wa2_kept_operand_type_and_category
+Y3 WA2: return id-expression check skips no parentheses: SURVIVED
+Y4 WA2: bit-field check reads the parent only: SURVIVED
+Y5 WA2: placeholder types counted as fixed: SURVIVED
+Y6 WA2: implicit-move walk stops at parentheses: SURVIVED
+ALLDONE

@@ -1,0 +1,53 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.05s
+     Running tests/zz_rev186d.rs (/build/slip-helper/target-rev-186d/debug/deps/zz_rev186d-c05a4a9162b4d723)
+
+running 1 test
+test x01_x5_lookup_variants ... === x5-1 brief: inline ns overload: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 83, hi: 91 } }
+
+=== x5-2 inline ns inside unnamed ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 97, hi: 105 } }
+
+=== x5-3 using-directive in inline ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 118, hi: 126 } }
+
+=== x5-4 using-directive in unnamed ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 3 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 108, hi: 116 } }
+
+=== x5-5 using-declaration in inline ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 112, hi: 120 } }
+
+=== x5-6 using-decl in inline ns in unnamed ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 126, hi: 134 } }
+
+=== x5-7 friend in class in unnamed ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 94, hi: 102 } }
+
+=== x5-8 inline ns overload added after use: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 66, hi: 74 } }
+
+=== x5-9 fn template in inline ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 3 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 99, hi: 107 } }
+
+=== x5-10 fn template in unnamed ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 3 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 89, hi: 97 } }
+
+=== x5-11 nested inline ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 107, hi: 115 } }
+
+=== x5-12 reopened inline ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 102, hi: 110 } }
+
+=== x5-13 using-directive in inline ns, a has no on: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 103, hi: 111 } }
+
+=== x5-14 using-directive in nested inline ns: roots=[]
+  [site] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 142, hi: 150 } }
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.07s
+
+DONE exit=0

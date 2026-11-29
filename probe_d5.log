@@ -1,0 +1,41 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 4.31s
+     Running tests/zz_rev186d.rs (/build/slip-helper/target-rev-186d/debug/deps/zz_rev186d-c05a4a9162b4d723)
+
+running 2 tests
+test e19_bitint_vector_pointer_arith ... === e19 pointer arith over _BitInt / vector arrays (clang: f1 f2 f4 f6 f8 false; f3 f5 f7 true): roots=[]
+  [ba + 1 == ba + 0] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 174, hi: 190 } }
+  [ba + 1 == ba + 0] Decided(false) -> PROVED
+  [pb + 1 == pb] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 229, hi: 241 } }
+  [pb + 1 == pb] Decided(false) -> PROVED
+  [(pb + 2) - pb == 2] Decided(true) -> PROVED
+  [(pb + 2) - pb == 2] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 280, hi: 298 } }
+  [va + 1 == va] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 337, hi: 349 } }
+  [va + 1 == va] Decided(false) -> PROVED
+  [pv + 2 > pv + 1] Decided(true) -> PROVED
+  [pv + 2 > pv + 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 388, hi: 403 } }
+  [bw + 1 == bw] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 442, hi: 454 } }
+  [bw + 1 == bw] Decided(false) -> PROVED
+  [(bw + 2) - bw == 2] Decided(true) -> PROVED
+  [(bw + 2) - bw == 2] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 493, hi: 511 } }
+  [&ba[1] == &ba[0]] Decided(true) -> NotProved { reason: NotEvaluable { detail: "expression kind `ArraySubscriptExpr` not evaluable" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 550, hi: 566 } }
+  [&ba[1] == &ba[0]] Decided(false) -> NotProved { reason: NotEvaluable { detail: "expression kind `ArraySubscriptExpr` not evaluable" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 550, hi: 566 } }
+
+ok
+test e21_offsetof_index_element_types ... === e21 offsetof with index over _BitInt / vector elements (clang: all true): roots=[]
+  [__builtin_offsetof(BA, arr[2]) == 3] Decided(true) -> PROVED
+  [__builtin_offsetof(BA, arr[2]) == 3] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 251, hi: 286 } }
+  [__builtin_offsetof(VA, v[2]) == 48] Decided(true) -> PROVED
+  [__builtin_offsetof(VA, v[2]) == 48] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 325, hi: 359 } }
+  [__builtin_offsetof(BW, w[2]) == 40] Decided(true) -> PROVED
+  [__builtin_offsetof(BW, w[2]) == 40] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 398, hi: 432 } }
+  [__builtin_offsetof(OA, a[2].b) == 24] Decided(true) -> PROVED
+  [__builtin_offsetof(OA, a[2].b) == 24] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 471, hi: 507 } }
+  [__builtin_offsetof(BA, arr[0]) == 1] Decided(true) -> PROVED
+  [__builtin_offsetof(BA, arr[0]) == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 546, hi: 581 } }
+
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.02s
+
+DONE exit=0

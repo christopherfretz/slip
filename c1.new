@@ -1,0 +1,573 @@
+  [b1] Decided(true) -> Finding
+  [b1] Decided(false) -> PROVED
+  [n1 == 1] Decided(true) -> PROVED
+  [n1 == 1] Decided(false) -> Finding
+  [n2 == 1024] Decided(true) -> PROVED
+  [n2 == 1024] Decided(false) -> Finding
+  [b2] Decided(true) -> PROVED
+  [b2] Decided(false) -> Finding
+  [b3] Decided(true) -> Finding
+  [b3] Decided(false) -> PROVED
+  [n3 == 3] Decided(true) -> PROVED
+  [n3 == 3] Decided(false) -> Finding
+  [b4] Decided(true) -> PROVED
+  [b4] Decided(false) -> Finding
+  [EA == 1] Decided(true) -> PROVED
+  [EA == 1] Decided(false) -> Finding
+  [EB == 5] Decided(true) -> PROVED
+  [EB == 5] Decided(false) -> Finding
+  [i1] Decided(true) -> PROVED
+  [i1] Decided(false) -> Finding
+  [i2] Decided(true) -> PROVED
+  [i2] Decided(false) -> Finding
+  [i3] Decided(true) -> PROVED
+  [i3] Decided(false) -> Finding
+  [i4] Decided(true) -> PROVED
+  [i4] Decided(false) -> Finding
+  [k1] Decided(true) -> PROVED
+  [k1] Decided(false) -> Finding
+  [s1 == 1] Decided(true) -> PROVED
+  [s1 == 1] Decided(false) -> Finding
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+=== c02 width 160: roots=[]
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+=== c02 width 192: roots=[]
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+=== c02 width 255: roots=[]
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+=== c02 width 256: roots=[]
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> NotProved
+  [op] Decided(false) -> NotProved
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding
+  [on(wide 7)] Decided(true) -> Finding
+  [w(1)==0] Decided(true) -> NotProved
+  [q(1)==max128 (root u64max)] Decided(false) -> PROVED
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== local class member in fn template, nondependent K: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== lambda in template default argument: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== lambda in member default argument of class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== lambda in NSDMI of class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== lambda in variable template init: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== lambda in variable template init, nondependent: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== variable template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== variable template partial spec: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== if constexpr discarded in template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== requires-expression nested req in template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== requires-expression in non-template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== friend defined in class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== friend defined in class template, nondep: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== nested class of partial spec: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== nested class of partial spec, nondep: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== member of class template specialization (explicit): roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== generic lambda in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== lambda in nontemplate (control): roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> PROVED
+=== abbreviated fn template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== member template of nontemplate class: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== static_assert nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== alignas in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== noexcept in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== decltype in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== sizeof in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> PROVED
+=== enumerator in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> PROVED
+=== enumerator in class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== bit-field width in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> PROVED
+  [const K] Constant(Bool(true)) -> PROVED
+=== default arg in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> PROVED
+=== NSDMI nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> PROVED
+=== coroutine-free assume attr nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== template template param default: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== CTAD with dependent: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== fold expression: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== pack in nondependent wrapper: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+=== dependent call argument: PARSE ERRORS: t.cpp:7:41: error: call to function 'f2' that is neither visible in the template definition nor found by argument-dependent lookup
+=== member of class template, dependent member function call arg: roots=[]
+  [neutral K] Neutral(And) -> NotProved
+  [const K] Constant(Bool(true)) -> NotProved
+  [b::on(7)] Decided(true) -> Finding
+=== W8-1b root a::on: roots=[]
+  [b::on(7)] Decided(true) -> Finding
+  [a::on(7L)] Decided(true) -> Finding
+=== W8-2 class using, root D::on: roots=[]
+  [d.on(7)] Decided(true) -> Finding
+  [d.on(7L)] Decided(true) -> Finding
+=== W8-2b root Bs::on: roots=[("d.on(7)", Bool(true))]
+  [d.on(7)] Decided(true) -> PROVED
+  [d.on(7L)] Decided(true) -> Finding
+=== W8-2c root D::on via base only (D has none): roots=[]
+  [d.on(7)] Decided(true) -> Finding
+=== W8-2d derived hides base (D::on(long) only): roots=[("d.on(7)", Bool(true))]
+  [d.on(7)] Decided(true) -> PROVED
+  [b.on(7)] Decided(true) -> Finding
+=== W8-3 nested inline, root ns::g: roots=[("ns::g(7)", Bool(true))]
+  [ns::g(7)] Decided(true) -> PROVED
+=== W8-3b nested inline with mid overload, root ns::v1::v2::g: roots=[("ns::g(7)", Bool(true))]
+  [ns::g(7)] Decided(true) -> PROVED
+  [ns::v1::g(7L)] Decided(true) -> Finding
+=== W8-3c same, root ns::g: roots=[]
+  [ns::g(7)] Decided(true) -> Finding
+=== W8-3d same, root ns::v1::g: roots=[]
+  [ns::v1::g(7L)] Decided(true) -> Finding
+=== W8-3e inline reopened w/o keyword + outer overload, root ns::g: roots=[]
+  [ns::g(7L)] Decided(true) -> Finding
+=== W8-3f sibling non-inline, root ns::g: roots=[("ns::g(7)", Bool(true))]
+  [ns::g(7)] Decided(true) -> PROVED
+  [ns::v2::g(7)] Decided(true) -> Finding
+=== W8-4 linkage-spec block + overload, root b::on: roots=[]
+  [b::on(7L)] Decided(true) -> Finding
+=== W8-4b extern C block + C++ overload, root b::con: roots=[]
+  [b::con(7L)] Decided(true) -> Finding
+=== W8-4c extern C in two ns, b has overload, root a::con: roots=[("a::con(7)", Bool(true)), ("b::con(7)", Bool(true))]
+  [a::con(7)] Decided(true) -> PROVED
+  [b::con(7L)] Decided(true) -> Finding
+  [b::con(7)] Decided(true) -> PROVED
+=== W8-4d same, root b::con: roots=[]
+  [b::con(7L)] Decided(true) -> Finding
+=== W8-4e extern C two ns, same values: roots=[("a::con(7)", Bool(true)), ("b::con(7)", Bool(true))]
+  [a::con(7)] Decided(true) -> PROVED
+  [b::con(7)] Decided(true) -> Finding
+  [b::con(7)] Decided(true) -> PROVED
+=== W8-4f extern C global + ns: roots=[("con(7)", Bool(true))]
+  [con(7)] Decided(true) -> PROVED
+=== W8-5 fn + fn template, same ns: roots=[]
+  [a::on(7)] Decided(true) -> Finding
+=== W8-5b fn template only: roots=[]
+  [a::on(7)] Decided(true) -> Finding
+=== W8-5c fn template declared after call: roots=[]
+  [a::on(7)] Decided(true) -> Finding
+=== W8-6 hidden friend + ns overload, root n::hf: roots=[]
+  [n::hf(7)] Decided(true) -> Finding
+=== W8-6b friend then ns redecl: roots=[("n::hf(7)", Bool(true))]
+  [n::hf(7)] Decided(true) -> PROVED
+=== W8-6c friend redecl + overload: roots=[]
+  [n::hf(7)] Decided(true) -> Finding
+  [n::hf(7L)] Decided(true) -> Finding
+=== W8-6d hidden friend via ADL, root n::hf2: PARSE ERRORS: t.cpp:2:15: error: use of undeclared identifier 'hf2'
+=== W8-6e hidden friend via ADL, root n::S::hf2: PARSE ERRORS: t.cpp:2:15: error: use of undeclared identifier 'hf2'
+=== W8-7 ADL call, root n::adl: roots=[("adl(n::X)", Bool(true))]
+  [adl(n::X)] Decided(true) -> PROVED
+  [adl(7)] Decided(true) -> Finding
+=== W8-7b root m::adl: roots=[("adl(7)", Bool(true))]
+  [adl(n::X)] Decided(true) -> Finding
+  [adl(7)] Decided(true) -> PROVED
+=== W8-7c root adl (global, via directive): roots=[]
+  [adl(7)] Decided(true) -> Finding
+=== W8-8 default arg, root arity 1: roots=[]
+  [a::on(7)] Decided(true) -> Finding
+=== W8-8b default arg value 7: roots=[("a::on(7)", Bool(true))]
+  [a::on(7)] Decided(true) -> PROVED
+=== W8-9 block-scope decl other overload: roots=[("b::on(7)", Bool(true))]
+  [b::on(7)] Decided(true) -> PROVED
+=== W8-10 static + nonstatic overloads: roots=[]
+  [M::on(7)] Decided(true) -> Finding
+=== W8-11 anon + global overload, root on: roots=[]
+  [on(7L)] Decided(true) -> Finding
+=== W8-12 alias root al::on: roots=[]
+  [al::on(7)] Decided(true) -> Finding
+=== W8-12b alias root a::on: roots=[("al::on(7)", Bool(true))]
+  [al::on(7)] Decided(true) -> PROVED
+=== W8-13 block using irrelevant, root b::on: roots=[("b::on(7)", Bool(true))]
+  [b::on(7)] Decided(true) -> PROVED
+=== W8-14 global using + overload, root on: roots=[]
+  [::on(7L)] Decided(true) -> Finding
+=== W8-15 enum named like the function: roots=[("a::on(7)", Bool(true))]
+  [a::on(7)] Decided(true) -> PROVED
+=== W8-16 control: roots=[("a::on(7)", Bool(true))]
+  [a::on(7)] Decided(true) -> PROVED
+=== W8-17 calls via &/* of function: roots=[]
+  [(&a::on)(7)] Decided(true) -> Finding
+  [(*a::on)(7)] Decided(true) -> Finding
+  [p(7)] Decided(true) -> Finding
+=== W8-18 final override, root W::on: roots=[("w.on(7)", Bool(true))]
+  [w.on(7)] Decided(true) -> PROVED
+=== W8-18b qualified V::on call, root V::on: roots=[("v.V::on(7)", Bool(true))]
+  [v.V::on(7)] Decided(true) -> PROVED
+=== W8-19 member of class template specialisation: roots=[]
+  [H<int>::on(7)] Decided(true) -> Finding
+=== W8-20 same-name contradictory roots accepted by Declared? false
+=== W8-21 Signed(7) vs Unsigned(7) roots, different values: roots=[]
+  [on(7) S] Decided(true) -> Finding
+  [on(7) U] Decided(false) -> Finding
+=== W8-22 on(bool) called with 7: roots S(7)=T and B(true)=F: roots=[("on(7)", Bool(false))]
+  [S7] Decided(true) -> Finding
+  [Btrue] Decided(false) -> PROVED
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T(clang: bool conversion)] Decided(true) -> PROVED
+  [T(clang: bool conversion)] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [F] Decided(true) -> Finding
+  [F] Decided(false) -> PROVED
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [UB(clang accepts, runtime 4)] Decided(true) -> NotProved
+  [UB(clang accepts, runtime 4)] Decided(false) -> NotProved
+  [T] Decided(true) -> NotProved
+  [T] Decided(false) -> NotProved
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [UB] Decided(true) -> NotProved
+  [UB] Decided(false) -> NotProved
+  [T] Decided(true) -> NotProved
+  [T] Decided(false) -> Finding
+  [UB (via call)] Decided(true) -> NotProved
+  [UB (via call)] Decided(false) -> Finding
+  [bitcast: clang? ] Decided(true) -> NotProved
+  [bitcast: clang? ] Decided(false) -> NotProved
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding
+=== c07b ranged enum in const/constexpr var (clang: ce dynamic UB; cx ill-formed): PARSE ERRORS: t.cpp:4:14: error: constexpr variable 'cx' must be initialized by a constant expression
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root E3 = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root N2 = Signed(-4) ; cond `mode(1) == -4`: roots=[("mode(1)", Signed(-4))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root N2 = Signed(3) ; cond `mode(1) == 3`: roots=[("mode(1)", Signed(3))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root N2 = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root N2 = Signed(-5) ; cond `mode(1) == -5`: roots=[("mode(1)", Signed(-5))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root EB = Signed(1) ; cond `mode(1) == T`: roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root EB = Bool(true) ; cond `mode(1) == T`: roots=[("mode(1)", Bool(true))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root EB = Signed(2) ; cond `mode(1) == F`: roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root TE = Signed(1) ; cond `mode(1) == TQ`: roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root TE = Signed(2) ; cond `mode(1) == TQ`: roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root UE = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root H<5>::E = Signed(7) ; cond `mode(1) == 7`: roots=[("mode(1)", Signed(7))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root H<5>::E = Signed(8) ; cond `mode(1) == 8`: roots=[("mode(1)", Signed(8))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root Big = Unsigned(4294967295) ; cond `mode(1) == 0xffffffffu`: roots=[("mode(1)", Unsigned(4294967295))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root Big = Signed(-1) ; cond `mode(1) == 0xffffffffu`: roots=[("mode(1)", Signed(-1))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root Sc = Unsigned(255) ; cond `(int)mode(1) == 255`: roots=[("mode(1)", Unsigned(255))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding
+=== c08 root Sc = Unsigned(256) ; cond `(int)mode(1) == 256`: roots=[("mode(1)", Unsigned(256))]
+  [T] Decided(true) -> Finding
+  [F] Decided(false) -> Finding
+=== c08 root const E3& = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> NotProved
+  [F] Decided(false) -> NotProved
+=== c09 claims on kb: roots=[]
+  [kb in kb>0 const 5] Constant(Unsigned(5)) -> NotProved
+  [kb in 0<kb const 5] Constant(Unsigned(5)) -> NotProved
+  [kb > 0 decided] Decided(true) -> NotProved
+  [kb+1>0 neutral] Neutral(And) -> PROVED
+  [kb==5 neutral (rhs)] Neutral(And) -> PROVED
+  [kb in kb==5 (lhs of ==)] Constant(Unsigned(5)) -> NotProved
+  [K &&] Neutral(And) -> NotProved
+  [sizeof] Neutral(And) -> NotProved

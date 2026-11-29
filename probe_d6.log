@@ -1,0 +1,15 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 2.94s
+     Running tests/zz_rev186d.rs (/build/slip-helper/target-rev-186d/debug/deps/zz_rev186d-c05a4a9162b4d723)
+
+running 1 test
+test e22_nrvo_and_this_capture ... === e22 NRVO enabled by the edit; [&] capture of this / locals dropped (clang: n1 s 2->0; n2 8->1; n3 16->8): roots=[]
+  [n1 NRVO] Decided(true) -> PROVED
+  [n2 [&] this] Decided(true) -> PROVED
+  [n3 [&] ints] Decided(true) -> PROVED
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.01s
+
+DONE exit=0

@@ -1,0 +1,1 @@
+cd /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d && source /Volumes/AgentWork/slip-helper/scripts/env.sh && export SLIP_TEST_ROOT=/build/slip-helper/zz-186d && cargo test -p slip_digest --test zz_y4 -- --nocapture > /Volumes/AgentWork/slip-helper/.build/review-186/d/probe_y4.log 2>&1; echo "DONE exit=$?" >> /Volumes/AgentWork/slip-helper/.build/review-186/d/probe_y4.log

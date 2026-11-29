@@ -1,0 +1,292 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.18s
+     Running tests/zz_rev186d.rs (/build/slip-helper/target-rev-186d/debug/deps/zz_rev186d-c05a4a9162b4d723)
+
+running 12 tests
+test e01_var_init_paths ... === e01 var init paths (clang: all true): roots=[]
+  [n1 == 8] Decided(true) -> PROVED
+  [n1 == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 173, hi: 180 } }
+  [n2 == 8] Decided(true) -> PROVED
+  [n2 == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 257, hi: 264 } }
+  [Q::n3 == 8] Decided(true) -> PROVED
+  [Q::n3 == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 362, hi: 372 } }
+  [d4 == 8.0] Decided(true) -> NotProved { reason: NotEvaluable { detail: "variable `d4` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 442, hi: 451 } }
+  [d4 == 8.0] Decided(false) -> NotProved { reason: NotEvaluable { detail: "variable `d4` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 442, hi: 451 } }
+  [sizeof(S1a) == 8] Decided(true) -> PROVED
+  [sizeof(S1a) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 490, hi: 506 } }
+  [sizeof(S1b) == 8] Decided(true) -> PROVED
+  [sizeof(S1b) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 545, hi: 561 } }
+  [sizeof(S1c) == 8] Decided(true) -> PROVED
+  [sizeof(S1c) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 600, hi: 616 } }
+  [sizeof(S1d) == 8] Decided(true) -> PROVED
+  [sizeof(S1d) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 655, hi: 671 } }
+  [m5 == 1] Decided(true) -> PROVED
+  [m5 == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 768, hi: 775 } }
+  [m6 == 1] Decided(true) -> PROVED
+  [m6 == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 872, hi: 879 } }
+
+ok
+test e02_template_arg_and_pack ... === e02 template arg / sizeof... (clang: all true): roots=[]
+  [decltype(g6())::v == 8] Decided(true) -> PROVED
+  [decltype(g6())::v == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 143, hi: 165 } }
+  [np<int, long> == 2] Decided(true) -> PROVED
+  [np<int, long> == 2] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 269, hi: 287 } }
+  [P<int, long, char>::n == 3] Decided(true) -> PROVED
+  [P<int, long, char>::n == 3] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 411, hi: 437 } }
+
+ok
+test e03_alignas_offsetof ... === e03 alignas/offsetof/packed/_BitInt member (clang: all true): roots=[]
+  [sizeof(A7) == 32] Decided(true) -> PROVED
+  [sizeof(A7) == 32] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 889, hi: 905 } }
+  [alignof(A7) == 16] Decided(true) -> PROVED
+  [alignof(A7) == 16] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 944, hi: 961 } }
+  [__builtin_offsetof(A7, x) == 16] Decided(true) -> PROVED
+  [__builtin_offsetof(A7, x) == 16] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1000, hi: 1031 } }
+  [__builtin_offsetof(A8, x) == 16] Decided(true) -> PROVED
+  [__builtin_offsetof(A8, x) == 16] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1070, hi: 1101 } }
+  [__builtin_offsetof(OS, arr[2]) == 20] Decided(true) -> PROVED
+  [__builtin_offsetof(OS, arr[2]) == 20] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1140, hi: 1176 } }
+  [__builtin_offsetof(OS, arr[1].c) == 16] Decided(true) -> PROVED
+  [__builtin_offsetof(OS, arr[1].c) == 16] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1215, hi: 1253 } }
+  [__builtin_offsetof(OS, one.c) == 32] Decided(true) -> PROVED
+  [__builtin_offsetof(OS, one.c) == 32] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1292, hi: 1327 } }
+  [__builtin_offsetof(TS<double>, v) == 8] Decided(true) -> PROVED
+  [__builtin_offsetof(TS<double>, v) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1366, hi: 1404 } }
+  [__builtin_offsetof(TS<In>, v) == 4] Decided(true) -> PROVED
+  [__builtin_offsetof(TS<In>, v) == 4] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1443, hi: 1477 } }
+  [__builtin_offsetof(TA, x) == 16] Decided(true) -> PROVED
+  [__builtin_offsetof(TA, x) == 16] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1516, hi: 1547 } }
+  [sizeof(TA) == 32] Decided(true) -> PROVED
+  [sizeof(TA) == 32] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1586, hi: 1602 } }
+  [alignof(Id<I16a>::type) == 4] Decided(true) -> PROVED
+  [alignof(Id<I16a>::type) == 4] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1641, hi: 1669 } }
+  [alignof(decltype(i16v)) == 16] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `alignof` of a typedef with a layout attribute: the read-only bridge does not supply its alignment" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1708, hi: 1737 } }
+  [alignof(decltype(i16v)) == 16] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `alignof` of a typedef with a layout attribute: the read-only bridge does not supply its alignment" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1708, hi: 1737 } }
+  [sizeof(AR) == 32] Decided(true) -> PROVED
+  [sizeof(AR) == 32] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1776, hi: 1792 } }
+  [alignof(AR) == 32] Decided(true) -> PROVED
+  [alignof(AR) == 32] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1831, hi: 1848 } }
+  [sizeof(PK) == 5] Decided(true) -> PROVED
+  [sizeof(PK) == 5] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1887, hi: 1902 } }
+  [__builtin_offsetof(PK, x) == 1] Decided(true) -> PROVED
+  [__builtin_offsetof(PK, x) == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1941, hi: 1971 } }
+  [sizeof(PM) == 5] Decided(true) -> PROVED
+  [sizeof(PM) == 5] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2010, hi: 2025 } }
+  [sizeof(BI) == 24] Decided(true) -> PROVED
+  [sizeof(BI) == 24] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2064, hi: 2080 } }
+  [alignof(BI) == 8] Decided(true) -> PROVED
+  [alignof(BI) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2119, hi: 2135 } }
+  [__builtin_offsetof(BI, x) == 8] Decided(true) -> PROVED
+  [__builtin_offsetof(BI, x) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2174, hi: 2204 } }
+  [sizeof(BI2) == 32] Decided(true) -> PROVED
+  [sizeof(BI2) == 32] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2243, hi: 2260 } }
+  [__builtin_offsetof(BI2, x) == 8] Decided(true) -> PROVED
+  [__builtin_offsetof(BI2, x) == 8] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2299, hi: 2330 } }
+  [alignof(decltype(A7::x)) == 4] Decided(true) -> PROVED
+  [alignof(decltype(A7::x)) == 4] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2369, hi: 2398 } }
+  [sizeof(A7[2]) == 64] Decided(true) -> PROVED
+  [sizeof(A7[2]) == 64] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2437, hi: 2456 } }
+
+ok
+test e04_traits ... === e04 traits (clang: all true except g1 see cpp): roots=[]
+  [__is_trivially_copyable(S9)] Decided(true) -> PROVED
+  [__is_trivially_copyable(S9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 293, hi: 320 } }
+  [__is_standard_layout(S9)] Decided(true) -> PROVED
+  [__is_standard_layout(S9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 359, hi: 383 } }
+  [__is_empty(E9)] Decided(true) -> PROVED
+  [__is_empty(E9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 422, hi: 436 } }
+  [!__is_empty(S9)] Decided(true) -> PROVED
+  [!__is_empty(S9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 475, hi: 490 } }
+  [__has_unique_object_representations(BF9)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__has_unique_object_representations` of `BF9`: it has a bit-field" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 529, hi: 569 } }
+  [__has_unique_object_representations(BF9)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__has_unique_object_representations` of `BF9`: it has a bit-field" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 529, hi: 569 } }
+  [!__has_unique_object_representations(PD)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__has_unique_object_representations` of `PD`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 608, hi: 648 } }
+  [!__has_unique_object_representations(PD)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__has_unique_object_representations` of `PD`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 608, hi: 648 } }
+  [__is_layout_compatible(BF9, BF9b)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__is_layout_compatible` of `BF9`: it has a bit-field" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 687, hi: 720 } }
+  [__is_layout_compatible(BF9, BF9b)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__is_layout_compatible` of `BF9`: it has a bit-field" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 687, hi: 720 } }
+  [__is_pod(S9)] Decided(true) -> PROVED
+  [__is_pod(S9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 759, hi: 771 } }
+  [__is_trivially_relocatable(S9)] Decided(true) -> PROVED
+  [__is_trivially_relocatable(S9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 810, hi: 840 } }
+  [!__is_trivially_relocatable(V9)] Decided(true) -> PROVED
+  [!__is_trivially_relocatable(V9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 879, hi: 910 } }
+  [__builtin_is_corresponding_member(&CM1::a, &CM2::a)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "body of `__builtin_is_corresponding_member` is not visible" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 949, hi: 1000 } }
+  [__builtin_is_corresponding_member(&CM1::a, &CM2::a)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "call to `__builtin_is_corresponding_member`: body of `__builtin_is_corresponding_member` is not visible" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 949, hi: 1000 } }
+  [__builtin_is_pointer_interconvertible_with_class(&CM1::a)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "body of `__builtin_is_pointer_interconvertible_with_class` is not visible" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1039, hi: 1096 } }
+  [__builtin_is_pointer_interconvertible_with_class(&CM1::a)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "call to `__builtin_is_pointer_interconvertible_with_class`: body of `__builtin_is_pointer_interconvertible_with_class` is not visible" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1039, hi: 1096 } }
+  [__is_pointer_interconvertible_base_of(CMB, CMD)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__is_pointer_interconvertible_base_of` of `CMB`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1135, hi: 1182 } }
+  [__is_pointer_interconvertible_base_of(CMB, CMD)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__is_pointer_interconvertible_base_of` of `CMB`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1135, hi: 1182 } }
+  [__is_polymorphic(V9)] Decided(true) -> PROVED
+  [__is_polymorphic(V9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1221, hi: 1241 } }
+  [__is_aggregate(S9)] Decided(true) -> PROVED
+  [__is_aggregate(S9)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1280, hi: 1298 } }
+  [__has_unique_object_representations(S9)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__has_unique_object_representations` of `S9`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1337, hi: 1376 } }
+  [__has_unique_object_representations(S9)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__has_unique_object_representations` of `S9`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1337, hi: 1376 } }
+  [__is_trivially_equality_comparable(S9)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__is_trivially_equality_comparable` of `S9`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1415, hi: 1453 } }
+  [__is_trivially_equality_comparable(S9)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__is_trivially_equality_comparable` of `S9`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1415, hi: 1453 } }
+  [__builtin_is_implicit_lifetime(S9)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__builtin_is_implicit_lifetime` of `S9`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1492, hi: 1526 } }
+  [__builtin_is_implicit_lifetime(S9)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `__builtin_is_implicit_lifetime` of `S9`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1492, hi: 1526 } }
+
+ok
+test e05_pointer_arith_uncached ... === e05 pointer arith on uncached records (clang: f1 f2 f4 g1 g3 false; f3 f5 f6 g2 true): roots=[]
+  [arr10 + 1 == arr10 + 0] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 87, hi: 109 } }
+  [arr10 + 1 == arr10 + 0] Decided(false) -> PROVED
+  [p10 + 1 == p10] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 148, hi: 162 } }
+  [p10 + 1 == p10] Decided(false) -> PROVED
+  [(p10 + 3) - p10 == 3] Decided(true) -> PROVED
+  [(p10 + 3) - p10 == 3] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 201, hi: 221 } }
+  [&arr10[1] == &arr10[0]] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 260, hi: 282 } }
+  [&arr10[1] == &arr10[0]] Decided(false) -> PROVED
+  [(arr10 + 3) - arr10 == 3] Decided(true) -> PROVED
+  [(arr10 + 3) - arr10 == 3] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 321, hi: 345 } }
+  [arr10 + 2 > arr10 + 1] Decided(true) -> PROVED
+  [arr10 + 2 > arr10 + 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 384, hi: 405 } }
+  [m11[1] == m11[0]] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 489, hi: 505 } }
+  [m11[1] == m11[0]] Decided(false) -> PROVED
+  [&m11[1][0] - &m11[0][0] == 3] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `-` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 544, hi: 572 } }
+  [&m11[1][0] - &m11[0][0] == 3] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `-` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 544, hi: 572 } }
+  [e12 + 1 == e12] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 660, hi: 674 } }
+  [e12 + 1 == e12] Decided(false) -> PROVED
+
+ok
+test e06_lambda_closure_and_bitcast ... === e06 closure sizeof / bit_cast (clang: all true): roots=[]
+  [sizeof(l1) == 4] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `sizeof` of ``: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 77, hi: 92 } }
+  [sizeof(l1) == 4] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `sizeof` of ``: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 77, hi: 92 } }
+  [sizeof(l2) == 1] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `sizeof` of ``: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 131, hi: 146 } }
+  [sizeof(l2) == 1] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `sizeof` of ``: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 131, hi: 146 } }
+  [sizeof(l3) == 16] Decided(true) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `sizeof` of `f3`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 234, hi: 250 } }
+  [sizeof(l3) == 16] Decided(false) -> NotProved { reason: NotEvaluable { detail: "layout not available to the fold: `sizeof` of `f3`: its layout is not computed in this unit" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 234, hi: 250 } }
+  [__builtin_bit_cast(unsigned long, h13) == 0x200000001ul] Decided(true) -> PROVED
+  [__builtin_bit_cast(unsigned long, h13) == 0x200000001ul] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 365, hi: 420 } }
+  [__builtin_bit_cast(unsigned long, s14) == 0x200000001ul] Decided(true) -> PROVED
+  [__builtin_bit_cast(unsigned long, s14) == 0x200000001ul] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 514, hi: 569 } }
+  [__builtin_bit_cast(S14, 0x200000001ul).b == 2] Decided(true) -> PROVED
+  [__builtin_bit_cast(S14, 0x200000001ul).b == 2] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 608, hi: 653 } }
+
+ok
+test e10_decltype_auto ... === e10 decltype(auto) (clang before/after: b1 5/1 b2 7/1 b3u 9/1 b5 1/5 b6 7/1): roots=[]
+  [b1] Decided(true) -> PROVED
+  [b2] Decided(true) -> PROVED
+  [b3] Decided(true) -> PROVED
+  [b4] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 342, hi: 343 } }
+  [b5] Decided(true) -> PROVED
+  [b6] Decided(true) -> PROVED
+  [b7] Decided(true) -> PROVED
+  [b8] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 575, hi: 576 } }
+
+ok
+test e11_lambda_capture_dropped ... === e11 lambda capture dropped (clang before/after: b1 2/1 b2 2/1 b3 8/4 b4 2/1): roots=[]
+  [b1 ?:] Decided(true) -> PROVED
+  [b2 if] Decided(true) -> PROVED
+  [b3 ?: ints] Decided(true) -> PROVED
+  [b4 ?: members] Decided(true) -> PROVED
+
+ok
+test e12_implicit_move ... === e12 implicit move (clang i1 i2 i3 i4 i10 i11 change; i5 i6 i7 i8 i9 same): roots=[]
+  [i1 (K?a:b)] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 121, hi: 122 } }
+  [i2 K?(a):b] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 159, hi: 160 } }
+  [i3 params] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 198, hi: 199 } }
+  [i4 lambda ->M] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 248, hi: 249 } }
+  [i5 binding] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 328, hi: 329 } }
+  [i6 static] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 372, hi: 373 } }
+  [i7 int] Decided(true) -> PROVED
+  [i8 int params paren] Decided(true) -> PROVED
+  [i9 M(a)] Decided(true) -> PROVED
+  [i10 throw] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `throw`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 547, hi: 548 } }
+  [i11 rvalue ref] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 616, hi: 617 } }
+  [i12 a : M()] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is M LValue where the replaced expression is M PRValue" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 652, hi: 653 } }
+
+ok
+test e13_cv_overload_misc ... === e13 cv/overload/misc: roots=[]
+  [c1 auto& cv] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is int LValue where the replaced expression is int LValue: the value category differs and the place does not absorb it" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 320, hi: 321 } }
+  [c2 volatile] Decided(true) -> PROVED
+  [c3 h(int/long)] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is int LValue where the replaced expression is long PRValue" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 399, hi: 400 } }
+  [c4 k(&/&&)] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is int LValue where the replaced expression is int PRValue: the value category differs and the place does not absorb it" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 434, hi: 435 } }
+  [c5 &] Decided(true) -> PROVED
+  [c6 ++] Decided(true) -> PROVED
+  [c7 sizeof] Decided(true) -> PROVED
+  [c8 sizeof promo] Decided(true) -> PROVED
+  [c9 auto char] Decided(true) -> PROVED
+  [d1 bool] Decided(true) -> PROVED
+  [d2 ref arr] Decided(true) -> PROVED
+  [d3 fn] Decided(true) -> PROVED
+  [d4 fn/&fn] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is Function(FuncProto { ret: QualType(12), params: 5, info: 0, exc: 0, n_params: 0, abis: 0 }) LValue where the replaced expression is pointer PRValue" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 948, hi: 949 } }
+  [d5 bf ref] Decided(true) -> PROVED
+  [d6 g(lv)] Decided(true) -> PROVED
+  [d9 tmpl arg] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1333, hi: 1334 } }
+  [d8 kb(K && bo)] Neutral(And) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is bool LValue where the replaced expression is bool PRValue: the value category differs and the place does not absorb it" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1242, hi: 1243 } }
+
+ok
+test e14_coroutine ... === e14 co_yield (clang co1 2->1 change; co2 1/1 same): roots=[]
+  [co1 a : 1] Decided(true) -> NotProved { reason: KeptTypeDiffers { detail: "the kept operand is int LValue where the replaced expression is int PRValue: the value category differs and the place does not absorb it" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1052, hi: 1053 } }
+  [co2 a : b] Decided(true) -> PROVED
+
+ok
+test e20_nb_enum_bool ... === e20 EB root Bool(true): roots=[("mode(1)", Bool(true))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 65 } }
+
+=== e20 EB root Bool(false): roots=[("mode(1)", Bool(false))]
+  [T] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 65 } }
+  [F] Decided(false) -> PROVED
+
+=== e20 EB root Signed(1): roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 65 } }
+
+=== e20 EB root Signed(0): roots=[("mode(1)", Signed(0))]
+  [T] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 65 } }
+  [F] Decided(false) -> PROVED
+
+=== e20 EB root Signed(2): roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value 2 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value 2 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== e20 EB root Signed(-1): roots=[("mode(1)", Signed(-1))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "negative value -1 is out of range for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "negative value -1 is out of range for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== e20 EB root Unsigned(1): roots=[("mode(1)", Unsigned(1))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 65 } }
+
+=== e20 EB root Unsigned(2): roots=[("mode(1)", Unsigned(2))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "unsigned value 2 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "unsigned value 2 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== e20 EB root Unsigned(256): roots=[("mode(1)", Unsigned(256))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "unsigned value 256 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "unsigned value 256 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== e20 EB root Signed(257): roots=[("mode(1)", Signed(257))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value 257 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value 257 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== e20 EC root Bool(true): roots=[("mode(1)", Bool(true))]
+  [T] Decided(true) -> NotProved { reason: NotEvaluable { detail: "cannot compare values structurally with `==`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 75 } }
+
+=== e20 EC root Signed(1): roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> NotProved { reason: NotEvaluable { detail: "cannot compare values structurally with `==`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 75 } }
+
+=== e20 EC root Signed(2): roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EC", detail: "value 2 exceeds maximum 1 for unsigned type `enum EC`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 66 } }
+
+=== e20 EC root Unsigned(3): roots=[("mode(1)", Unsigned(3))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EC", detail: "unsigned value 3 exceeds maximum 1 for unsigned type `enum EC`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 66 } }
+
+=== e20 plain bool root Bool(true): roots=[("mode(1)", Bool(true))]
+  [T] Decided(true) -> PROVED
+
+=== e20 plain bool root Signed(1): roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "bool", detail: "expected bool value for `bool` type, got Signed(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 30, hi: 37 } }
+
+=== e20 plain bool root Signed(2): roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "bool", detail: "expected bool value for `bool` type, got Signed(2)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 30, hi: 37 } }
+
+=== e20 plain bool root Unsigned(1): roots=[("mode(1)", Unsigned(1))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "bool", detail: "expected bool value for `bool` type, got Unsigned(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 30, hi: 37 } }
+
+ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+DONE exit=0

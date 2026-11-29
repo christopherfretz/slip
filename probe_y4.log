@@ -1,0 +1,15 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 2.75s
+     Running tests/zz_y4.rs (/build/slip-helper/target-rev-186d/debug/deps/zz_y4-2d10286fe1c27c45)
+
+running 1 test
+=== y4: roots=[]
+  [b1 cref kept x, parent bf] Decided(true) -> PROVED
+  [b2 cref kept bf] Decided(true) -> PROVED
+  [b4 rd(K ? x : s.bf)] Decided(true) -> PROVED
+
+test y4_bitfield_parent_only ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+DONE exit=0

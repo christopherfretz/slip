@@ -1,0 +1,10 @@
+# Re-check d mutants aimed at Q1 (WA1/WA2 classes).
+C = 'crates/slip_digest/src/claims/'
+M = [
+ ("Y1 layout: attributed typedef admitted (sugar not checked)", C+'layout.rs', [('    if ast.layout_attributed_typedef(q) {', '    if false && ast.layout_attributed_typedef(q) {')], []),
+ ("Y2 WA2: user-defined conversion peeled like an implicit node", C+'check.rs', [('        if kind == ExprKind::ImplicitCastExpr\n            && matches!(', '        if false && kind == ExprKind::ImplicitCastExpr\n            && matches!(')], []),
+ ("Y3 WA2: return id-expression check skips no parentheses", C+'check.rs', [('if ast.exprs.get(super::layout::skip_parens(ast, k)).kind() == ExprKind::DeclRefExpr {', 'if ast.exprs.get(k).kind() == ExprKind::DeclRefExpr {')], []),
+ ("Y4 WA2: bit-field check reads the parent only", C+'check.rs', [('(pn.object_kind() == ObjectKind::BitField, kn.object_kind() == ObjectKind::BitField);', '(pn.object_kind() == ObjectKind::BitField, pn.object_kind() == ObjectKind::BitField);')], []),
+ ("Y5 WA2: placeholder types counted as fixed", C+'check.rs', [('            TypeView::Auto { .. } | TypeView::DeducedTemplateSpecialization { .. }\n        ) {\n            return false;', '            TypeView::Auto { .. } | TypeView::DeducedTemplateSpecialization { .. }\n        ) {\n            return true;')], []),
+ ("Y6 WA2: implicit-move walk stops at parentheses", C+'check.rs', [('                ExprKind::ParenExpr\n                | ExprKind::ImplicitCastExpr\n                | ExprKind::ExprWithCleanups\n                | ExprKind::MaterializeTemporaryExpr\n                | ExprKind::CXXBindTemporaryExpr\n                | ExprKind::CXXConstructExpr\n                | ExprKind::ConstantExpr => cur = q,', '                ExprKind::ImplicitCastExpr\n                | ExprKind::ExprWithCleanups\n                | ExprKind::MaterializeTemporaryExpr\n                | ExprKind::CXXBindTemporaryExpr\n                | ExprKind::CXXConstructExpr\n                | ExprKind::ConstantExpr => cur = q,')], []),
+]

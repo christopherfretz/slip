@@ -1,0 +1,31 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.74s
+     Running tests/zz_rev186d.rs (/build/slip-helper/target-rev-186d/debug/deps/zz_rev186d-c05a4a9162b4d723)
+
+running 1 test
+test e17_notreached_messages ... === e17 not-reached contexts and their message: roots=[]
+  [f1 static_assert in fn] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 68, hi: 69 } }
+  [f2 global static_assert] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 106, hi: 107 } }
+  [f3 alignas] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 137, hi: 138 } }
+  [f4 [[assume]]] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 192, hi: 193 } }
+  [f5 noexcept] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 237, hi: 238 } }
+  [f6 explicit(bool)] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 279, hi: 280 } }
+  [f7 range-for init] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claimed node is not the condition of an `if`, `?:`, `while`, `for`, or `do`/`while`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+  [f8 try] Decided(true) -> PROVED
+  [f8 catch] Decided(true) -> PROVED
+  [f9 mem-init] Decided(true) -> PROVED
+  [f10 lambda default arg] Decided(true) -> PROVED
+  [f11 asm operand] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 611, hi: 612 } }
+  [f12 switch init] Decided(true) -> PROVED
+  [f13 if init] Decided(true) -> PROVED
+  [f14 enumerator] Decided(true) -> PROVED
+  [f15 array bound] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template or a type such as `decltype` (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 831, hi: 832 } }
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.01s
+
+DONE exit=0
