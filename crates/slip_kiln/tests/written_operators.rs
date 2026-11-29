@@ -4515,3 +4515,41 @@ int da1 = da(C{});
         assert!(int_assign[0].assoc.as_known().is_some_and(|a| a.classes.contains(&c_rec)));
     });
 }
+
+/// WP-191 fix round 2 SF-2: a non-dependent call or `->` copied during
+/// substitution (Kiln §21.2: the rebuilt call's `loc` is `begin_loc(callee)`,
+/// a rebuilt `operator->` call can sit at the member name) has no `SpecRef`
+/// row; the duplicate check finds its main-table row in the `SpecCall`
+/// window, so it is not emitted again (it was `Unknown(no-kiln-row)`).
+/// The shapes of LLVM's `isReferenceToRange` `LessThan` and `handleErrors`
+/// `Payload->isA`.
+#[test]
+fn wp191_fr2_sf2_rebuilt_call_and_arrow_dedup() {
+    let src = r"
+namespace std { template <class T = void> struct less { template <class U> bool operator()(U a, U b) const { return a < b; } }; }
+struct EI { template <class T> bool isA() const { return true; } virtual ~EI() {} };
+template <class T> struct UP { T* p; T* operator->() const { return p; } ~UP() {} };
+template <class T> struct SV { bool r(const void* v, const void* f, const void* l) const { std::less<> LessThan; return !LessThan(v, f) && LessThan(v, l); } };
+bool x = SV<int>{}.r(nullptr, nullptr, nullptr);
+UP<EI> take();
+template <class H> bool he(H) { UP<EI> Payload = take(); if (Payload->isA<int>()) return true; return Payload->isA<long>(); }
+bool y = he(1);
+";
+    with_unit("wp191_fr2_sf2_rebuilt_call_and_arrow_dedup", src, |u| {
+        let all = operator_exprs(u);
+        let unknown: Vec<_> =
+            all.iter().filter(|o| matches!(o.callee, OperatorCallee::Unknown(_))).collect();
+        assert!(unknown.is_empty(), "no Unknown entries: {unknown:#?}");
+        let calls: Vec<_> = all
+            .iter()
+            .filter(|o| span_text(u, src, o.expr_range).starts_with("LessThan("))
+            .collect();
+        assert_eq!(calls.len(), 2, "one Phase 1 entry per call: {calls:#?}");
+        let arrows: Vec<_> = all.iter().filter(|o| o.kind == OperatorKind::Arrow).collect();
+        assert_eq!(arrows.len(), 2, "one Phase 1 entry per `->`: {arrows:#?}");
+        for o in calls.iter().chain(&arrows) {
+            assert_eq!(o.spec, None);
+            assert!(matches!(o.callee, OperatorCallee::Function { .. }), "{o:#?}");
+        }
+    });
+}

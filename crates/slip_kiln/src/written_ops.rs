@@ -367,6 +367,12 @@ struct OpWalker<'a, 'u> {
     /// fallback matching of cast-parenthesized commas `(void)(m, 4)` where the
     /// AST node's `loc` is `(` while Kiln's row is at `,`).
     kiln_comma_rows: Vec<KilnOpRow>,
+    /// All resolved main-table Kiln `operator()` / surrogate conversion /
+    /// `operator->` rows
+    /// (WP-191 fix round 2 SF-2: the Phase 2 duplicate check of a
+    /// non-dependent call copied during substitution, whose `loc` is
+    /// `begin_loc(callee)` while the row is at `(`).
+    kiln_call_rows: Vec<KilnOpRow>,
     /// Resolved `SpecRef` operator rows keyed by `(spec, entry.range.lo)`.
     kiln_spec_ops: HashMap<(DeclId, Loc), Vec<KilnOpRow>>,
     /// Built-in `SpecRef` operator rows (`SPEC_BUILTIN`) keyed by
@@ -378,7 +384,8 @@ struct OpWalker<'a, 'u> {
     /// matching of cast-parenthesised commas `(void)(m, 4)` inside template
     /// instantiations).
     kiln_spec_comma_rows: HashMap<DeclId, Vec<KilnOpRow>>,
-    /// Resolved `SpecRef` call (`operator()` / surrogate conversion) rows keyed
+    /// Resolved `SpecRef` call (`operator()` / surrogate conversion /
+    /// `operator->`) rows keyed
     /// by `spec` (for fallback matching of instantiated dependent calls whose
     /// `CXXOperatorCallExpr.loc()` is `begin_loc(callee)` while Kiln's row is
     /// at `(`).
@@ -446,6 +453,7 @@ struct MainKilnOpIndex {
     builtins: HashMap<Loc, Vec<KilnBuiltinRow>>,
     unplaceable: HashSet<Loc>,
     comma_rows: Vec<KilnOpRow>,
+    call_rows: Vec<KilnOpRow>,
 }
 
 #[derive(Default)]
@@ -456,6 +464,15 @@ struct SpecKilnOpIndex {
     comma_rows: HashMap<DeclId, Vec<KilnOpRow>>,
     call_rows: HashMap<DeclId, Vec<KilnOpRow>>,
     spec_decls: HashSet<DeclId>,
+}
+
+/// `operator()`, a surrogate call's conversion function, or `operator->`: the
+/// rows a rebuilt call or arrow (whose `loc` is not its token) is matched to
+/// within a window (WP-191 fix round 1, fix round 2 SF-2).
+fn is_call_or_arrow_row_entity(ast: &Ast, entity: DeclId) -> bool {
+    let d = ast.decls.get(entity);
+    matches!(d.name().as_operator(), Some(OO::Call | OO::Arrow))
+        || d.kind() == DeclKind::CXXConversion
 }
 
 fn index_main_op_entry(
@@ -503,8 +520,12 @@ fn index_main_op_entry(
         rewritten: e.flags & REF_REWRITTEN != 0,
         reversed: e.flags & REF_REVERSED != 0,
     };
-    if ast.decls.get(entity).name().as_operator() == Some(OO::Comma) {
+    let entity_decl = ast.decls.get(entity);
+    if entity_decl.name().as_operator() == Some(OO::Comma) {
         index.comma_rows.push(row.clone());
+    }
+    if is_call_or_arrow_row_entity(ast, entity) {
+        index.call_rows.push(row.clone());
     }
     index.ops.entry(e.range.lo).or_default().push(row);
 }
@@ -577,9 +598,7 @@ fn index_spec_op_entry(
     if entity_decl.name().as_operator() == Some(OO::Comma) {
         index.comma_rows.entry(r.spec).or_default().push(row.clone());
     }
-    if entity_decl.name().as_operator() == Some(OO::Call)
-        || entity_decl.kind() == DeclKind::CXXConversion
-    {
+    if is_call_or_arrow_row_entity(ast, entity) {
         index.call_rows.entry(r.spec).or_default().push(row.clone());
     }
     index.ops.entry(key).or_default().push(row);
@@ -606,6 +625,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             kiln_builtin_ops: main.builtins,
             kiln_unplaceable_ops: main.unplaceable,
             kiln_comma_rows: main.comma_rows,
+            kiln_call_rows: main.call_rows,
             kiln_spec_ops: spec.ops,
             kiln_spec_builtins: spec.builtins,
             kiln_spec_unplaceable: spec.unplaceable,
@@ -1488,6 +1508,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 .filter(|&&a| ex.get(a).kind() != ExprKind::CXXDefaultArgExpr)
                 .map_or_else(|| ast.end_loc(e), |&a| ast.begin_loc_memo(a, &mut self.begin_memo));
             Some(RowFallbackBounds::SpecCall(ast.end_loc(obj), after))
+        } else if op == OO::Arrow
+            && self.current_spec.is_some()
+            && let Some(&obj) = raw_args.first()
+        {
+            // WP-191 fix round 2 SF-2: a rebuilt `operator->` call (Kiln
+            // §21.2) can sit at the member name, its row at `->`, which lies
+            // between the object's end and that name.
+            Some(RowFallbackBounds::SpecCall(ast.end_loc(obj), n.loc()))
         } else {
             None
         };
@@ -2215,6 +2243,18 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 })
                 .cloned();
         }
+        // WP-191 fix round 2 SF-2: the Phase 2 duplicate check of a
+        // non-dependent call copied during substitution uses the same `(`
+        // window and uniqueness rule as the `SpecRef` fallback.
+        if let Some(RowFallbackBounds::SpecCall(obj_end, after)) = fallback_bounds {
+            return unique_call_row_in_window(
+                self.unit,
+                &self.kiln_call_rows,
+                callee,
+                obj_end,
+                after,
+            );
+        }
         None
     }
 
@@ -2245,31 +2285,12 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                         })
                         .cloned()
                 } else if let Some(RowFallbackBounds::SpecCall(obj_end, after)) = fallback_bounds
-                    && obj_end.is_valid()
-                    && after.is_valid()
                     && let Some(rows) = self.kiln_spec_call_rows.get(&spec)
                 {
                     // Kiln `TransformCallExpr` (`subst/exprs.rs:635`) sets the
                     // rebuilt call's `loc` to `begin_loc(callee)` while its
-                    // `SpecRef` sits at `(`. Match only if a unique row for
-                    // `(spec, callee)` lies strictly between `end_loc(callee)`
-                    // and the first argument (or `)`).
-                    let sm = self.unit.sm();
-                    let mut hit: Option<&KilnOpRow> = None;
-                    let mut ambiguous = false;
-                    for r in rows {
-                        if r.entity == callee
-                            && unit_order(sm, obj_end, r.range.lo) == Ordering::Less
-                            && unit_order(sm, r.range.lo, after) == Ordering::Less
-                        {
-                            if hit.is_some() {
-                                ambiguous = true;
-                                break;
-                            }
-                            hit = Some(r);
-                        }
-                    }
-                    if ambiguous { None } else { hit.cloned() }
+                    // `SpecRef` sits at `(`.
+                    unique_call_row_in_window(self.unit, rows, callee, obj_end, after)
                 } else {
                     None
                 }
@@ -2324,6 +2345,29 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         }
         self.unit.token_end(loc).unwrap_or(loc)
     }
+}
+
+/// The unique row of `rows` naming `callee` strictly between `obj_end` (the
+/// end of the callee object) and `after` (the first argument, or `)`), in
+/// unit order; `None` when there is none or more than one (WP-191 O1).
+fn unique_call_row_in_window(
+    unit: &Unit<'_>,
+    rows: &[KilnOpRow],
+    callee: DeclId,
+    obj_end: Loc,
+    after: Loc,
+) -> Option<KilnOpRow> {
+    if !obj_end.is_valid() || !after.is_valid() {
+        return None;
+    }
+    let sm = unit.sm();
+    let mut hits = rows.iter().filter(|r| {
+        r.entity == callee
+            && unit_order(sm, obj_end, r.range.lo) == Ordering::Less
+            && unit_order(sm, r.range.lo, after) == Ordering::Less
+    });
+    let first = hits.next()?;
+    hits.next().is_none().then(|| first.clone())
 }
 
 /// Returns the byte length of a clean, splice-free, trigraph-free ASCII token
