@@ -1369,13 +1369,18 @@ mod tests {
     fn a_tripped_guard_is_seen_before_a_run_and_retires() {
         let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kiln/tests/support");
         let support = std::fs::canonicalize(support).unwrap();
+        // The recursion and guard size must load cleanly yet trip Kiln's stack
+        // guard during the run under both `opt-level = 0` and optimised Kiln
+        // profiles (`docs/wp/WP-206.md` STOP #2): nesting 40 parentheses inside
+        // 500 instantiation levels stays below `TEMPLATE_DEPTH` (512) while
+        // exceeding the 4 MiB guard even with optimised Kiln stack frames.
         let (resource, file) = unit_file(
             "pre-run",
             "#include <slip/meta.h>\n#include \"kiln_meta.h\"\n\
-             template <int K> struct R { static constexpr int v = R<K - 1>::v + 1; };\n\
+             template <int K> struct R { static constexpr int v = R<K - 1>::v + 1 + ((((((((((((((((((((((((((((((((((((((((K)))))))))))))))))))))))))))))))))))))))) - K; };\n\
              template <> struct R<0> { static constexpr int v = 0; };\n\
              consteval void transform() {\n\
-               auto r = std::meta::substitute(^^R, {std::meta::reflect_constant(300)});\n\
+               auto r = std::meta::substitute(^^R, {std::meta::reflect_constant(500)});\n\
                (void)std::meta::extract<int>(std::meta::static_data_members_of(r, std::meta::access_context::unchecked())[0]);\n\
              }\n",
         );

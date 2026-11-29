@@ -15,7 +15,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use slip_script::driver::Budgets;
@@ -115,36 +115,104 @@ fn check_group(group: &[Script], resource: &Path, root: &Path) -> Vec<String> {
     problems
 }
 
-/// §2.4 rule 3, §2.7: every directory of the suite that completes, run
-/// `N` times in two orders in its group's session, with failing runs in
-/// between: equal outputs and equal step counts.
-#[test]
-fn s2_4_rule3_s2_7_runs_are_isolated_and_deterministic() {
+/// Number of shards into which the isolation/determinism groups are split
+/// (`docs/wp/WP-206.md` item 2).
+const ISOLATION_SHARDS: usize = 16;
+
+/// 64-bit FNV-1a hash: stable across processes and Rust versions.
+fn stable_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Stable identifier of a group: the relative case name of its first script.
+fn group_label(root: &Path, group: &[Script]) -> String {
+    script_test::case_name(root, &group[0].dir)
+}
+
+fn isolation_shard_of(label: &str) -> usize {
+    (stable_hash(label.as_bytes()) as usize) % ISOLATION_SHARDS
+}
+
+fn isolation_shard_groups(root: &Path, shard: usize) -> Vec<Vec<Script>> {
+    groups(root)
+        .into_iter()
+        .filter(|g| isolation_shard_of(&group_label(root, g)) == shard)
+        .collect()
+}
+
+/// §2.4 rule 3, §2.7: every group in `shard`, run `N` times in two orders
+/// in its group's session, with failing runs in between: equal outputs and
+/// equal step counts. Libtest's threads run the 16 shards in parallel.
+fn run_isolation_shard(shard: usize) {
     let root = crate_dir().join("tests/api");
     let resource = std::fs::canonicalize(crate_dir().join("../../resource")).unwrap();
-    let groups = groups(&root);
-    assert!(groups.len() > 1, "the suite has groups");
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(4);
-    let pool = slip_exec::jobserver::Pool::from_env();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let problems = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..threads.min(groups.len()) {
-            s.spawn(|| {
-                loop {
-                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(group) = groups.get(n) else { break };
-                    let held = pool.acquire();
-                    let found = check_group(group, &resource, &root);
-                    drop(held);
-                    problems
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .extend(found);
-                }
-            });
+    let shard_groups = isolation_shard_groups(&root, shard);
+    let mut problems = Vec::new();
+    for group in &shard_groups {
+        problems.extend(check_group(group, &resource, &root));
+    }
+    assert!(
+        problems.is_empty(),
+        "shard {shard:02}: {} problem(s):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+macro_rules! isolation_shards {
+    ($($name:ident => $idx:expr),+ $(,)?) => {
+        const ACTIVE_ISOLATION_SHARDS: &[usize] = &[$($idx),+];
+        $(
+            #[test]
+            fn $name() {
+                run_isolation_shard($idx);
+            }
+        )+
+    };
+}
+
+isolation_shards! {
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_00 => 0,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_01 => 1,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_02 => 2,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_03 => 3,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_04 => 4,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_05 => 5,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_06 => 6,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_07 => 7,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_08 => 8,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_09 => 9,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_10 => 10,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_11 => 11,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_12 => 12,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_13 => 13,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_14 => 14,
+    s2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_15 => 15,
+}
+
+/// WP-206 item 2: the union of all isolation shards covers every group of
+/// `groups(root)` exactly once.
+#[test]
+fn s2_4_rule3_s2_7_isolation_shards_cover_all_groups() {
+    let root = crate_dir().join("tests/api");
+    let all = groups(&root);
+    assert!(all.len() > 1, "the suite has groups");
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut total = 0usize;
+    for &shard in ACTIVE_ISOLATION_SHARDS {
+        let part = isolation_shard_groups(&root, shard);
+        total += part.len();
+        for g in part {
+            let label = group_label(&root, &g);
+            assert!(seen.insert(label.clone()), "group `{label}` landed in more than one shard");
         }
-    });
-    let problems = problems.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(problems.is_empty(), "{} problem(s):\n{}", problems.len(), problems.join("\n"));
+    }
+    assert_eq!(total, all.len(), "sum of shard counts must equal unsharded groups");
+    let expected: HashSet<String> = all.iter().map(|g| group_label(&root, g)).collect();
+    assert_eq!(seen, expected, "union of shards must equal unsharded groups");
 }

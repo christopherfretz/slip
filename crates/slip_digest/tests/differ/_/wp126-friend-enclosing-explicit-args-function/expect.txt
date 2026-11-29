@@ -1,0 +1,4 @@
+changed Outer::Mid
+added Outer::Mid::<friend Outer<8>::g()>
+added f(long)
+removed Outer::Mid::<friend Outer<8>::g()>

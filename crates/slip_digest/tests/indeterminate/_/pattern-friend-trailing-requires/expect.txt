@@ -1,4 +1,0 @@
-indeterminate S
-indeterminate S::<friend template <class> void A::X::h(type-parameter-1-0) requires C<U>>
-# WP-156 fix round 4 (ruling 2): the concept-id `C<U>` is a joined entry, unmet in the friend's declarator Kiln keeps off the AST, so a site-9 entry of the friend's operand unit, which is indeterminate with the friend's cause.
-indeterminate S::<friend template <class> void A::X::h(type-parameter-1-0) requires C<U>>::<operands>
