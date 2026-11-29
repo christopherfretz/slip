@@ -836,23 +836,27 @@ struct SplitAt<'a> {
 /// 7, R3, not done: the edit set has no record of the `<`).
 fn split_kept(at: SplitAt<'_>) -> bool {
     let SplitAt { splits, cuts, trigraphs, punct: (lo, hi), prev, p, src_run } = at;
-    let Some((f, s)) = src_run(lo, hi) else {
+    // The token before, what lies between, and the punctuator: one run of
+    // one file's bytes at consecutive offsets, whatever the pieces.
+    let Some((u_lo, u_hi)) = prev else {
         return false;
     };
+    let Some((f, t)) = src_run(u_lo, hi) else {
+        return false;
+    };
+    let s = t + (lo - u_lo);
     let cut = s + (p - lo);
+    // Every insertion of the run is bound at that cut of that file. Where
+    // runs land makes this hold already (bytes on both sides of a run
+    // written from one file at consecutive offsets put its anchors at that
+    // offset of that file); it is kept as the statement of the rule.
     if cuts.is_empty() || cuts.iter().any(|&c| c != (f as u64, cut)) {
         return false;
     }
     let Some(split) = splits[f].iter().find(|x| (x.trigraphs, x.cut) == (trigraphs, cut)) else {
         return false;
     };
-    if split.punct != (s, s + (hi - lo)) {
-        return false;
-    }
-    let (Some((u_lo, u_hi)), Some((t_lo, t_hi))) = (prev, split.prev) else {
-        return false;
-    };
-    u_hi - u_lo == t_hi - t_lo && src_run(u_lo, hi) == Some((f, t_lo))
+    split.punct == (s, s + (hi - lo)) && split.prev == Some((t, t + (u_hi - u_lo)))
 }
 
 /// Closed intervals, sorted and with those that meet made one.

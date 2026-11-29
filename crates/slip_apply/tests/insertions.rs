@@ -4881,3 +4881,43 @@ fn fr7_split_from_two_files_refused() {
     assert_eq!(String::from_utf8_lossy(&plain), a);
     fr4_refused("two-files", files, three(1), inss, 0, FR6_POST);
 }
+
+/// FR7 R1 and R2 (the round's I3 and J1 mutants): the token before a
+/// split and the punctuator must be written from the source's bytes at
+/// consecutive offsets, every byte, not only the two at the cut. The
+/// split's second `>` replaced by a copy of another `>` of the same file,
+/// and `int` before it replaced by the literal `int` or by a copy of
+/// another `int`, write the source's text but not its bytes: refused.
+/// Each replaced by a copy of itself lands as the root does.
+#[test]
+fn fr7_split_bytes_consecutive() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\nbool b = 1 > 0;\nint w = 0;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">>");
+    let gt = fr3_find(pre, "> 0");
+    let int = fr3_find(pre, "int>>");
+    let other = fr3_find(pre, "int w");
+    let ie = ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/"));
+    let (root, _) = fr3_image(f, vec![], vec![ie.clone()], 0).unwrap();
+    assert!(String::from_utf8_lossy(&root).contains("\nA<A<int>\n/*INS*/\n> x;\n"));
+    for (name, lo, hi, own, foreign) in [
+        ("second-gt", g + 1, g + 2, vec![fr5_cp(0, g + 1, g + 2)], vec![fr5_cp(0, gt, gt + 1)]),
+        ("int-literal", int, int + 3, vec![fr5_cp(0, int, int + 3)], lit("int")),
+        (
+            "int-other",
+            int,
+            int + 3,
+            vec![fr5_cp(0, int, int + 3)],
+            vec![fr5_cp(0, other, other + 3)],
+        ),
+    ] {
+        let (same, _) = fr3_image(f, vec![rep(lo, hi, own)], vec![ie.clone()], 0)
+            .unwrap_or_else(|e| panic!("{name}: own copy: {e:?}"));
+        assert_eq!(same, root, "{name}");
+        let edits = vec![rep(lo, hi, foreign)];
+        let (plain, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
+        assert_eq!(String::from_utf8_lossy(&plain), pre, "{name}");
+        fr4_refused(name, f, edits, vec![ie.clone()], 0, FR6_POST);
+    }
+}
