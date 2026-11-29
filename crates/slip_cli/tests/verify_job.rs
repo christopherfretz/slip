@@ -5340,6 +5340,59 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
     }
 }
 
+/// WP-189 FR2 N-a end-to-end (pins re-check b's Y3: `verify_job` passing
+/// the declared read-only files to the pre-image digest). A read-only
+/// `legacy::f(int)` in `dep.h` is held by the pre-image set of a moved
+/// template; the edit drops that include and declares an owned `acme::f(int)`
+/// (the same mapped key, so in `moved_keys`) after the template. The member
+/// is read-only in the pre-image, so it is `scoped` 3 and the pair is
+/// refused (in a header); were the pre-image to treat `dep.h` as owned, the
+/// lost element would be `scoped` 2 and accepted. Out of the run `g(1)` binds
+/// `legacy::f(int)` before and finds no `f` after.
+#[test]
+fn wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e() {
+    let dep = "namespace legacy { inline int f(int) { return 1; } }\n";
+    let adl = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let tpl_pre = "#include \"dep.h\"\n#include \"adl.h\"\n\
+                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let tpl_post = "#include \"adl.h\"\n\
+                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                    namespace acme { inline int f(int) { return 1; } }\n";
+    let main_pre = "#include \"tpl.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+    let main_post = "#include \"tpl.h\"\nint u() { return acme::g(adl::S{}); }\n";
+    let tree = Tree::new(
+        "wp189_fr2_n_a",
+        &[("dep.h", dep), ("adl.h", adl), ("tpl.h", tpl_pre), ("main.cpp", main_pre)],
+    );
+    write(&tree.post.join("tpl.h"), tpl_post);
+    write(&tree.post.join("main.cpp"), main_post);
+    let obs = tree.observer_of("main.cpp", &[]);
+    let _ = tree.map(&obs);
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: vec![path("tpl.h"), path("main.cpp")],
+        readonly: vec![path("dep.h"), path("adl.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    let v = tree.verify_with(&obs, &params).unwrap();
+    v.validate().unwrap();
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "N-a end-to-end: {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+        "the template's changed finding: {findings:?}"
+    );
+    assert!(
+        !v.relaxed.as_ref().is_some_and(|r| r.iter().any(|a| a.name.contains("g("))),
+        "the template is not accepted: {:?}",
+        v.relaxed
+    );
+}
+
 /// WP-189 FR2 MF3 end-to-end (probe R1): `w == 0` in a moved `ELFT` template
 /// whose found set loses a read-only `legacy::operator==`.
 /// 1. The template is written in `a.cpp`, the observer's main file, and no
