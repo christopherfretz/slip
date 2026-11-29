@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::Side;
-use slip_digest::reach::{Class, Construct, SPELLING_UNREACHED, audit};
+use slip_digest::reach::{Class, Construct, REACH_NO_EXTENTS, SPELLING_UNREACHED, audit};
 use slip_digest::{Detail, Input, Options, ReadOnly};
 use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -98,7 +98,11 @@ fn scan_dir(dir: &Path) -> Result<DirResult, String> {
             let dt_on = t1.elapsed();
 
             let net = slip_digest::digest(input, &opts(&rules, true));
-            let net_refs = net.causes.iter().filter(|(_, c)| *c == SPELLING_UNREACHED).count();
+            let net_refs = net
+                .causes
+                .iter()
+                .filter(|(_, c)| *c == SPELLING_UNREACHED || *c == REACH_NO_EXTENTS)
+                .count();
             let tu_wide = net
                 .counters
                 .iter()
@@ -376,7 +380,9 @@ fn run_stdlib_tu(
             let net_refusals: Vec<String> = net
                 .causes
                 .iter()
-                .filter(|(_, c)| *c == SPELLING_UNREACHED)
+                // FR3 SF4: a parse without `decl_extents` (tables off) is
+                // refused under `reach/no-extents`.
+                .filter(|(_, c)| *c == SPELLING_UNREACHED || *c == REACH_NO_EXTENTS)
                 .map(|(k, _)| name_map.get(k).copied().unwrap_or("<unnamed>").to_owned())
                 .collect();
 

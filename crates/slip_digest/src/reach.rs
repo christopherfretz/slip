@@ -30,6 +30,13 @@ use crate::{Cause, Input, Options, Output};
 /// in no accounted class.
 pub const SPELLING_UNREACHED: Cause = Cause::Unaccounted("spelling/unreached");
 
+/// The cause the reach net applies to every unit of a translation unit
+/// parsed without `decl_extents` (WP-122 FR3 SF4): with no extents no node
+/// can be placed in a unit, so the net cannot tell an accounted unit from
+/// one that is not and refuses them all, under a cause of its own so a
+/// caller that forgot `ParseOptions::decl_extents` sees why.
+pub const REACH_NO_EXTENTS: Cause = Cause::Unaccounted("reach/no-extents");
+
 /// One bit per node in `Ast::exprs` (1-based `ExprId` index): whether the
 /// digest walk wrote (first writing or back-reference) or read the node's
 /// own spelling.
@@ -40,13 +47,43 @@ pub const SPELLING_UNREACHED: Cause = Cause::Unaccounted("spelling/unreached");
 pub struct ReachBits {
     words: Vec<u64>,
     len: usize,
+    /// Site-9 entries the walk wrote (`operands::write_row`, WP-156 L3/L4):
+    /// the written name's location (`name_lo` and `qualified_lo`) and the
+    /// entity of the unit whose operands hold the row (`None` for the
+    /// translation unit's `<order>`). Sorted and deduplicated by
+    /// [`ReachBits::seal`]. A lookup Kiln keeps no expression for (a dead
+    /// orphan, owned by nothing) is accounted only through one of these
+    /// (WP-122 FR3, MF2).
+    site9: Vec<(Loc, Option<DeclId>)>,
 }
 
 impl ReachBits {
     /// Allocates a zeroed bitset covering `1..=expr_count`.
     pub(crate) fn new(expr_count: usize) -> Self {
         let words = (expr_count + 1).div_ceil(64);
-        Self { words: vec![0; words], len: expr_count }
+        Self { words: vec![0; words], len: expr_count, site9: Vec::new() }
+    }
+
+    /// Records that a site-9 entry named at `lo` was written into the
+    /// operands of `unit`'s unit (WP-122 FR3, MF2).
+    pub(crate) fn mark_site9(&mut self, lo: Loc, unit: Option<DeclId>) {
+        self.site9.push((lo, unit));
+    }
+
+    /// Sorts and deduplicates the site-9 record (after the walk).
+    pub(crate) fn seal(&mut self) {
+        self.site9.sort_unstable_by_key(|&(l, u)| (l.to_raw(), u.map_or(0, DeclId::index)));
+        self.site9.dedup();
+    }
+
+    /// Whether a site-9 entry named at `lo` was written into `unit`'s
+    /// operands. Call after [`ReachBits::seal`].
+    pub(crate) fn site9_written(&self, lo: Loc, unit: Option<DeclId>) -> bool {
+        self.site9
+            .binary_search_by_key(&(lo.to_raw(), unit.map_or(0, DeclId::index)), |&(l, u)| {
+                (l.to_raw(), u.map_or(0, DeclId::index))
+            })
+            .is_ok()
     }
 
     /// Marks expression `e` as reached.
@@ -84,6 +121,11 @@ impl ReachBits {
     /// Heap bytes occupied by the bitset backing storage.
     pub fn byte_len(&self) -> usize {
         self.words.len() * size_of::<u64>()
+    }
+
+    /// Heap bytes occupied by the site-9 record.
+    pub fn site9_byte_len(&self) -> usize {
+        self.site9.capacity() * size_of::<(Loc, Option<DeclId>)>()
     }
 }
 
@@ -477,7 +519,8 @@ impl AuditReport {
 /// unreached node in `Ast::exprs` that belongs to the audited set.
 pub fn audit(input: &Input<'_>, options: &Options<'_>) -> AuditReport {
     crate::walk::run_with_reach(input, options, |w, written, output| {
-        let reach = w.reach.take().unwrap_or_else(|| ReachBits::new(w.ast.exprs.len()));
+        let mut reach = w.reach.take().unwrap_or_else(|| ReachBits::new(w.ast.exprs.len()));
+        reach.seal();
         let unit_names: HashMap<Digest, &str> =
             output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
         let (total_audited, raw) = collect_unreached_raw(w, written, &reach);
@@ -536,9 +579,18 @@ pub(crate) struct NetCounts {
 ///   (`None`, including when the locator skipped its exact owner) fails closed
 ///   for the whole TU: every unit in `written` gets [`SPELLING_UNREACHED`]
 ///   (never `continue`).
+/// - With no `decl_extents` (the parse did not record them) every unit gets
+///   [`REACH_NO_EXTENTS`] and the nodes are not looked at (FR3 SF4).
 pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
     let mut counts = NetCounts::default();
     let Some(reach) = w.reach.as_ref() else { return counts };
+    if !w.ast.decl_extents.is_on() {
+        counts.tu_wide_triggers = 1;
+        for u in written.iter_mut() {
+            u.cause = Some(crate::units::merge(u.cause, REACH_NO_EXTENTS));
+        }
+        return counts;
+    }
     let (_, raw) = collect_unreached_raw(w, written, reach);
     let mut tu_wide = false;
     for r in raw {
@@ -1573,6 +1625,29 @@ impl SemaLookupCtx<'_> {
         !in_fn && self.locator.unit_at(self.w, n.loc()) == Some((owner_decl, owner_idx))
     }
 
+    /// Whether the walk wrote a site-9 entry named at `loc` into the
+    /// operand unit of `owner`'s entity, of an entity whose declaration
+    /// encloses it, or of `<order>` (the ledger's holder of an entry the
+    /// enclosing namespace or the translation unit holds, L4's T1: an
+    /// explicit instantiation's, a `using enum`'s): the only path by which a
+    /// lookup that Kiln keeps in no declaration's syntax (a dead orphan,
+    /// unowned in [`ExprOwnerMap`]) is read (WP-122 FR3, MF2). Never for
+    /// `owner == None`; never an entry of another unit (a specialisation's
+    /// own row carries its pattern entry's location).
+    fn site9_written(&self, loc: Loc, owner: Option<(DeclId, usize)>) -> bool {
+        let Some((owner_decl, _)) = owner else { return false };
+        let ast = self.w.ast;
+        let mut cur = Some(owner_decl);
+        for _ in 0..128 {
+            let Some(d) = cur else { break };
+            if self.reach.site9_written(loc, Some(self.w.entity(d))) {
+                return true;
+            }
+            cur = ast.decls.lexical_ctx(d);
+        }
+        self.reach.site9_written(loc, None)
+    }
+
     /// Whether reached node `r_id` has an exact owning declaration in
     /// [`ExprOwnerMap`] that belongs to `owner` and is not an instantiation
     /// copy from another declaration (WP-122 FR2 M2, replaces tautological
@@ -1638,7 +1713,9 @@ fn is_sema_resolved_lookup(
                     && ctx.nondep_declrefs_at_loc.get(&loc).is_some_and(|rs| {
                         rs.iter().any(|&r_id| {
                             r_id.index() > e.index()
-                                && (ctx.expr_owners.is_unowned(r_id)
+                                && ((ctx.expr_owners.is_unowned(r_id)
+                                    && ctx.expr_owners.is_unowned(e)
+                                    && ctx.site9_written(loc, owner))
                                     || (unit_state == UnitStatus::NonTemplated
                                         && ctx.same_exact_owner(r_id, owner)))
                         })
@@ -2017,8 +2094,11 @@ type FileSpan = (u32, u32, LocateHit);
 /// offsets so multiple declarations expanded from one macro invocation remain
 /// disjoint instead of colliding at the single file-level `expansion_loc`.
 struct UnitLocator {
-    /// Per file: `(start_offset, end_offset, LocateHit)`.
-    by_file: BTreeMap<FileId, Vec<FileSpan>>,
+    /// Per inclusion of a file (keyed by the inclusion's base location,
+    /// [`inclusion_pos`]: a header included twice has two keys, so the rows
+    /// of one inclusion never cover the other's tokens): `(start_offset,
+    /// end_offset, LocateHit)`.
+    by_file: BTreeMap<u32, Vec<FileSpan>>,
     /// Per macro expansion `base`: `(lo_raw, hi_raw, LocateHit)`.
     by_macro: HashMap<Loc, Vec<FileSpan>>,
 }
@@ -2041,7 +2121,7 @@ impl UnitLocator {
             }
         }
 
-        let mut by_file: BTreeMap<FileId, Vec<FileSpan>> = BTreeMap::new();
+        let mut by_file: BTreeMap<u32, Vec<FileSpan>> = BTreeMap::new();
         let mut by_macro: HashMap<Loc, Vec<FileSpan>> = HashMap::new();
 
         for d in ast.decls.ids() {
@@ -2130,8 +2210,8 @@ impl UnitLocator {
     }
 
     fn unit_at_exact(&self, w: &Walk<'_>, loc: Loc) -> Option<LocateHit> {
-        let (file, off) = w.sm.offset_of(loc)?;
-        let rows = self.by_file.get(&file)?;
+        let (base, off) = inclusion_pos(w.sm, loc)?;
+        let rows = self.by_file.get(&base)?;
         pick_tightest(rows, off)
     }
 
@@ -2213,23 +2293,91 @@ fn common_macro_span(
     None
 }
 
+/// The inclusion holding file-or-macro location `loc` (its expansion
+/// location's file range, by the range's base location) and the offset of
+/// that expansion location in it. Two inclusions of one header are two
+/// ranges (`SourceManager::offset_of` gives both the same `FileId`).
+fn inclusion_pos(sm: &slip_kiln::kiln::source::SourceManager, loc: Loc) -> Option<(u32, u32)> {
+    let l = sm.expansion_loc(loc);
+    let (_, off) = sm.offset_of(l)?;
+    Some((l.to_raw().checked_sub(off)?, off))
+}
+
+/// The include chain of `loc`, innermost first: each inclusion's base
+/// ([`inclusion_pos`]) and the position in it (`loc`'s own offset, then the
+/// offset of the `#include` that entered the inclusion below). `None` when
+/// a position is unknown or the chain is deeper than the bound.
+fn include_chain(
+    sm: &slip_kiln::kiln::source::SourceManager,
+    loc: Loc,
+) -> Option<Vec<(u32, u32)>> {
+    let mut chain = Vec::new();
+    let mut cur = loc;
+    for _ in 0..64 {
+        chain.push(inclusion_pos(sm, cur)?);
+        let inc = sm.include_loc(cur);
+        if !inc.is_valid() {
+            return Some(chain);
+        }
+        cur = inc;
+    }
+    None
+}
+
+/// Records the span `lo..=hi` of one extent as locator rows (WP-122 FR3,
+/// MF3). A span inside one macro expansion is a `by_macro` row; a span in
+/// one inclusion is one row. A span whose ends lie in different inclusions
+/// (a head in an included file and a tail after the `#include`, a body that
+/// ends in another file) is a piece per inclusion along the include chain:
+/// from `lo` to the end of each inclusion below the common one, the common
+/// inclusion from its `lo` side position to its `hi` side position, and
+/// from the start of each inclusion below the common one to `hi`. A file
+/// the span includes wholly is located through its `#include` in a piece.
+/// When the pieces cannot be computed (an unknown position, no common
+/// inclusion, ends out of order), each end's inclusion gets a
+/// [`LocateHit::Skipped`] row from that end outward, so a node there fails
+/// closed for the translation unit: never nothing.
 fn record_locator_span(
     sm: &slip_kiln::kiln::source::SourceManager,
     lo: Loc,
     hi: Loc,
     hit: LocateHit,
-    by_file: &mut BTreeMap<FileId, Vec<FileSpan>>,
+    by_file: &mut BTreeMap<u32, Vec<FileSpan>>,
     by_macro: &mut HashMap<Loc, Vec<FileSpan>>,
 ) {
     if let Some((base, lo_raw, hi_raw)) = common_macro_span(sm, lo, hi) {
         by_macro.entry(base).or_default().push((lo_raw, hi_raw, hit));
         return;
     }
-    if let (Some((f1, lo_off)), Some((f2, hi_off))) =
-        (sm.offset_of(sm.expansion_loc(lo)), sm.offset_of(sm.expansion_loc(hi)))
-        && f1 == f2
-    {
-        by_file.entry(f1).or_default().push((lo_off, hi_off, hit));
+    let (Some(lo_chain), Some(hi_chain)) = (include_chain(sm, lo), include_chain(sm, hi)) else {
+        // An end with no file position: neither end can be placed.
+        for end in [lo, hi] {
+            if let Some((base, off)) = inclusion_pos(sm, end) {
+                by_file.entry(base).or_default().push((off, off, LocateHit::Skipped));
+            }
+        }
+        return;
+    };
+    let common = lo_chain.iter().enumerate().find_map(|(i, &(base, _))| {
+        hi_chain.iter().position(|&(b, _)| b == base).map(|j| (i, j))
+    });
+    match common {
+        Some((i, j)) if lo_chain[i].1 <= hi_chain[j].1 => {
+            for &(base, pos) in &lo_chain[..i] {
+                by_file.entry(base).or_default().push((pos, u32::MAX, hit));
+            }
+            let (base, lo_pos) = lo_chain[i];
+            by_file.entry(base).or_default().push((lo_pos, hi_chain[j].1, hit));
+            for &(base, pos) in &hi_chain[..j] {
+                by_file.entry(base).or_default().push((0, pos, hit));
+            }
+        }
+        _ => {
+            let (lo_base, lo_pos) = lo_chain[0];
+            by_file.entry(lo_base).or_default().push((lo_pos, u32::MAX, LocateHit::Skipped));
+            let (hi_base, hi_pos) = hi_chain[0];
+            by_file.entry(hi_base).or_default().push((0, hi_pos, LocateHit::Skipped));
+        }
     }
 }
 
@@ -2408,7 +2556,7 @@ template <class T> struct P;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
-        parse_and(src, |input| {
+        parse_and_tables(src, |input| {
             let rules = RuleTable::empty();
             let rep = audit(input, &opts(&rules, false));
             let err = rep
@@ -2448,7 +2596,7 @@ template <class T> auto g(T t) -> decltype(f(t));
 long f(long);
 template <class T> auto g(T t) -> decltype(f(t)) { return f(t); }
 ";
-        parse_and(src, |input| {
+        parse_and_tables(src, |input| {
             let rules = RuleTable::empty();
             // With Rule 13 active: accounted and no spelling/unreached even with net ON.
             let rep_fixed = audit(input, &opts(&rules, false));
@@ -2580,12 +2728,14 @@ template<class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
                     .iter()
                     .find(|c| c.name == "digest.reach.tu_wide_triggers")
                     .map_or(0, |c| c.value);
-                assert!(unowned_ctr > 0, "side {label}: counter must record unowned unaccounted");
+                // FR3 SF4: with no extents the net refuses every unit under
+                // its own cause without classifying nodes (no unowned count).
+                assert_eq!(unowned_ctr, 0, "side {label}: no-extents classifies no node");
                 assert_eq!(tu_wide_ctr, 1, "side {label}: must record TU-wide net trigger");
                 // Every unit in the TU (including P<T*> and k) must fail closed.
                 for (key, name) in &on.names {
                     assert!(
-                        on.causes.iter().any(|(k, c)| k == key && *c == SPELLING_UNREACHED),
+                        on.causes.iter().any(|(k, c)| k == key && *c == REACH_NO_EXTENTS),
                         "side {label}: TU-wide fail-closed must mark unit {name:?}: {:?}",
                         on.causes
                     );
@@ -4495,5 +4645,258 @@ MultiOwn<> mo;
             find_var_digest(&rep.output)
         });
         assert_ne!(d_a, d_b, "S1: variable template redecl across #include must differ");
+    }
+
+    // FR3 helpers: the unit name of each refused unit, and of the unit the
+    // locator gives for every `UnresolvedLookupExpr`.
+    fn refused_names(o: &Output, cause: Cause) -> Vec<String> {
+        let names: HashMap<Digest, &str> = o.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+        let mut v: Vec<String> = o
+            .causes
+            .iter()
+            .filter(|(_, c)| *c == cause)
+            .map(|(k, _)| names.get(k).copied().unwrap_or("?").to_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn located_lookups(input: &Input<'_>) -> Vec<Option<String>> {
+        let rules = RuleTable::empty();
+        let o = opts(&rules, false);
+        let mut v = Vec::new();
+        crate::walk::run_with_reach(input, &o, |w, written, output| {
+            let names: HashMap<Digest, &str> =
+                output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+            let locator = UnitLocator::build(w, written);
+            for raw in 1..=w.ast.exprs.len() as u32 {
+                let e = ExprId::new(raw);
+                let n = w.ast.exprs.get(e);
+                if n.kind() != ExprKind::UnresolvedLookupExpr {
+                    continue;
+                }
+                v.push(
+                    locator
+                        .unit_at(w, n.loc())
+                        .map(|(_, i)| names.get(&written[i].key).copied().unwrap_or("?").to_owned()),
+                );
+            }
+        });
+        v
+    }
+
+    // FR3 MF3 (kills mutant O7 and its successor O7b, the cross-file branch
+    // recording nothing): an exact extent whose head and tail lie in
+    // different inclusions (two files, three nested, three siblings, a
+    // macro expanded in the included file) is recorded a piece per
+    // inclusion. Every lookup in `ns::S`'s declaration locates to `ns::S`,
+    // never to the enclosing `ns`, and with Rule 13 off the net refuses
+    // `ns::S` alone (reviewer's m5b).
+    #[test]
+    fn fr3_mf3_split_extent_locates_per_inclusion() {
+        let pre = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n";
+        let post = "#ifndef B\nchar f(long);\n#endif\n\
+namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n}\n";
+        let req = "requires (sizeof(f(T())) == 1)";
+        let two = format!("{pre}namespace ns {{\n#include \"head.inc\"\n{req} struct S;\n}}\n{post}");
+        let nested = format!("{pre}namespace ns {{\n#include \"a.inc\"\nstruct S;\n}}\n{post}");
+        let siblings = format!("{pre}namespace ns {{\n#include \"a.inc\"\n#include \"c.inc\"\n}}\n{post}");
+        let macro_head = format!(
+            "{pre}#define HEAD template <class T> {req}\nnamespace ns {{\n#include \"m.inc\"\nstruct S;\n}}\n{post}"
+        );
+        let b_inc = format!("{req}\n");
+        let c_inc = format!("{req} struct S;\n");
+        let cases: Vec<(&str, Vec<(&str, &str)>)> = vec![
+            ("two files", vec![("main.cpp", &two), ("head.inc", "template <class T>\n")]),
+            (
+                "three nested",
+                vec![
+                    ("main.cpp", &nested),
+                    ("a.inc", "template <class T>\n#include \"b.inc\"\n"),
+                    ("b.inc", &b_inc),
+                ],
+            ),
+            (
+                "three siblings",
+                vec![("main.cpp", &siblings), ("a.inc", "template <class T>\n"), ("c.inc", &c_inc)],
+            ),
+            ("macro in include", vec![("main.cpp", &macro_head), ("m.inc", "HEAD\n")]),
+        ];
+        for (what, files) in &cases {
+            parse_files_and_tables(files, |input| {
+                let located = located_lookups(input);
+                assert_eq!(located.len(), 2, "{what}: two lookups of f");
+                for l in &located {
+                    assert_eq!(l.as_deref(), Some("ns::S"), "{what}: MF3 must locate to ns::S: {located:?}");
+                }
+                let rules = RuleTable::empty();
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+                let on = crate::digest(input, &opts(&rules, true));
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+                assert_eq!(
+                    refused_names(&on, SPELLING_UNREACHED),
+                    vec!["ns::S".to_owned()],
+                    "{what}: the net must refuse ns::S alone"
+                );
+                let on13 = crate::digest(input, &opts(&rules, true));
+                assert!(refused_names(&on13, SPELLING_UNREACHED).is_empty(), "{what}: Rule 13 on");
+            });
+        }
+    }
+
+    // FR3 MF3, the fallback: rows a header's first inclusion records never
+    // cover the same header's second inclusion (rows are keyed by the
+    // inclusion, not the file).
+    #[test]
+    fn fr3_mf3_rows_are_per_inclusion_not_per_file() {
+        let main = "int f(int);\nnamespace a {\n#include \"h.inc\"\n}\n\
+template <class T> int g(T t) { return f(t); }\nnamespace b {\n#include \"h.inc\"\n}\n";
+        let h = "template <class T> int k(T t) { return f(t); }\n";
+        parse_files_and_tables(&[("main.cpp", main), ("h.inc", h)], |input| {
+            let mut located = located_lookups(input);
+            located.sort();
+            assert_eq!(
+                located,
+                vec![
+                    Some("template <class> int a::k(type-parameter-0-0)".to_owned()),
+                    Some("template <class> int b::k(type-parameter-0-0)".to_owned()),
+                    Some("template <class> int g(type-parameter-0-0)".to_owned()),
+                ],
+            );
+        });
+    }
+
+    // FR3 MF2 (reviewer's e12g, e12a): the converted template argument `f`
+    // in `X<f>` is a lookup Kiln holds nowhere (unowned) whose replacement
+    // is unowned too; side B's first declaration resolves it to `f(int)`,
+    // which only the redeclaration spelling (Rule 13) digests. With Rule 13
+    // off the net must refuse the template; with it on, nothing is refused.
+    // Kills P1's undoing (an unowned replacement alone accepted) and the
+    // site-9 proof's removal.
+    #[test]
+    fn fr3_mf2_converted_arg_lookup_refused_without_rule_13() {
+        let e12g = "#define B 1\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
+template <void (*p)(int)> struct X { static constexpr bool v = (p == &f<int>); };\n\
+template <class T> requires (X<f>::v) int h(T);\n#ifndef B\nvoid f(int);\n#endif\n\
+template <class T> char h(T);\nint u = sizeof(h(1));\n\
+template <class T> requires (X<f>::v) int h(T) { return 0; }\n";
+        let e12a = "#define B 1\nvoid f(long);\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
+template <void (*)(int)> struct X { static constexpr bool v = true; };\n\
+template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v);\nint u = (g(1), 0);\n\
+template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
+        for (src, unit) in [
+            (e12g, "template <class> requires (X<f>::v) int h(type-parameter-0-0)"),
+            (e12a, "template <class> void g(type-parameter-0-0) requires (sizeof(T) > 0 && X<f>::v)"),
+        ] {
+            parse_and_tables(src, |input| {
+                let rules = RuleTable::empty();
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+                let on = crate::digest(input, &opts(&rules, true));
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+                let refused = refused_names(&on, SPELLING_UNREACHED);
+                assert!(refused.iter().any(|n| n == unit), "MF2: {unit} must be refused: {refused:?}");
+                audit(input, &opts(&rules, false)).check_accounted().expect("Rule 13 on accounts");
+                let on13 = crate::digest(input, &opts(&rules, true));
+                assert!(refused_names(&on13, SPELLING_UNREACHED).is_empty(), "MF2: Rule 13 on");
+            });
+        }
+    }
+
+    // FR3 SF3 (kills O5): a declaration Kiln made by instantiation is not
+    // within itself, nor is an instantiated member template within its own
+    // `template_info.pattern` (`C<int>::m`), unless the owner is its own
+    // explicit instantiation.
+    //
+    // O5 (`return true` at the match) is equivalent on the production path
+    // (`SemaLookupCtx::same_exact_owner`): `owner_decl` there is a unit the
+    // `UnitLocator` returned, and the locator records no extent row for a
+    // declaration made by implicit instantiation or by an enclosing explicit
+    // instantiation (RB7, `s2_rb7_locator_skips_implicit_instantiation_extent`),
+    // so `made_by_instantiation(owner_decl)` is false unless the owner is its
+    // own explicit instantiation; and a matched `d` is the owner, its pattern
+    // or its template, which share the owner's lexical context and so its
+    // `made_by_instantiation` answer. This test calls `decl_within_owner` on
+    // owners the locator would never return, which is where O5 differs.
+    #[test]
+    fn fr3_sf3_owner_instantiation_not_within_owner() {
+        let src = "int q(int);\ntemplate <class T> int f(T t) { return q(t) + 1; }\nint x = f(1);\n\
+template <class T> struct C { template <class U> int m(U u) { return q(u); } };\n\
+int y = C<int>().m(1);\n";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, _, _| {
+                let ast = w.ast;
+                let inst_fns: Vec<DeclId> = ast
+                    .decls
+                    .ids()
+                    .filter(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Function
+                            && crate::templ::made_by_instantiation(w, d)
+                    })
+                    .collect();
+                assert_eq!(inst_fns.len(), 1, "f<int>");
+                let f_int = inst_fns[0];
+                assert!(!decl_within_owner(w, f_int, f_int), "SF3: f<int> is not within itself");
+                let inst_tmpls: Vec<(DeclId, DeclId)> = ast
+                    .decls
+                    .ids()
+                    .filter(|&d| crate::templ::made_by_instantiation(w, d))
+                    .filter_map(|d| Some((d, ast.template_info(d)?.pattern?)))
+                    .collect();
+                assert!(!inst_tmpls.is_empty(), "C<int>::m's member template");
+                for (tmpl, pattern) in inst_tmpls {
+                    assert!(
+                        !decl_within_owner(w, tmpl, pattern),
+                        "SF3: instantiated {tmpl:?} must not be within its pattern {pattern:?}"
+                    );
+                }
+                let f_pattern = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Function
+                            && ast.described_template(d).is_some()
+                            && !crate::templ::made_by_instantiation(w, d)
+                    })
+                    .expect("f's pattern");
+                assert!(decl_within_owner(w, f_pattern, f_pattern), "a pattern is within itself");
+            });
+        });
+    }
+
+    // FR3 SF4: with the net on and a parse without `decl_extents`, every
+    // unit is refused under `reach/no-extents` (not `spelling/unreached`);
+    // with the extents, nothing is refused.
+    #[test]
+    fn fr3_sf4_no_extents_is_its_own_cause() {
+        let src = "int f(int);\nint g() { return f(1); }\ntemplate <class T> int h(T t) { return f(t); }\n";
+        let rules = RuleTable::empty();
+        parse_and(src, |input| {
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(!on.names.is_empty());
+            assert_eq!(on.causes.len(), on.names.len(), "SF4: every unit refused: {:?}", on.causes);
+            assert!(on.causes.iter().any(|(_, c)| *c == REACH_NO_EXTENTS), "{:?}", on.causes);
+            let off = crate::digest(input, &opts(&rules, false));
+            assert!(
+                !off.causes.iter().any(|(_, c)| *c == REACH_NO_EXTENTS || *c == SPELLING_UNREACHED),
+                "net off: {:?}",
+                off.causes
+            );
+            // A unit with no other cause gets `reach/no-extents`; one refused
+            // for another cause may report either (the first cause met).
+            for (k, c) in &on.causes {
+                let before = off.causes.iter().find(|(o, _)| o == k).map(|(_, c)| *c);
+                assert!(
+                    *c == REACH_NO_EXTENTS || Some(*c) == before,
+                    "SF4: {:?}",
+                    on.causes
+                );
+            }
+        });
+        parse_and_tables(src, |input| {
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(on.causes.is_empty(), "with extents nothing refused: {:?}", on.causes);
+        });
     }
 }
