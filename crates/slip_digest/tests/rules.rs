@@ -2825,6 +2825,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                 detail: Detail::All,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: true,
                             },
                         )
