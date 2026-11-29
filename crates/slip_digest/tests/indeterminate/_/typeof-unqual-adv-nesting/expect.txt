@@ -1,0 +1,11 @@
+indeterminate U
+indeterminate template <class> int deep_default_arm(type-parameter-0-0)
+indeterminate template <class> int deep_default_arm(type-parameter-0-0)::<operands>
+indeterminate deep_requires_nondep()
+indeterminate nest_td_atomic
+indeterminate NestAlias::m
+indeterminate nest_atomic_arr
+indeterminate nest_atomic_ptr
+indeterminate nest_as_arr
+indeterminate nest_wrap_atomic
+indeterminate nest_wrap_as

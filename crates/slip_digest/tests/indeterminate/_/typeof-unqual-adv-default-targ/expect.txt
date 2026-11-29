@@ -1,0 +1,4 @@
+indeterminate DefDep
+indeterminate DefAtomic
+indeterminate DefAs
+indeterminate template <class, class> void fn_def(type-parameter-0-0)

@@ -1134,11 +1134,25 @@ fn can_acquire_top_level_quals(ast: &slip_kiln::kiln::ast::Ast, mut q: QualType)
 ///
 /// Canonical top-level types return `None` in O(1); any `ProfileId` inside a
 /// canonical type is scanned separately via [`Walk::profile_lost_sugar`].
-fn lost_sugar_cause(ast: &slip_kiln::kiln::ast::Ast, q: QualType) -> Option<Cause> {
+pub(crate) fn lost_sugar_cause(ast: &slip_kiln::kiln::ast::Ast, q: QualType) -> Option<Cause> {
     if ast.types.is_canonical(q.ty()) {
         return None;
     }
     lost_sugar_scan(ast, vec![ScanItem::Type(q)])
+}
+
+/// [`lost_sugar_cause`] over a single written template argument `a`
+/// (`templ::decl_maps` default template arguments, WP-106).
+pub(crate) fn lost_sugar_arg_cause(
+    ast: &slip_kiln::kiln::ast::Ast,
+    a: slip_kiln::kiln::ast::types::TemplateArg,
+) -> Option<Cause> {
+    if a == ast.types.canonical_arg(a) {
+        return None;
+    }
+    let mut stack = Vec::new();
+    push_arg_scan(a.view(), &mut stack);
+    lost_sugar_scan(ast, stack)
 }
 
 /// [`lost_sugar_cause`] over a written template argument list `l` (WP-106
@@ -1161,7 +1175,7 @@ pub(crate) fn lost_sugar_expr_cause(ast: &slip_kiln::kiln::ast::Ast, e: ExprId) 
 }
 
 /// [`lost_sugar_cause`] over a written nested-name-specifier `n`.
-fn lost_sugar_nns_cause(ast: &slip_kiln::kiln::ast::Ast, n: NnsId) -> Option<Cause> {
+pub(crate) fn lost_sugar_nns_cause(ast: &slip_kiln::kiln::ast::Ast, n: NnsId) -> Option<Cause> {
     lost_sugar_scan(ast, vec![ScanItem::Nns(n)])
 }
 
@@ -2219,13 +2233,16 @@ mod tests {
     type UnitMap = BTreeMap<Digest, (Digest, Option<Cause>)>;
 
     fn walk_in_two_orders(src: &str) -> (UnitMap, UnitMap) {
+        walk_files_in_two_orders(&[("main.cpp", src)])
+    }
+
+    fn walk_files_in_two_orders(files: &[(&str, &str)]) -> (UnitMap, UnitMap) {
         std::thread::scope(|sc| {
             std::thread::Builder::new()
                 .stack_size(crate::STACK_SIZE)
                 .spawn_scoped(sc, || {
-                    let files = [("main.cpp", src)];
                     let snippet = slip_kiln::snippet::Snippet {
-                        files: &files,
+                        files,
                         main: "main.cpp",
                         include: &[""],
                         std: "c++20",
@@ -2993,5 +3010,62 @@ mod tests {
                 .join()
                 .expect("the walk");
         });
+    }
+
+    // WP-106 FR2 adversarial sweep (Axis 6): verify forward and reverse unit
+    // walk order agreement for:
+    // 1. Shared DependentBitInt ProfileId in both [f, g] and [g, f] orders;
+    // 2. Shared ProfileId across an #include header boundary;
+    // 3. Reversed _Generic association order (default first vs last, both
+    //    type-control and expr-control).
+    #[test]
+    fn adversarial_order_independence() {
+        let bitint_plain_first = "\
+            template <class T> void f(T, _BitInt(8 + __is_same(T, int)));\n\
+            template <class T> void g(T, _BitInt(8 + __is_same(__typeof_unqual__(T), int)));\n";
+        let bitint_unqual_first = "\
+            template <class T> void g(T, _BitInt(8 + __is_same(__typeof_unqual__(T), int)));\n\
+            template <class T> void f(T, _BitInt(8 + __is_same(T, int)));\n";
+        for (label, src, expected_indet) in [
+            ("bitint-f-first", bitint_plain_first, 0usize),
+            ("bitint-g-first", bitint_unqual_first, 2),
+        ] {
+            let (fwd, rev) = walk_in_two_orders(src);
+            assert_eq!(fwd, rev, "{label}: digests/causes must not depend on unit walk order");
+            let indet = fwd
+                .values()
+                .filter(|(_, c)| *c == Some(Cause::Unaccounted("TypeView/TypeOf.unqual")))
+                .count();
+            assert_eq!(indet, expected_indet, "{label}: unexpected TypeOf.unqual count");
+        }
+
+        // Cross-header shared ProfileId (dep.h + main.cpp) in both unit orders:
+        let dep_h = "\
+            template <class T> auto hdr_g(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));\n";
+        let main_cpp = "\
+            #include \"dep.h\"\n\
+            template <class T> auto main_f(T t) -> decltype(static_cast<T>(t));\n";
+        let (fwd, rev) = walk_files_in_two_orders(&[("dep.h", dep_h), ("main.cpp", main_cpp)]);
+        assert_eq!(fwd, rev, "cross-header shared ProfileId must be order-independent");
+        let hdr_indet = fwd
+            .values()
+            .filter(|(_, c)| *c == Some(Cause::Unaccounted("TypeView/TypeOf.unqual")))
+            .count();
+        assert_eq!(hdr_indet, 2, "both hdr_g and main_f share the poisoned ProfileId");
+
+        // Reversed _Generic association order (default first vs last, type vs expr control):
+        let generic_orders = "\
+            template <class T> auto e_last(T t) -> decltype(_Generic(t, __typeof_unqual__(T): 1, default: 2.0));\n\
+            template <class T> auto e_first(T t) -> decltype(_Generic(t, default: 2.0, __typeof_unqual__(T): 1));\n\
+            template <class T> auto t_last(T) -> decltype(_Generic(T, __typeof_unqual__(T): 1, default: 2.0));\n\
+            template <class T> auto t_first(T) -> decltype(_Generic(T, default: 2.0, __typeof_unqual__(T): 1));\n\
+            template <class T> auto clean_first(T) -> decltype(_Generic(T, default: 2.0, int: 1));\n";
+        let (fwd, rev) = walk_in_two_orders(generic_orders);
+        assert_eq!(fwd, rev, "_Generic association order must be unit-walk order-independent");
+        let gen_indet = fwd
+            .values()
+            .filter(|(_, c)| *c == Some(Cause::Unaccounted("TypeView/TypeOf.unqual")))
+            .count();
+        assert_eq!(gen_indet, 4, "all 4 typeof_unqual _Generic units must be indeterminate; clean_first stays determinate");
     }
 }

@@ -1,0 +1,12 @@
+indeterminate (anonymous namespace)::AnonBitInt::m
+indeterminate (anonymous namespace)::AnonBitInt::m::<operands>
+indeterminate (anonymous namespace)::anon_generic(int)
+indeterminate (anonymous namespace)::anon_generic(int)::<operands>
+indeterminate (anonymous namespace)::anon_stmt()
+indeterminate (anonymous namespace)::anon_stmt()::<operands>
+indeterminate v1::InlU
+indeterminate v1::InlAtomic::p
+indeterminate v1::inl_as
+indeterminate template <class> decltype(_Generic(InlU<T>, int: 1, default: 2.)) v1::inl_gen(type-parameter-0-0)
+indeterminate template <class> int local_host(type-parameter-0-0)
+indeterminate template <class> int local_host(type-parameter-0-0)::<operands>

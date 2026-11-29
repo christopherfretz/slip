@@ -1,0 +1,8 @@
+indeterminate U
+indeterminate template <class> decltype(_Generic(t, default: 2., U<T>: 1)) gen_def_first_expr(type-parameter-0-0)
+indeterminate template <class> decltype(_Generic(t, default: 2., U<T>: 1)) gen_def_first_expr(type-parameter-0-0)::<operands>
+indeterminate template <class> decltype(_Generic(U<T>, default: 2., int: 1)) gen_def_first_type(type-parameter-0-0)
+indeterminate gen_def_first_nondep_assoc(int)
+indeterminate gen_def_first_nondep_assoc(int)::<operands>
+indeterminate gen_def_first_nondep_expr(int)
+indeterminate gen_def_first_nondep_expr(int)::<operands>

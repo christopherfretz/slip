@@ -182,11 +182,23 @@ pub(crate) fn decl_ref(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &
     ));
     non_odr(out, n.aux, Cause::Unaccounted("ExprNode/DeclRefExpr.aux"));
     entity(out, n.a, Cause::Unaccounted("ExprNode/DeclRefExpr.a"));
-    let args = w.ast.exprs.decl_ref_extra(e).and_then(|x| {
-        let &DeclRefExtra { qualifier: _, template_args, found_decl: _ } = x;
-        template_args
+    let (qualifier, args) = w.ast.exprs.decl_ref_extra(e).map_or((None, None), |x| {
+        let &DeclRefExtra { qualifier, template_args, found_decl: _ } = x;
+        (qualifier, template_args)
     });
-    decl_ref_extra(w, DeclId::try_new(n.a), args, out);
+    let named = DeclId::try_new(n.a);
+    decl_ref_extra(w, named, args, out);
+    if let Some(q) = qualifier
+        && let Some(c) = crate::types::lost_sugar_nns_cause(w.ast, q)
+    {
+        out.push(Item::Cause(c));
+    }
+    if let Some(l) = args
+        && !named.is_some_and(|d| names_template(w, d))
+        && let Some(c) = crate::types::lost_sugar_args_cause(w.ast, l)
+    {
+        out.push(Item::Cause(c));
+    }
     out.push(Item::Exec(crate::own_spelling::name_parts, e));
     out.push(Item::Exec(local_value, e));
 }

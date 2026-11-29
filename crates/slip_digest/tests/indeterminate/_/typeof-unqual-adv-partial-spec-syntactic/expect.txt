@@ -1,0 +1,2 @@
+indeterminate F<type-parameter-0-0, 1>
+indeterminate F<type-parameter-0-0, 1>::<operands>

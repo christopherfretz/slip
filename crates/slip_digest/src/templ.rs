@@ -593,6 +593,7 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             }
             (_, ArgView::Expr { expr, profile: _ }) => {
                 s.tag(arg_view::PROFILE);
+                s.absorb(crate::types::lost_sugar_arg_cause(ast, a));
                 crate::expr_dep::profile_expr(w, s, expr);
             }
             (
@@ -606,7 +607,9 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                 | ArgView::Pack(_)),
             ) => {
                 // The canonical form's bytes; the left-out facts of the
-                // default as written (digest-kinds §4.4 "Spellings").
+                // default as written (digest-kinds §4.4 "Spellings"), plus any
+                // lost sugar Kiln's `canonical_arg` dropped (WP-106).
+                s.absorb(crate::types::lost_sugar_arg_cause(ast, a));
                 let unit = w.unit_level();
                 let left_out = w.left_out;
                 w.spelling_off += 1;

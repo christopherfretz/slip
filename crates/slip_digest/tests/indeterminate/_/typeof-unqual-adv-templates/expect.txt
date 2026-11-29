@@ -1,0 +1,11 @@
+indeterminate U
+indeterminate vt<type-parameter-0-0 *>
+indeterminate vt<type-parameter-0-0 *>::<value>
+indeterminate Outer::Inner
+indeterminate Outer::Inner::p
+indeterminate template <class> int Outer::Inner::mf(_BitInt(8 + __is_same(U<W>, int)))
+indeterminate template <class> int Outer::Inner::mf(_BitInt(8 + __is_same(U<W>, int)))::<operands>
+indeterminate template <class> void Outer::Inner::ctad_fn(type-parameter-2-0)
+indeterminate template <class> Task coro_dep(type-parameter-0-0)
+indeterminate coro_nondep()
+indeterminate Awaiter::Awaiter<_Atomic(int) *>(_Atomic(int) *)

@@ -306,6 +306,7 @@ fn ref_args(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, l: Option<ArgListId>, s
                 ) =>
         {
             s.uv(ARGS_NONE);
+            s.absorb(crate::types::lost_sugar_args_cause(ast, l));
         }
         _ => push_args(w, s, l, stack),
     }
@@ -573,8 +574,12 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             let d = x.decl(e);
             decl_words(w, s, d);
-            let l = x.decl_ref_extra(e).and_then(|r| r.template_args);
+            let extra = x.decl_ref_extra(e);
+            let l = extra.and_then(|r| r.template_args);
             ref_args(w, s, d, l, stack);
+            if let Some(q) = extra.and_then(|r| r.qualifier) {
+                s.absorb(crate::types::lost_sugar_nns_cause(ast, q));
+            }
             if crate::own_spelling::name_parts_left_out(w, d) {
                 raise_unlisted(w);
             }
@@ -584,8 +589,12 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             s.bool(n.has(ExprFlags::ARROW));
             let d = x.decl(e);
             decl_words(w, s, d);
-            let l = x.decl_ref_extra(e).and_then(|r| r.template_args);
+            let extra = x.decl_ref_extra(e);
+            let l = extra.and_then(|r| r.template_args);
             ref_args(w, s, d, l, stack);
+            if let Some(q) = extra.and_then(|r| r.qualifier) {
+                s.absorb(crate::types::lost_sugar_nns_cause(ast, q));
+            }
             if crate::own_spelling::name_parts_left_out(w, d) {
                 raise_unlisted(w);
             }
@@ -593,11 +602,17 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             if crate::own_spelling::is_destructor(w, d) {
                 raise_unlisted(w);
             }
-            // An overloaded member's qualifier (rule 11).
-            if let Some(q) = x.cold.member_overload.get(e).and_then(|m| m.qualifier)
-                && crate::own_spelling::nns_left_out(w, q)
-            {
-                raise_unlisted(w);
+            // An overloaded member's qualifier and template arguments (rule 11).
+            if let Some(m) = x.cold.member_overload.get(e) {
+                if let Some(q) = m.qualifier {
+                    s.absorb(crate::types::lost_sugar_nns_cause(ast, q));
+                    if crate::own_spelling::nns_left_out(w, q) {
+                        raise_unlisted(w);
+                    }
+                }
+                if let Some(tl) = m.template_args {
+                    s.absorb(crate::types::lost_sugar_args_cause(ast, tl));
+                }
             }
             stack.push(P::Opt(id(n.a())));
         }
@@ -801,6 +816,9 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             aux_tag(s, CastKind::from_u8(aux).map(|c| cast_kind::row(&c)), "profile/cast.aux");
             s.tag(value_category::row(&n.value_category()));
             w.write_type(s, n.ty());
+            if let Some(wt) = x.cast_written_type(e) {
+                s.absorb(crate::types::lost_sugar_cause(ast, wt));
+            }
             stack.push(P::Opt(id(n.a())));
         }
         K::CXXUnresolvedConstructExpr => {
@@ -838,6 +856,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         K::CompoundLiteralExpr => {
             tag(s, k);
             w.write_type(s, n.ty());
+            s.absorb(crate::types::lost_sugar_cause(ast, x.compound_literal_written_type(e)));
             stack.push(P::Opt(id(n.a())));
         }
         K::CXXDefaultArgExpr => {
@@ -891,6 +910,12 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             s.bool(arrow);
             w.write_type(s, destroyed);
+            if let Some(&q) = ast.templates.expr_nns.get(e) {
+                s.absorb(crate::types::lost_sugar_nns_cause(ast, q));
+            }
+            if let Some(&(q, _)) = ast.templates.pseudo_dtor_first.get(e) {
+                s.absorb(crate::types::lost_sugar_cause(ast, q));
+            }
             // Rule 11: the qualifier Kiln does not keep.
             if x.pseudo_destructor_qualified(e) {
                 raise_unlisted(w);
