@@ -1227,10 +1227,12 @@ impl Walk<'_> {
 /// it its own cause), or whose operand is a profile or an expression with
 /// no underlying type. The arena interns every type written or
 /// instantiated, so such a type written where Kiln keeps no written form
-/// (K4, K5) is still met here (WP-106 fix round 3, MF2). With no
-/// `_Atomic` or address space anywhere in the arena, K1 cannot arise: a
-/// `__typeof_unqual__(T)` that only ever meets cv-qualifiers is read as
-/// clang reads it once instantiated (`differ/_/typeof-unqual-cv-value-spec`).
+/// (K4, K5) or in a constant Kiln folds (K8) is still met here (WP-106
+/// fix round 3, MF2). When it holds, every unit of the TU is refused
+/// (`walk::refuse_k1_tu`, fix round 4, MF). With no `_Atomic` or address
+/// space anywhere in the arena, K1 cannot arise: a `__typeof_unqual__(T)`
+/// that only ever meets cv-qualifiers is read as clang reads it once
+/// instantiated (`differ/_/typeof-unqual-cv-value-spec`).
 pub(crate) fn arena_holds_unqual_typeof(ast: &slip_kiln::kiln::ast::Ast) -> bool {
     use slip_kiln::kiln::ast::RawId;
     use slip_kiln::kiln::ast::ids::TypeId;

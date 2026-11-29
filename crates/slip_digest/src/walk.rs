@@ -320,8 +320,9 @@ pub(crate) struct Walk<'a> {
     /// `&Walk`, and the scan calls nothing of the walk's.
     pub sugar_memo: std::cell::RefCell<crate::types::SugarMemo>,
     /// Whether the type arena holds a `__typeof_unqual__` the lost-sugar
-    /// scan does not prove harmless (`types::arena_holds_unqual_typeof`,
-    /// WP-106 fix round 3, MF2), computed once.
+    /// scan does not prove harmless and an `_Atomic` or address-space type
+    /// (`types::arena_holds_unqual_typeof`, WP-106 fix round 3, MF2), the
+    /// gate of [`refuse_k1_tu`] (fix round 4, MF), computed once.
     pub unqual_typeof: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
