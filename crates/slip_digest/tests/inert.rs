@@ -144,6 +144,15 @@ fn declared_parent_table(base: &Output) -> RuleTable {
 }
 
 fn walk(input: &Input<'_>, rules: &RuleTable, read_only: ReadOnly<'_>) -> Output {
+    walk_opts(input, rules, read_only, false)
+}
+
+fn walk_opts(
+    input: &Input<'_>,
+    rules: &RuleTable,
+    read_only: ReadOnly<'_>,
+    owned_lists: bool,
+) -> Output {
     slip_digest::digest(
         input,
         &Options {
@@ -154,6 +163,7 @@ fn walk(input: &Input<'_>, rules: &RuleTable, read_only: ReadOnly<'_>) -> Output
             detail: Detail::All,
             names: true,
             rule_use: true,
+            owned_lists,
         },
     )
 }
@@ -263,6 +273,26 @@ fn one(dir: &Path, tables: &[(&str, RuleTable)]) -> Result<(), String> {
             let unheld = base.counters.iter().find(|c| c.name == "digest.instantiated.unheld");
             if unheld.is_none_or(|c| c.value != 0) {
                 lines.push(format!("digest.instantiated.unheld is {unheld:?}, not 0"));
+            }
+            // WP-172 Probe P1 & inertness: under the empty rule table, passing
+            // `ReadOnly::EVERY_FILE` or `ReadOnly::files(&files)` changes no
+            // byte of `Output` (including `digest.bytes`), and turning on
+            // `owned_lists` changes nothing outside `owned_lists`/`owned_unkeyed`.
+            let every = walk(input, &RuleTable::empty(), ReadOnly::EVERY_FILE);
+            if every != base {
+                lines.push("empty table: EVERY_FILE differs from NO_FILE".into());
+            }
+            let by_files = walk(input, &RuleTable::empty(), ReadOnly::files(&files));
+            if by_files != base {
+                lines.push("empty table (P1): ReadOnly::files differs from NO_FILE".into());
+            }
+            let with_lists = walk_opts(input, &RuleTable::empty(), ReadOnly::files(&files), true);
+            let stripped = Output { owned_lists: Vec::new(), owned_unkeyed: 0, ..with_lists };
+            if stripped != base {
+                lines.push(
+                    "empty table (WP-172 inert): owned_lists=true changed Output beyond its fields"
+                        .into(),
+                );
             }
             let all = tables.iter().map(|(l, t)| (*l, t)).chain([("declared parent", &declared)]);
             for (label, t) in all {

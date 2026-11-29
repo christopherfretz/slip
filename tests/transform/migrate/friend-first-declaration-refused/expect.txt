@@ -1,0 +1,1 @@
+refuse(friend_first_declaration) box.h:5:3 pin legacy::Box

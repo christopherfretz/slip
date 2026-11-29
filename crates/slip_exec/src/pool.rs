@@ -420,17 +420,21 @@ struct Coordinator<'a> {
     peak_rss_sum: u64,
 }
 
-/// The two fields of protocol 2 (§5.2), the same for every job of a run:
+/// The optional fields of protocol 3 (§5.2), the same for every job of a run:
 /// what [`run_with`] puts in each [`Job`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobExtra {
-    /// Only for phase `map`: the content id of a `TRFM` container in the store.
+    /// Only for phase `map` (mutually exclusive with `files`): the content id
+    /// of a `TRFM` container in the store.
     pub transform: Option<Digest>,
     /// Required for phase `verify`, refused for `map`.
     pub post: Option<Post>,
+    /// Only for phase `map` (mutually exclusive with `transform`): the content
+    /// id of an encoded `Ownership` blob (version 3 form) in the store.
+    pub files: Option<Digest>,
 }
 
-/// [`run_with`] with neither field of [`JobExtra`]: a map phase of
+/// [`run_with`] with none of [`JobExtra`]'s fields: a map phase of
 /// `spec/model.md` §8.5. (Phase `verify` needs a `post` and is refused.)
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -449,14 +453,19 @@ pub fn run(
 }
 
 /// What the task would refuse in every job of the run (§5.2): a map job
-/// with a `post`, a verify job with a `transform`, a verify job without a
+/// with a `post`, a map job with both `files` and `transform`, a verify job
+/// with a `transform`, a verify job with `files`, a verify job without a
 /// `post`.
 fn refused_extra(phase: Phase, extra: &JobExtra) -> Option<&'static str> {
     match phase {
         Phase::Map if extra.post.is_some() => Some("a map phase whose jobs carry a post"),
+        Phase::Map if extra.files.is_some() && extra.transform.is_some() => {
+            Some("a map phase whose jobs carry both files and a transform")
+        }
         Phase::Verify if extra.transform.is_some() => {
             Some("a verify phase whose jobs carry a transform")
         }
+        Phase::Verify if extra.files.is_some() => Some("a verify phase whose jobs carry files"),
         Phase::Verify if extra.post.is_none() => Some("a verify phase whose jobs carry no post"),
         _ => None,
     }
@@ -660,6 +669,7 @@ impl Coordinator<'_> {
             observer: observer.clone(),
             transform: self.extra.transform,
             post: self.extra.post.clone(),
+            files: self.extra.files,
         };
         let frame = ToWorker::Job(Box::new(job)).encode();
         let now = Instant::now();
@@ -1166,6 +1176,7 @@ impl Coordinator<'_> {
             facts: None,
             consulted: None,
             relaxed: None,
+            owned_lists: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

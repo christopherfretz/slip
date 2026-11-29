@@ -1,0 +1,27 @@
+[
+ {
+  "directory": "@ROOT@",
+  "file": "@ROOT@/a.cpp",
+  "arguments": [
+   "kiln",
+   "-std=c++20",
+   "-DLOCAL_X",
+   "-I@ROOT@",
+   "-I@ROOT@/dep",
+   "-c",
+   "@ROOT@/a.cpp"
+  ]
+ },
+ {
+  "directory": "@ROOT@",
+  "file": "@ROOT@/a.cpp",
+  "arguments": [
+   "kiln",
+   "-std=c++20",
+   "-I@ROOT@",
+   "-I@ROOT@/dep",
+   "-c",
+   "@ROOT@/a.cpp"
+  ]
+ }
+]

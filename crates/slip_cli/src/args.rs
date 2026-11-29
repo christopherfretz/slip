@@ -17,6 +17,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
        slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
+                  [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
                   [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
@@ -149,6 +150,12 @@ pub enum PlanSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseArgs {
     pub source: PlanSource,
+    /// `--owned`, `--readonly` and `--rebuilt` (WP-172): the run's files, as
+    /// given (made real paths by the command); `--readonly` and `--rebuilt`
+    /// only with `--owned`.
+    pub owned: Vec<PathBuf>,
+    pub readonly: Vec<PathBuf>,
+    pub rebuilt: Vec<PathBuf>,
     pub run: RunArgs,
 }
 
@@ -787,7 +794,11 @@ fn with_run_options(options: &[&'static str]) -> Vec<&'static str> {
 }
 
 fn parse_parse(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let values = options_only(args, &with_run_options(&["--plan", "--db"]), &["--db", "--only"])?;
+    let values = options_only(
+        args,
+        &with_run_options(&["--plan", "--db", "--owned", "--readonly", "--rebuilt"]),
+        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+    )?;
     let dbs = values.dbs()?;
     let source = match (values.one("--plan"), dbs.is_empty()) {
         (Some(_), false) => return usage("`--plan` and `--db` cannot both be given"),
@@ -795,7 +806,10 @@ fn parse_parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         (Some(plan), true) => PlanSource::Plan(plan.clone()),
         (None, false) => PlanSource::Db(dbs),
     };
-    Ok(Invocation::Parse(ParseArgs { source, run: values.run()? }))
+    let (owned, readonly, rebuilt) =
+        (values.paths("--owned"), values.paths("--readonly"), values.paths("--rebuilt"));
+    needs_owned_for(&owned, &readonly, &rebuilt)?;
+    Ok(Invocation::Parse(ParseArgs { source, owned, readonly, rebuilt, run: values.run()? }))
 }
 
 fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {

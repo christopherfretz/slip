@@ -84,6 +84,7 @@ fn make_shard_full(
         facts,
         consulted,
         relaxed: None,
+        owned_lists: None,
     };
     shard.to_bytes()
 }
@@ -2153,6 +2154,7 @@ fn fold_rejects_observer_with_error_diagnostic() {
             facts: Some(Facts { rule: rule(), pp_complete: false, blobs: Vec::new() }),
             consulted: None,
             relaxed: None,
+            owned_lists: None,
         };
         s.facts.as_mut().unwrap().blobs.sort();
         s.to_bytes()
@@ -2880,6 +2882,7 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         facts: Some(Facts { rule: rule(), pp_complete: false, blobs: Vec::new() }),
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     };
     let bytes = shard.to_bytes();
     let _ = &mut shard;

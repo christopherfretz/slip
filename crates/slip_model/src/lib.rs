@@ -24,6 +24,7 @@ pub mod landings;
 pub mod migrate;
 pub mod names;
 pub mod overlay;
+pub mod owned_lists;
 pub mod ownership;
 mod plan;
 pub mod relaxed;
@@ -44,6 +45,7 @@ pub use edits::{Claim, Edits, Piece, Place};
 pub use editset::EditSet;
 pub use migrate::{BasisRoot, Consulted, Facts};
 pub use overlay::Overlay;
+pub use owned_lists::{OwnedList, OwnedLists};
 pub use ownership::OwnershipList;
 pub use plan::{
     Command, Configuration, EnvVar, Excluded, FileRef, Language, Observer, Origin, Plan, Reason,

@@ -110,6 +110,7 @@ pub fn old_shard(
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     })
 }
 

@@ -1,0 +1,4 @@
+file /case/main.cpp
+  space ns opened
+    wide ns::from_macro() 3:1
+    local ns::from_macro_s 3:1

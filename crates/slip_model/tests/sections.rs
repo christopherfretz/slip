@@ -476,6 +476,7 @@ fn map_shard() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -591,6 +592,7 @@ fn verify_shard() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -848,6 +850,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -1905,6 +1908,8 @@ fn known_sections_of_m2() {
         changed: Vec::new(),
         renamed: Vec::new(),
         instances: Vec::new(),
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     });
     round_trip(&s);
 }

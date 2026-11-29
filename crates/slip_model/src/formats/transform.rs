@@ -196,7 +196,8 @@ pub(super) const V2_REBUILT: &str = "a version 2 container has a rebuilt entry";
 
 /// The rows of `rebuilt` (WP-118 R5.3), in order, with the index of the
 /// entry: not canonical; not strictly ascending; `/`; also in `owned`;
-/// also in `readonly`. Shared with `DECL`'s `files`.
+/// also in `readonly`. Shared with `DECL`'s `files` and standalone
+/// `Ownership` blobs.
 pub(super) fn rebuilt_violation(o: &Ownership) -> Option<(usize, &'static str)> {
     let r = &o.rebuilt;
     if let Some(i) = r.iter().position(|e| !is_canonical(e)) {
@@ -215,6 +216,98 @@ pub(super) fn rebuilt_violation(o: &Ownership) -> Option<(usize, &'static str)> 
         return Some((i, "a rebuilt entry is also in readonly"));
     }
     None
+}
+
+#[derive(Clone, Copy, Debug)]
+enum OwnLoc {
+    Owned,
+    OwnedAt(usize),
+    ReadonlyAt(usize),
+    RebuiltAt(usize),
+}
+
+impl OwnLoc {
+    fn path(self) -> String {
+        match self {
+            OwnLoc::Owned => "owned".to_owned(),
+            OwnLoc::OwnedAt(i) => format!("owned[{i}]"),
+            OwnLoc::ReadonlyAt(i) => format!("readonly[{i}]"),
+            OwnLoc::RebuiltAt(i) => format!("rebuilt[{i}]"),
+        }
+    }
+}
+
+fn own_violation(o: &Ownership) -> Option<(OwnLoc, &'static str)> {
+    if o.owned.is_empty() {
+        return Some((OwnLoc::Owned, "owned is empty"));
+    }
+    if let Some(i) = o.owned.iter().position(|e| !is_canonical(e)) {
+        return Some((OwnLoc::OwnedAt(i), NOT_CANONICAL));
+    }
+    if let Some(i) = first_not_ascending(&o.owned) {
+        return Some((OwnLoc::OwnedAt(i), "owned is not strictly ascending"));
+    }
+    if let Some(i) = o.readonly.iter().position(|e| !is_canonical(e)) {
+        return Some((OwnLoc::ReadonlyAt(i), NOT_CANONICAL));
+    }
+    if let Some(i) = first_not_ascending(&o.readonly) {
+        return Some((OwnLoc::ReadonlyAt(i), "readonly is not strictly ascending"));
+    }
+    if let Some(i) = o.readonly.iter().position(|r| o.owned.binary_search(r).is_ok()) {
+        return Some((OwnLoc::ReadonlyAt(i), "a readonly entry is also in owned"));
+    }
+    if let Some((i, what)) = rebuilt_violation(o) {
+        return Some((OwnLoc::RebuiltAt(i), what));
+    }
+    None
+}
+
+impl Ownership {
+    /// Encodes this ownership record in its version 3 form (`owned`,
+    /// `readonly`, `rebuilt`, always with all three lists so one value has
+    /// one content id; `spec/edits.md` §2.1, `spec/exec.md` §5.2, WP-172).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(
+            self.validate().is_ok(),
+            "Ownership::to_bytes of an invalid value: {:?}",
+            self.validate()
+        );
+        let mut e = Encoder::new();
+        enc_list(&mut e, &self.owned);
+        enc_list(&mut e, &self.readonly);
+        enc_list(&mut e, &self.rebuilt);
+        e.into_bytes()
+    }
+
+    /// Decodes a standalone `Ownership` blob (version 3 form: `owned`,
+    /// `readonly`, `rebuilt`), checking every rule of `spec/edits.md` §2.1.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Ownership> {
+        let mut d = Decoder::new(bytes);
+        let owned_at_head = d.offset();
+        let mut owned_at = Vec::new();
+        let mut readonly_at = Vec::new();
+        let mut rebuilt_at = Vec::new();
+        let owned = dec_bytes_list(&mut d, &mut owned_at)?;
+        let readonly = dec_bytes_list(&mut d, &mut readonly_at)?;
+        let rebuilt = dec_bytes_list(&mut d, &mut rebuilt_at)?;
+        d.finish()?;
+        let o = Ownership { owned, readonly, rebuilt };
+        if let Some((l, what)) = own_violation(&o) {
+            let at = match l {
+                OwnLoc::Owned => owned_at_head,
+                OwnLoc::OwnedAt(i) => owned_at[i],
+                OwnLoc::ReadonlyAt(i) => readonly_at[i],
+                OwnLoc::RebuiltAt(i) => rebuilt_at[i],
+            };
+            return Err(malformed(at, what));
+        }
+        Ok(o)
+    }
+
+    /// Checks the invariants of `spec/edits.md` §2.1 for a value in memory.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        own_violation(self).map_or(Ok(()), |(l, what)| Err(format!("{}: {what}", l.path())))
+    }
 }
 
 fn name_violation(name: &[u8]) -> Option<&'static str> {

@@ -531,6 +531,8 @@ fn sample() -> Edits {
                 subjects: Vec::new(),
             },
         ],
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     }
 }
 
@@ -561,6 +563,8 @@ fn failed_run() -> Edits {
         changed: Vec::new(),
         renamed: Vec::new(),
         instances: Vec::new(),
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     }
 }
 
@@ -594,6 +598,7 @@ fn map_shard(edits: Edits) -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -663,6 +668,7 @@ fn small() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 

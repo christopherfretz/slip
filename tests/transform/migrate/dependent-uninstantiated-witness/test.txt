@@ -1,0 +1,7 @@
+spec: namespace-migration §6.2
+spec: namespace-migration §12.3
+spec: m4-trusted-base-gaps §3.3
+run: migrate --from legacy --to acme
+state: verified_with_residue
+allow: residue
+xfail: needs M4-R6

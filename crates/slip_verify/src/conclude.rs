@@ -168,7 +168,7 @@ fn state_with(facts: &Facts<'_>, report: Option<&Report>) -> State {
     }
     // Row 4.
     let residue = facts.scan.residue().iter().any(|r| r.category != Category::Mention);
-    if residue || !set.refusals.is_empty() || failed_runs(set) != 0 || error_reports(set) != 0 {
+    if residue || set.has_refusals() || failed_runs(set) != 0 || error_reports(set) != 0 {
         return State::VerifiedWithResidue;
     }
     // Row 5.
@@ -355,7 +355,7 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
         return false;
     }
     let residue =
-        result.residue.iter().any(|r| r.category != Category::Mention) || !set.refusals.is_empty();
+        result.residue.iter().any(|r| r.category != Category::Mention) || set.has_refusals();
     let errors = t.failed_runs != 0 || t.error_reports != 0;
     match result.state {
         State::Verified => !residue && !errors,

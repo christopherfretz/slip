@@ -368,6 +368,7 @@ fn post_walk(
                     detail,
                     names: false,
                     rule_use: !rules.is_empty(),
+                    owned_lists: false,
                 };
                 // `Declared.kept` decides a namespace rule's `direct` and
                 // `kept_via` (§9.2, WP-111).
@@ -403,6 +404,7 @@ fn post_walk(
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        owned_lists: false,
                     };
                     digest_relaxed(input, &options, kept, Relax::production(tables))
                 });
@@ -553,6 +555,7 @@ fn overlay_walk<'o>(
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        owned_lists: false,
                     };
                     let output = match tables {
                         Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
@@ -753,6 +756,7 @@ fn pre_image(
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
+        owned_lists: false,
     };
     let relax_on = relaxed_active(&params.declared);
     let (pre_shard, parsed): (Shard, Option<PreParse>) = if relax_on {

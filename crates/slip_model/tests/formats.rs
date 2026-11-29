@@ -149,6 +149,7 @@ fn sample_shard() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -183,6 +184,7 @@ fn failed_shard() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -498,6 +500,7 @@ fn small_shard() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 

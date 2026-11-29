@@ -1,0 +1,9 @@
+file /case/a.h
+  space a opened
+  space a::b opened
+    wide a::b::x 3:12
+    local a::b::f() 2:13
+file /case/main.cpp
+  space a closed
+  space a::b closed
+    local a::b::f() 2:12

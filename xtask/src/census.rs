@@ -927,6 +927,7 @@ mod tests {
             facts: None,
             consulted: None,
             relaxed: None,
+            owned_lists: None,
         };
         Loaded {
             path: RunPath {

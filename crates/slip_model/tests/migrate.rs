@@ -58,6 +58,7 @@ fn base_map_shard() -> Shard {
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -427,9 +428,10 @@ fn shard_facts_and_consulted_round_trip_and_guards() {
     });
     assert!(bad_rule.validate().unwrap_err().contains("sections.facts.rule"));
 
-    // Unassigned section IDs 38..=39 MUST remain UnknownSection (36 and 37 are
-    // WP-154's `token_use` and `watched_rows`).
-    for id in 38..=39u64 {
+    // Unassigned section IDs 30 and 39 MUST remain UnknownSection (36 and 37 are
+    // WP-154's `token_use` and `watched_rows`, 38 is WP-174's `insertions`, and
+    // 40 and 41 are WP-175's `facts` and `consulted`).
+    for id in [30u64, 39u64] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         let mut hdr = Encoder::new();
         hdr.digest(&d(1)).uv(1).uv(0);

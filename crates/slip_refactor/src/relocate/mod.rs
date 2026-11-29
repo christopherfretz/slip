@@ -75,6 +75,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         detail: Detail::None,
         names: false,
         rule_use: true,
+        owned_lists: false,
     }
 }
 

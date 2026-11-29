@@ -56,6 +56,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         facts: None,
         consulted: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 
