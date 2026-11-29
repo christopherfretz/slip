@@ -1,0 +1,86 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_verify)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.03s
+     Running tests/equal.rs (/build/slip-helper/target-rev-191/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz191: 14 of 345 directories
+equal: 14 run, 0 skipped, 10 failed
+
+thread 'equal' (56887) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+10 of 14 failed:
+equal/_/zz191-friend-fn-qual-other: differs: S
+differs: n::h(S *)
+only in A: S::<friend n::h(S *)>
+differs: m::h(S *)
+only in B: S::<friend m::h(S *)>
+
+equal/_/zz191-friend-tid-qual-other: differs: S
+only in A: S::<friend m::X<int>>
+only in B: S::<friend k::X<int>>
+
+equal/_/zz191-inst-twice-other-entity: only in A: n::S<int>::f()::<definition>
+differs: <order>::<operands>
+differs: n::S<int>::f()
+only in B: m::S<int>::f()
+only in B: m::S<int>::f()::<definition>
+only in B: m::S<int>
+only in B: m::S<int>::<definition>
+
+equal/_/zz191-inst-twice-swap-qual: differs: m::S<int>::f()
+only in A: m::S<int>::f()::<definition>
+differs: <order>::<operands>
+differs: n::S<int>::f()
+only in B: n::S<int>::f()::<definition>
+
+equal/_/zz191-inst-typedef-qual: differs: <order>::<operands>
+
+equal/_/zz191-inst-typedef-qual-other: only in A: n::S<int>
+differs: SI
+only in A: n::S<int>::f()::<definition>
+only in A: n::S<int>::<definition>
+differs: <order>::<operands>
+only in A: n::S<int>::f()
+only in B: n::S<long>::f()::<definition>
+only in B: n::S<long>::<definition>
+only in B: n::S<long>
+only in B: n::S<long>::f()
+
+equal/_/zz191-spec-fn-alias-other: only in A: m::g<int>(int)::<definition>
+differs: a
+differs: n::g<int>(int)
+differs: m::g<int>(int)
+only in B: n::g<int>(int)::<definition>
+
+equal/_/zz191-spec-fn-qual: differs: n::g<int>(int)
+
+equal/_/zz191-spec-var-alias-other: differs: m::v<int>
+differs: <order>
+differs: a
+differs: n::v<int>
+only in A: m::v<int>::<definition>
+only in B: n::v<int>::<definition>
+
+equal/_/zz191-spec-var-qual: differs: n::v<int>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+EXIT=101

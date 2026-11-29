@@ -1,0 +1,36 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling libc v0.2.191
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-registry v1.4.8
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_digest)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_exec)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_script)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_apply)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 41.55s
+     Running tests/verify.rs (/build/slip-helper/target-rev-191/debug/deps/verify-6e27a22bdd4a07cd)
+
+running 1 test
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... FAILED
+
+failures:
+
+---- wp173_old_kiln_pin_plan_and_map_run_are_refused stdout ----
+
+thread 'wp173_old_kiln_pin_plan_and_map_run_are_refused' (83948) panicked at crates/slip_cli/tests/verify.rs:2671:5:
+assertion `left == right` failed: stale map run must be refused: Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan af9a5e12e5b32ff8e2ac8c69db21f0328f5f87dcd6adba697d895dccd8942875\nround 0\ndeclared 1df101a21fe96c2dbac45dc569ef03a35b2a1eed5ba122510a0f7413b44c1d6e rules aedc08386a8631ee3dc1d4a5af74cb0588a9376c2bbd53898eeac79f381f53bf\nimage /build/slip-helper/zz-191/slip_cli/verify.83942.18ec89cd6235d2be/wp053-old-kiln-pin-83942-0/s => /build/slip-helper/zz-191/slip_cli/verify.83942.18ec89cd6235d2be/wp053-old-kiln-pin-83942-0/post\nselected 2 of 2\nobserver verified 2\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 0\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nwall 0.038\npeak_rss 37986304 /build/slip-helper/zz-191/slip_cli/verify.83942.18ec89cd6235d2be/wp053-old-kiln-pin-83942-0/s/u0.cpp\nrun /build/slip-helper/zz-191/slip_cli/verify.83942.18ec89cd6235d2be/wp053-old-kiln-pin-83942-0/store/runs/af9a5e12e5b32ff8e2ac8c69db21f0328f5f87dcd6adba697d895dccd8942875/verify.0.1795961866827199840.run\nverdict verified\n", stderr: "" }
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp173_old_kiln_pin_plan_and_map_run_are_refused
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`
+EXIT=101

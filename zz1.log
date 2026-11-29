@@ -1,0 +1,83 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+warning: unused import: `slip_kiln::kiln::ast::decl::DeclKind`
+ --> crates/slip_kiln/tests/zz_191.rs:7:5
+  |
+7 | use slip_kiln::kiln::ast::decl::DeclKind;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_kiln` (test "zz_191") generated 1 warning (run `cargo fix --test "zz_191" -p slip_kiln` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 7.34s
+     Running tests/zz_191.rs (/build/slip-helper/target-rev-191/debug/deps/zz_191-9e9ca654e88df7b3)
+
+running 4 tests
+test zz_fold_class ... ===== fold_class
+
+thread 'kiln-front-end' (23751) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Binary at Loc(126) naming DeclId(80) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_fold_class' (23745) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Binary at Loc(126) naming DeclId(80) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row"
+FAILED
+test zz_fold_class_one ... ===== fold_class_one
+  op `(` expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  raw `+` ent=None flags=1 how=None
+  spec `+` spec=Function t8 ent=None flags=32 how=Builtin udir=None
+ok
+test zz_ops ... ===== ops
+  op `==` expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `<` expr `a < b` spec=None kind=Binary callee=Function(Function opLess in app, how=Adl, udir=None, found=Namespace(DeclId(89))) assoc=Known(ns=["Namespace app"], cls=["CXXRecord H in app"], en=[])
+  op `+` expr `a + b` spec=None kind=Binary callee=Function(CXXMethod opPlus in M, how=Member, udir=None, found=Local(ClassOrBase)) assoc=Known(ns=["Namespace app"], cls=["CXXRecord M in app"], en=[])
+  op `+` expr `a + 1` spec=None kind=Binary callee=Function(Function opPlus in app, how=Both, udir=None, found=Namespace(DeclId(89))) assoc=Known(ns=["Namespace app"], cls=["CXXRecord M in app"], en=[])
+  op `==` expr `a == b` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=[], en=["Enum E in app"])
+  op `+` expr `c + 1` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=["CXXRecord C in app"], en=[])
+  op `+` expr `(x) + (y)` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=["CXXRecord C in app"], en=[])
+  op `(` expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `...` expr `x` spec=Some("Function t8 in app") kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=[], en=["Enum U in app"])
+  op `...` expr `x` spec=Some("Function t8 in app") kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=[], en=["Enum U in app"])
+  ref Operator `==` -> Function opEqualEqual in lib how=Adl found=Namespace(DeclId(75))
+  ref Operator `<` -> Function opLess in app how=Adl found=Namespace(DeclId(89))
+  ref Operator `+` -> CXXMethod opPlus in M how=Member found=Local(ClassOrBase)
+  ref Operator `+` -> Function opPlus in app how=Both found=Namespace(DeclId(89))
+  raw `==` ent=Some("Function opEqualEqual in lib") flags=0 how=Adl
+  raw `<` ent=Some("Function opLess in app") flags=0 how=Adl
+  raw `+` ent=Some("CXXMethod opPlus in M") flags=0 how=Member
+  raw `+` ent=Some("Function opPlus in app") flags=0 how=Both
+  raw `==` ent=None flags=64 how=Builtin
+  raw `+` ent=None flags=64 how=Builtin
+  raw `+` ent=None flags=64 how=Builtin
+  raw `+` ent=None flags=1 how=None
+  spec `+` spec=Function t8 in app ent=None flags=32 how=Builtin udir=None
+ok
+test zz_udir ... ===== udir
+  op `==` expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy")), found=Namespace(DeclId(79))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `==` expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy")), found=Namespace(DeclId(79))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `(` expr `[&] { return a == b; }()` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None, found=Local(Lambda)) assoc=Known(ns=["Namespace legacy"], cls=["CXXRecord in lam"], en=[])
+  op `==` expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy")), found=Namespace(DeclId(79))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `==` expr `a == b` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy")), found=Namespace(DeclId(79))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `==` expr `a == b` spec=Some("CXXMethod tm in Box") kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy")), found=Namespace(DeclId(79))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  ref Operator `==` -> Function opEqualEqual in ops how=Unqualified found=Namespace(DeclId(79))
+  ref Operator `==` -> Function opEqualEqual in ops how=Unqualified found=Namespace(DeclId(79))
+  ref Operator `==` -> Function opEqualEqual in ops how=Unqualified found=Namespace(DeclId(79))
+  ref Operator `(` -> CXXMethod opCall how=Member found=Local(Lambda)
+  ref Operator `==` -> Function opEqualEqual in ops how=Unqualified found=Namespace(DeclId(79))
+  raw `==` ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified
+  raw `==` ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified
+  raw `==` ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified
+  raw `(` ent=Some("CXXMethod opCall") flags=0 how=Member
+  raw `==` ent=None flags=1 how=None
+  raw `==` ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified
+  spec `==` spec=CXXMethod tm in Box ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified udir=Some(Some("Namespace ops in legacy"))
+ok
+
+failures:
+
+failures:
+    zz_fold_class
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_191`

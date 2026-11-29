@@ -1,0 +1,59 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+warning: unused import: `slip_kiln::kiln::ast::decl::DeclKind`
+ --> crates/slip_kiln/tests/zz_191.rs:7:5
+  |
+7 | use slip_kiln::kiln::ast::decl::DeclKind;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_kiln` (test "zz_191") generated 1 warning (run `cargo fix --test "zz_191" -p slip_kiln` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.88s
+     Running tests/zz_191.rs (/build/slip-helper/target-rev-191/debug/deps/zz_191-9e9ca654e88df7b3)
+
+running 12 tests
+test zz_shape_ctorinit ... ok
+test zz_shape_darg ... ok
+test zz_shape_ei ... ok
+test zz_shape_en ... ok
+test zz_shape_glam ... ok
+test zz_shape_lam ... FAILED
+test zz_shape_lclass ... ok
+test zz_shape_mtmpl ... ok
+test zz_shape_nsdmi ... FAILED
+test zz_shape_rw ... ok
+test zz_shape_sdm ... ok
+test zz_shape_vt ... ok
+
+failures:
+
+---- zz_shape_lam stdout ----
+===== shape_lam
+  pre-spec `==` spec=Function lam ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `(` spec=Function lam ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+
+thread 'kiln-front-end' (37682) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Call at Loc(136) naming DeclId(94) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_shape_lam' (37681) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Call at Loc(136) naming DeclId(94) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row"
+
+---- zz_shape_nsdmi stdout ----
+===== shape_nsdmi
+  pre-spec `==` spec=Field c in W ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+
+thread 'kiln-front-end' (37766) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Binary at Loc(143) naming DeclId(80) (spec=Some(DeclId(88))) has no matching Kiln Role::Operator row
+
+thread 'zz_shape_nsdmi' (37765) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Binary at Loc(143) naming DeclId(80) (spec=Some(DeclId(88))) has no matching Kiln Role::Operator row"
+
+
+failures:
+    zz_shape_lam
+    zz_shape_nsdmi
+
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.18s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_191`

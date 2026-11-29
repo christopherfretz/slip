@@ -1,0 +1,1 @@
+# zz probe friend-nontempl-qual-alias

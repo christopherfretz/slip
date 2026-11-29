@@ -1,0 +1,60 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 8.02s
+     Running tests/written_operators.rs (/build/slip-helper/target-rev-191/debug/deps/written_operators-8ebe7d7e206af59e)
+
+running 51 tests
+test assoc_set_base_and_enclosing ... ok
+test adl_and_both_expose_associated_set_on_detailed_ref ... ok
+test adversarial_deep_nesting_and_diamond_bases ... ok
+test adversarial_unnamed_and_inline_namespaces ... ok
+test adversarial_template_instantiation_assoc_and_ops ... ok
+test adversarial_macro_expansion_operators_and_types ... ok
+test adversarial_both_orders_operands_rewritten_and_bases ... ok
+test adversarial_include_header_operators_and_assoc ... ok
+test assoc_set_derives_from_enclosing_and_member_template_arg_m8 ... ok
+test assoc_set_dependency_template ... ok
+test assoc_set_inline_child_namespaces_r1 ... ok
+test assoc_set_enclosing_and_outer_order_independent_wa1 ... ok
+test assoc_set_member_enum_enclosing_class_r4 ... ok
+test assoc_set_member_enum_no_enclosing_bases_m7 ... ok
+test assoc_set_member_pointer_class_bases_m3 ... ok
+test assoc_set_member_template_enclosing_class_r8 ... ok
+test assoc_set_pointer_array ... ok
+test assoc_set_nested_function_types_memoised ... ok
+test detailed_ref_adl_from_kiln_wp_3730 ... ignored, needs: Kiln WP-3730 (pin bump)
+test assoc_set_unknown_type_reported ... ok
+test assoc_set_template_argument ... ok
+test assoc_set_uninstantiated_specialization_unknown_wa2 ... ok
+test builtin_selection_enum_operands_walked ... ok
+test dependent_only_operands_walked_r15 ... ok
+test builtin_selection_class_with_conversion ... ok
+test found_in_namespace ... ok
+test found_in_class_base ... ok
+test found_in_block ... ok
+test found_in_all_roles_covered ... ok
+test found_in_lambda ... ok
+test found_through_directive_qualified ... ok
+test found_in_template_parameter ... ok
+test found_through_using_declaration ... ok
+test op_arrow ... ok
+test op_binary_adl ... ok
+test op_call ... ok
+test op_binary_member ... ok
+test op_new ... ok
+test operator_walk_cost_100k ... ignored, a measure: --ignored --nocapture
+test op_rewritten_comparison ... ok
+test op_co_await ... ok
+test op_reversed ... ok
+test op_subscript ... ok
+test op_unary ... ok
+test op_using_directive_in_class_with_member_op_kiln_3722 ... ok
+test op_using_directive_namespace_scope_in_class_with_member_op_kiln_3722 ... ok
+test udl_suffix ... ok
+test wp191_operator_udir_unknown_refused_09_s20 ... ok
+test walk_agrees_with_kiln_row ... ok
+test wp191_template_instantiation_operators_sf1 ... ok
+test wp191_ref_builtin_enum_no_entity ... ok
+
+test result: ok. 49 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+EXIT=0

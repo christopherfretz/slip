@@ -1,0 +1,26 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 12.04s
+     Running tests/verify.rs (/build/slip-helper/target-rev-191/debug/deps/verify-6e27a22bdd4a07cd)
+
+running 1 test
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... FAILED
+
+failures:
+
+---- wp173_old_kiln_pin_plan_and_map_run_are_refused stdout ----
+
+thread 'wp173_old_kiln_pin_plan_and_map_run_are_refused' (22777) panicked at crates/slip_cli/tests/verify.rs:2638:9:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 108e499b79030ea297dd3c5f946d661d637b3d1b6b4f72d76e6dbdce6d9b0c81\nselected 2\nshard ok 2\nshard diagnosed 0\nshard rejected 0\nshard failed 0\njob completed 2\njob crashed 0\njob killed_memory 0\njob killed_time 0\njob cancelled 0\nwall 0.034\npeak_rss 36700160 /build/slip-helper/zz-191/slip_cli/verify.22774.18ec89d4b4d79d8f/wp053-old-kiln-pin-22774-0/s/u1.cpp\nrun /build/slip-helper/zz-191/slip_cli/verify.22774.18ec89d4b4d79d8f/wp053-old-kiln-pin-22774-0/store/runs/108e499b79030ea297dd3c5f946d661d637b3d1b6b4f72d76e6dbdce6d9b0c81/map.0.1795961898218208174.run\n", stderr: "" }
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp173_old_kiln_pin_plan_and_map_run_are_refused
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.20s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`
+EXIT=101

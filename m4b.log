@@ -1,0 +1,33 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 10.27s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-191/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 10 tests
+test written::tests::wp067_first_walks_the_chain ... ok
+test written::tests::wp163_operator_and_ud_suffix_are_left_out ... ok
+test written::tests::wp067_equal_entries_are_one_reference ... ok
+test written::tests::wp067_equal_dependent_entries_are_one ... ok
+test written::tests::wp191_ref_builtin_excluded_and_unplaceable_fails_closed ... FAILED
+test written_ops::tests::unexpected_operator_paths_emit_unknown_nb ... ok
+test written_ops::tests::wp191_forced_km1_disagreement_fails_closed ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+test written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed ... ok
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... ok
+
+failures:
+
+---- written::tests::wp191_ref_builtin_excluded_and_unplaceable_fails_closed stdout ----
+
+thread 'written::tests::wp191_ref_builtin_excluded_and_unplaceable_fails_closed' (37276) panicked at crates/slip_kiln/src/written.rs:1341:9:
+assertion failed: !left_out(Role::Label)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    written::tests::wp191_ref_builtin_excluded_and_unplaceable_fails_closed
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_kiln --lib`
+EXIT=101

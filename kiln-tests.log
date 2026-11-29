@@ -1,0 +1,500 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_snap_derive)
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_source)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_diag)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_ast)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_lex)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_abi)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_oven)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_sema)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_pp)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_llvm)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_driver)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/kiln/crates/kiln_parse)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_spelling)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_model)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_cdb)
+    Finished `test` profile [unoptimized] target(s) in 2m 47s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-191/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 39 tests
+test check::tests::s6_1_front_end_line ... ok
+test parse::tests::s8_4_inputs_a_file_changed_during_the_parse_is_err ... ok
+test parse::tests::s8_4_inputs_unreadable_consulted_path_is_err ... ok
+test parse::tests::s8_4_directory_that_is_a_regular_file_is_refused ... ok
+test session::tests::embed_scan ... ok
+test session::tests::embed_scan_cost ... ignored, a measure: --ignored --nocapture
+test parse::tests::wp191_std_config_err_is_input_error ... ok
+test parse::tests::s8_4_response_file_in_argv_is_not_expanded ... ok
+test parse::tests::s8_4_inputs_buffer_mutated_before_collect_records_parsed_bytes ... ok
+test snippet::tests::joins ... ok
+test parse::tests::s8_4_inputs_consulted_embed_mutated_before_collect_fails_closed ... ok
+test snippet::tests::normalised_paths ... ok
+test session::tests::wp173_session_static_init_facts_is_off_and_flag_refused ... ok
+test session::tests::files_are_each_buffer_read_once ... ok
+test parse::tests::s8_4_inputs_overlaid_files_mutated_before_collect_record_overlaid_bytes ... ok
+test snippet::tests::wp038_default_extra_is_parse ... ok
+test snippet::tests::wp038_errors_of_target_and_combination ... ok
+test parse::tests::wp173_old_module_image_version_is_refused ... ok
+test snippet::tests::wp038_fields_set_by_hand ... ok
+test snippet::tests::wp038_refused_arguments ... ok
+test snippet::tests::wp173_snippet_static_init_facts_is_off_and_flag_refused ... ok
+test tests::links_kiln ... ok
+test written::tests::wp067_equal_dependent_entries_are_one ... ok
+test written::tests::wp067_equal_entries_are_one_reference ... ok
+test snippet::tests::wp038_accepted_arguments ... ok
+test written::tests::wp067_first_walks_the_chain ... ok
+test written::tests::wp163_operator_and_ud_suffix_are_left_out ... ok
+test written::tests::wp191_ref_builtin_excluded_and_unplaceable_fails_closed ... ok
+test snippet::tests::wp038_flag_families ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+test written_ops::tests::unexpected_operator_paths_emit_unknown_nb ... ok
+test snippet::tests::wp038_targets ... ok
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... ok
+test written_ops::tests::wp191_forced_km1_disagreement_fails_closed ... ok
+test written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed ... ok
+test snippet::tests::wp038_same_diagnostics_as_kiln ... ok
+test snippet::tests::wp038_threads ... ok
+test snippet::tests::wp038_err_exactly_when_kiln_stops ... ok
+test snippet::tests::stack_guard ... ok
+
+test result: ok. 38 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 9.97s
+
+     Running tests/check.rs (/build/slip-helper/target-rev-191/debug/deps/check-9fd0d22a49b26063)
+
+running 11 tests
+test s6_2_other_languages_refused ... ok
+test s6_2_unmodelled_flag_in_relative_rsp_is_refused ... ok
+test s6_objective_c_refused ... ok
+test s6_unknown_flag_refused ... ok
+test s6_llvm_command_accepted ... ok
+test s6_1_checked_line ... ok
+test s6_dash_x ... ok
+test s6_2_rejection_3_front_end_refusals ... ok
+test s6_language_by_extension ... ok
+test s6_agrees_with_by_extension ... ok
+test s6_language_by_driver_name ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests/lookups.rs (/build/slip-helper/target-rev-191/debug/deps/lookups-64ee99c6a7cf4bf2)
+
+running 39 tests
+test dash_imacros_kiln_accepts_slip_does_not_pass ... ok
+test absolute_name_recorded ... ok
+test dash_include ... ok
+test found_absolute_name_through_read ... ok
+test found_has_include_and_include_next ... ok
+test found_include_beside_the_includer_and_on_the_list ... ok
+test found_dash_include ... ok
+test embed_and_has_embed ... ok
+test found_embed_the_path_read ... ok
+test include_next_continues_after ... ok
+test has_include_and_next_failed ... ok
+test missed_absent_c_isystem_is_not_accepted ... ok
+test lookups_off_by_default ... ok
+test lookup_from_another_directory ... ok
+test include_both_forms ... ok
+test missed_absent_before_the_hit ... ok
+test missed_absent_cxx_isystem_placed ... ok
+test missed_absent_idirafter_position ... ok
+test missed_absent_isystem_position ... ok
+test missed_absent_iquote_position ... ok
+test missed_absent_iquote_toolchain_directory_unplaced ... ok
+test missed_absent_in_the_include_next_window ... ok
+test missed_absent_isystem_and_idirafter_one_directory ... ok
+test missed_absent_isystem_after_a_user_hit ... ok
+test missed_absent_search_directories ... ok
+test missed_absolute_name ... ok
+test missed_angled_include_from_the_angled_start ... ok
+test missed_dash_include ... ok
+test missed_duplicate_directory ... ok
+test missed_has_include_false_is_all_negatives ... ok
+test missed_none_when_found_beside_the_includer ... ok
+test missed_duplicate_directory_holding_the_name ... ok
+test missed_quoted_include_before_the_hit ... ok
+test missed_include_next_between_the_two ... ok
+test module_probe_is_absolute ... ok
+test missed_embed_before_the_file_read ... ok
+test wp191_include_and_embed_same_file_read_set_exact ... ok
+test toolchain_directories_in_the_list ... ok
+test lookup_after_thousands ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests/one_spelling.rs (/build/slip-helper/target-rev-191/debug/deps/one_spelling-21d10e8e642aad50)
+
+running 7 tests
+test s8_4_input_in_another_normalisation_has_the_spelling_on_disk ... ok
+test kiln_include_in_another_case ... ok
+test s8_4_input_has_the_spelling_on_disk ... ok
+test s8_4_consulted_paths_are_counted ... ok
+test kiln_one_header_under_two_spellings ... ok
+test s2_1_sites_readonly_header_through_another_case ... ok
+test s2_1_sites_readonly_header_by_its_spelling ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/overlay.rs (/build/slip-helper/target-rev-191/debug/deps/overlay-9fc6f8b9f904c803)
+
+running 10 tests
+test an_input_reached_by_another_case_is_overlaid ... ok
+test relative_entry_is_err ... ok
+test overlay_path_that_does_not_exist_is_err ... ok
+test two_entries_of_one_file_are_err ... ok
+test overlay_with_written_references ... ok
+test main_file_overlaid ... ok
+test header_by_two_spellings_and_a_symbolic_link ... ok
+test overlaid_file_differing_on_disk_is_not_a_change ... ok
+test empty_overlay_is_parse_observer ... ok
+test overlay_adds_and_removes_an_include ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/parse.rs (/build/slip-helper/target-rev-191/debug/deps/parse-f5dc875042bd935a)
+
+running 38 tests
+test measure_written_refs_cost ... ignored, a measure: --ignored --nocapture
+test s6_2_working_directory_flag_is_refused ... ok
+test s8_4_inputs_missing_header_inputs_known ... ok
+test s8_4_inputs_directory_embed_resource_is_not_found ... ok
+test s1_embed_tokens_have_no_range_and_rank_where_the_directive_is ... ok
+test s1_an_edit_inside_or_across_embed_bytes_has_no_range ... ok
+test s8_4_inputs_relative_include_once_each_sorted ... ok
+test s8_4_inputs_symlinked_header_by_real_path ... ok
+test s8_4_outcome_not_utf8 ... ok
+test s8_4_deterministic ... ok
+test s8_4_outcome_errors_are_diagnosed ... ok
+test s8_4_outcome_clean_unit_is_ok ... ok
+test s8_4_counters_pp_tokens_by_hand ... ok
+test s8_4_outcome_rejected_command ... ok
+test s8_4_outcome_warnings_counted ... ok
+test s8_4_run_c_unit ... ok
+test s8_4_run_editable_ranges_and_token_end_through_slip_kiln ... ok
+test s8_4_outcome_kd1_kd2_reproducers_are_ok ... ok
+test s8_4_run_worker_failures_are_err ... ok
+test s8_4_run_no_file_created ... ok
+test s8_4_run_written_refs_and_decl_extents_are_off ... ok
+test s8_4_run_reproducible_time ... ok
+test s8_4_run_pp_record_on_request ... ok
+test s8_4_with_closure_sees_the_unit ... ok
+test s8_4_with_closure_runs_when_a_parse_happened ... ok
+test s8_4_with_closure_stack_remaining ... ok
+test s8_4_with_token_end_uses_the_unit_lexer_options ... ok
+test support::depfile::tests::wrong_target_is_an_error ... ok
+test support::depfile::tests::inverts_kiln_rendering ... ok
+test s8_4_inputs_standard_library_headers ... ok
+test s8_4_with_panicking_closure_is_err ... ok
+test wp173_static_init_facts_is_off ... ok
+test wp163_kiln_switch_in_environment_is_refused ... ok
+test s8_4_two_directories_concurrently ... ok
+test s8_4_parity_with_the_old_flow ... ok
+test wp173_inherited_ctor_std_pair_nested_nsdmi_parses_cleanly ... ok
+test s8_4_run_deep_nesting_is_diagnosed_not_a_crash ... ok
+test s1_unit_order_forced_include_comes_before_the_main_file ... ok
+
+test result: ok. 37 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+     Running tests/ranges.rs (/build/slip-helper/target-rev-191/debug/deps/ranges-a4e0f9311ce197aa)
+
+running 36 tests
+test s1_test5_unit_order_predefines_before_the_main_file ... ok
+test s1_test5_unit_order_invalid_first ... ok
+test s1_test5_unit_order_nested_include ... ok
+test s1_test5_unit_order_invocation_and_include_come_first ... ok
+test s1_test5_unit_order_expansions ... ok
+test s5_4_shapes_kiln_gives_less_than_the_table ... ok
+test s5_4_test1_tier0_from_an_expansion_into_file_text ... ok
+test harness_nth_panics_on_a_token_that_is_not_there - should panic ... ok
+test s5_4_test1_tier0_identity_macro_is_the_invocation ... ok
+test s5_4_implicit_nodes_have_the_range_of_what_they_stand_for ... ok
+test s1_test5_unit_order_total ... ok
+test s1_test5_unit_order_deep_nesting ... ok
+test s5_4_test1_tier0_whole_invocations ... ok
+test s5_4_test1_tier0_plain_text ... ok
+test s5_4_a_split_greater_ends_at_its_first_byte ... ok
+test s5_4_test2_tier1_argument_used_twice ... ok
+test s5_4_split_greater_all_three_forms ... ok
+test s5_4_test2_tier1_nested_invocations ... ok
+test s5_4_test3_none_a_span_kiln_maps_backwards ... ok
+test s5_4_test3_none_an_end_inside_a_token ... ok
+test s5_4_test3_none_pasted_and_stringised ... ok
+test s5_4_test2_tier1_inside_one_argument ... ok
+test s5_4_test3_none_replacement_list ... ok
+test s5_4_test3_none_two_arguments ... ok
+test s5_4_test3_none_two_files_empty_and_not_a_token ... ok
+test s5_4_test3_split_and_unsplit_greater_tokens ... ok
+test s5_4_test4_property_over_llvm_units ... ignored, by hand: needs the llvm corpus and SLIP_WP084_LLVM
+test s5_4_test4_checker_catches_new_preprocessing_errors ... ok
+test s5_4_unit_token_end_uses_the_unit_lexer_options ... ok
+test s5_4_unit_token_end ... ok
+test s5_4_test4_property_a_header_entered_twice ... ok
+test s5_4_test4_checker_catches_wrong_ranges ... ok
+test s5_4_test4_property_an_x_macro_file ... ok
+test s5_4_test3_none_a_range_holding_a_directive ... ok
+test s5_4_test4_property_on_macro_snippets ... ok
+test s5_4_test4_property_over_digest_pair_tests has been running for over 60 seconds
+test s5_4_test4_property_over_digest_pair_tests ... ok
+
+test result: ok. 35 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 503.27s
+
+     Running tests/scan.rs (/build/slip-helper/target-rev-191/debug/deps/scan-61650dc0f9f448a5)
+
+running 24 tests
+test s8_4_digit_separator ... ok
+test s8_4_comment_word_and_part_of_a_word ... ok
+test s8_4_error_lines ... ok
+test s8_4_dollar ... ok
+test s8_4_digraphs ... ok
+test s8_4_header_name_only_on_its_line ... ok
+test s8_4_crlf_and_byte_order_mark ... ok
+test s8_4_empty ... ok
+test s8_4_identifiers ... ok
+test s8_4_include_after_comments ... ok
+test s8_4_include_paths ... ok
+test s8_4_invalid_byte_after_a_backslash_splices_nothing ... ok
+test s8_4_invalid_utf8_around_a_hit ... ok
+test s8_4_line_splice_inside_an_identifier ... ok
+test s8_4_mention_overlapping_an_escape ... ok
+test s8_4_prefix_and_suffix_are_no_hit ... ok
+test s8_4_raw_string_with_a_delimiter ... ok
+test s8_4_string_and_char_literals ... ok
+test s8_4_stringized_and_pasted ... ok
+test s8_4_text_in_skipped_groups ... ok
+test s8_4_ud_suffix ... ok
+test s8_4_universal_character_name ... ok
+test s8_4_unterminated_at_end_of_file ... ok
+test s8_4_mentions_are_every_word_and_escapes_remove_none ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/session.rs (/build/slip-helper/target-rev-191/debug/deps/session-98c378ea16af10a1)
+
+running 24 tests
+test f1_embed_in_a_macro_option_is_refused ... ok
+test b1_a_response_file_never_reaches_kiln ... ok
+test m12_the_transform_reads_what_the_handler_wrote ... ok
+test k2_a_kiln_run_instantiating_away_from_the_compiling_thread_completes ... ok
+test t1_handler_borrowing_ast_is_send ... ok
+test t1_t3_handler_over_a_snippet_on_one_thread ... ok
+test s2_1_rule5_a_unit_with_errors_is_diagnosed ... ok
+test kn1_an_instantiation_at_run_time_away_completes ... ok
+test f7_an_entry_of_another_session_is_refused ... ok
+test t4_entry_errors_and_reserved_names ... ok
+test s1_runs_away_from_the_compiling_thread_reach_no_stack_check ... ok
+test t2_compile_once_run_many ... ok
+test s2_a_handler_panic_poisons_the_session ... ok
+test t8_author_options ... ok
+test t5_each_run_failure_then_a_normal_run ... ok
+test t7_date_and_time_are_the_epoch ... ok
+test wp089_stack_exhausted_reads_false_after_ordinary_runs ... ok
+test wp163_kiln_switch_in_environment_refuses_the_compile ... ok
+test s5_cancel_from_another_thread ... ok
+test t3_session_on_a_subject_front_end_thread ... ok
+test f1_embed_is_refused ... ok
+test t4_using_is_not_followed ... ok
+test wp089_the_target_of_the_unit ... ok
+test t6_files_read ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.66s
+
+     Running tests/sites.rs (/build/slip-helper/target-rev-191/debug/deps/sites-9b59d555f6316882)
+
+running 47 tests
+test s11_5_work_root ... ok
+test file_ref_is_the_shard_input ... ok
+test s2_2_an_argument_substituted_twice ... ok
+test names_of_a_qualified_declarator ... ok
+test names_of_a_literal_operator ... ok
+test names_of_a_conversion_function ... ok
+test names_of_an_operator_function ... ok
+test names_of_a_template_id ... ok
+test s2_2_same_bytes_tier0_and_tier1 ... ok
+test s2_2_tier1_an_argument ... ok
+test names_of_a_destructor ... ok
+test s2_2_tier1_through_two_macros ... ok
+test s2_2_tier1_a_paste_with_an_empty_left_operand ... ok
+test s2_2_tier1_a_paste_with_an_empty_right_operand ... ok
+test s2_2_tier0_plain_text ... ok
+test s2_2_tier2_a_body_in_a_read_only_header ... ok
+test s2_2_tier2_a_body ... ok
+test s2_2_tier1_va_args_and_tier2_va_opt ... ok
+test s2_2_tier3_stringised ... ok
+test s2_2_tierx_qualifier_and_name_from_different_expansions ... ok
+test s2_3_byte_order_mark ... ok
+test s2_2_kf3_edge_rows ... ok
+test s2_2_tier2_an_argument_naming_an_object_like_macro ... ok
+test s2_2_tier3_pasted ... ok
+test s2_2_tierx_a_name_from_the_command_line ... ok
+test s2_3_file_recoded ... ok
+test s2_3_crossing_a_qualified_name_through_a_macro ... ok
+test s2_3_macro_body_whole_expansions ... ok
+test s2_3_not_owned ... ok
+test s2_3_order_crossing_before_not_a_file ... ok
+test s2_3_crossing_a_qualified_name_ending_in_a_macro ... ok
+test s2_3_directive_interim_raw_string_line ... ok
+test s2_3_order_not_a_file_before_directive ... ok
+test s2_3_order_not_a_file_before_not_owned ... ok
+test s2_3_not_plain_by_tiers_alone ... ok
+test s2_3_reason_wire_values ... ok
+test tree_directories_are_fresh_and_removed_on_drop ... ok
+test s2_3_not_plain_a_universal_character_name ... ok
+test tree_refuses_names_that_are_not_one_component ... ok
+test s2_3_not_plain_a_whole_expansion ... ok
+test tree_refuses_paths_outside_it ... ok
+test s2_3_order_not_owned_before_file_recoded ... ok
+test s2_3_order_file_recoded_before_not_plain ... ok
+test s2_3_rebuilt ... ok
+test s2_3_not_plain_a_declaration_split_by_a_splice ... ok
+test tree_observer_is_the_default_command ... ok
+test s2_3_order_directive_before_not_owned ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/snippet.rs (/build/slip-helper/target-rev-191/debug/deps/snippet-d480a05def8e8e7a)
+
+running 14 tests
+test wp021_angle_include_not_beside ... ok
+test wp021_once_and_guard ... ok
+test wp021_missing_include ... ok
+test wp021_path_of_a_made_buffer ... ok
+test wp021_include_search ... ok
+test wp021_one_file ... ok
+test wp021_semantic_error ... ok
+test wp021_root_and_include_next ... ok
+test wp021_wrong_snippets ... ok
+test wp021_panic_in_callback ... ok
+test wp021_fixed_time ... ok
+test wp021_standards ... ok
+test wp021_threads ... ok
+test wp021_same_diagnostics_as_kiln ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+
+     Running tests/written.rs (/build/slip-helper/target-rev-191/debug/deps/written-7860e0beb72da611)
+
+running 53 tests
+test recorded_friend_elaborated_reference ... ok
+test recorded_using_declaration_directive_and_alias_names ... ok
+test recorded_concept_in_a_type_constraint ... ok
+test recorded_designator ... ok
+test recorded_offsetof_member_designator ... ok
+test recorded_init_capture_declared_name ... ok
+test recorded_specialisation_target_as_a_reference ... ok
+test s10_2_macro_argument_substituted_twice_is_two_references ... ok
+test s5_5_origin_of_a_partial_specialisation_is_its_template ... ok
+test s5_5_origin ... ok
+test s5_5_origin_of_a_pattern_is_its_template ... ok
+test s9_3_a_later_construct_keeps_a_declarations_row ... ok
+test s9_3_decl_names ... ok
+test s5_5_origin_does_not_follow_a_friend_that_does_not_define ... ok
+test s9_3_call_through_a_using_declaration ... ok
+test s9_3_decl_names_written_with_a_ucn_or_a_splice ... ok
+test s9_3_default_initialiser_and_argument_are_one_reference ... ok
+test s9_3_destructor_names ... ok
+test s9_3_elaborated_type_and_attribute_expression_are_references ... ok
+test s8_4_written_off_records_nothing_and_changes_no_shard ... ok
+test s9_3_friend_is_its_function_once ... ok
+test s9_3_explicit_instantiation_of_function_and_variable_has_its_row ... ok
+test s9_3_found_template_is_not_via_using ... ok
+test s9_3_global_and_first ... ok
+test s9_3_inheriting_constructor_named_as_written ... ok
+test s9_3_member_specialisation_and_dependent_using ... ok
+test s9_3_overloaded_call_is_the_overload_selected ... ok
+test s9_3_role_base_specifier ... ok
+test s9_3_qualified_member_access ... ok
+test s9_3_role_expression_name ... ok
+test s9_3_role_concept_name ... ok
+test s8_4_command_already_carrying_the_words ... ok
+test s9_3_role_member_name ... ok
+test s9_3_role_type_name ... ok
+test s9_3_role_qualifier_component ... ok
+test s9_3_role_member_initialiser ... ok
+test s9_3_role_template_name ... ok
+test s9_3_via_using_through_using_enum ... ok
+test s9_3_two_explicit_instantiations_of_one_specialisation_are_two_rows ... ok
+test s9_3_row_of_every_row ... ok
+test s9_3_stage_3_roles_are_recorded ... ok
+test unreachable_dependent_name_per_specialisation ... ok
+test unreachable_name_in_a_string_attribute_argument ... ok
+test s9_4_dependent_names_are_not_references ... ok
+test unreachable_overloaded_operator_used_as_an_operator ... ok
+test wp160_attribute_arguments_probe ... ok
+test wp163_default_template_argument_rows_are_left_out ... ok
+test wp160_label_recording ... ok
+test wp191_decision5_dependent_paren_list_init_no_extent ... ok
+test wp191_ref_role_label_local_scope ... ok
+test wp191_explicit_inst_qualifiers_in_order ... ok
+test s8_4_written_changes_nothing_the_digest_reads ... ok
+test wp085_9_every_reference_of_every_pair_test_names_its_referent ... ok
+
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.88s
+
+     Running tests/written_operators.rs (/build/slip-helper/target-rev-191/debug/deps/written_operators-8ebe7d7e206af59e)
+
+running 51 tests
+test assoc_set_base_and_enclosing ... ok
+test adl_and_both_expose_associated_set_on_detailed_ref ... ok
+test adversarial_template_instantiation_assoc_and_ops ... ok
+test adversarial_unnamed_and_inline_namespaces ... ok
+test adversarial_deep_nesting_and_diamond_bases ... ok
+test assoc_set_dependency_template ... ok
+test adversarial_macro_expansion_operators_and_types ... ok
+test assoc_set_derives_from_enclosing_and_member_template_arg_m8 ... ok
+test adversarial_include_header_operators_and_assoc ... ok
+test adversarial_both_orders_operands_rewritten_and_bases ... ok
+test assoc_set_inline_child_namespaces_r1 ... ok
+test assoc_set_enclosing_and_outer_order_independent_wa1 ... ok
+test assoc_set_member_enum_enclosing_class_r4 ... ok
+test assoc_set_nested_function_types_memoised ... ok
+test assoc_set_member_pointer_class_bases_m3 ... ok
+test assoc_set_member_enum_no_enclosing_bases_m7 ... ok
+test assoc_set_pointer_array ... ok
+test assoc_set_member_template_enclosing_class_r8 ... ok
+test detailed_ref_adl_from_kiln_wp_3730 ... ignored, needs: Kiln WP-3730 (pin bump)
+test assoc_set_uninstantiated_specialization_unknown_wa2 ... ok
+test assoc_set_template_argument ... ok
+test assoc_set_unknown_type_reported ... ok
+test builtin_selection_enum_operands_walked ... ok
+test dependent_only_operands_walked_r15 ... ok
+test builtin_selection_class_with_conversion ... ok
+test found_in_block ... ok
+test found_in_all_roles_covered ... ok
+test found_in_class_base ... ok
+test found_in_lambda ... ok
+test found_through_directive_qualified ... ok
+test found_through_using_declaration ... ok
+test found_in_namespace ... ok
+test found_in_template_parameter ... ok
+test op_arrow ... ok
+test op_call ... ok
+test op_binary_adl ... ok
+test op_binary_member ... ok
+test op_new ... ok
+test op_co_await ... ok
+test operator_walk_cost_100k ... ignored, a measure: --ignored --nocapture
+test op_reversed ... ok
+test op_subscript ... ok
+test op_rewritten_comparison ... ok
+test op_unary ... ok
+test op_using_directive_namespace_scope_in_class_with_member_op_kiln_3722 ... ok
+test op_using_directive_in_class_with_member_op_kiln_3722 ... ok
+test udl_suffix ... ok
+test wp191_operator_udir_unknown_refused_09_s20 ... ok
+test wp191_ref_builtin_enum_no_entity ... ok
+test walk_agrees_with_kiln_row ... ok
+test wp191_template_instantiation_operators_sf1 ... ok
+
+test result: ok. 49 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+   Doc-tests slip_kiln
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT=0

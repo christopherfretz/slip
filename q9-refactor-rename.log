@@ -1,0 +1,17 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 6.12s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-191/debug/deps/slip_refactor-cfb673fd8ac36d9a)
+
+running 8 tests
+test rename::refs::tests::wp149_role_table_covers_every_kiln_role ... ok
+test rename::subjects::tests::an_entity_without_a_rule_is_unsupported ... ok
+test rename::dependent::tests::wp152_alias_template_spec_ref_observed ... ok
+test rename::claims::tests::two_reasons_of_one_span_join_to_the_least ... ok
+test rename::refs::tests::wp149_using_decl_without_follower_row_refuses_unsupported_role ... ok
+test rename::dependent::tests::wp152_walk_limit_hit_refuses ... ok
+test rename::dependent::tests::wp152_bounded_loops_fail_closed_at_limit ... ok
+test rename::followers::tests::hiding_signature_shapes ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+EXIT=0

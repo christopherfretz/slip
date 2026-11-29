@@ -1,0 +1,114 @@
+warning: unused import: `slip_kiln::kiln::ast::decl::DeclKind`
+ --> crates/slip_kiln/tests/zz_191.rs:7:5
+  |
+7 | use slip_kiln::kiln::ast::decl::DeclKind;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_kiln` (test "zz_191") generated 1 warning (run `cargo fix --test "zz_191" -p slip_kiln` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 0.89s
+     Running tests/zz_191.rs (/build/slip-helper/target-rev-191/debug/deps/zz_191-9e9ca654e88df7b3)
+
+running 12 tests
+test zz_shape_ctorinit ... ===== shape_ctorinit
+  pre-spec `==` spec=CXXConstructor in CI ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `a == a` spec=Some("CXXConstructor in CI") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=CXXConstructor in CI ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_darg ... ===== shape_darg
+  pre-spec `==` spec=Function d ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `T{} == T{}` spec=Some("Function d") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=Function d ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_ei ... ===== shape_ei
+  pre-spec `==` spec=Function ei ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `a == a` spec=Some("Function ei") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=Function ei ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_en ... ===== shape_en
+  pre-spec `==` spec=Function en ent=None flags=32 how=Builtin adl=true
+  op `==` expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `a == a` spec=Some("Function en") kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=Function en ent=None flags=32 how=Builtin udir=None
+ok
+test zz_shape_glam ... ===== shape_glam
+  pre-spec `==` spec=CXXMethod opCall ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(` expr `g(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None, found=Local(Lambda)) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  ref Operator `(` -> CXXMethod opCall how=Member found=Local(Lambda)
+  raw `==` ent=None flags=1 how=None
+  raw `(` ent=Some("CXXMethod opCall") flags=0 how=Member
+  spec `==` spec=CXXMethod opCall ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_lam ... ===== shape_lam
+  pre-spec `==` spec=Function lam ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `(` spec=Function lam ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+
+thread 'kiln-front-end' (63245) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Call at Loc(136) naming DeclId(94) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_shape_lam' (63240) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Call at Loc(136) naming DeclId(94) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row"
+FAILED
+test zz_shape_lclass ... ===== shape_lclass
+  pre-spec `==` spec=CXXMethod k in L ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `a == a` spec=Some("CXXMethod k in L") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=CXXMethod k in L ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_mtmpl ... ===== shape_mtmpl
+  pre-spec `==` spec=CXXMethod m in O ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `t == u` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `t == u` spec=Some("CXXMethod m in O") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=CXXMethod m in O ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_nsdmi ... ===== shape_nsdmi
+  pre-spec `==` spec=Field c in W ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+
+thread 'kiln-front-end' (63512) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Binary at Loc(143) naming DeclId(80) (spec=Some(DeclId(88))) has no matching Kiln Role::Operator row
+
+thread 'zz_shape_nsdmi' (63507) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Binary at Loc(143) naming DeclId(80) (spec=Some(DeclId(88))) has no matching Kiln Role::Operator row"
+FAILED
+test zz_shape_rw ... ===== shape_rw
+  pre-spec `!=` spec=Function rw ent=Some("Function opEqualEqual in lib") flags=8 how=Adl adl=true
+  op `!=` expr `a != b` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `!=` expr `a != b` spec=Some("Function rw") kind=RewrittenComparison callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `!=` ent=None flags=1 how=None
+  spec `!=` spec=Function rw ent=Some("Function opEqualEqual in lib") flags=8 how=Adl udir=None
+ok
+test zz_shape_sdm ... ===== shape_sdm
+  pre-spec `==` spec=Var b in V ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `T{} == T{}` spec=Some("Var b in V") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=Var b in V ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+test zz_shape_vt ... ===== shape_vt
+  pre-spec `==` spec=Var vt ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  op `==` expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==` expr `T{} == T{}` spec=Some("Var vt") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None, found=Namespace(DeclId(75))) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  raw `==` ent=None flags=1 how=None
+  spec `==` spec=Var vt ent=Some("Function opEqualEqual in lib") flags=0 how=Adl udir=None
+ok
+
+failures:
+
+failures:
+    zz_shape_lam
+    zz_shape_nsdmi
+
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.29s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_191`

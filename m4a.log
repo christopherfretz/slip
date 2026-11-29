@@ -1,0 +1,12 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 11.69s
+     Running tests/written.rs (/build/slip-helper/target-rev-191/debug/deps/written-7860e0beb72da611)
+
+running 3 tests
+test wp191_decision5_dependent_paren_list_init_no_extent ... ok
+test wp191_ref_role_label_local_scope ... ok
+test wp191_explicit_inst_qualifiers_in_order ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.05s
+
+EXIT=0

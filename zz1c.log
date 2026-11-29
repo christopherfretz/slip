@@ -1,0 +1,44 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+warning: unused import: `slip_kiln::kiln::ast::decl::DeclKind`
+ --> crates/slip_kiln/tests/zz_191.rs:7:5
+  |
+7 | use slip_kiln::kiln::ast::decl::DeclKind;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_kiln` (test "zz_191") generated 1 warning (run `cargo fix --test "zz_191" -p slip_kiln` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.48s
+     Running tests/zz_191.rs (/build/slip-helper/target-rev-191/debug/deps/zz_191-9e9ca654e88df7b3)
+
+running 1 test
+test zz_shapes ... ===== shapes
+  pre-spec `==` spec=Field c in W ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=CXXMethod opCall ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=Function d ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=Function ei ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=Function lam ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `(` spec=Function lam ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  pre-spec `==` spec=Var b in V ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=Var vt ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=CXXMethod m in O ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `==` spec=CXXMethod k in L ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true
+  pre-spec `!=` spec=Function rw ent=Some("Function opEqualEqual in lib") flags=8 how=Adl adl=true
+  pre-spec `==` spec=Function en ent=None flags=32 how=Builtin adl=true
+
+thread 'kiln-front-end' (4966) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Binary at Loc(143) naming DeclId(80) (spec=Some(DeclId(88))) has no matching Kiln Role::Operator row
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_shapes' (4959) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Binary at Loc(143) naming DeclId(80) (spec=Some(DeclId(88))) has no matching Kiln Role::Operator row"
+FAILED
+
+failures:
+
+failures:
+    zz_shapes
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_191`

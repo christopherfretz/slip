@@ -1,0 +1,39 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+warning: unused import: `slip_kiln::kiln::ast::decl::DeclKind`
+ --> crates/slip_kiln/tests/zz_191.rs:7:5
+  |
+7 | use slip_kiln::kiln::ast::decl::DeclKind;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_kiln` (test "zz_191") generated 1 warning (run `cargo fix --test "zz_191" -p slip_kiln` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 8.59s
+     Running tests/zz_191.rs (/build/slip-helper/target-rev-191/debug/deps/zz_191-9e9ca654e88df7b3)
+
+running 2 tests
+test zz_fold_class ... ===== fold_class
+  pre-spec `+` spec=Function t8 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true
+
+thread 'kiln-front-end' (681) panicked at crates/slip_kiln/src/written_ops.rs:1412:13:
+walked Binary at Loc(126) naming DeclId(80) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_fold_class' (662) panicked at crates/slip_kiln/tests/zz_191.rs:42:87:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: walked Binary at Loc(126) naming DeclId(80) (spec=Some(DeclId(91))) has no matching Kiln Role::Operator row"
+FAILED
+test zz_fold_class_one ... ===== fold_class_one
+  pre-spec `+` spec=Function t8 ent=None flags=32 how=Builtin adl=false
+  op `(` expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  raw `+` ent=None flags=1 how=None
+  spec `+` spec=Function t8 ent=None flags=32 how=Builtin udir=None
+ok
+
+failures:
+
+failures:
+    zz_fold_class
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_191`

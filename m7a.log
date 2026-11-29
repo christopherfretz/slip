@@ -1,0 +1,32 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 11.44s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-191/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 5 tests
+test written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed ... FAILED
+test written_ops::tests::unexpected_operator_paths_emit_unknown_nb ... ok
+test written_ops::tests::wp191_forced_km1_disagreement_fails_closed ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... ok
+
+failures:
+
+---- written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed stdout ----
+
+thread 'kiln-front-end' (99998) panicked at crates/slip_kiln/src/written_ops.rs:2764:13:
+assertion `left == right` failed
+  left: Function { decl: DeclId(79), how: Member, using_directive: None, found_in: Local(ClassOrBase), using_shadow: None, rewritten: true, reversed: false }
+ right: Unknown("operator/kiln-walk-disagreement")
+
+thread 'written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed' (99991) panicked at crates/slip_kiln/src/written_ops.rs:2452:76:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed\n  left: Function { decl: DeclId(79), how: Member, using_directive: None, found_in: Local(ClassOrBase), using_shadow: None, rewritten: true, reversed: false }\n right: Unknown(\"operator/kiln-walk-disagreement\")"
+
+
+failures:
+    written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_kiln --lib`
+EXIT=101

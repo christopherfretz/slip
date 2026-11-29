@@ -1,0 +1,76 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_kiln)
+warning: method `same_elements` is never used
+   --> crates/slip_kiln/src/written_assoc.rs:110:19
+    |
+ 93 | impl AssocSet {
+    | ------------- method in this implementation
+...
+110 |     pub(crate) fn same_elements(&self, other: &AssocSet) -> bool {
+    |                   ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_kiln` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 10.64s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-191/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 5 tests
+test written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed ... ok
+test written_ops::tests::unexpected_operator_paths_emit_unknown_nb ... ok
+test written_ops::tests::wp191_forced_km1_disagreement_fails_closed ... FAILED
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+
+failures:
+
+---- written_ops::tests::wp191_forced_km1_disagreement_fails_closed stdout ----
+
+thread 'kiln-front-end' (13872) panicked at crates/slip_kiln/src/written_ops.rs:2716:17:
+assertion `left == right` failed: forced KM1/walk disagreement must yield Unknown, got: OperatorExpr {
+    expr: ExprId(28),
+    spec: None,
+    kind: Binary,
+    expr_range: Span {
+        lo: Loc(157),
+        hi: Loc(162),
+    },
+    op_range: Span {
+        lo: Loc(159),
+        hi: Loc(160),
+    },
+    callee: Function {
+        decl: DeclId(80),
+        how: Adl,
+        using_directive: None,
+        found_in: Namespace(
+            DeclId(75),
+        ),
+        using_shadow: None,
+        rewritten: false,
+        reversed: false,
+    },
+    assoc: Known(
+        AssocSet {
+            namespaces: [],
+            classes: [
+                DeclId(76),
+            ],
+            enums: [],
+        },
+    ),
+}
+  left: Known(AssocSet { namespaces: [], classes: [DeclId(76)], enums: [] })
+ right: Unknown(KilnWalkDisagreement)
+
+thread 'written_ops::tests::wp191_forced_km1_disagreement_fails_closed' (13854) panicked at crates/slip_kiln/src/written_ops.rs:2447:76:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: forced KM1/walk disagreement must yield Unknown, got: OperatorExpr {\n    expr: ExprId(28),\n    spec: None,\n    kind: Binary,\n    expr_range: Span {\n        lo: Loc(157),\n        hi: Loc(162),\n    },\n    op_range: Span {\n        lo: Loc(159),\n        hi: Loc(160),\n    },\n    callee: Function {\n        decl: DeclId(80),\n        how: Adl,\n        using_directive: None,\n        found_in: Namespace(\n            DeclId(75),\n        ),\n        using_shadow: None,\n        rewritten: false,\n        reversed: false,\n    },\n    assoc: Known(\n        AssocSet {\n            namespaces: [],\n            classes: [\n                DeclId(76),\n            ],\n            enums: [],\n        },\n    ),\n}\n  left: Known(AssocSet { namespaces: [], classes: [DeclId(76)], enums: [] })\n right: Unknown(KilnWalkDisagreement)"
+
+
+failures:
+    written_ops::tests::wp191_forced_km1_disagreement_fails_closed
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p slip_kiln --lib`
+EXIT=101

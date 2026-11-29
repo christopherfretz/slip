@@ -1,0 +1,59 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_script)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 14.33s
+     Running tests/rename.rs (/build/slip-helper/target-rev-191/debug/deps/rename-414c3683f4ae2904)
+
+running 48 tests
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_map_alone ... ok
+test s10_1_rename_dependent_offer_edits_an_instance ... ok
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... ok
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... ok
+test s10_2_check_without_an_edit_is_stale ... ok
+test s10_5_rename_with_db_prints_the_plan_lines_first ... ok
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_changes_nothing_but_the_store ... ok
+test s10_6_the_run_records ... ok
+test s10_rename_patch ... ok
+test s10_rename_write ... ok
+test s10_usage_errors ... ok
+test s10_2_the_stages_give_renames_ids ... ok
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_6_rename_interrupted_in_map ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s5_4_a_contested_name ... ok
+test s8_1_a_refused_run ... ok
+test s2_1_rename_relative_to_through_symlink ... ok
+test s1_determinism_of_the_threads ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... ok
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... ok
+test s8_4_a_mention ... ok
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... ok
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s8_5_a_partial_result ... ok
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test s8_5_the_published_result ... ok
+test s8_5_check_of_a_partial_round ... ok
+test s8_5_an_observer_that_does_not_parse ... ok
+test s9_2_a_second_declaration_missed ... ok
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_1_one_file_under_two_spellings_in_the_set ... ok
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+EXIT=0
