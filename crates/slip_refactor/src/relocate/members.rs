@@ -75,6 +75,10 @@ struct OpeningState {
     members_set: BTreeSet<MemberUnit>,
     barriers_set: BTreeSet<MemberBarrier>,
     member_spans: Vec<(u64, u64)>,
+    /// MF-I2 (FR9): members recorded at their own span that are a class declared by an
+    /// elaborated-type-specifier with no body (`struct F` in `struct F *p;`), as
+    /// `(lo, hi, key)`: candidates for a first declaration written inside another member.
+    elaborated: Vec<(u64, u64, Digest)>,
 }
 
 #[allow(
@@ -87,7 +91,7 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    ties: &FriendTies,
+    ties: &mut FriendTies,
 ) -> Result<BTreeMap<Vec<u8>, MembersFact>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -462,6 +466,9 @@ pub(super) fn collect(
                 let unit_ent = namespace_scope_unit(ast, keys, m);
                 if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
                     st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                    if mk == DeclKind::CXXRecord && unit_ent == m && !m_ext.body.lo.is_valid() {
+                        st.elaborated.push((mlo, mhi, key));
+                    }
                     if is_macro {
                         st.barriers_set.insert(MemberBarrier {
                             lo: mlo,
@@ -651,6 +658,39 @@ pub(super) fn collect(
         }
     }
 
+    // MF-I2 (FR9): a class first declared by an elaborated-type-specifier inside another
+    // member's declaration (`struct C { struct F *p; };`, `int use(struct F *p);`, a return
+    // type, a template argument, a base specifier, an initializer) is a member of the
+    // namespace whose text is part of that member: no wrap may land inside it, and it cannot
+    // be requalified (`struct ::acme::F *` declares nothing). It is recorded at the
+    // enclosing member's span and tied to every unit there, as a friend-first declaration
+    // is to its class (WB4): the two have one disposition in every observer.
+    for (ci, st) in states.iter_mut().enumerate() {
+        if st.elaborated.is_empty() {
+            continue;
+        }
+        let outer = merge_non_contained_spans(st.members_set.iter().map(|m| (m.lo, m.hi)).collect());
+        let mut at: BTreeMap<(u64, u64), Vec<Digest>> = BTreeMap::new();
+        for m in &st.members_set {
+            at.entry((m.lo, m.hi)).or_default().push(m.key);
+        }
+        for &(lo, hi, key) in &std::mem::take(&mut st.elaborated) {
+            let idx = outer.partition_point(|&(olo, _)| olo <= lo);
+            let Some(&(olo, ohi)) = idx.checked_sub(1).map(|i| &outer[i]) else { continue };
+            if hi > ohi || (olo, ohi) == (lo, hi) {
+                continue;
+            }
+            st.members_set.remove(&MemberUnit { lo, hi, key });
+            st.members_set.insert(MemberUnit { lo: olo, hi: ohi, key });
+            for &k in at.get(&(olo, ohi)).map_or(&[][..], Vec::as_slice) {
+                if k != key {
+                    ties.by_class.entry(k).or_default().insert(key);
+                    ties.links.insert((key, k, candidates[ci].file_path.clone()));
+                }
+            }
+        }
+    }
+
     // Pass 3c: binary-search bucketed PP records per opening and assemble `MembersFact` per file.
     // MF1: inclusions of one opening with the same view merge into one entry (members,
     // barriers and skipped groups unioned); each distinct view keeps its own entry.
@@ -677,16 +717,16 @@ pub(super) fn collect(
             continue;
         }
         // WB4: an entity first declared by a friend declaration in class `C` is written
-        // by `C`'s text: record it as a member at each of `C`'s spans.
+        // by `C`'s text: record it as a member at each of `C`'s spans. SF-I1 (FR9): to a
+        // fixed point, so a tie of a tied entity (a hidden friend's block-scope
+        // declaration: `C` writes `f`, `f` writes `x`) is recorded at `C`'s spans too.
         if !ties.by_class.is_empty() {
-            let extra: Vec<MemberUnit> = st
-                .members_set
-                .iter()
-                .filter_map(|m| ties.by_class.get(&m.key).map(|fs| (m.lo, m.hi, fs)))
-                .flat_map(|(lo, hi, fs)| fs.iter().map(move |&key| MemberUnit { lo, hi, key }))
-                .collect();
-            st.members_set.extend(extra);
+            expand_ties(&mut st.members_set, &ties.by_class);
         }
+        // MF-I2 (FR9): two member spans of one opening that overlap without being equal
+        // mean one unit's text lies inside another's: a wrap at the inner span would land
+        // inside the outer declaration. Fail closed.
+        check_member_spans(&st.members_set, &cand.file_path, &cand.ns_path)?;
 
         // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
         let merged_members = merge_non_contained_spans(st.member_spans);
@@ -780,15 +820,18 @@ pub(super) fn collect(
         }
     }
 
-    // WB4: friend-first entities of a class written outside every opening are outside too.
+    // WB4: friend-first entities of a class written outside every opening are outside too
+    // (SF-I1, FR9: to a fixed point).
     if !ties.by_class.is_empty() {
         for keys_here in outside_by_file.values_mut() {
-            let extra: Vec<Digest> = keys_here
-                .iter()
-                .filter_map(|k| ties.by_class.get(k))
-                .flat_map(|fs| fs.iter().copied())
-                .collect();
-            keys_here.extend(extra);
+            let mut work: Vec<Digest> = keys_here.iter().copied().collect();
+            while let Some(k) = work.pop() {
+                for &t in ties.by_class.get(&k).into_iter().flatten() {
+                    if keys_here.insert(t) {
+                        work.push(t);
+                    }
+                }
+            }
         }
     }
 
@@ -1157,6 +1200,61 @@ fn merge_non_contained_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
         out.push((lo, hi));
     }
     out
+}
+
+/// SF-I1 (FR9): records every entity tied to a unit of `members` (`by_class`, WB4 and
+/// MF-H1) at that unit's spans, to a fixed point: a tied entity's own ties are recorded
+/// there as well. `O((M + T) log M)` for `M` members and `T` added rows.
+fn expand_ties(members: &mut BTreeSet<MemberUnit>, by_class: &HashMap<Digest, BTreeSet<Digest>>) {
+    let mut work: Vec<MemberUnit> =
+        members.iter().filter(|m| by_class.contains_key(&m.key)).cloned().collect();
+    while let Some(m) = work.pop() {
+        for &key in by_class.get(&m.key).into_iter().flatten() {
+            let row = MemberUnit { lo: m.lo, hi: m.hi, key };
+            if members.insert(row.clone()) && by_class.contains_key(&key) {
+                work.push(row);
+            }
+        }
+    }
+}
+
+/// MF-I2 (FR9): fails the extract closed when two member spans of one opening overlap
+/// without being equal (one unit recorded inside another's text, or two that cross).
+/// `O(M)` over `members`, which is ordered by `(lo, hi, key)`.
+fn check_member_spans(
+    members: &BTreeSet<MemberUnit>,
+    file: &[u8],
+    ns_path: &[Vec<u8>],
+) -> Result<(), String> {
+    let mut last: Option<(u64, u64)> = None;
+    let mut reach: Option<(u64, u64)> = None;
+    for m in members {
+        let span = (m.lo, m.hi);
+        if last == Some(span) {
+            continue;
+        }
+        if let Some((rlo, rhi)) = reach
+            && m.lo < rhi
+        {
+            let path: Vec<String> =
+                ns_path.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+            return Err(format!(
+                "unit_unknown: overlapping_members: in {} (namespace {}), the member spans \
+                 {rlo}..{rhi} and {}..{} overlap without being equal: one unit's text lies \
+                 inside another declaration, where no wrap may land (`spec/migrate.md` §2.2, \
+                 kind 3)",
+                String::from_utf8_lossy(file),
+                path.join("::"),
+                m.lo,
+                m.hi
+            ));
+        }
+        if reach.is_none_or(|(_, rhi)| m.hi > rhi) {
+            reach = Some(span);
+        }
+        last = Some(span);
+    }
+    Ok(())
 }
 
 /// O(log M) test for whether `(lo, hi)` lies strictly inside some span

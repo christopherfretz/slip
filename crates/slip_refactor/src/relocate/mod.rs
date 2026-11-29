@@ -120,7 +120,7 @@ pub fn extract_facts_from_digest(
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties)?;
+    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 
@@ -477,7 +477,13 @@ pub(super) fn friend_ties(
 /// and the entity is recorded at the function's unit's spans, as a friend is at its class
 /// (`spec/migrate.md` §2.2, kind 3; `09` §5.3). A lambda's body is written by the
 /// closure's owner (a namespace-scope variable initialised by it, a function whose default
-/// argument it is); a closure owned by no declaration fails the extract closed.
+/// argument it is, MF-I1 (FR9): the template whose template parameter's default argument
+/// it is); a closure owned by no declaration fails the extract closed.
+///
+/// MF-I1 (FR9): once the entity is known to be under `--from`, the tie is written or the
+/// extract fails closed (`unit_unknown`): a writer not under `--from`, a unit with no key
+/// and a declaration with no file are never skipped. Only a writer that is the entity's own
+/// unit (`int h() { int h(); }`) writes no tie.
 pub(super) fn block_scope_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -487,6 +493,7 @@ pub(super) fn block_scope_ties(
 ) -> Result<(), String> {
     let ast = unit.ast();
     let sm = unit.sm();
+    let mut params: Option<HashMap<DeclId, DeclId>> = None;
     for d in ast.decls.ids() {
         if !is_block_scope_namespace_member(ast, d) || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -497,9 +504,13 @@ pub(super) fn block_scope_ties(
         if !ns_cache.under_from(ast, target) {
             continue;
         }
+        let name = || slip_digest::display_name(ast, target);
         let mut writer = namespace_scope_unit(ast, keys, function);
-        // A lambda at namespace scope (a variable's initializer, a default argument): its
-        // closure is no unit; the declaration its text is part of is (`Ast::closure_owner`).
+        // A lambda at namespace scope (a variable's initializer, a default argument, a
+        // template parameter's default argument): its closure is no unit; the declaration
+        // its text is part of is (`Ast::closure_owner`, mapped as `slip_digest`'s
+        // `closure_owner` maps it: a parameter to its function, a template parameter to
+        // its template).
         for _ in 0..64 {
             let Some(owner) = ast.closure_owner(writer) else { break };
             if matches!(
@@ -509,28 +520,105 @@ pub(super) fn block_scope_ties(
                     | DeclKind::LinkageSpec
                     | DeclKind::Export
             ) {
-                let name = slip_digest::display_name(ast, target);
                 return Err(format!(
-                    "unit_unknown: {name} under --from is declared at block scope in a lambda \
+                    "unit_unknown: {} under --from is declared at block scope in a lambda \
                      owned by no declaration, so no unit carries its text and it cannot be \
-                     requalified (`spec/migrate.md` §2.2, kind 3)"
+                     requalified (`spec/migrate.md` §2.2, kind 3)",
+                    name()
                 ));
             }
-            writer = namespace_scope_unit(ast, keys, owner);
+            let Some(text_owner) = closure_text_owner(ast, &mut params, owner) else {
+                return Err(format!(
+                    "unit_unknown: {} under --from is declared at block scope in a lambda \
+                     whose owner (a parameter or a template parameter) has no function or \
+                     template, so no unit carries its text (`spec/migrate.md` §2.2, kind 3)",
+                    name()
+                ));
+            };
+            writer = namespace_scope_unit(ast, keys, text_owner);
         }
-        if writer == target || !ns_cache.under_from(ast, writer) {
+        if writer == target {
             continue;
         }
-        let Some(tk) = unit_key(ast, sm, keys, file_cache, target) else { continue };
-        let Some(wk) = unit_key(ast, sm, keys, file_cache, writer) else { continue };
+        let fail = |what: &str| {
+            format!(
+                "unit_unknown: {} under --from is declared at block scope, and {what}, so its \
+                 tie to the unit whose text writes the declaration cannot be recorded \
+                 (`spec/migrate.md` §2.2, kind 3)",
+                name()
+            )
+        };
+        if !ns_cache.under_from(ast, writer) {
+            return Err(fail("the unit whose text writes it is not under --from"));
+        }
+        let Some(tk) = unit_key(ast, sm, keys, file_cache, target) else {
+            return Err(fail("it has no unit key"));
+        };
+        let Some(wk) = unit_key(ast, sm, keys, file_cache, writer) else {
+            return Err(fail("the unit whose text writes it has no unit key"));
+        };
         if tk == wk {
             continue;
         }
-        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else { continue };
+        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else {
+            return Err(fail("the declaration is in no file"));
+        };
         out.by_class.entry(wk).or_default().insert(tk);
         out.links.insert((tk, wk, file));
     }
     Ok(())
+}
+
+/// MF-I1 (FR9): the declaration whose text holds closure owner `o`
+/// (`Ast::closure_owner`), as `slip_digest`'s `closure_owner` maps it: a function
+/// parameter's function, a template parameter's template (Kiln gives a template parameter
+/// the template's context, not the template), and otherwise `o` itself. `None` for a
+/// parameter with no function or a template parameter of no template. `params` is the
+/// template-parameter map, built once per translation unit when first needed.
+fn closure_text_owner(
+    ast: &Ast,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    o: DeclId,
+) -> Option<DeclId> {
+    match ast.decls.get(o).kind() {
+        DeclKind::ParmVar => ast.decls.get(o).ctx().filter(|&f| ast.decls.function(f).is_some()),
+        DeclKind::TemplateTypeParm
+        | DeclKind::NonTypeTemplateParm
+        | DeclKind::TemplateTemplateParm => {
+            // A parameter of a template template parameter's own head
+            // (`template <template <class U = ...> class TT>`) belongs to `TT`, whose
+            // template is the one to take.
+            let map = params.get_or_insert_with(|| template_params(ast));
+            let mut cur = o;
+            for _ in 0..64 {
+                let t = map.get(&cur).copied()?;
+                if ast.template_parm(t).is_none() {
+                    return Some(t);
+                }
+                cur = t;
+            }
+            None
+        }
+        _ => Some(o),
+    }
+}
+
+/// Template parameter -> the template (or partial specialisation) whose head declares it.
+fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
+    let mut m = HashMap::new();
+    for d in ast.decls.ids() {
+        let list = ast
+            .template_info(d)
+            .map(|i| i.params)
+            .or_else(|| ast.partial_spec_info(d).map(|(_, i)| i.params))
+            .or_else(|| ast.template_parm(d).and_then(|p| p.params));
+        if let Some(l) = list {
+            for x in ast.lists.iter::<DeclId>(ast.templates.param_list(l).params) {
+                m.entry(x).or_insert(d);
+            }
+        }
+    }
+    m
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
