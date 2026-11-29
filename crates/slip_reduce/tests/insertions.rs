@@ -148,6 +148,7 @@ fn make_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     };
     shard.validate().unwrap();

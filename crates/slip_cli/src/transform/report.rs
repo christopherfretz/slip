@@ -125,6 +125,12 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         {
             let _ = out.write_all(r.ownership_lines().as_bytes());
         }
+        // WP-180 fix round 4 (MF-D1): the observers whose walk dropped a
+        // skipped-group finding (section 44), each of which makes the
+        // result not verified.
+        let mut pending = String::new();
+        r.ownership_pending_text(&mut pending);
+        let _ = out.write_all(pending.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();

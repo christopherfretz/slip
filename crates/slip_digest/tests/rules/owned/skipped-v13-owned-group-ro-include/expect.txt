@@ -1,0 +1,3 @@
+# WP-180 fix round 3 variant (an owned conditional is not in the dependency's build, so a read-only header it includes is taken as the dependency includes it, as an unconditional owned #include of dep_cfg.h is): determinate.
+use 1 via 1 direct 0
+made acme::CondY

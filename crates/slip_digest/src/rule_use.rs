@@ -217,7 +217,7 @@ impl Counting {
 /// The trace of a key under the table: the rule that matched it, or the
 /// rule that produces it.
 fn traced(w: &Walk<'_>, key: Key) -> (Key, Option<Trace>) {
-    let (mapped, via) = w.rules.map_traced(key);
+    let (mapped, via) = w.map_rule_traced(key);
     let trace = match via {
         Some(r) => Some(Trace::Via(r)),
         None => w.rules.produces(&mapped).map(Trace::Direct),
@@ -229,7 +229,7 @@ fn traced(w: &Walk<'_>, key: Key) -> (Key, Option<Trace>) {
 /// trace kept when the walk counts rule use. `e` is owned.
 pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
     if w.rule_use.is_none() {
-        return w.rules.map(key);
+        return w.map_rule(key);
     }
     let (mapped, trace) = traced(w, key);
     let namespace = mapped.kind == KeyKind::Namespace;
@@ -271,6 +271,7 @@ fn guide_of_dependency(w: &mut Walk<'_>, e: DeclId, key: &Key) -> bool {
 /// it is stale by `kept_via`). An entity the dependency itself declares is
 /// not counted.
 pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
+    w.note_key(&key);
     if w.rule_use.is_none() {
         return key;
     }
@@ -291,6 +292,12 @@ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
 
 /// Namespace `e`'s key in the dependency (unmapped) view (`Walk::key_in`
 /// with `Some(false)`): record the rule that produces it, if any (WP-144).
+///
+/// It notes no match (WP-180 fix round 4, SF-D4: the call was redundant,
+/// and no test could kill its removal): its one caller passes the key
+/// `Walk::map_key` just returned, which noted any match of the key it was
+/// given (`note_key` where no rule applies, and the key is returned
+/// unchanged; `map_rule` where one does).
 pub(crate) fn in_dep_view(w: &mut Walk<'_>, e: DeclId, key: &Key) {
     if w.rule_use.is_none() {
         return;
@@ -306,7 +313,7 @@ pub(crate) fn in_dep_view(w: &mut Walk<'_>, e: DeclId, key: &Key) {
 /// member), mapped with its trace kept as a level of the member's chain.
 pub(crate) fn in_owned_view(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
     if w.rule_use.is_none() {
-        return w.rules.map(key);
+        return w.map_rule(key);
     }
     let (mapped, trace) = traced(w, key);
     if let Some(c) = w.rule_use.as_mut() {

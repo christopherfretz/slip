@@ -480,6 +480,7 @@ fn run_pipeline(
                         ast: unit.ast(),
                         sm: unit.sm(),
                         subject_path: &subject_path,
+                        inclusions: unit.inclusions(),
                     };
                     let opts = digest_options(&rules, &ro);
                     let digest_out = slip_digest::digest(&input, &opts);
@@ -626,6 +627,7 @@ fn run_pipeline(
                         ast: unit.ast(),
                         sm: unit.sm(),
                         subject_path: &subject_path,
+                        inclusions: unit.inclusions(),
                     };
                     let opts = digest_options(&rules, &ro);
                     let digest_out = slip_digest::digest(&input, &opts);
@@ -868,7 +870,7 @@ fn collect_first_decl_positions(
 ) -> BTreeMap<Digest, (String, (String, u64))> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let input = slip_digest::Input { ast, sm, subject_path };
+    let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
     let mut keys = Keys::new(&input);
     let mut out: BTreeMap<Digest, (String, (String, u64))> = BTreeMap::new();
     for d in ast.decls.ids() {

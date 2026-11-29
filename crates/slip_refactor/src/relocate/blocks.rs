@@ -611,7 +611,12 @@ pub fn plan_unit<L: BasisPartLoader>(
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<MigratePlan, String> {
-    let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
     let mut keys = Keys::new(&input);
     let mut basis = BasisLookup::new(basis_root, part_loader);
     let mut builder = MigrateClaimBuilder::new();

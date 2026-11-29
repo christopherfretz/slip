@@ -1177,6 +1177,7 @@ impl Coordinator<'_> {
             consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
             pins: None,
         };
         Ok(self.store.publish_shard(

@@ -114,6 +114,7 @@ fn make_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins,
     };
     let bytes = shard.to_bytes();

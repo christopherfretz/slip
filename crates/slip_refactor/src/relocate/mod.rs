@@ -78,6 +78,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         detail: Detail::None,
         names: false,
         rule_use: true,
+        reach_net: false,
         owned_lists: false,
     }
 }
@@ -110,7 +111,12 @@ pub fn extract_facts_from_digest(
 
     let pp_complete = is_pp_complete(unit);
     let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
-    let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
     let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
 
     let mut ns_cache = NsCache::new(rule);
@@ -186,7 +192,12 @@ pub fn extract_facts(
     let key_rule = rule.to_key_rule();
     let rules = RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
     let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
-    let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
     let options = digest_options(&rules, &ro_files);
     let out = slip_digest::digest(&input, &options);
     extract_facts_from_digest(unit, &out, rule, ownership, subject_path)

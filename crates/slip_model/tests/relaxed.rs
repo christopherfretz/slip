@@ -103,6 +103,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         consulted: None,
         relaxed,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     }
 }

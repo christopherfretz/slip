@@ -162,6 +162,7 @@ fn check_valid(v: &Verdict) {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     };
     if let Err(e) = shard.validate() {

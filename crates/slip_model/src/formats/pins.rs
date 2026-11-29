@@ -1,4 +1,4 @@
-//! Refusal pin sets: shard section **44** (`pins`, `spec/model.md` §8) and
+//! Refusal pin sets: shard section **45** (`pins`, `spec/model.md` §8) and
 //! edit-set section **EDTS 3** (`pins`, `spec/edits.md` §6, `spec/migrate.md` §8;
 //! work package WP-193).
 
@@ -18,7 +18,7 @@ use super::edits::{dec_place, enc_place, json_digests, json_place, read_place, w
 use super::insertions::{dec_site, enc_site, json_site, offset_within, read_site};
 
 /// The section id in a map shard (`spec/model.md` §8).
-pub(super) const SHARD_ID: u64 = 44;
+pub(super) const SHARD_ID: u64 = 45;
 
 /// The section id in an edit set (`spec/edits.md` §6).
 pub(super) const EDITSET_ID: u64 = 3;

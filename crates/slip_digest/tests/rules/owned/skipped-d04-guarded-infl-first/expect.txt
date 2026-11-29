@@ -1,0 +1,8 @@
+# WP-180 fix round 4 (review D's d04): read-only dep_skip.h is first included under dep.h's
+# taken #ifdef Y_H, which reads the owned guard, so its DEP_SKIP_Y is influenced; dep2.h then
+# includes it again unconditionally (the guard skips it) and its #ifndef DEP_SKIP_Y is skipped.
+# The dependency's own build makes the same definition, so determinate would be right: an
+# accepted over-refusal (spec/verify.md §9.2 (f)).
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

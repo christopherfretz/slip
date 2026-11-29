@@ -1,0 +1,8 @@
+# WP-180 fix round 3 variant (kills c1): read-only dep.h entered twice;
+# its second entry's #ifndef DEP_G reads DEP_G from its first entry
+# (reads_earlier_self), a definition influenced by the owned Y_H. The
+# read-only file is not tainted, so its own definitions are not exempt:
+# refused, cause ownership/skipped-group-reads-owned-macro.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

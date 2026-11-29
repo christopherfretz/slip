@@ -217,6 +217,7 @@ fn check(post: &str, rules: &RuleTable, obligations: &[Obligation]) -> Vec<Spell
             ast: p.ast,
             sm: p.sm,
             subject_path: &|f| paths.get(f.index()).cloned().unwrap_or_default(),
+            inclusions: Some(p.inclusions()),
         };
         check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], obligations)
     })

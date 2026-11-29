@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+# WP-180 FR1 S4 (m11): read-only dep.h -> owned mid.h (entered only via dep.h)
+# -> owned own.h (entered directly first, then skipped by #pragma once).

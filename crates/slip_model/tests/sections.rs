@@ -477,6 +477,7 @@ fn map_shard() -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     }
 }
@@ -594,6 +595,7 @@ fn verify_shard() -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     }
 }
@@ -853,6 +855,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     }
 }

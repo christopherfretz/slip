@@ -1053,6 +1053,7 @@ fn verify_shard_with_relaxed(
         consulted: None,
         relaxed,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     };
     shard.validate().expect("valid shard");

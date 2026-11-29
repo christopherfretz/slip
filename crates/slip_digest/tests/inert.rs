@@ -163,6 +163,7 @@ fn walk_opts(
             detail: Detail::All,
             names: true,
             rule_use: true,
+            reach_net: false,
             owned_lists,
         },
     )
@@ -182,8 +183,12 @@ fn differences(got: &Output, want: &Output) -> Vec<String> {
     if bytes(got) < bytes(want) {
         out.push(format!("{BYTES}: {:?} (without rules {:?})", bytes(got), bytes(want)));
     }
+    // `ownership_pending` is outside the digests by design: the
+    // skipped-group causes a table that matches nothing drops, carried for
+    // the run (`spec/verify.md` §2.1 rule (2), WP-180 fix round 4, MF-D1).
     let strip = |o: &Output| Output {
         counters: o.counters.iter().filter(|c| c.name != BYTES).cloned().collect(),
+        ownership_pending: None,
         ..o.clone()
     };
     let (got, want) = (&strip(got), &strip(want));

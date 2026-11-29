@@ -14,7 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, consulted, digests, edits,
-    existing_use, facts, found, insertions, names, negatives, open, owned_lists, ownership, pins,
+    existing_use, facts, found, insertions, names, negatives, open, owned_lists, ownership,
+    ownership_pending, pins,
     read_container, rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict,
     watched,
 };
@@ -43,6 +44,7 @@ const FACTS: u64 = facts::ID;
 const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
 const OWNED_LISTS: u64 = owned_lists::ID;
+const OWNERSHIP_PENDING: u64 = ownership_pending::ID;
 const PINS: u64 = pins::SHARD_ID;
 
 use super::MESSAGE_MAX;
@@ -77,6 +79,7 @@ enum Loc {
     Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
+    OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
 }
 
@@ -107,6 +110,7 @@ impl Loc {
             Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
+            Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
         }
     }
@@ -280,7 +284,13 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::OwnedLists(l), what));
     }
-    // `pins`, id 44 (WP-193): last.
+    // `ownership_pending`, id 44 (WP-180 fix round 4).
+    if let Some(p) = &s.ownership_pending
+        && let Some((l, what)) = ownership_pending::violation(p, phase, status)
+    {
+        return Some((Loc::OwnershipPending(l), what));
+    }
+    // `pins`, id 45 (WP-193): last.
     if let Some(p) = &s.pins
         && let Some((l, what)) = pins::shard_violation(p, phase, status, s.edits.as_ref())
     {
@@ -356,6 +366,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
+        (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
         (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
     ];
     for (id, bytes) in &optional {
@@ -407,6 +418,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CONSULTED,
             RELAXED,
             OWNED_LISTS,
+            OWNERSHIP_PENDING,
             PINS,
         ],
     )?;
@@ -439,6 +451,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         relaxed,
         owned_lists,
+        ownership_pending,
         pins_sec,
     ] = opened.sections;
 
@@ -646,6 +659,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (ownership_pending, ownership_pending_at) = match ownership_pending {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = ownership_pending::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (pins, pins_at) = match pins_sec {
         None => (None, None),
         Some(mut d) => {
@@ -681,6 +702,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         relaxed,
         owned_lists,
+        ownership_pending,
         pins,
     };
     if let Some((l, what)) = violation(&shard) {
@@ -764,6 +786,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an owned_lists violation without owned_lists"),
                 |o| o.of(l),
             ),
+            Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
+                || unreachable!("an ownership_pending violation without ownership_pending"),
+                |o| o.of(l),
+            ),
             Loc::Pins(l) => pins_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a pins violation without pins"), |o| o.of(l)),
@@ -776,7 +802,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 25] = [
+const SECTION_NAMES: [SectionName; 26] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -801,6 +827,7 @@ const SECTION_NAMES: [SectionName; 25] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
+    SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
     SectionName { id: PINS, name: "pins", required: false },
 ];
 
@@ -895,6 +922,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.owned_lists {
         sections.push(("owned_lists", owned_lists::render(x)));
     }
+    if let Some(x) = &s.ownership_pending {
+        sections.push(("ownership_pending", ownership_pending::render(x)));
+    }
     if let Some(x) = &s.pins {
         sections.push(("pins", pins::render(x)));
     }
@@ -933,6 +963,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         relaxed,
         owned_lists,
+        ownership_pending,
         pins_sec,
     ] = s.known
     else {
@@ -1010,6 +1041,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
     let owned_lists =
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
+    let ownership_pending = ownership_pending
+        .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
+        .transpose()?;
     let pins = pins_sec.map(|v| pins::read(v, &sections.key("pins"))).transpose()?;
 
     let shard = Shard {
@@ -1038,6 +1072,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         relaxed,
         owned_lists,
+        ownership_pending,
         pins,
     };
     if let Some((l, what)) = violation(&shard) {

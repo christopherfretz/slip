@@ -133,6 +133,7 @@ fn sample_shard() -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: Some(pins),
     }
 }
@@ -277,7 +278,7 @@ fn shard_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
     for id in reader.ids() {
         w.section(id, reader.section(id).expect("sec"));
     }
-    w.section(44, raw_pins);
+    w.section(45, raw_pins);
     w.finish()
 }
 
@@ -304,7 +305,7 @@ fn section_44_round_trip_and_absent_preserves_bytes() {
     let bytes_without = without.to_bytes();
     let reader =
         slip_model::container::Reader::open(&bytes_without, Shard::KIND, Shard::VERSION).unwrap();
-    assert!(reader.section(44).is_none());
+    assert!(reader.section(45).is_none());
     assert_eq!(Shard::from_bytes(&bytes_without).unwrap(), without);
 }
 

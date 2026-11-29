@@ -40,6 +40,7 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
         pins: None,
     }
 }
