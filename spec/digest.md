@@ -1074,7 +1074,15 @@ and its namespaces theirs, with only what its discriminators mention
 mapped. (Because a rule's parent is written in mapped terms without the
 existing lists, a rule on a member of an existing entity cannot match
 either and fails closed; `verify.md` §2.1 limit 1,
-`rules/existing/member-of-existing-renamed`.) The definition and the reason are `verify.md` §2.1 "Rules rename
+`rules/existing/member-of-existing-renamed`.) An owned entity every
+declaration of which was **made by instantiation** (a hidden friend Kiln
+declares in an instantiation of a class template: a member of the
+namespace, [namespace.memdef]/3, that no declaration in source writes) is
+named by neither list, and is existing iff the class each of its
+declarations was instantiated in is (WP-172: the class or class template
+keyed directly under a namespace that the declaration's class climbs to,
+`Walk::instantiating_class`; not existing when there is none). The
+definition and the reason are `verify.md` §2.1 "Rules rename
 owned entities only" and "Entities that were already there". A file may
 also be **rebuilt** (`verify.md` §2.1, WP-118): for everything in this
 section it is read as an owned file, except that an entity with C

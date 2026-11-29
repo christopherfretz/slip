@@ -1,0 +1,9 @@
+# Guard G5a: an explicit specialisation of existing acme::S, written with the moved code, has its own friend hf2: written in source, a candidate, not existing through S unless listed.
+added acme::S<acme::Tag>::<friend acme::hf2(acme::S<acme::Tag>)>
+added acme::hf2(acme::S<acme::Tag>)
+changed acme::S<legacy::Tag>
+changed u()
+removed acme::S<legacy::Tag>::<friend acme::hf2(acme::S<legacy::Tag>)>
+removed acme::hf2(acme::S<legacy::Tag>)
+use 1 via 1 direct 0
+exact derived

@@ -1,0 +1,11 @@
+# Guard G3b: the friend of an existing template is also declared at namespace scope, in the opening that receives the moved code, and is not listed: it is a candidate, and not existing through its template.
+added acme::hf(acme::S<int>)
+changed u()
+removed acme::hf(acme::S<int>)
+use 1 via 1 direct 0
+exact derived
+derived-added acme::S<int>::<friend acme::hf(acme::S<int>)>
+derived-added acme::hf(acme::S<int>)::<definition>
+derived-changed acme::S<int>::<definition>
+derived-removed acme::S<int>::<friend acme::hf(acme::S<int>)>
+derived-removed acme::hf(acme::S<int>)::<definition>

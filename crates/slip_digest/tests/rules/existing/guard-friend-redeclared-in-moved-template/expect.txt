@@ -1,0 +1,2 @@
+# Guard G3a: the friend of a moved template is also declared at namespace scope in the moved code: not existing, moved with it -> equal.
+use 1 via 1 direct 0
