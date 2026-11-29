@@ -1,0 +1,1 @@
+refuse(linkage_block) a.cpp:2:1 pin legacy::c_mover()
