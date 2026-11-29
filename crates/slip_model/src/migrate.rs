@@ -1082,6 +1082,22 @@ pub struct MemberBarrier {
     pub kind: BarrierKind,
 }
 
+/// A unit under `--from` written at member level in an opening that has no unit key
+/// (`slip_digest::query::NoKey::Indeterminate`, or a TU-local unit whose declaration is in
+/// no file; WP-175 fix round 10): nothing can requalify or track its uses, so it must not
+/// move. The fold pins the root opening that holds it (`refuse(unkeyed_unit)`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnkeyedUnit {
+    /// The member span its text is recorded at (its own, an `#include` directive's, a
+    /// linkage block's, a macro invocation's, a foreign home's): `body_lo <= lo < hi <= body_hi`.
+    pub lo: u64,
+    pub hi: u64,
+    /// The unit's qualified display name (not empty).
+    pub name: String,
+    /// Why it has no key (the digest's cause), for the plan.
+    pub cause: String,
+}
+
 /// One namespace opening under `--from` observed in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[allow(
@@ -1117,6 +1133,9 @@ pub struct NamespaceOpening {
     /// True when this opening's enclosing root opening under `--from` lies in an
     /// includer file rather than this file (`09` §5.3 `include_split`, N2).
     pub in_included_root: bool,
+    /// Units with no unit key written at member level, strictly ascending (WP-175 fix
+    /// round 10). Each span also carries an `unrecognised` barrier.
+    pub unkeyed: Vec<UnkeyedUnit>,
 }
 
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
@@ -1185,6 +1204,17 @@ impl MembersFact {
                     return Err("NamespaceOpening barriers are not strictly ascending");
                 }
             }
+            for (j, u) in op.unkeyed.iter().enumerate() {
+                if !(op.body_lo <= u.lo && u.lo < u.hi && u.hi <= op.body_hi) {
+                    return Err("UnkeyedUnit range is empty or outside opening body");
+                }
+                if u.name.is_empty() {
+                    return Err("UnkeyedUnit has an empty name");
+                }
+                if j > 0 && op.unkeyed[j - 1] >= *u {
+                    return Err("NamespaceOpening unkeyed units are not strictly ascending");
+                }
+            }
         }
         Ok(())
     }
@@ -1213,6 +1243,10 @@ impl MembersFact {
                 e.uv(b.lo).uv(b.hi).uv(b.kind.code());
             }
             e.u8(u8::from(op.has_skipped_group)).u8(u8::from(op.in_included_root));
+            e.count(op.unkeyed.len());
+            for u in &op.unkeyed {
+                e.uv(u.lo).uv(u.hi).str(&u.name).str(&u.cause);
+            }
         }
         e.count(self.outside.len());
         for k in &self.outside {
@@ -1318,6 +1352,32 @@ impl MembersFact {
                 1 => true,
                 _ => return Err(malformed(inc_root_at, "boolean byte is not 0 or 1")),
             };
+            let un = d.count()?;
+            let mut unkeyed: Vec<UnkeyedUnit> = Vec::with_capacity(un.min(64));
+            for j in 0..un {
+                let u_at = d.offset();
+                let lo = d.uv()?;
+                let hi = d.uv()?;
+                let name = d.str()?.to_owned();
+                let cause = d.str()?.to_owned();
+                if !(body_lo <= lo && lo < hi && hi <= body_hi) {
+                    return Err(malformed(
+                        u_at,
+                        "UnkeyedUnit range is empty or outside opening body",
+                    ));
+                }
+                if name.is_empty() {
+                    return Err(malformed(u_at, "UnkeyedUnit has an empty name"));
+                }
+                let u = UnkeyedUnit { lo, hi, name, cause };
+                if j > 0 && unkeyed[j - 1] >= u {
+                    return Err(malformed(
+                        u_at,
+                        "NamespaceOpening unkeyed units are not strictly ascending",
+                    ));
+                }
+                unkeyed.push(u);
+            }
             let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
@@ -1330,6 +1390,7 @@ impl MembersFact {
                 barriers,
                 has_skipped_group,
                 in_included_root,
+                unkeyed,
             };
             if i > 0 && opening_order(&openings[i - 1]) >= opening_order(&op) {
                 return Err(malformed(
@@ -2160,6 +2221,10 @@ pub enum BlockRefusalKind {
     /// Block braces/header or a mixed macro-expanded member/opening come from a
     /// macro body (`09` §5.3 `macro_body`).
     MacroBody = 2,
+    /// The root opening holds a unit under `from` with no unit key (an [`UnkeyedUnit`]):
+    /// its uses cannot be requalified, so the root keeps its name and its movers are
+    /// pinned (WP-175 fix round 10).
+    UnkeyedUnit = 3,
 }
 
 impl BlockRefusalKind {
@@ -2171,6 +2236,7 @@ impl BlockRefusalKind {
         match code {
             1 => Some(BlockRefusalKind::IncludeSplit),
             2 => Some(BlockRefusalKind::MacroBody),
+            3 => Some(BlockRefusalKind::UnkeyedUnit),
             _ => None,
         }
     }
@@ -2179,6 +2245,7 @@ impl BlockRefusalKind {
         match self {
             BlockRefusalKind::IncludeSplit => "include_split",
             BlockRefusalKind::MacroBody => "macro_body",
+            BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
         }
     }
 }

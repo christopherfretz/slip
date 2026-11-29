@@ -19,12 +19,13 @@ use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_model::Digest;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
+    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, UnkeyedUnit,
 };
 use slip_model::transform::FileClass;
 
 use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
+    unit_key_why,
 };
 
 /// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
@@ -82,6 +83,38 @@ struct OpeningState {
     /// elaborated-type-specifier with no body (`struct F` in `struct F *p;`), as
     /// `(lo, hi, key)`: candidates for a first declaration written inside another member.
     elaborated: Vec<(u64, u64, Digest)>,
+    /// FR10: units with no key written at member level (`NamespaceOpening::unkeyed`).
+    unkeyed_set: BTreeSet<UnkeyedUnit>,
+    /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
+    /// friends a keyless class first declares (`FriendTies::by_keyless_class`).
+    keyless_ents: Vec<(u64, u64, DeclId)>,
+}
+
+impl OpeningState {
+    /// FR10: records a unit under `--from` with no unit key at member span `[lo, hi)`:
+    /// a barrier there (`unrecognised`, or `macro_expansion` for text a macro writes),
+    /// so nothing treats its text as a unit's, and, when nothing can track the unit
+    /// (`why` is a cause, [`unit_key_why`]), an `unkeyed` entry, which pins the root
+    /// block (`spec/migrate.md` §2.2, `09` §5.3 `unkeyed_unit`).
+    fn record_keyless(
+        &mut self,
+        ast: &Ast,
+        span: (u64, u64),
+        is_macro: bool,
+        unit_ent: DeclId,
+        why: Option<String>,
+    ) {
+        let (lo, hi) = span;
+        let kind = if is_macro { BarrierKind::MacroExpansion } else { BarrierKind::Unrecognised };
+        self.barriers_set.insert(MemberBarrier { lo, hi, kind });
+        self.keyless_ents.push((lo, hi, unit_ent));
+        if let Some(cause) = why
+            && lo < hi
+        {
+            let name = slip_digest::display_name(ast, unit_ent);
+            self.unkeyed_set.insert(UnkeyedUnit { lo, hi, name, cause });
+        }
+    }
 }
 
 #[allow(
@@ -384,9 +417,21 @@ pub(super) fn collect(
                         include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_loc)
                     {
                         let mut sub_keys = Vec::new();
-                        collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys);
+                        let mut keyless = Vec::new();
+                        collect_subtree_units(
+                            ast,
+                            sm,
+                            keys,
+                            file_cache,
+                            m,
+                            &mut sub_keys,
+                            &mut keyless,
+                        );
                         for key in sub_keys {
                             st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        }
+                        for (ent, why) in keyless {
+                            st.record_keyless(ast, (ilo, ihi), false, ent, why);
                         }
                     }
                     continue;
@@ -402,11 +447,24 @@ pub(super) fn collect(
                 {
                     st.member_spans.push((mlo, mhi));
                     let mut sub_keys = Vec::new();
-                    collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys);
+                    let mut keyless = Vec::new();
+                    collect_subtree_units(
+                        ast,
+                        sm,
+                        keys,
+                        file_cache,
+                        m,
+                        &mut sub_keys,
+                        &mut keyless,
+                    );
                     for key in sub_keys {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
-                    if m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro() {
+                    let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                    for (ent, why) in keyless {
+                        st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
+                    }
+                    if is_macro {
                         st.barriers_set.insert(MemberBarrier {
                             lo: mlo,
                             hi: mhi,
@@ -439,8 +497,12 @@ pub(super) fn collect(
                 let Some((mlo, mhi)) = span else { continue };
                 st.member_spans.push((mlo, mhi));
                 let mut sub_keys = Vec::new();
-                collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys);
+                let mut keyless = Vec::new();
+                collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys, &mut keyless);
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                for (ent, why) in keyless {
+                    st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
+                }
                 if sub_keys.is_empty() || is_macro {
                     let kind = if is_macro {
                         BarrierKind::MacroExpansion
@@ -470,8 +532,11 @@ pub(super) fn collect(
                         include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)
                     {
                         let unit_ent = namespace_scope_unit(ast, keys, m);
-                        if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                            st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                            Ok(key) => {
+                                st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                            }
+                            Err(why) => st.record_keyless(ast, (ilo, ihi), false, unit_ent, why),
                         }
                     }
                     continue;
@@ -484,25 +549,21 @@ pub(super) fn collect(
 
                 // MF1 / W4 / WA3 / MF-B: key each member by its enclosing namespace-scope unit.
                 let unit_ent = namespace_scope_unit(ast, keys, m);
-                if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                    st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                    if mk == DeclKind::CXXRecord && unit_ent == m && !m_ext.body.lo.is_valid() {
-                        st.elaborated.push((mlo, mhi, key));
+                match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                    Ok(key) => {
+                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                        if mk == DeclKind::CXXRecord && unit_ent == m && !m_ext.body.lo.is_valid() {
+                            st.elaborated.push((mlo, mhi, key));
+                        }
+                        if is_macro {
+                            st.barriers_set.insert(MemberBarrier {
+                                lo: mlo,
+                                hi: mhi,
+                                kind: BarrierKind::MacroExpansion,
+                            });
+                        }
                     }
-                    if is_macro {
-                        st.barriers_set.insert(MemberBarrier {
-                            lo: mlo,
-                            hi: mhi,
-                            kind: BarrierKind::MacroExpansion,
-                        });
-                    }
-                } else {
-                    let bkind = if is_macro {
-                        BarrierKind::MacroExpansion
-                    } else {
-                        BarrierKind::Unrecognised
-                    };
-                    st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind: bkind });
+                    Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why),
                 }
             }
         }
@@ -566,8 +627,13 @@ pub(super) fn collect(
                 let unit_ent = namespace_scope_unit(ast, keys, raw_d);
                 if ns_cache.under_from(ast, unit_ent) {
                     if let Some(&(ci, lo, hi)) = foreign_home.get(&f) {
-                        if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                            states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                        match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                            Ok(key) => {
+                                states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                            }
+                            Err(why) => {
+                                states[ci].record_keyless(ast, (lo, hi), false, unit_ent, why);
+                            }
                         }
                     } else if keys.owned(unit_ent) {
                         let name = slip_digest::display_name(ast, unit_ent);
@@ -644,22 +710,18 @@ pub(super) fn collect(
                 if ns_cache.under_from(ast, unit_ent) {
                     let st = &mut states[cand_idx];
                     st.member_spans.push((mlo, mhi));
-                    if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                        if is_macro {
-                            st.barriers_set.insert(MemberBarrier {
-                                lo: mlo,
-                                hi: mhi,
-                                kind: BarrierKind::MacroExpansion,
-                            });
+                    match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                        Ok(key) => {
+                            st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                            if is_macro {
+                                st.barriers_set.insert(MemberBarrier {
+                                    lo: mlo,
+                                    hi: mhi,
+                                    kind: BarrierKind::MacroExpansion,
+                                });
+                            }
                         }
-                    } else {
-                        let bkind = if is_macro {
-                            BarrierKind::MacroExpansion
-                        } else {
-                            BarrierKind::Unrecognised
-                        };
-                        st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind: bkind });
+                        Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why),
                     }
                 }
             }
@@ -668,11 +730,28 @@ pub(super) fn collect(
         // 2. Explicit instantiation written inside a file `#include`d at member level (W1 + WA1).
         if is_explicit_inst && !inc_targets.is_empty() {
             let unit_ent = namespace_scope_unit(ast, keys, raw_d);
-            if ns_cache.under_from(ast, unit_ent)
-                && let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent)
-            {
-                for &(cand_idx, ilo, ihi) in inc_targets.iter() {
-                    states[cand_idx].members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+            if ns_cache.under_from(ast, unit_ent) {
+                match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                    Ok(key) => {
+                        for &(cand_idx, ilo, ihi) in inc_targets.iter() {
+                            states[cand_idx].members_set.insert(MemberUnit {
+                                lo: ilo,
+                                hi: ihi,
+                                key,
+                            });
+                        }
+                    }
+                    Err(why) => {
+                        for &(cand_idx, ilo, ihi) in inc_targets.iter() {
+                            states[cand_idx].record_keyless(
+                                ast,
+                                (ilo, ihi),
+                                false,
+                                unit_ent,
+                                why.clone(),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -735,8 +814,20 @@ pub(super) fn collect(
                 barriers: Vec::new(),
                 has_skipped_group: false,
                 in_included_root: cand.in_included_root,
+                unkeyed: Vec::new(),
             });
             continue;
+        }
+        // FR10: friends first declared by a class are written by its text. A keyless
+        // class's keyed friends are recorded at its spans (its `unkeyed` entry pins the
+        // block, so they stay with it), and a keyed class's keyless friends are `unkeyed`
+        // entries at its spans.
+        if !ties.by_keyless_class.is_empty() {
+            for &(lo, hi, ent) in &st.keyless_ents {
+                for &key in ties.by_keyless_class.get(&ent).into_iter().flatten() {
+                    st.members_set.insert(MemberUnit { lo, hi, key });
+                }
+            }
         }
         // WB4: an entity first declared by a friend declaration in class `C` is written
         // by `C`'s text: record it as a member at each of `C`'s spans. SF-I1 (FR9): to a
@@ -744,6 +835,25 @@ pub(super) fn collect(
         // declaration: `C` writes `f`, `f` writes `x`) is recorded at `C`'s spans too.
         if !ties.by_class.is_empty() {
             expand_ties(&mut st.members_set, &ties.by_class);
+        }
+        if !ties.unkeyed_by_class.is_empty() {
+            for m in &st.members_set {
+                for (name, cause) in ties.unkeyed_by_class.get(&m.key).into_iter().flatten() {
+                    st.barriers_set.insert(MemberBarrier {
+                        lo: m.lo,
+                        hi: m.hi,
+                        kind: BarrierKind::Unrecognised,
+                    });
+                    if m.lo < m.hi {
+                        st.unkeyed_set.insert(UnkeyedUnit {
+                            lo: m.lo,
+                            hi: m.hi,
+                            name: name.clone(),
+                            cause: cause.clone(),
+                        });
+                    }
+                }
+            }
         }
         // MF-I2 (FR9): two member spans of one opening that overlap without being equal
         // mean one unit's text lies inside another's: a wrap at the inner span would land
@@ -828,6 +938,7 @@ pub(super) fn collect(
                     barriers: st.barriers_set.into_iter().collect(),
                     has_skipped_group,
                     in_included_root: cand.in_included_root,
+                    unkeyed: st.unkeyed_set.into_iter().collect(),
                 });
             }
             std::collections::btree_map::Entry::Occupied(mut o) => {
@@ -838,6 +949,9 @@ pub(super) fn collect(
                     std::mem::take(&mut op.barriers).into_iter().chain(st.barriers_set).collect();
                 op.members = members.into_iter().collect();
                 op.barriers = barriers.into_iter().collect();
+                let unkeyed: BTreeSet<UnkeyedUnit> =
+                    std::mem::take(&mut op.unkeyed).into_iter().chain(st.unkeyed_set).collect();
+                op.unkeyed = unkeyed.into_iter().collect();
                 op.has_skipped_group |= has_skipped_group;
                 op.owned_macro &= cand.owned_macro;
             }
@@ -1451,7 +1565,8 @@ fn include_span_in_file(
 }
 
 /// Recursively collects the namespace-scope unit keys of all declarations inside
-/// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B).
+/// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B), and (FR10) the
+/// units with no key there, with why ([`unit_key_why`]), into `keyless`.
 fn collect_subtree_units(
     ast: &Ast,
     sm: &SourceManager,
@@ -1459,6 +1574,7 @@ fn collect_subtree_units(
     file_cache: &mut FileCache<'_>,
     container: DeclId,
     out: &mut Vec<Digest>,
+    keyless: &mut Vec<(DeclId, Option<String>)>,
 ) {
     let mut stack = vec![container];
     while let Some(cur) = stack.pop() {
@@ -1472,8 +1588,9 @@ fn collect_subtree_units(
                 }
                 _ => {
                     let unit_ent = namespace_scope_unit(ast, keys, m);
-                    if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                        out.push(key);
+                    match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                        Ok(key) => out.push(key),
+                        Err(why) => keyless.push((unit_ent, why)),
                     }
                 }
             }

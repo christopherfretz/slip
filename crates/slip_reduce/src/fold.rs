@@ -20,9 +20,10 @@ use slip_model::migrate::{
     FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
     LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
     Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
-    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
-    consult_stay_key, local_unit_key, normalise_signature, parse_namespace_path,
+    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
+    parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -332,8 +333,13 @@ pub struct FoldOutput {
     /// Number of fixed-point iterations executed.
     pub fixed_point_steps: u64,
     /// What the fold did that the plan should say, in policy order: a policy entry naming
-    /// an entity that is no unit of its own applies to its unit (SF-I2, WP-175 FR9).
+    /// an entity that is no unit of its own applies to its unit (SF-I2, WP-175 FR9); then,
+    /// in file and offset order, each root block kept under its old name for a unit with
+    /// no unit key (`refuse(unkeyed_unit)`, WP-175 FR10), one note per such unit.
     pub notes: Vec<String>,
+    /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
+    /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
+    pub unkeyed_blocks: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +351,8 @@ struct BlockAcc {
     close_offset: u64,
     members: BTreeSet<MemberUnit>,
     barriers: BTreeSet<MemberBarrier>,
+    /// FR10: units with no unit key written at member level, across observers.
+    unkeyed: BTreeSet<UnkeyedUnit>,
     has_skipped_group: bool,
     /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
     /// owned files (`NamespaceOpening::owned_macro`).
@@ -729,6 +737,7 @@ fn fold_from_summary(
                             close_offset: op.close_offset,
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
+                            unkeyed: BTreeSet::new(),
                             has_skipped_group: false,
                             owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
@@ -752,6 +761,7 @@ fn fold_from_summary(
                         }
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
+                        acc.unkeyed.extend(op.unkeyed);
                         acc.has_skipped_group |= op.has_skipped_group;
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
@@ -828,7 +838,7 @@ fn fold_from_summary(
     drop(incomplete_blob_ids);
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
-    let (policy_stay, policy_moves, notes) =
+    let (policy_stay, policy_moves, mut notes) =
         resolve_policy(&options.policy, &entities, &local_entities)?;
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
@@ -1081,6 +1091,7 @@ fn fold_from_summary(
         local_residents: &local_residents,
     };
 
+    let mut unkeyed_blocks: u64 = 0;
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1407,6 +1418,51 @@ fn fold_from_summary(
                     }
                 }
             }
+            // WP-175 FR10: a unit under `--from` with no unit key (`unkeyed`) moves with its
+            // block's text, and nothing can requalify or track its uses: its block, and so
+            // its root (a wrap reopens the old name only around stayers, and a renamed
+            // ancestor renames it), keeps its name. `refuse(unkeyed_unit)` at the root pins
+            // the root's subtree movers, which then stay by the pinned-block rules; with no
+            // mover the root is kept whole. The cost is that root block, not the extract.
+            let mut unkeyed_roots: BTreeMap<usize, Vec<&UnkeyedUnit>> = BTreeMap::new();
+            for i in 0..n {
+                if !ordered[i].1.unkeyed.is_empty() {
+                    unkeyed_roots
+                        .entry(root_of[i])
+                        .or_default()
+                        .extend(ordered[i].1.unkeyed.iter());
+                }
+            }
+            for (&r, held) in &unkeyed_roots {
+                let (root_open, root_acc) = ordered[r];
+                if subtree_movers[r].is_empty() {
+                    keep_whole[r] = true;
+                } else {
+                    refusal_maps[r]
+                        .entry((root_open, root_acc.close_offset, BlockRefusalKind::UnkeyedUnit))
+                        .or_default()
+                        .extend(subtree_movers[r].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == r {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+                unkeyed_blocks += 1;
+                for u in held {
+                    notes.push(format!(
+                        "block {}@{}..{}: refuse(unkeyed_unit): `{}` at {}..{} has no unit key \
+                         ({}); the block keeps its name",
+                        String::from_utf8_lossy(file),
+                        root_open,
+                        root_acc.close_offset,
+                        u.name,
+                        u.lo,
+                        u.hi,
+                        u.cause
+                    ));
+                }
+            }
             for i in 0..n {
                 if keep_whole[root_of[i]] {
                     dispositions[i] = BlockDisposition::AllStayers;
@@ -1543,6 +1599,7 @@ fn fold_from_summary(
         total_blob_refs,
         fixed_point_steps,
         notes,
+        unkeyed_blocks,
     })
 }
 

@@ -259,8 +259,10 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     barriers:          list<MemberBarrier>   strictly ascending by (lo, hi, kind)
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
+                    unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
+UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
                | foreign_opening = 6
@@ -327,6 +329,37 @@ inside its braces. A block whose span is a macro expansion carries a
 `macro_expansion` barrier; one holding no unit carries an `unrecognised`
 barrier.
 
+**Units with no unit key (WP-175 fix round 10).** A declaration under `from`
+whose namespace-scope unit has no unit key is text the fold cannot track: no
+member row names it, so its block's text carries it wherever the block goes,
+and no requalification can follow it. Two kinds are told apart by the
+digest's answer (`Keys::key_id`):
+
+- **Content-keyed or no unit** (`static_assert`, a using-directive, `asm`, a
+  using-enum, a friend declaration's own row): text with no uses by name. It
+  carries an `unrecognised` barrier (a `macro_expansion` one when a macro
+  writes it) at its span and moves with its block, as before.
+- **Untrackable** (`NoKey::Indeterminate`: a function or class template whose
+  requires-clause holds a lambda gives `unaccounted key/cycle`; or a TU-local
+  unit whose declaration is in no file): a unit with uses by name that no key
+  can follow. It carries the same barrier **and** an `UnkeyedUnit` entry at
+  the same span, with its display name and the cause.
+
+Every path that records units does this, at the span it records units at:
+a direct member, a member in a member-level `#include`d file (the
+directive's range), a unit of a nested namespace from an `#include` or one
+macro invocation, a unit of a linkage or `export` block (the block's span,
+beside its keyed units), a unit of a foreign row (its home span), an
+explicit instantiation in a member-level `#include`d file (each directive's
+range). A friend-first entity with no key, declared in a class with one, is
+an `UnkeyedUnit` at each of the class's spans (its text is the class's); a
+keyed friend-first entity of a class with no key is recorded as a member at
+each of the class's spans, so it stays with the pinned class. A unit written
+outside every opening (a qualified explicit instantiation at file scope)
+records nothing for it: its entity's declaration, inside an opening, carries
+the entry and pins that opening's root, so the qualified name stays right.
+The fold's handling is §4.4 (`unkeyed_unit`).
+
 **Completeness (WP-175 fix round 7, SF-G2).** Every declaration under
 `from` written in an owned file is recorded, per translation unit, in one
 of these ways, or the extract fails closed:
@@ -353,6 +386,15 @@ included inside a read-only file's `namespace legacy { #include "y.h" }`:
 `y.h`'s units are under `from`, written in an owned file, and inside no
 opening of an owned file. The fold's mover check (§4.3) stays as the second
 line across translation units.
+
+*Version rule (fix round 10).* `NamespaceOpening.unkeyed` is a new field
+inside `FACT_BLOB_FORMAT` 1, after `in_included_root`, and
+`BlockRefusalKind` gains `unkeyed_unit = 3`; the format number is not bumped
+(WP-175 is unreleased, so no blob of format 1 was written by a released
+extractor without the field). A blob written before the field does not
+decode under this reader (the count is missing: truncated, malformed), and a
+reader that predates code 3 rejects a basis part that carries it (`unlisted
+BlockRefusalKind value`), so neither misreads the other.
 
 *Version rule.* `foreign_opening` is a new `BarrierKind` code inside
 `FACT_BLOB_FORMAT` 1. WP-175 is unreleased, so no blob with format 1 was
@@ -590,7 +632,7 @@ closed first, for units of every kind.
 ### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
-observers (union of `members`, union of `barriers`, OR of `has_skipped_group`,
+observers (union of `members`, union of `barriers`, union of `unkeyed`, OR of `has_skipped_group`,
 and the set of distinct `(namespace_path, in_included_root)` views),
 stayers, movers and skipped groups of nested openings in the same file are
 counted by offset containment (`parent.body_lo <= child.open_offset &&
@@ -674,6 +716,25 @@ included inside another namespace) is not a block of the migration and has no
   innermost, by its own stayer or by the innermost one's): it is kept as a
   guard, and its "all readings stay" weakening (re-check f's H2) is an
   equivalent mutant.
+- **Unit with no unit key** (WP-175 fix round 10, §2.2 kind 3): an opening
+  whose merged `unkeyed` list is non-empty keeps its name, and so does its
+  root (a wrap reopens the old name only around stayers, and a renamed
+  ancestor renames the block). The root refuses `unkeyed_unit` at
+  `(open_offset, close_offset)` pinning its subtree movers, and no block of
+  its subtree has runs; once they are pinned the root's subtree is
+  `AllStayers` and the unit keeps `legacy::…` with its uses. When the root's
+  subtree holds no mover (every unit already stays, or the opening holds the
+  unit alone, or a skipped group makes it `Mixed` with no mover) no refusal
+  is recorded and the root is kept whole, as under "Empty pin sets". This is
+  per root block, whatever its disposition (`AllMovers` or `Mixed`): the
+  extract does not fail, and the other units of the block follow the
+  pinned-block rules (their uses requalify to `legacy::…`; a tie or policy
+  that cannot then hold fails as it would for any pin). In every fold, for
+  each such root, the output's `notes` hold one line per unit: `block
+  {file}@{open_offset}..{close_offset}: refuse(unkeyed_unit): `{name}` at
+  {lo}..{hi} has no unit key ({cause}); the block keeps its name`, and
+  `unkeyed_blocks` counts the roots (the plan's count; nothing writes it to
+  a shard counter).
 - **Empty pin sets.** A block-level refusal (at the block's `(open_offset,
   close_offset)`) whose pin set is empty cannot be met by pinning. It is
   recorded instead at the block's root opening with the root's subtree movers
@@ -797,7 +858,7 @@ BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
 
 BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
-BlockRefusalKind := include_split = 1 | macro_body = 2
+BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending

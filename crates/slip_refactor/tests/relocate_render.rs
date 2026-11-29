@@ -24,8 +24,8 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
+    BarrierKind, BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -3898,5 +3898,340 @@ fn render_item8_declared_only_function_template() {
             assert_eq!(r.stays("legacy::K"), pn == "stay_k", "{tag}: {sum}");
             link(&tag, &r, &["dep/impl.cpp", "dep/use.cpp", "d.cpp", "m.cpp"]);
         }
+    }
+}
+
+// ===================================================================================
+// WP-175 FR10: a unit under `--from` with no unit key (a function or class template
+// whose requires-clause holds a lambda: `NoKey::Indeterminate`) never moves silently.
+// Every path that records it gives an `unrecognised` barrier and an `unkeyed` entry at
+// its span; the fold keeps its root block under `legacy` (`refuse(unkeyed_unit)`
+// pinning the root's subtree movers, or the root kept whole with none) and names the
+// unit in the plan.
+
+const RF: &str = "template <class T> requires ([] { return true; }()) int rf(T) { return 3; }\n";
+const KC: &str =
+    "template <class T> requires ([] { return true; }()) struct C { int m() { return 3; } };\n";
+const UKU: BlockRefusalKind = BlockRefusalKind::UnkeyedUnit;
+
+/// The `unkeyed` entries every observer recorded for `rel`'s openings, as
+/// `(open_offset, lo, hi, name)`, and whether each has an `unrecognised` or
+/// `macro_expansion` barrier at its span.
+fn unkeyed_of(r: &Done, rel: &str) -> Vec<(u64, u64, u64, String, bool)> {
+    let path = r.fx.path(rel);
+    let mut out = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != path {
+                continue;
+            }
+            let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+            for op in MembersFact::from_bytes(pl).unwrap().openings {
+                for u in &op.unkeyed {
+                    let barred = op.barriers.iter().any(|b| {
+                        (b.lo, b.hi) == (u.lo, u.hi)
+                            && matches!(
+                                b.kind,
+                                BarrierKind::Unrecognised | BarrierKind::MacroExpansion
+                            )
+                    });
+                    out.insert((op.open_offset, u.lo, u.hi, u.name.clone(), barred));
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// One FR10 case: converged, `rel` (the file holding the keyless unit `unit`) stays whole
+/// under `legacy`, its root refused `unkeyed_unit` in round 1 exactly when `refused`,
+/// the plan names the unit, and the pre and post images compile and link.
+fn kl_case(
+    tag: &str,
+    files: &[(&str, &str)],
+    mains: &[&str],
+    policy: &str,
+    rel: &str,
+    unit: &str,
+    refused: bool,
+) -> Done {
+    let obs: Vec<(&str, &[&str])> = mains.iter().map(|m| (*m, &[][..])).collect();
+    let r = run(tag, files, &obs, policy);
+    let sum = r.summary();
+    let uk = unkeyed_of(&r, rel);
+    assert!(
+        uk.iter().any(|(_, _, _, n, barred)| n.starts_with(unit) && *barred),
+        "{tag}: no barred `unkeyed` entry for {unit} in {rel}: {uk:?}\n{sum}"
+    );
+    assert!(all_stay(&r, rel), "{tag}: {rel} does not stay whole:\n{sum}");
+    assert_eq!(r.refused(0, rel, UKU), refused, "{tag}: unkeyed_unit refusal:\n{sum}");
+    assert!(r.out.unkeyed_blocks >= 1, "{tag}: unkeyed_blocks = 0:\n{sum}");
+    let note = format!("refuse(unkeyed_unit): `{unit}");
+    assert!(
+        r.out.notes.iter().any(|n| n.contains(&note) && n.contains("keeps its name")),
+        "{tag}: no plan note for {unit}: {:?}",
+        r.out.notes
+    );
+    link(tag, &r, mains);
+    r
+}
+
+const KL_POLS: [(&str, &str); 2] = [("none", ""), ("stay_k", "stay legacy::K\n")];
+
+/// FR9's audit cases, each under `none` and `stay legacy::K`: the keyless template
+/// directly in the opening (3a), in an `#include`d file (W1), beside a keyed unit in the
+/// included file, in a linkage block beside a keyed unit (SF-G1), and in a nested
+/// namespace. Before FR10, 7 of the 10 post images did not compile.
+#[test]
+fn render_fr10_keyless_unit_paths() {
+    let m = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let m2 = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::g)() == 0 && \
+              $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let d = ("d.cpp", "#include \"x.h\"\nnamespace legacy {\nint g() { return 0; }\n}\n");
+    let x0 = format!("namespace legacy {{\n{RF}struct K {{ int v; }};\n}}\n");
+    let x1 = "namespace legacy {\n#include \"in.h\"\nstruct K { int v; };\n}\n";
+    let in2 = format!("{RF}int g();\n");
+    let x3 = format!(
+        "namespace legacy {{\nextern \"C++\" {{\n{RF}int g();\n}}\nstruct K {{ int v; }};\n}}\n"
+    );
+    let x4 = format!("namespace legacy {{\nnamespace in {{\n{RF}}}\nstruct K {{ int v; }};\n}}\n");
+    let m4 = "#include \"x.h\"\nint main() { return legacy::in::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let stay = pn == "stay_k";
+        kl_case(
+            &format!("fr10_kl_direct_{pn}"),
+            &[("x.h", &x0), ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            !stay,
+        );
+        kl_case(
+            &format!("fr10_kl_include_{pn}"),
+            &[("x.h", x1), ("in.h", RF), ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            !stay,
+        );
+        kl_case(
+            &format!("fr10_kl_include_sib_{pn}"),
+            &[("x.h", x1), ("in.h", &in2), d, ("m.cpp", m2)],
+            &["d.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            true,
+        );
+        let r = kl_case(
+            &format!("fr10_kl_linkage_{pn}"),
+            &[("x.h", &x3), d, ("m.cpp", m2)],
+            &["d.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            true,
+        );
+        // `d.cpp`'s block holds `g`, pinned with `x.h`'s root: it stays too.
+        assert!(r.stays("legacy::g") && all_stay(&r, "d.cpp"), "{}", r.summary());
+        kl_case(
+            &format!("fr10_kl_nested_{pn}"),
+            &[("x.h", &x4), ("m.cpp", m4)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::in::rf",
+            !stay,
+        );
+    }
+}
+
+/// The keyless unit written by a macro invocation as a nested namespace (W2), with a
+/// skipped group and no mover (the root is kept whole, not refused), and alone in its
+/// opening (no member at all).
+#[test]
+fn render_fr10_keyless_macro_skipped_alone() {
+    let mk = "#define MK namespace in { template <class T> requires ([] { return true; }()) int rf(T) \
+              { return 3; } }\n";
+    let x = format!("{mk}namespace legacy {{\nMK\nstruct K {{ int v; }};\n}}\n");
+    let m4 = "#include \"x.h\"\nint main() { return legacy::in::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        kl_case(
+            &format!("fr10_kl_macro_{pn}"),
+            &[("x.h", &x), ("m.cpp", m4)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::in::rf",
+            pn == "none",
+        );
+    }
+    let m = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let xs =
+        format!("namespace legacy {{\n{RF}#if 0\nint z;\n#endif\nstruct K {{ int v; }};\n}}\n");
+    kl_case(
+        "fr10_kl_skipped_stay_k",
+        &[("x.h", &xs), ("m.cpp", m)],
+        &["m.cpp"],
+        "stay legacy::K\n",
+        "x.h",
+        "legacy::rf",
+        false,
+    );
+    let xa = format!("namespace legacy {{\n{RF}}}\n");
+    let ma = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 ? 0 : 1; }\n";
+    kl_case(
+        "fr10_kl_alone",
+        &[("x.h", &xa), ("m.cpp", ma)],
+        &["m.cpp"],
+        "",
+        "x.h",
+        "legacy::rf",
+        false,
+    );
+}
+
+/// Pass 3b: a keyless class template whose explicit instantiation is written directly in
+/// the opening, through an `#include` at member level, and at file scope (`outside`,
+/// qualified: no opening holds it, so the class's own opening carries the pin); and the
+/// keyless template inside a namespace whose braces are written by two headers (MF-F1,
+/// recorded at the foreign home span).
+#[test]
+fn render_fr10_keyless_pass_3b() {
+    let m = "#include \"x.h\"\nint main() { return legacy::C<int>{}.m() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let xd =
+        format!("namespace legacy {{\n{KC}template struct C<int>;\nstruct K {{ int v; }};\n}}\n");
+    let xi = format!("namespace legacy {{\n{KC}#include \"inst.h\"\nstruct K {{ int v; }};\n}}\n");
+    let inst = ("inst.h", "template struct C<int>;\n");
+    let xo = format!("namespace legacy {{\n{KC}struct K {{ int v; }};\n}}\n");
+    let mo = format!("{m}template struct legacy::C<long>;\n");
+    for (pn, pol) in KL_POLS {
+        let none = pn == "none";
+        kl_case(
+            &format!("fr10_kl_inst_direct_{pn}"),
+            &[("x.h", &xd), ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+        let r = kl_case(
+            &format!("fr10_kl_inst_include_{pn}"),
+            &[("x.h", &xi), inst, ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+        let inc = xi.find("#include").unwrap() as u64;
+        assert!(
+            unkeyed_of(&r, "x.h")
+                .iter()
+                .any(|(_, lo, _, n, b)| *lo == inc && n.starts_with("legacy::C") && *b),
+            "fr10_kl_inst_include_{pn}: no entry at the #include: {:?}",
+            unkeyed_of(&r, "x.h")
+        );
+        kl_case(
+            &format!("fr10_kl_outside_{pn}"),
+            &[("x.h", &xo), ("m.cpp", &mo)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+    }
+    let xf = format!(
+        "namespace legacy {{\n#include \"open.h\"\n{RF}#include \"close.h\"\nstruct K {{ int v; }};\n}}\n"
+    );
+    let mf = "#include \"x.h\"\nint main() { return legacy::v2::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let tag = format!("fr10_kl_foreign_{pn}");
+        let obs: Vec<(&str, &[&str])> = vec![("m.cpp", &[][..])];
+        let r = run(&tag, &[("x.h", &xf), OPEN_V2, CLOSE_V2, ("m.cpp", mf)], &obs, pol);
+        let uk = unkeyed_of(&r, "x.h");
+        assert!(
+            uk.iter().any(|(_, _, _, n, b)| n.starts_with("legacy::v2::rf") && *b),
+            "{tag}: no barred entry at the foreign home: {uk:?}\n{}",
+            r.summary()
+        );
+        assert!(all_stay(&r, "x.h") && r.out.unkeyed_blocks >= 1, "{tag}: {}", r.summary());
+        link(&tag, &r, &["m.cpp"]);
+    }
+}
+
+/// WB4 with a class with no unit key: FR9's friend-first class in a keyless class
+/// template (which failed the extract closed on `F`), and the case FR9 flagged as
+/// unbuilt: the TU also declares `F` at namespace scope (in another header, defined by
+/// another TU) so the completeness check passes, and the tie must keep `F` with the
+/// pinned class or the friendship grants the wrong `F`. And a keyless hidden friend of a
+/// keyed class: an `unkeyed` entry at the class's span.
+#[test]
+fn render_fr10_keyless_friend_ties() {
+    let x5 = "namespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct C { friend struct F; \
+              int m() { return 3; } };\nstruct K { int v; };\n}\n";
+    let f5 = (
+        "f.cpp",
+        "#include \"x.h\"\nnamespace legacy {\nstruct F { int v = 3; };\nint fv() { return $(F|legacy::F){}.v; }\n}\n",
+    );
+    let m5 = "#include \"x.h\"\nnamespace legacy { int fv(); }\nint main() { return legacy::C<int>{}.m() == 3 && \
+              $(legacy::fv)() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let ps5 = [("none", ""), ("stay_k", "stay legacy::K\n"), ("stay_f", "stay legacy::F\n")];
+    for (pn, pol) in ps5 {
+        let r = kl_case(
+            &format!("fr10_kl_friend_{pn}"),
+            &[("x.h", x5), f5, ("m.cpp", m5)],
+            &["f.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            true,
+        );
+        // `F` stays with `C`; `fv` moves and requalifies its use of `F`.
+        assert!(r.stays("legacy::F") && !r.stays("legacy::fv"), "{}", r.summary());
+    }
+    let x6 = "namespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct C { friend struct F; \
+              private: int p = 3; };\nstruct K { int v; };\n}\n";
+    let fd = ("fd.h", "namespace legacy {\nstruct F { int get(); };\n}\n");
+    let f6 = (
+        "f.cpp",
+        "#include \"x.h\"\n#include \"fd.h\"\nnamespace legacy {\nint F::get() { return ::legacy::C<int>{}.p; }\n}\n",
+    );
+    let m6 = "#include \"x.h\"\n#include \"fd.h\"\nint main() { return $(legacy::F){}.get() == 3 && \
+              $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let r = kl_case(
+            &format!("fr10_kl_friend_nsdecl_{pn}"),
+            &[("x.h", x6), fd, f6, ("m.cpp", m6)],
+            &["f.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            true,
+        );
+        assert!(
+            r.stays("legacy::F") && all_stay(&r, "fd.h") && all_stay(&r, "f.cpp"),
+            "{}",
+            r.summary()
+        );
+    }
+    let x7 = "namespace legacy {\nstruct H { template <class T> requires ([] { return true; }()) \
+              friend int ff(T) { return 3; } };\nstruct K { int v; };\n}\n";
+    let m7 = "#include \"x.h\"\nint main() { return ff($(legacy::H){}) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let r = kl_case(
+            &format!("fr10_kl_friend_keyless_{pn}"),
+            &[("x.h", x7), ("m.cpp", m7)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::ff",
+            true,
+        );
+        assert!(r.stays("legacy::H"), "{}", r.summary());
     }
 }

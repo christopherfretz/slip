@@ -425,6 +425,13 @@ pub(super) struct FriendTies {
     /// Writing unit key (the class, or the block declaration's function's unit) -> the
     /// tied unit keys its text writes.
     pub by_class: HashMap<Digest, BTreeSet<Digest>>,
+    /// FR10: a class with no unit key (its unit entity) -> the unit keys its friend
+    /// declarations first declare. Recorded at the class's spans, where the class's own
+    /// `unkeyed` entry pins the block, so the friend stays with it.
+    pub by_keyless_class: HashMap<DeclId, BTreeSet<Digest>>,
+    /// FR10: a class's unit key -> the friends it first declares that have no unit key
+    /// (`(name, cause)`), each recorded as an `unkeyed` entry at the class's spans.
+    pub unkeyed_by_class: HashMap<Digest, BTreeSet<(String, String)>>,
 }
 
 /// Collects the [`FriendTies`] of one translation unit: functions, function templates,
@@ -457,8 +464,25 @@ pub(super) fn friend_ties(
         if class_ent == friend_ent || !ns_cache.under_from(ast, class_ent) {
             continue;
         }
-        let Some(fk) = unit_key(ast, sm, keys, file_cache, friend_ent) else { continue };
-        let Some(ck) = unit_key(ast, sm, keys, file_cache, class_ent) else { continue };
+        // FR10: a friend with no key moves with its class's block while nothing tracks
+        // it: it is an `unkeyed` entry at the class's spans, which pins the block. A
+        // class with no key is one itself (`members.rs`); its keyed friends are recorded
+        // at its spans so the pin keeps them with it.
+        let fk = match unit_key_why(ast, sm, keys, file_cache, friend_ent) {
+            Ok(fk) => fk,
+            Err(why) => {
+                if let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) {
+                    let name = slip_digest::display_name(ast, friend_ent);
+                    let cause = why.unwrap_or_else(|| "no unit key".to_owned());
+                    out.unkeyed_by_class.entry(ck).or_default().insert((name, cause));
+                }
+                continue;
+            }
+        };
+        let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) else {
+            out.by_keyless_class.entry(class_ent).or_default().insert(fk);
+            continue;
+        };
         if fk == ck {
             continue;
         }
@@ -673,12 +697,35 @@ pub(super) fn unit_key(
     file_cache: &mut FileCache<'_>,
     unit_ent: DeclId,
 ) -> Option<Digest> {
-    let raw = keys.key_id(unit_ent).ok()?;
+    unit_key_why(ast, sm, keys, file_cache, unit_ent).ok()
+}
+
+/// [`unit_key`], with why a unit has none (WP-175 fix round 10): `Err(Some(cause))`
+/// for a unit nothing can track, whose block must keep its name (an indeterminate key,
+/// `NoKey::Indeterminate`, or a TU-local unit whose declaration is in no file);
+/// `Err(None)` for text that is no unit keyed by name (content-keyed: `static_assert`,
+/// a using-directive, `asm`; or no unit at all), which moves with its block as text.
+pub(super) fn unit_key_why(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    unit_ent: DeclId,
+) -> Result<Digest, Option<String>> {
+    let raw = match keys.key_id(unit_ent) {
+        Ok(raw) => raw,
+        Err(slip_digest::query::NoKey::Indeterminate(cause)) => {
+            return Err(Some(format!("indeterminate: {cause}")));
+        }
+        Err(_) => return Err(None),
+    };
     if is_internal_linkage(ast, unit_ent) {
-        let (decl_file, _) = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc())?;
-        Some(local_unit_key(&raw, &decl_file))
+        let Some((decl_file, _)) = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc()) else {
+            return Err(Some("a TU-local unit declared in no file".to_owned()));
+        };
+        Ok(local_unit_key(&raw, &decl_file))
     } else {
-        Some(raw)
+        Ok(raw)
     }
 }
 

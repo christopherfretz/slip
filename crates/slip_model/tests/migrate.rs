@@ -229,6 +229,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             barriers: vec![MemberBarrier { lo: 36, hi: 39, kind: BarrierKind::Directive }],
             has_skipped_group: true,
             in_included_root: false,
+            unkeyed: Vec::new(),
         }],
     };
     let pri = PrimariesFact { links: vec![PrimaryLink { dependent: d(3), primary: d(1) }] };
@@ -427,6 +428,7 @@ fn fact_blob_and_payload_reader_guards() {
             barriers: Vec::new(),
             has_skipped_group: false,
             in_included_root: false,
+            unkeyed: Vec::new(),
         }],
         outside: Vec::new(),
     };
