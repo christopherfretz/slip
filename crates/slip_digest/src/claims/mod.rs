@@ -10,6 +10,7 @@
 pub mod check;
 pub mod effects;
 pub mod eval;
+pub(crate) mod layout;
 pub mod repr;
 pub mod roots;
 
@@ -130,6 +131,11 @@ pub enum TemplateRefusal {
     Templated,
     /// Not reached by the walk of any non-template declaration.
     NotReached,
+    /// A parentless duplicate Kiln left beside a reached node (an
+    /// `LValueToRValue` cast on an operand of a binary operator, an
+    /// `UnresolvedLookupExpr` for a callee name; K-new2): in no expression
+    /// tree, so never checkable, in template code or not (FR3 SF-2).
+    Orphan,
 }
 
 impl TemplateRefusal {
@@ -141,6 +147,24 @@ impl TemplateRefusal {
             TemplateRefusal::NotReached => {
                 "not reached from the body or initialiser of a non-template declaration"
             }
+            TemplateRefusal::Orphan => {
+                "a parentless duplicate node Kiln left at this place, in no expression tree (K-new2)"
+            }
+        }
+    }
+
+    /// The refusal detail for a place of the given role ("claim place",
+    /// "assumed root site", "landed place").
+    pub fn detail(self, role: &str) -> String {
+        match self {
+            TemplateRefusal::Orphan => format!("{role} holds {}", self.describe()),
+            // Unreached code is template code or an operand held by a type
+            // (`decltype`, a `requires` clause): never claimed checkable.
+            TemplateRefusal::NotReached => format!(
+                "{role} is inside a template or a type such as `decltype` ({})",
+                self.describe()
+            ),
+            _ => format!("{role} is inside a template ({})", self.describe()),
         }
     }
 }
@@ -150,10 +174,12 @@ const MAX_PARENT_WALK: usize = 4096;
 
 /// Memoised result of checking whether a function body depends on
 /// `is_constant_evaluated` / `if consteval`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ModeSafety {
     Safe,
-    Dependent,
+    /// With the cause found the first time (FR3: a memoised refusal keeps
+    /// its named cause).
+    Dependent(String),
 }
 
 /// Stateful checker for one translation unit. Holds a local cloned
@@ -461,12 +487,30 @@ impl<'a> Checker<'a> {
         self.ensure_index();
         let cands = self.place_to_exprs.get(place)?.clone();
         let mut worst: Option<TemplateRefusal> = None;
-        for e in cands {
-            if let Some(r) = self.template_refusal(e) {
+        for &e in &cands {
+            if let Some(mut r) = self.template_refusal(e) {
+                if r == TemplateRefusal::NotReached && self.is_orphan_duplicate(e, &cands) {
+                    r = TemplateRefusal::Orphan;
+                }
                 worst = Some(worst.map_or(r, |w| w.min(r)));
             }
         }
         worst
+    }
+
+    /// True if `e` (not reached) is a parentless node beside reached code: a
+    /// child of it, or another expression at the same place, was reached by
+    /// the walk of a non-template declaration (Kiln's duplicates, K-new2).
+    fn is_orphan_duplicate(&self, e: ExprId, same_place: &[ExprId]) -> bool {
+        if self.expr_parent.contains_key(&e) {
+            return false;
+        }
+        let ast = self.unit.ast;
+        let mut kids = Vec::new();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        kids.iter()
+            .chain(same_place.iter().filter(|&&x| x != e))
+            .any(|x| self.reach.non_template.contains(x) && !self.reach.templated.contains(x))
     }
 
     /// Effective [`FpOptions`] in effect for `expr` (combining command-line
@@ -1158,6 +1202,9 @@ fn ranged_enum_type(ast: &Ast, ty: slip_kiln::kiln::ast::QualType) -> bool {
 ///    subtree already has a cached `RecordLayout` in `ast.layouts` (otherwise
 ///    `ReadOnlyBridge::ensure_layout` returns `None`, which triggers an
 ///    `unreachable!` in `kiln_oven/src/compile.rs:6601`).
+/// 4. No `sizeof`, `alignof`, `__alignof`, `__datasizeof`, `offsetof`,
+///    `__builtin_bit_cast` or layout type trait reads a type outside the
+///    positive list of [`layout::type_admitted`] (FR3 WA1).
 #[allow(clippy::too_many_lines)]
 fn can_safely_try_fold(ast: &Ast, root: ExprId) -> bool {
     use slip_kiln::kiln::ast::expr::ExprDeps;
@@ -1199,6 +1246,12 @@ fn can_safely_try_fold(ast: &Ast, root: ExprId) -> bool {
         if n.deps().intersects(
             ExprDeps::TYPE | ExprDeps::VALUE | ExprDeps::INSTANTIATION | ExprDeps::ERROR,
         ) {
+            return false;
+        }
+        // FR3 WA1: a layout-reading expression is folded only when every
+        // type it reads is on the positive list of `layout::type_admitted`
+        // (the read-only bridge answers a default otherwise, K-new1).
+        if layout::layout_refusal(ast, e).is_some() {
             return false;
         }
         match n.kind() {

@@ -435,6 +435,11 @@ fn assumed_to_eval_unchecked_range(
                         Ok(EvalValue::Int { signed: false, width, bits: mask_bits(uval, width) })
                     }
                 }
+                // N-b (FR3): an enumeration whose underlying type is `bool`
+                // takes a `bool` value as well as the integers 0 and 1.
+                AssumedValue::Bool(b) if enum_underlying_is_bool(ast, ty) => {
+                    Ok(EvalValue::Int { signed, width, bits: u128::from(*b) })
+                }
                 _ => Err(format!(
                     "value kind mismatch: expected integer for `{}`, got {v:?}",
                     type_display(ast, ty)
@@ -695,6 +700,17 @@ pub fn is_wide_integer(ast: &Ast, ty: QualType) -> bool {
 ///
 /// `None` for an integer type wider than [`MAX_INT_WIDTH`] bits (W6): the
 /// structural evaluator does not represent it.
+/// True if `ty` is an enumeration whose underlying type is `bool`.
+fn enum_underlying_is_bool(ast: &Ast, ty: QualType) -> bool {
+    let TypeView::Enum(d) = ast.types.canonical_view(ty) else {
+        return false;
+    };
+    let def = ast.definition(d).unwrap_or_else(|| ast.first(d));
+    ast.decls.enumeration(def).and_then(|e| e.int_type).is_some_and(|it| {
+        matches!(ast.types.canonical_view(it), TypeView::Builtin(BuiltinType::Bool))
+    })
+}
+
 pub fn int_type_layout(ast: &Ast, ty: QualType) -> Option<(bool, u32)> {
     let target = ast.types.target();
     match ast.types.canonical_view(ty) {

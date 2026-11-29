@@ -543,6 +543,12 @@ fn eval_expr_inner(
     let kind = node.kind();
     let ty = node.ty();
 
+    // FR3 WA1: a layout-reading expression the fold was withheld from is
+    // never folded structurally; name the cause.
+    if let Some(why) = super::layout::layout_refusal(ast, expr) {
+        return Err(EvalErr::NotEvaluable(why));
+    }
+
     match kind {
         ExprKind::ParenExpr
         | ExprKind::ConstantExpr
@@ -1108,6 +1114,13 @@ fn expr_mode_independent_inner(
         let kind = node.kind();
         let ty = node.ty();
 
+        // FR3 WA1: everything Kiln's fold may execute (this subtree and,
+        // through the calls below, the visible bodies, initialisers and
+        // default arguments it reaches) reads layout only of admitted types.
+        if let Some(why) = super::layout::layout_refusal(ast, e) {
+            return Err(why);
+        }
+
         match kind {
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
                 let Some(callee) = resolve_call_callee(ast, e) else {
@@ -1298,12 +1311,10 @@ fn check_callee_mode_safe(
     }
 
     // Memoised answer?
-    if let Some(&cached) = checker.mode_memo.get(&first) {
+    if let Some(cached) = checker.mode_memo.get(&first).cloned() {
         return match cached {
             ModeSafety::Safe => Ok(()),
-            ModeSafety::Dependent => {
-                Err(format!("call to `{qname}` may depend on constant-evaluation mode"))
-            }
+            ModeSafety::Dependent(why) => Err(format!("call to `{qname}`: {why}")),
         };
     }
 
@@ -1311,12 +1322,14 @@ fn check_callee_mode_safe(
     let def = ast.definition(first).unwrap_or(first);
     let dk = ast.decls.get(def).kind();
     let Some(fdata) = ast.decls.function(def) else {
-        checker.mode_memo.insert(first, ModeSafety::Dependent);
-        return Err(format!("callee `{qname}` has no function data"));
+        let why = format!("callee `{qname}` has no function data");
+        checker.mode_memo.insert(first, ModeSafety::Dependent(why.clone()));
+        return Err(why);
     };
     if fdata.spec.is_virtual() && !fdata.spec.is_final() {
-        checker.mode_memo.insert(first, ModeSafety::Dependent);
-        return Err(format!("virtual call to `{qname}` cannot be proved mode-independent"));
+        let why = format!("virtual call to `{qname}` cannot be proved mode-independent");
+        checker.mode_memo.insert(first, ModeSafety::Dependent(why.clone()));
+        return Err(why);
     }
 
     // Guard against recursion: if already visiting this function in the current
@@ -1404,8 +1417,8 @@ fn check_callee_mode_safe(
         Ok(()) if visiting.is_empty() => {
             checker.mode_memo.insert(first, ModeSafety::Safe);
         }
-        Err(_) => {
-            checker.mode_memo.insert(first, ModeSafety::Dependent);
+        Err(why) => {
+            checker.mode_memo.insert(first, ModeSafety::Dependent(why.clone()));
         }
         Ok(()) => {}
     }

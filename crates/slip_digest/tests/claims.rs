@@ -4299,3 +4299,262 @@ fn fr2_m2_non_manifest_fold_continues_past_pointer_conversions() {
         assert!(!fr2_is_proved(&outs[2 * i + 1]), "{c} false: {:?}", outs[2 * i + 1]);
     }
 }
+
+// ===========================================================================
+// WP-186 Fix Round 3 tests: WA1, WA2, SF-1, SF-2, N-b
+// ===========================================================================
+
+fn fr3_neutral(place: BytePlace, op: LogicalOp) -> TypedClaim {
+    TypedClaim { kind: ClaimKind::Neutral(op), place, assumed: vec![] }
+}
+
+fn fr3_layout_refused(out: &ClaimOutcome) -> bool {
+    matches!(
+        out,
+        ClaimOutcome::NotProved { reason: NotProvedReason::NotEvaluable { detail }, .. }
+            if detail.contains("layout not available to the fold")
+    )
+}
+
+fn fr3_kept_differs(out: &ClaimOutcome) -> bool {
+    matches!(out, ClaimOutcome::NotProved { reason: NotProvedReason::KeptTypeDiffers { .. }, .. })
+}
+
+/// `constant` claims on `return <e>;` bodies: one per expression.
+fn fr3_constants(prelude: &str, exprs: &[(&str, u64)]) -> Vec<ClaimOutcome> {
+    let mut src = String::from(prelude);
+    for (i, (e, _)) in exprs.iter().enumerate() {
+        let _ = writeln!(src, "unsigned long q{i}() {{ return {e}; }}");
+    }
+    let claims = exprs
+        .iter()
+        .enumerate()
+        .map(|(i, (e, v))| {
+            let needle = format!("q{i}() {{ return {e};");
+            let at = place_of(&src, &needle).lo as usize + needle.len() - e.len() - 1;
+            let p = BytePlace::new(b"t.cpp", at as u64, (at + e.len()) as u64);
+            fr2_constant(p, AssumedValue::Unsigned(*v))
+        })
+        .collect();
+    fr2_outcomes(&src, &Declared::none(), claims)
+}
+
+const FR3_LAYOUT_PRELUDE: &str = "struct S1 { int a; int b; };\nstruct S2 { int a; int b; };\n\
+    constexpr int s2c = sizeof(S2);\nstruct BF { int a : 3; int b : 30; };\nstruct E {};\n\
+    struct VB : virtual S2 {};\ntypedef int V4 __attribute__((vector_size(16)));\n\
+    template <class T> struct Id { using type = T; };\ntypedef S1 TS1;\ntypedef _BitInt(8) B8;\n\
+    extern S1 o1;\nextern S2 o2;\n";
+
+#[test]
+fn fr3_wa1_layout_the_bridge_cannot_supply_not_evaluable() {
+    // Every value is clang 19's on x86_64-unknown-linux-gnu (static_assert,
+    // `.build/impl-186-fr3/cpp/wa1.cpp`); Kiln's read-only fold answers 0
+    // for `sizeof` and 1 for `alignof` of each (K-new1).
+    let refused: &[(&str, u64)] = &[
+        ("sizeof(S1)", 8),
+        ("alignof(S1)", 4),
+        ("sizeof(TS1)", 8),
+        ("sizeof(Id<S1>::type)", 8),
+        ("sizeof(decltype(o1))", 8),
+        ("sizeof o1", 8),
+        ("sizeof(S1&)", 8),
+        ("sizeof(S1[3])", 24),
+        ("sizeof(BF)", 8),
+        ("sizeof(E)", 1),
+        ("sizeof(VB)", 16),
+        ("alignof(VB)", 8),
+        ("sizeof(_BitInt(8))", 1),
+        ("sizeof(B8)", 1),
+        ("sizeof(Id<_BitInt(8)>::type)", 1),
+        ("sizeof(_BitInt(65))", 16),
+        ("alignof(_BitInt(65))", 8),
+        ("sizeof(_BitInt(129))", 24),
+        ("sizeof(_BitInt(8)[3])", 3),
+        ("sizeof(V4)", 16),
+        ("alignof(V4)", 16),
+    ];
+    let outs = fr3_constants(FR3_LAYOUT_PRELUDE, refused);
+    for ((e, v), o) in refused.iter().zip(&outs) {
+        assert!(fr3_layout_refused(o), "{e} (clang {v}): {o:?}");
+    }
+    // Controls: layouts Sema computed, and types whose layout is the
+    // target's, stay Proved with clang's values.
+    let proved: &[(&str, u64)] = &[
+        ("sizeof(S2)", 8),
+        ("alignof(S2)", 4),
+        ("sizeof(Id<S2>::type)", 8),
+        ("sizeof(decltype(o2))", 8),
+        ("sizeof(S2&)", 8),
+        ("sizeof(S2[3])", 24),
+        ("sizeof(int[4])", 16),
+        ("sizeof(long double)", 16),
+        ("alignof(long double)", 16),
+        ("sizeof(__int128)", 16),
+        ("alignof(__int128)", 16),
+        ("sizeof(int&)", 4),
+        ("sizeof(int S1::*)", 8),
+        ("sizeof(void (S1::*)())", 16),
+        ("sizeof(o2.a)", 4),
+    ];
+    let outs = fr3_constants(FR3_LAYOUT_PRELUDE, proved);
+    for ((e, v), o) in proved.iter().zip(&outs) {
+        assert!(fr2_is_proved(o), "{e} (clang {v}): {o:?}");
+    }
+}
+
+#[test]
+fn fr3_wa1_conditions_and_layout_reading_builtins() {
+    // The reviewer's d06 (clang: every condition is true), plus the other
+    // layout readers. Uncached `S` and `_BitInt` are refused; the cached
+    // `U` and `int[4]` stay Proved.
+    let s = "struct S { int a; int b; };\nint f() { if (sizeof(S) == 8) return 1; return 2; }\n\
+             struct U { int a; int b; };\nconstexpr int us = sizeof(U);\nint h() { if (sizeof(U) == 8) return 1; return 2; }\n\
+             struct W { long a; char c; };\nint k() { return alignof(W) == 8 ? 1 : 2; }\n\
+             int m() { if (sizeof(int[4]) == 16) return 1; return 2; }\n\
+             int n() { if (sizeof(_BitInt(8)) == 1) return 1; return 2; }\n\
+             alignas(16) int av;\nint p() { if (alignof(av) == 16) return 1; return 2; }\n\
+             enum __attribute__((aligned(8))) EA : char { ea };\nint r() { if (alignof(EA) == 8) return 1; return 2; }\n\
+             typedef int I16 __attribute__((aligned(16)));\nint t() { if (alignof(I16) == 16) return 1; return 2; }\n\
+             int u() { if (__builtin_bit_cast(unsigned char, (_BitInt(8))1) == 1) return 1; return 2; }\n\
+             int v() { if (__builtin_bit_cast(unsigned, 1.0f) == 0x3f800000u) return 1; return 2; }\n\
+             enum EC : short { ec };\nint w() { if (alignof(EC) == 2) return 1; return 2; }\n";
+    let refused = [
+        "sizeof(S) == 8",
+        "alignof(W) == 8",
+        "sizeof(_BitInt(8)) == 1",
+        "alignof(av) == 16",
+        "alignof(EA) == 8",
+        "alignof(I16) == 16",
+        "__builtin_bit_cast(unsigned char, (_BitInt(8))1) == 1",
+    ];
+    let proved = [
+        "sizeof(U) == 8",
+        "sizeof(int[4]) == 16",
+        "__builtin_bit_cast(unsigned, 1.0f) == 0x3f800000u",
+        "alignof(EC) == 2",
+    ];
+    let claims = refused.iter().chain(&proved).map(|c| fr2_decided(place_of(s, c), true, vec![]));
+    let outs = fr2_outcomes(s, &Declared::none(), claims.collect());
+    for (c, o) in refused.iter().zip(&outs) {
+        assert!(fr3_layout_refused(o), "{c}: {o:?}");
+    }
+    for (c, o) in proved.iter().zip(&outs[refused.len()..]) {
+        assert!(fr2_is_proved(o), "{c}: {o:?}");
+    }
+}
+
+#[test]
+fn fr3_wa2_d02_kept_type_differs_refused() {
+    // The reviewer's d02. clang: `z()` gives 4294967295 (the kept `-1`
+    // would give -1), `d()` 0.5 (would give 0), `y()` and `w()` 1 (would
+    // give 5), `s()` 4 (would give 1).
+    let s = "constexpr bool K = true;\nint x5 = 5;\nlong long z() { long long r = K ? -1 : 1u; return r; }\n\
+             double d() { auto r = K ? 1 : 2.5; return r / 2; }\nint y() { int r = K && x5; return r; }\n\
+             int w() { int r = !K || x5; return r; }\nunsigned long s() { return sizeof(K ? 'a' : 1); }\n";
+    let outs = fr2_outcomes(
+        s,
+        &Declared::none(),
+        vec![
+            fr2_decided(nth_place_of(s, "K", 1), true, vec![]),
+            fr2_decided(nth_place_of(s, "K", 2), true, vec![]),
+            fr3_neutral(nth_place_of(s, "K", 3), LogicalOp::And),
+            fr3_neutral(place_of(s, "!K"), LogicalOp::Or),
+            fr2_decided(nth_place_of(s, "K", 5), true, vec![]),
+        ],
+    );
+    for (i, o) in outs.iter().enumerate() {
+        assert!(fr3_kept_differs(o), "d02 case {i}: {o:?}");
+    }
+}
+
+#[test]
+fn fr3_wa2_kept_operand_type_and_category() {
+    let s = "constexpr bool K = true;\nconstexpr bool NK = false;\nbool xb = true;\nint x = 5, y = 6;\n\
+             int* xp = &x;\nenum En { e0, e1 };\nEn xe = e1;\n\
+             struct C { int v; };\nC c1{1}, c2{2};\nC mk();\n\
+             int a1() { int r = K && xb; return r; }\nint a2() { if (NK || xb) return 1; return 2; }\n\
+             bool a3() { return K && xb; }\nint a4() { int r = K ? x : y; return r; }\n\
+             int a5() { int r = K ? x : 1; return r; }\nint a6() { int r = K ? 1 : 2; return r; }\n\
+             unsigned long a7() { return sizeof(K ? x : y); }\nint a8() { C r = K ? c1 : c2; return r.v; }\n\
+             unsigned long b1() { return sizeof(K && xb); }\nunsigned long b2() { return sizeof(K ? x : 1); }\n\
+             int b3() { C r = K ? c1 : mk(); return r.v; }\nint b4() { if (K && xp) return 1; return 2; }\n\
+             int b5() { if (NK || xe) return 1; return 2; }\n\
+             struct M { M(); M(const M&); M(M&&); };\nM b6() { M a, b; return K ? a : b; }\n\
+             struct Cv { operator int() const; };\nCv cv;\nint b7() { int r = K ? cv : 1; return r; }\n";
+    let at = |fname: &str, needle: &str| {
+        let lo = place_of(s, &format!("{fname}() ")).lo as usize;
+        let rel = lo + s[lo..].find(needle).unwrap();
+        BytePlace::new(b"t.cpp", rel as u64, (rel + needle.len()) as u64)
+    };
+    let claims = vec![
+        // Controls, Proved: the kept operand has the parent's type, and its
+        // category is the parent's or absorbed by the place.
+        fr3_neutral(at("a1", "K"), LogicalOp::And),
+        fr3_neutral(at("a2", "NK"), LogicalOp::Or),
+        fr3_neutral(at("a3", "K"), LogicalOp::And),
+        fr2_decided(at("a4", "K"), true, vec![]),
+        fr2_decided(at("a5", "K"), true, vec![]),
+        fr2_decided(at("a6", "K"), true, vec![]),
+        fr2_decided(at("a7", "K"), true, vec![]),
+        fr2_decided(at("a8", "K"), true, vec![]),
+        // Refused: same type, a category the place does not absorb ...
+        fr3_neutral(at("b1", "K"), LogicalOp::And),
+        fr2_decided(at("b2", "K"), true, vec![]),
+        fr2_decided(at("b3", "K"), true, vec![]),
+        // ... another type ...
+        fr3_neutral(at("b4", "K"), LogicalOp::And),
+        fr3_neutral(at("b5", "NK"), LogicalOp::Or),
+        // ... an implicitly movable `return` operand, a user conversion.
+        fr2_decided(at("b6", "K"), true, vec![]),
+        fr2_decided(at("b7", "K"), true, vec![]),
+    ];
+    let outs = fr2_outcomes(s, &Declared::none(), claims);
+    for (i, o) in outs[..8].iter().enumerate() {
+        assert!(fr2_is_proved(o), "control a{}: {o:?}", i + 1);
+    }
+    for (i, o) in outs[8..].iter().enumerate() {
+        assert!(fr3_kept_differs(o), "b{}: {o:?}", i + 1);
+    }
+}
+
+#[test]
+fn fr3_sf1_inline_namespace_overload_is_ambiguous() {
+    // `a::on` names both `a::v1::on(long)` (through the inline namespace)
+    // and `a::on(int)`; clang calls `a::on(int)` for `a::on(7)`.
+    let s = "namespace a { inline namespace v1 { bool on(long); } bool on(int); }\n\
+             int f() { if (a::on(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["a::on"]), vec![fr2_root_claim(s, "a::on(7)", 0, "a::on")])
+            .remove(0);
+    assert!(fr2_is_ambiguous(&out), "{out:?}");
+}
+
+#[test]
+fn fr3_sf2_orphan_duplicate_has_its_own_message() {
+    // Kiln's parentless `LValueToRValue` duplicate on `kb` (K-new2), in
+    // non-template code: the refusal must not say "inside a template".
+    let s = "constexpr unsigned kb = 5;\nconstexpr unsigned kc = 6;\nint g() { return kb < kc; }\n";
+    let out = fr2_outcomes(
+        s,
+        &Declared::none(),
+        vec![fr2_constant(nth_place_of(s, "kb", 1), AssumedValue::Unsigned(5))],
+    )
+    .remove(0);
+    let detail = fr2_detail(&out);
+    assert!(detail.contains("parentless duplicate"), "{out:?}");
+    assert!(!detail.contains("inside a template"), "{out:?}");
+}
+
+#[test]
+fn fr3_nb_bool_root_value_for_enum_with_bool_underlying_type() {
+    let s = "enum EB : bool { F, T };\nEB mode(int);\nint f() { if (mode(1) == T) return 1; return 2; }\n";
+    for v in [AssumedValue::Bool(true), AssumedValue::Signed(1)] {
+        let d = declared_with(vec![root_decl("mode", vec![AssumedValue::Signed(1)], v.clone())]);
+        let st =
+            root_site(place_of(s, "mode(1)"), "mode", vec![AssumedValue::Signed(1)], v.clone());
+        let out =
+            fr2_outcomes(s, &d, vec![fr2_decided(place_of(s, "mode(1) == T"), true, vec![st])])
+                .remove(0);
+        assert!(fr2_is_proved(&out), "{v:?}: {out:?}");
+    }
+}

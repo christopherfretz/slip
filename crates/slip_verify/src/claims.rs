@@ -198,6 +198,11 @@ pub enum NotProvedReason {
     /// Internal evaluator error (e.g. a caught panic inside Kiln's
     /// `Oven::try_fold`). Always fails closed as `NotProved`.
     InternalError { detail: String },
+    /// The part the claim keeps (the other operand of `&&`/`||`, the taken
+    /// branch of `?:`) does not have the type and value category of the
+    /// expression it replaces, as the place sees them (`spec/verify.md`
+    /// §11.5, `08` §9.2 rule 5; WP-186 FR3 WA2).
+    KeptTypeDiffers { detail: String },
 }
 
 impl fmt::Display for NotProvedReason {
@@ -217,6 +222,9 @@ impl fmt::Display for NotProvedReason {
                 write!(f, "macro `{macro_name}` in dropped extent")
             }
             NotProvedReason::InternalError { detail } => write!(f, "internal error: {detail}"),
+            NotProvedReason::KeptTypeDiffers { detail } => {
+                write!(f, "kept part differs in type or value category: {detail}")
+            }
         }
     }
 }

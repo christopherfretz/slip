@@ -8,10 +8,12 @@ use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, VarEvalState};
-use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
+use slip_kiln::kiln::ast::expr::{
+    BinaryOp, CastKind, ExprKind, ObjectKind, UnaryOp, ValueCategory,
+};
 use slip_kiln::kiln::ast::stmt::{IfKind, StmtKind};
-use slip_kiln::kiln::ast::types::Quals;
-use slip_kiln::kiln::ast::{DeclId, ExprId, StmtId};
+use slip_kiln::kiln::ast::types::{BuiltinType, FuncProto, Quals, TypeView};
+use slip_kiln::kiln::ast::{DeclId, ExprId, QualType, StmtId};
 use slip_kiln::kiln::pp::ExpFlags;
 use slip_model::claims::{AssumedValue, BytePlace, ClaimKind, LogicalOp, TypedClaim};
 use slip_model::declared::Declared;
@@ -50,9 +52,7 @@ pub fn check_claim(
     // instantiation/specialisation).
     if let Some(why) = checker.place_template_refusal(&claim.place) {
         return ClaimOutcome::NotProved {
-            reason: NotProvedReason::DisallowedShape {
-                detail: format!("claim place is inside a template ({})", why.describe()),
-            },
+            reason: NotProvedReason::DisallowedShape { detail: why.detail("claim place") },
             place: claim.place.clone(),
         };
     }
@@ -60,7 +60,7 @@ pub fn check_claim(
         if let Some(why) = checker.place_template_refusal(&site.place) {
             return ClaimOutcome::NotProved {
                 reason: NotProvedReason::DisallowedShape {
-                    detail: format!("assumed root site is inside a template ({})", why.describe()),
+                    detail: why.detail("assumed root site"),
                 },
                 place: site.place.clone(),
             };
@@ -71,9 +71,7 @@ pub fn check_claim(
         && let Some(why) = p.place_template_refusal(landed)
     {
         return ClaimOutcome::NotProved {
-            reason: NotProvedReason::DisallowedShape {
-                detail: format!("landed place is inside a template ({})", why.describe()),
-            },
+            reason: NotProvedReason::DisallowedShape { detail: why.detail("landed place") },
             place: landed.clone(),
         };
     }
@@ -381,6 +379,15 @@ fn check_neutral(
         };
     }
 
+    // FR3 WA2: the kept operand must be what the place saw in the operator's
+    // stead (type and value category, `08` §9.2 rule 5).
+    if let Some(detail) = kept_type_refusal(checker, op_parent, kept_expr) {
+        return ClaimOutcome::NotProved {
+            reason: NotProvedReason::KeptTypeDiffers { detail },
+            place: claim_place.clone(),
+        };
+    }
+
     // Macro check on dropped extent (the dropped operand + operator token).
     let kept_place = checker.expr_place(kept_expr);
     let mut dropped_ranges = vec![claim_place.clone()];
@@ -402,6 +409,340 @@ fn check_neutral(
     }
 
     ClaimOutcome::Proved(build_proved(kept_place, &used_roots, expr_to_report, config_deps))
+}
+
+/// The written node a `copy` of `e` carries: `e` without the implicit
+/// nodes the context put round it (conversions, temporaries, cleanups).
+///
+/// An implicit `CXXConstructExpr` (a class branch of `?:` copied to a
+/// prvalue) is peeled to its first argument. A user-defined conversion
+/// gives `Err`: its operand is an object of another type, which the
+/// written node would be after the edit.
+fn written_node(ast: &Ast, mut e: ExprId) -> Result<ExprId, String> {
+    for _ in 0..64 {
+        let kind = ast.exprs.get(e).kind();
+        if kind == ExprKind::ImplicitCastExpr
+            && matches!(
+                ast.exprs.cast_kind(e),
+                CastKind::UserDefinedConversion | CastKind::ConstructorConversion
+            )
+        {
+            return Err(
+                "the kept operand reaches its type through a user-defined conversion, which the edit would drop"
+                    .to_owned(),
+            );
+        }
+        let implicit = matches!(
+            kind,
+            ExprKind::ImplicitCastExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::CXXConstructExpr
+        );
+        match ast.exprs.first_child(e, &ast.lists) {
+            Some(inner) if implicit => e = inner,
+            _ => break,
+        }
+    }
+    Ok(e)
+}
+
+/// A scalar type ([basic.types.general]/9): arithmetic, enumeration,
+/// pointer, pointer to member, `std::nullptr_t`.
+fn is_scalar_type(ast: &Ast, q: QualType) -> bool {
+    match ast.types.canonical_view(q) {
+        TypeView::Builtin(b) => {
+            !matches!(b, BuiltinType::Void)
+                && (b == BuiltinType::NullPtr || ast.types.is_arithmetic(q))
+        }
+        TypeView::BitInt { .. }
+        | TypeView::Enum(_)
+        | TypeView::Pointer(_)
+        | TypeView::MemberPointer { .. } => true,
+        _ => false,
+    }
+}
+
+/// `q` without its cv-qualifiers, canonical.
+fn unqualified(ast: &Ast, q: QualType) -> QualType {
+    QualType::unqual(ast.types.canonical(q).ty())
+}
+
+/// The parent of `e` past any parentheses (transparent for type and value
+/// category, [expr.prim.paren]) and the node directly under it.
+fn parent_past_parens(checker: &Checker<'_>, e: ExprId) -> (ExprId, Option<ParentNode>) {
+    let ast = checker.unit.ast;
+    let mut cur = e;
+    for _ in 0..64 {
+        match checker.expr_parent.get(&cur).copied() {
+            Some(ParentNode::Expr(p)) if ast.exprs.get(p).kind() == ExprKind::ParenExpr => cur = p,
+            other => return (cur, other),
+        }
+    }
+    (cur, None)
+}
+
+/// Whether a scalar glvalue landing where the prvalue `p` stands is read by
+/// the lvalue-to-rvalue conversion and then treated exactly as `p` was: the
+/// place takes a prvalue ([`08` §4.3, §9.2 rule 5]). A positive list of
+/// places; anything else (a call argument, a reference binding, an
+/// initialiser of a deduced type, an operand of `sizeof`, a branch of an
+/// enclosing `?:` whose value category would change) is not one.
+fn place_takes_prvalue(checker: &Checker<'_>, p: ExprId) -> bool {
+    let ast = checker.unit.ast;
+    let mut cur = p;
+    for _ in 0..64 {
+        let (top, parent) = parent_past_parens(checker, cur);
+        match parent {
+            Some(ParentNode::Expr(q)) => {
+                let k = ast.exprs.get(q).kind();
+                match k {
+                    // A conversion of the prvalue: the landed glvalue is
+                    // converted the same way after its lvalue-to-rvalue
+                    // conversion.
+                    ExprKind::ImplicitCastExpr
+                        if matches!(
+                            ast.exprs.cast_kind(q),
+                            CastKind::NoOp
+                                | CastKind::IntegralCast
+                                | CastKind::IntegralToBoolean
+                                | CastKind::IntegralToFloating
+                                | CastKind::FloatingToIntegral
+                                | CastKind::FloatingToBoolean
+                                | CastKind::FloatingCast
+                                | CastKind::PointerToBoolean
+                                | CastKind::MemberPointerToBoolean
+                        ) =>
+                    {
+                        cur = q;
+                    }
+                    ExprKind::BinaryOperator => {
+                        return !matches!(
+                            ast.exprs.binary_op(q),
+                            BinaryOp::Comma | BinaryOp::PtrMemD | BinaryOp::PtrMemI
+                        );
+                    }
+                    ExprKind::UnaryOperator => {
+                        return matches!(
+                            ast.exprs.unary_op(q),
+                            UnaryOp::Plus | UnaryOp::Minus | UnaryOp::Not | UnaryOp::LNot
+                        );
+                    }
+                    ExprKind::ConditionalOperator => {
+                        return ast.exprs.first_child(q, &ast.lists) == Some(top);
+                    }
+                    _ => return false,
+                }
+            }
+            Some(ParentNode::Stmt(s)) => {
+                return match ast.stmts.get(s).kind() {
+                    StmtKind::IfStmt => ast.stmts.if_data(s).cond == Some(top),
+                    StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                        ast.stmts.loop_data(s).cond == Some(top)
+                    }
+                    StmtKind::SwitchStmt => ast.stmts.switch_data(s).cond == top,
+                    StmtKind::ReturnStmt => returning_function(checker, s, top)
+                        .and_then(|f| ast.decls.get(f).ty())
+                        .and_then(|fty| ast.types.proto(fty).map(FuncProto::ret))
+                        .is_some_and(|ret| fixed_object_type(ast, ret)),
+                    StmtKind::DeclStmt => ast
+                        .lists
+                        .iter::<DeclId>(ast.stmts.decl_stmt_decls(s))
+                        .find(|&d| {
+                            ast.decls.get(d).kind() == DeclKind::Var
+                                && ast.decls.var(d).and_then(|v| v.init) == Some(top)
+                        })
+                        .and_then(|d| ast.decls.get(d).ty())
+                        .is_some_and(|ty| fixed_object_type(ast, ty)),
+                    _ => false,
+                };
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
+/// The function whose body holds `ret` (a `return` statement whose value is
+/// `value`): the declaration the index walked `value` from, and only if the
+/// outermost statement above `ret` is that function's body (so never the
+/// enclosing function of a lambda's `return`).
+fn returning_function(checker: &Checker<'_>, ret: StmtId, value: ExprId) -> Option<DeclId> {
+    let ast = checker.unit.ast;
+    let f = *checker.expr_enclosing_decl.get(&value)?;
+    let def = ast.definition(f).unwrap_or(f);
+    let body = ast.decls.function(def)?.body?;
+    let mut s = ret;
+    for _ in 0..4096 {
+        match checker.stmt_parent.get(&s) {
+            Some(&p) => s = p,
+            None => return (s == body).then_some(def),
+        }
+    }
+    None
+}
+
+/// A declared type that does not depend on the initialiser or returned
+/// expression (no placeholder anywhere in its sugar: `auto`,
+/// `decltype(auto)`, a deduced class template) and is not a reference.
+fn fixed_object_type(ast: &Ast, q: QualType) -> bool {
+    if matches!(ast.types.canonical_view(q), TypeView::LValueRef(_) | TypeView::RValueRef(_)) {
+        return false;
+    }
+    let mut x = q;
+    for _ in 0..64 {
+        if ast.types.is_canonical(x.ty()) {
+            return true;
+        }
+        if matches!(
+            ast.types.view(x.ty()),
+            TypeView::Auto { .. } | TypeView::DeducedTemplateSpecialization { .. }
+        ) {
+            return false;
+        }
+        let next = ast.types.desugar_once(x);
+        if next == x {
+            return false;
+        }
+        x = next;
+    }
+    false
+}
+
+/// FR3 WA2 (`spec/verify.md` §11.5): why the kept operand `kept` (a child of
+/// `parent` as the tree holds it) may not stand where `parent` stood, or
+/// `None` if it may. The written kept node must have `parent`'s type and
+/// value category as the place sees them (`08` §9.2 rule 5): equal, except
+/// that for a scalar the lvalue-to-rvalue conversion is absorbed where
+/// `parent` is directly under one, or where `parent` is a prvalue and the
+/// place takes a prvalue ([`place_takes_prvalue`]). No other conversion is
+/// absorbed: a kept `int` for a `bool` `&&`, or a branch of a `?:` before the
+/// usual arithmetic conversions, is refused.
+fn kept_type_refusal(checker: &Checker<'_>, parent: ExprId, kept: ExprId) -> Option<String> {
+    let ast = checker.unit.ast;
+    let k = match written_node(ast, kept) {
+        Ok(k) => k,
+        Err(why) => return Some(why),
+    };
+    if let Some(why) = kept_category_refusal(checker, parent, k) {
+        return Some(why);
+    }
+    // A `return`, `co_return` or `throw` operand that becomes a (possibly
+    // parenthesized) id-expression may be implicitly moved
+    // ([class.copy.elision]/3; C++23 makes it an xvalue): the place sees
+    // another value category than the tree holds. Admitted only for a
+    // scalar returned by value from the function whose body holds the
+    // `return`.
+    if ast.exprs.get(super::layout::skip_parens(ast, k)).kind() == ExprKind::DeclRefExpr {
+        return implicit_move_refusal(checker, parent, ast.exprs.get(k).ty());
+    }
+    None
+}
+
+/// [`kept_type_refusal`] for the written kept node `k`: type, value
+/// category and bit-field-ness.
+fn kept_category_refusal(checker: &Checker<'_>, parent: ExprId, k: ExprId) -> Option<String> {
+    let ast = checker.unit.ast;
+    let pn = ast.exprs.get(parent);
+    let kn = ast.exprs.get(k);
+    let (pty, kty) = (pn.ty(), kn.ty());
+    let (pcat, kcat) = (pn.value_category(), kn.value_category());
+    let (pbf, kbf) =
+        (pn.object_kind() == ObjectKind::BitField, kn.object_kind() == ObjectKind::BitField);
+    let show = |q: QualType, c: ValueCategory| format!("{} {c:?}", type_display(ast, q));
+    if ast.types.canonical(pty) == ast.types.canonical(kty) && pcat == kcat && pbf == kbf {
+        return None;
+    }
+    let scalar = is_scalar_type(ast, pty) && is_scalar_type(ast, kty);
+    if scalar && unqualified(ast, pty) == unqualified(ast, kty) {
+        // (a) the replaced node is a glvalue directly under an
+        //     lvalue-to-rvalue conversion: the place reads whatever lands.
+        let (_, above) = parent_past_parens(checker, parent);
+        let under_l2r = pcat.is_glvalue()
+            && matches!(above, Some(ParentNode::Expr(c))
+                if ast.exprs.get(c).kind() == ExprKind::ImplicitCastExpr
+                    && ast.exprs.cast_kind(c) == CastKind::LValueToRValue);
+        if under_l2r {
+            return None;
+        }
+        // (b) the replaced node is a prvalue and the place takes one.
+        if pcat == ValueCategory::PRValue
+            && kcat.is_glvalue()
+            && place_takes_prvalue(checker, parent)
+        {
+            return None;
+        }
+        return Some(format!(
+            "the kept operand is {} where the replaced expression is {}: the value category differs and the place does not absorb it",
+            show(kty, kcat),
+            show(pty, pcat)
+        ));
+    }
+    if ast.types.canonical(pty) == ast.types.canonical(kty) && pcat == kcat {
+        return Some(format!(
+            "the kept operand is {}a bit-field where the replaced expression is {}one",
+            if kbf { "" } else { "not " },
+            if pbf { "" } else { "not " }
+        ));
+    }
+    Some(format!(
+        "the kept operand is {} where the replaced expression is {}",
+        show(kty, kcat),
+        show(pty, pcat)
+    ))
+}
+
+/// Why an id-expression landing where `parent` stands may be treated as
+/// another value category by the `return`, `co_return` or `throw` it
+/// becomes the operand of (`None` if it is not such an operand, or is a
+/// scalar returned by value, where a move and a copy are the same).
+fn implicit_move_refusal(checker: &Checker<'_>, parent: ExprId, kty: QualType) -> Option<String> {
+    let ast = checker.unit.ast;
+    let mut cur = parent;
+    for _ in 0..64 {
+        match checker.expr_parent.get(&cur).copied() {
+            Some(ParentNode::Expr(q)) => match ast.exprs.get(q).kind() {
+                ExprKind::ParenExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::ConstantExpr => cur = q,
+                ExprKind::CXXThrowExpr => {
+                    return Some(
+                        "the kept operand is an id-expression that would be the operand of a `throw`, which may move it ([class.copy.elision]/3)"
+                            .to_owned(),
+                    );
+                }
+                _ => return None,
+            },
+            Some(ParentNode::Stmt(s)) => {
+                return match ast.stmts.get(s).kind() {
+                    StmtKind::ReturnStmt => {
+                        let by_value_scalar = is_scalar_type(ast, kty)
+                            && returning_function(checker, s, cur)
+                                .and_then(|f| ast.decls.get(f).ty())
+                                .and_then(|fty| ast.types.proto(fty).map(FuncProto::ret))
+                                .is_some_and(|ret| fixed_object_type(ast, ret));
+                        (!by_value_scalar).then(|| {
+                            "the kept operand is an id-expression that would be the operand of a `return`, which may move it ([class.copy.elision]/3)"
+                                .to_owned()
+                        })
+                    }
+                    StmtKind::CoreturnStmt => Some(
+                        "the kept operand is an id-expression that would be the operand of a `co_return`, which may move it ([class.copy.elision]/3)"
+                            .to_owned(),
+                    ),
+                    _ => None,
+                };
+            }
+            None => return None,
+        }
+    }
+    Some("the place of the kept operand is nested too deeply to classify".to_owned())
 }
 
 fn find_logical_parent(checker: &Checker<'_>, mut e: ExprId) -> Option<(ExprId, ExprId)> {
@@ -464,6 +805,10 @@ fn check_decided(
     };
 
     let ast = checker.unit.ast;
+    let cond_op = match parent {
+        DecidedParent::CondOp(op_e) => Some(op_e),
+        _ => None,
+    };
     // Validate allowed construct shape & claimed boolean direction.
     #[allow(clippy::type_complexity)]
     let (kept_place, taken_stmt, untaken_stmt, taken_expr, untaken_expr, dropped_ranges): (
@@ -743,6 +1088,17 @@ fn check_decided(
     if let Some(coro) = find_coroutine_in_expr(ast, cond_expr) {
         return ClaimOutcome::NotProved {
             reason: NotProvedReason::CoroutineInDroppedPart { kind: coro },
+            place: claim_place.clone(),
+        };
+    }
+
+    // FR3 WA2: the taken branch of a conditional expression must be what
+    // the place saw in the conditional's stead (`08` §9.2 rule 5).
+    if let (Some(op_e), Some(taken)) = (cond_op, taken_expr)
+        && let Some(detail) = kept_type_refusal(checker, op_e, taken)
+    {
+        return ClaimOutcome::NotProved {
+            reason: NotProvedReason::KeptTypeDiffers { detail },
             place: claim_place.clone(),
         };
     }
