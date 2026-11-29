@@ -5195,8 +5195,28 @@ fn wp191_fr4_sld1_what_is_refused() {
                 "add={add}: the user guide's specialization: {k5:#?}"
             );
         });
+        // A value-dependent explicit-specifier that is not type-dependent
+        // is a source too (`sizeof` is a `size_t` whatever `T` is). Clang
+        // 19 (`.build/impl-191-fr4/clang/t_sld1_vdep*.cpp`): `z1` is
+        // `Z<W<a::X>>` without `ADD` and `Z<a::X>` with it; `z2` likewise.
+        let src = format!("{}{SLD1_PRE}{SLD1_VDEP_SRC}", if add { "#define ADD\n" } else { "" });
+        let name = if add { "wp191_fr4_sld1_vdep_add" } else { "wp191_fr4_sld1_vdep" };
+        with_unit(name, &src, |u| {
+            let mut toks: Vec<String> = sld1_entries(u, &src).into_iter().map(|t| t.0).collect();
+            toks.sort_unstable();
+            assert_eq!(toks, ["z1", "z2"], "add={add}");
+        });
     }
 }
+
+const SLD1_VDEP_SRC: &str = r"template <class T> struct Z {
+  constexpr Z(T) {}
+  constexpr explicit(sizeof(char[(T{} == T{}) ? 1 : 2]) == 1) Z(W<T>) {}
+};
+Z z1 = W<a::X>{};
+template <class T> using ZA = Z<T>;
+ZA z2 = W<a::X>{};
+";
 
 const SLD1_LITERAL_SRC: &str = r"template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
 template <class U> explicit(false) G(U*) -> G<long>;
