@@ -1943,23 +1943,32 @@ no `RelaxedUnit` is emitted.
     (`bit 0 = REF_REWRITTEN`, `bit 1 = REF_REVERSED`), never `how` or
     `found_at_definition`. Rows are sorted and deduplicated; `rows` counts
     distinct rows of kind `1` or `2`.
-  - `scoped` per element of `elems` (MF1):
-    - In the post-image (step 1): `2` if the entity is a member of a
-      destination (`matched`) namespace of a used namespace rule (or nested in
-      one) — covering both movers and existing destination members (WA2); `1`
-      if it is a member of an unmoved source-only (`produced`) namespace or of
-      an enclosing namespace (including the global namespace); `0` otherwise.
+  - `scoped` per element of `elems` (MF1; WP-189 FR2). The site's **context
+    moved** when the outermost entity enclosing the site below a namespace (a
+    template or a class, its specialisations mapped to their template), or the
+    innermost enclosing namespace when there is none, has a mapped key in
+    `RelaxScope::moved_keys`; a site whose context the walk cannot key, or a
+    local one, has not moved (fail closed).
+    - In the post-image (step 1): for a member of a destination (`matched`)
+      namespace of a used namespace rule (or nested in one), covering both
+      movers and existing destination members (WA2), `2` when the site's
+      context moved and `4` otherwise; `3` for a member of a source-only
+      (`produced`) namespace (it does not move); `1` for a member of an
+      enclosing namespace (including the global namespace); `0` otherwise.
     - In the pre-image (step 4): for a member of a source (`produced`)
-      namespace of a used namespace rule (or nested in one), `2` **only** when
-      the entity is owned (not read-only) in pre **and** actually moved into a
-      destination namespace in post (`RelaxScope::moved_keys`: owned, not
-      `existing`, mapped key distinct from unmapped key `U(e)`, and not
-      remaining unmoved in a source namespace in post); a non-moving source
-      member (read-only dependency member OR owned-but-pinned/unmoved/existing)
-      gets `1` so it requires `hider` in the post-image and is refused when
-      unhidden (WA1). A destination-only namespace member disappearing from pre
-      gets `1`. Outside target namespaces, `1` for an enclosing namespace
-      (including the global namespace) and `0` otherwise.
+      namespace of a used namespace rule (or nested in one) that is owned (not
+      read-only) in pre **and** actually moved into a destination namespace in
+      post (`RelaxScope::moved_keys`: owned, not `existing`, mapped key
+      distinct from unmapped key `U(e)`, and not remaining unmoved in a source
+      namespace in post), `2` when the site's context moved and `4` otherwise
+      (a stayer that loses a mover, WA-S); any other member of a source
+      namespace (read-only dependency member OR owned-but-pinned/unmoved), and
+      a destination member present in pre, gets `3`. Outside target
+      namespaces, `1` for an enclosing namespace (including the global
+      namespace) and `0` otherwise.
+    - Condition 2 (`spec/verify.md` §4 step 2r) passes `2`; `1` only with
+      `hider` in the lacking image; `3` only under the main-file exemption;
+      never `0` or `4`.
   - `hider` is `true` iff some used namespace rule's namespace on the site's
     lexical chain (stopping at the first scope that declares a visible
     non-hidden-friend declaration of the site's name before the site in TU

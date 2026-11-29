@@ -5208,13 +5208,15 @@ fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
 ///    owned `hdr.h` moves `g(T)` from `legacy` to `acme` -> `VerdictKind::Mismatch`.
 /// 2. Owned-but-pinned `pin.h` keeps `legacy::f(int)` in `legacy` while owned
 ///    `hdr.h` moves `g(T)` to `acme` -> `VerdictKind::Mismatch`.
-/// 3. Honest moving-member control (`own.h` moves `legacy::f(M)` -> `acme::f(M)`,
-///    read-only stayer in `dep.h` loses it) -> `VerdictKind::Verified` with
-///    `pattern_accepted` note.
+/// 3. A read-only stayer in `dep.h` loses a mover (`own.h` moves
+///    `legacy::f(M)` -> `acme::f(M)`): FR1 accepted it, WP-189 FR2 MF2 (WA-S)
+///    refuses it, since the stayer's context did not move and an instantiation
+///    outside the run (a `T` convertible to `M`) would lose `f(M)` ->
+///    `VerdictKind::Mismatch`.
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "end-to-end WA1 read-only, owned-pinned, and honest moving-member verify_job cases"
+    reason = "end-to-end WA1 read-only, owned-pinned, and stayer-loses-mover verify_job cases"
 )]
 fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
     // (1) Read-only source member (WA1 `a2.cpp` shape) -> Mismatch.
@@ -5298,7 +5300,7 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
         );
     }
 
-    // (3) Honest moving-member control -> Verified (zero over-refusal).
+    // (3) Stayer loses a mover -> Mismatch (WP-189 FR2 MF2).
     {
         let dep = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n\
                    namespace legacy { template <class T> int stayer(T t) { return f(t); } }\n";
@@ -5332,8 +5334,8 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
         v.validate().unwrap();
         assert_eq!(
             kind(&v),
-            VerdictKind::Verified,
-            "honest moving member lost by stayer must verify end-to-end"
+            VerdictKind::Mismatch,
+            "a stayer that loses a mover must be refused end-to-end (MF2)"
         );
     }
 }

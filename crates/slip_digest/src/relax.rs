@@ -1439,6 +1439,18 @@ fn finalize_set_site(
     specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
 ) -> Option<(RelaxedSite, Vec<Vec<u8>>)> {
     let payload = payload_digest(strict_payload);
+    // The site's context (WP-189 FR2 MF2): a rule-namespace member passes only
+    // where the site itself moved.
+    let site_enclosing = match join {
+        SetJoin::Pattern { entries, .. } => {
+            entries.first().and_then(|&(_, id)| w.ast.written_refs.get(id).enclosing)
+        }
+        SetJoin::NonOverloadable { enclosing, .. } | SetJoin::ConstraintSpine { enclosing, .. } => {
+            *enclosing
+        }
+        SetJoin::NotSite | SetJoin::NotAdmitted => None,
+    };
+    let ctx_moved = rule_scope.site_context_moved(w, site_enclosing);
     let mut elems: Vec<SetElem> = Vec::with_capacity(decls.len());
     for &d in decls {
         let mut one = Stream::new();
@@ -1449,7 +1461,7 @@ fn finalize_set_site(
         }
         let ref_bytes = one.as_bytes().to_vec();
         let key = extract_unit_key(&ref_bytes);
-        let scoped = rule_scope.scoped_of_entity(w, d, key);
+        let scoped = rule_scope.scoped_of_entity(w, d, key, ctx_moved);
         elems.push(SetElem { ref_bytes, key, scoped });
     }
     elems.sort_by(|a, b| a.ref_bytes.cmp(&b.ref_bytes));

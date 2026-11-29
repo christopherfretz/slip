@@ -32,6 +32,20 @@ use crate::walk::Walk;
 /// Maximum scope-chain climb depth (bounded against any malformed cyclic AST).
 const CHAIN_LIMIT: usize = 4096;
 
+/// `scoped` of an element unrelated to every used namespace rule: never passes.
+pub(crate) const SCOPED_UNRELATED: u64 = slip_model::relaxed::SCOPED_UNRELATED;
+/// `scoped` of a member of a namespace enclosing a rule's namespace: passes
+/// with `hider` in the image that lacks it.
+pub(crate) const SCOPED_ENCLOSING: u64 = slip_model::relaxed::SCOPED_ENCLOSING;
+/// `scoped` of a rule-namespace member at a site whose context moved: passes.
+pub(crate) const SCOPED_RULE: u64 = slip_model::relaxed::SCOPED_RULE;
+/// `scoped` of a rule-namespace member that does not move (WP-189 FR2 MF1):
+/// passes only when the pre-image held it at a main-file site (MF3).
+pub(crate) const SCOPED_NON_MOVING: u64 = slip_model::relaxed::SCOPED_NON_MOVING;
+/// `scoped` of a rule-namespace member at a site whose context did not move
+/// (WP-189 FR2 MF2): never passes.
+pub(crate) const SCOPED_STAYER: u64 = slip_model::relaxed::SCOPED_STAYER;
+
 /// Used-namespace-rule scope carried from the post-image walk (step 1) to the
 /// pre-image walk (step 4) (`m4-trusted-base-gaps.md` §3.1; WP-189).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -712,32 +726,42 @@ impl RuleScope {
         (in_dest, in_source)
     }
 
-    /// Computes `scoped` (`0`, `1`, or `2`) for entity `decl`
-    /// (`m4-trusted-base-gaps.md` §3.1; WP-189 FR1 MF1):
-    /// - `2`:
-    ///   - in the post-image (step 1): member of a destination (`matched`)
-    ///     namespace of a used rule (or nested in one) — movers and existing
-    ///     destination members (WA2);
-    ///   - in the pre-image (step 4): member of a source (`produced`) namespace
-    ///     of a used rule (or nested in one) that is **owned** (not read-only)
-    ///     AND **actually moved** into a destination namespace in post
-    ///     (`moved_keys`).
-    /// - `1`:
-    ///   - a non-moving member of a source namespace (read-only OR
-    ///     owned-but-pinned/unmoved in post; MF1 / WA1);
-    ///   - a member of a destination-only namespace disappearing from pre;
-    ///   - a member of a namespace (through classes and inline namespaces)
-    ///     that encloses a rule's namespace (the global namespace always does
-    ///     when at least one namespace rule is used);
-    /// - `0`: unrelated (or no namespace rule is used).
+    /// Computes `scoped` for entity `decl` at a site whose context moved
+    /// (`ctx_moved`, [`Self::site_context_moved`]) or did not
+    /// (`m4-trusted-base-gaps.md` §3.1; WP-189 FR1 MF1, FR2 MF1/MF2):
+    /// - [`SCOPED_RULE`] (`2`, passes): the site's context moved, and
+    ///   - in the post-image (step 1): `decl` is a member of a destination
+    ///     (`matched`) namespace of a used rule (or nested in one) — movers and
+    ///     existing destination members (WA2);
+    ///   - in the pre-image (step 4): `decl` is a member of a source
+    ///     (`produced`) namespace of a used rule (or nested in one) that is
+    ///     **owned** (not read-only) AND **actually moved** into a destination
+    ///     namespace in post (`moved_keys`).
+    /// - [`SCOPED_STAYER`] (`4`, never passes): as `2`, but the site's context
+    ///   did not move (WA-S: a stayer that loses or gains a rule-namespace
+    ///   member; ADL is no argument, an `int` converted to a moved class finds
+    ///   nothing by ADL).
+    /// - [`SCOPED_NON_MOVING`] (`3`, passes only when lost at a main-file site,
+    ///   `spec/verify.md` §4 step 2r): a member of a source namespace that does
+    ///   not move (read-only, or owned but pinned/unmoved in post; MF1 / WA1 /
+    ///   WA-H), or, in the pre-image, a member of a destination namespace
+    ///   (an existing destination member, which does not move either). No
+    ///   `hider` makes it pass: the hider says the chain stopped at a rule
+    ///   namespace, not that the member is still reachable.
+    /// - [`SCOPED_ENCLOSING`] (`1`, passes with `hider` in the lacking image): a
+    ///   member of a namespace (through classes and inline namespaces) that
+    ///   encloses a rule's namespace (the global namespace always does when at
+    ///   least one namespace rule is used);
+    /// - [`SCOPED_UNRELATED`] (`0`): unrelated (or no namespace rule is used).
     pub(crate) fn scoped_of_entity(
         &self,
         w: &mut Walk<'_>,
         decl: DeclId,
         elem_key: Option<Digest>,
+        ctx_moved: bool,
     ) -> u64 {
         if !self.has_used_ns_rule {
-            return 0;
+            return SCOPED_UNRELATED;
         }
         let ast = w.ast;
         let rules = w.rules;
@@ -745,15 +769,16 @@ impl RuleScope {
         // Climb from `e`'s semantic `ctx` through classes/enums/linkage specs to
         // its innermost enclosing namespace (or `None` for the global namespace).
         let innermost_ns = semantic_enclosing_namespace(ast, e);
+        let rule_member = if ctx_moved { SCOPED_RULE } else { SCOPED_STAYER };
 
         if let Some(ns) = innermost_ns {
             let (in_dest, in_source) = self.ns_dest_source(ast, rules, ns);
             if self.is_post {
                 if in_dest {
-                    return 2;
+                    return rule_member;
                 }
                 if in_source {
-                    return 1;
+                    return SCOPED_NON_MOVING;
                 }
             } else {
                 if in_source {
@@ -765,10 +790,14 @@ impl RuleScope {
                         ok
                     };
                     let moved_in_post = elem_key.is_some_and(|k| self.moved_keys.contains(&k));
-                    return if owned_in_pre && moved_in_post { 2 } else { 1 };
+                    return if owned_in_pre && moved_in_post {
+                        rule_member
+                    } else {
+                        SCOPED_NON_MOVING
+                    };
                 }
                 if in_dest {
-                    return 1;
+                    return SCOPED_NON_MOVING;
                 }
             }
         }
@@ -788,11 +817,67 @@ impl RuleScope {
 
         match non_inline {
             // The global namespace always encloses every rule's namespace.
-            None => 1,
-            Some(ns) => u64::from(
-                namespace_keys(ast, rules, ns).iter().any(|k| self.enclosing_keys.contains(k)),
-            ),
+            None => SCOPED_ENCLOSING,
+            Some(ns) => {
+                if namespace_keys(ast, rules, ns).iter().any(|k| self.enclosing_keys.contains(k)) {
+                    SCOPED_ENCLOSING
+                } else {
+                    SCOPED_UNRELATED
+                }
+            }
         }
+    }
+
+    /// Whether the context of a site moved (WP-189 FR2 MF2): the outermost
+    /// entity enclosing the site below its namespace (from `enclosing`, the
+    /// site's written-reference `enclosing` declaration, climbing semantic
+    /// contexts through classes, functions and lambdas; a pattern stands for
+    /// its template, and a specialisation its template) has its key in
+    /// `moved_keys`, which holds the
+    /// namespace-level movers (a member moves with its class). Fails closed
+    /// (`false`) when no entity encloses the site, or its key cannot be
+    /// formed.
+    pub(crate) fn site_context_moved(&self, w: &mut Walk<'_>, enclosing: Option<DeclId>) -> bool {
+        if !self.has_used_ns_rule {
+            return false;
+        }
+        let ast = w.ast;
+        let mut outer: Option<DeclId> = None;
+        let mut cur = enclosing;
+        for _ in 0..CHAIN_LIMIT {
+            let Some(d) = cur else { return false };
+            let kind = ast.decls.get(d).kind();
+            if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+                let Some(o) = outer else { return false };
+                // A specialisation (explicit or partial) moves with its
+                // template.
+                let mut e = w.entity(o);
+                if let Some((_, si)) = ast.spec_info(e) {
+                    e = w.entity(si.template);
+                } else if let Some((_, pi)) = ast.partial_spec_info(e) {
+                    e = w.entity(pi.template);
+                }
+                if w.is_local(e) {
+                    return false;
+                }
+                return matches!(
+                    w.key(e),
+                    KeyRes::Key { id, cause: None, .. } if self.moved_keys.contains(&id)
+                );
+            }
+            if matches!(
+                info(kind).role,
+                Role::Entity(k)
+                    if !matches!(
+                        k,
+                        KeyKind::Namespace | KeyKind::UsingDeclaration | KeyKind::UsingShadow
+                    )
+            ) {
+                outer = Some(d);
+            }
+            cur = ast.decls.get(d).ctx();
+        }
+        false
     }
 
     fn is_dest_namespace(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {

@@ -26,7 +26,9 @@ use slip_model::formats::content_id;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
-use slip_model::relaxed::Accepted;
+use slip_model::relaxed::{
+    Accepted, SCOPED_ENCLOSING, SCOPED_NON_MOVING, SCOPED_STAYER, SCOPED_UNRELATED,
+};
 use slip_model::result::State as ResultState;
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Phase, Shard, Status};
@@ -723,9 +725,13 @@ fn s6_2_call_set_grows_accepted() {
 
 /// §6.2 `stayer-loses-mover`: a dependency's template saw an owned operator
 /// declared before it in `legacy`; when the owned operator moves to `acme`,
-/// the stayer template loses that mover from its `oper_lookups` set -> accepted!
+/// the stayer template loses that mover from its `oper_lookups` set. The
+/// stayer's context did not move, so the mover is `scoped` 4 and the pair is
+/// refused (WP-189 FR2 MF2, WA-S): an instantiation outside the run whose
+/// argument converts to `Mover` (no ADL into `legacy`/`acme`) bound the mover
+/// before and binds nothing after.
 #[test]
-fn s6_2_stayer_loses_mover_accepted() {
+fn s6_2_stayer_loses_mover_refused() {
     let dep_h = r"
         namespace dep {
             struct Num { int v; };
@@ -767,9 +773,26 @@ fn s6_2_stayer_loses_mover_accepted() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert!(res.findings().is_empty(), "findings: {:?}", res.findings());
-    assert_eq!(res.accepted().len(), 1, "stayer template must be accepted");
-    assert!(res.accepted()[0].changed[0].rows >= 1);
+    let stayer =
+        res.post_out.names.iter().find(|(_, n)| n.contains("add_twice")).expect("stayer key").0;
+    assert!(
+        res.findings().iter().any(|f| f.kind == FindingKind::Changed && f.key == Some(stayer)),
+        "a stayer that loses a mover must be refused (MF2): {:?}",
+        res.findings()
+    );
+    assert!(res.accepted().is_empty(), "stayer template must not be accepted");
+    let pre_site = res
+        .pre_out
+        .relaxed
+        .iter()
+        .find(|u| u.key == stayer)
+        .and_then(|u| u.sites.first())
+        .expect("pre stayer site");
+    assert!(
+        pre_site.elems.iter().any(|e| e.scoped == SCOPED_STAYER),
+        "the lost mover is scoped 4 at a stayer site: {:?}",
+        pre_site.elems
+    );
 }
 
 /// §6.2 `selection-changes-signature` and `selection-changes-body`:
@@ -2418,17 +2441,27 @@ fn stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule() {
 
 /// Condition-2 census helper test: verifies that our suite exercises every
 /// condition-2 refusal axis (`scoped == 0`, `scoped == 1` with `hider == false`,
-/// `created`, and `non_overloadable` admitted vs refused) and prints the census
+/// `scoped == 3` with and without a hider (WP-189 FR2 MF1, WA-H), `scoped == 4`
+/// (FR2 MF2, WA-S), `created`, and `non_overloadable` admitted vs refused) and
+/// prints the census
 /// breakdown cleanly when run with `--nocapture`.
 #[test]
 fn condition2_census_covers_all_axes() {
-    let mut refused_scoped0 = 0usize;
-    let mut refused_scoped1_no_hider = 0usize;
-    let mut refused_created = 0usize;
-    let mut accepted_scoped2 = 0usize;
-    let mut accepted_scoped1_hider = 0usize;
-    let mut accepted_non_overloadable = 0usize;
-    let mut accepted_constraint_spine = 0usize;
+    let mut census: BTreeMap<&'static str, usize> = [
+        "accepted.scoped_2",
+        "accepted.scoped_1_with_hider",
+        "accepted.non_overloadable",
+        "accepted.constraint_spine",
+        "refused.scoped_0",
+        "refused.scoped_1_no_hider",
+        "refused.scoped_3_non_moving_source",
+        "refused.scoped_3_with_hider",
+        "refused.scoped_4_stayer",
+        "refused.created",
+    ]
+    .into_iter()
+    .map(|k| (k, 0))
+    .collect();
 
     let dep_h = r"
         namespace adl { struct S {}; void f(S) {} void swap(S&, S&) {} }
@@ -2448,13 +2481,8 @@ fn condition2_census_covers_all_axes() {
 
     let classify = |res: &PairResult,
                     created: &BTreeSet<Digest>,
-                    r0: &mut usize,
-                    r1: &mut usize,
-                    rc: &mut usize,
-                    a2: &mut usize,
-                    a1h: &mut usize,
-                    ano: &mut usize,
-                    acs: &mut usize| {
+                    census: &mut BTreeMap<&'static str, usize>| {
+        let mut bump = |k: &'static str| *census.get_mut(k).expect("known bucket") += 1;
         if !res.accepted().is_empty() {
             for pu in &res.post_out.relaxed {
                 let Some(qu) = res.pre_out.relaxed.iter().find(|u| u.key == pu.key) else {
@@ -2465,24 +2493,24 @@ fn condition2_census_covers_all_axes() {
                         continue;
                     }
                     if post_s.constraint_spine || pre_s.constraint_spine {
-                        *acs += 1;
+                        bump("accepted.constraint_spine");
                     } else if post_s.non_overloadable || pre_s.non_overloadable {
-                        *ano += 1;
+                        bump("accepted.non_overloadable");
                     } else {
                         let any_scoped1 = pre_s
                             .elems
                             .iter()
                             .filter(|e| !post_s.elems.iter().any(|o| o.ref_bytes == e.ref_bytes))
-                            .any(|e| e.scoped == 1)
+                            .any(|e| e.scoped == SCOPED_ENCLOSING)
                             || post_s
                                 .elems
                                 .iter()
                                 .filter(|e| !pre_s.elems.iter().any(|o| o.ref_bytes == e.ref_bytes))
-                                .any(|e| e.scoped == 1);
+                                .any(|e| e.scoped == SCOPED_ENCLOSING);
                         if any_scoped1 {
-                            *a1h += 1;
+                            bump("accepted.scoped_1_with_hider");
                         } else {
-                            *a2 += 1;
+                            bump("accepted.scoped_2");
                         }
                     }
                 }
@@ -2507,11 +2535,17 @@ fn condition2_census_covers_all_axes() {
                             continue;
                         }
                         if e.key.is_some_and(|k| created.contains(&k)) {
-                            *rc += 1;
-                        } else if e.scoped == 0 {
-                            *r0 += 1;
-                        } else if e.scoped == 1 && !lacks_hider {
-                            *r1 += 1;
+                            bump("refused.created");
+                        } else if e.scoped == SCOPED_UNRELATED {
+                            bump("refused.scoped_0");
+                        } else if e.scoped == SCOPED_ENCLOSING && !lacks_hider {
+                            bump("refused.scoped_1_no_hider");
+                        } else if e.scoped == SCOPED_NON_MOVING && lacks_hider {
+                            bump("refused.scoped_3_with_hider");
+                        } else if e.scoped == SCOPED_NON_MOVING {
+                            bump("refused.scoped_3_non_moving_source");
+                        } else if e.scoped == SCOPED_STAYER {
+                            bump("refused.scoped_4_stayer");
                         }
                     }
                 }
@@ -2539,17 +2573,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(
-        &r_a2,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_a2, &BTreeSet::new(), &mut census);
 
     // (b) accepted scoped 1 + hider (`::swap` hidden by `acme::swap`)
     let r_a1h = run_pair(&PairSpec {
@@ -2573,17 +2597,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(
-        &r_a1h,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_a1h, &BTreeSet::new(), &mut census);
 
     // (c) accepted non_overloadable (`T* != T*`)
     let r_ano = run_pair(&PairSpec {
@@ -2605,17 +2619,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(
-        &r_ano,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_ano, &BTreeSet::new(), &mut census);
 
     // (c2) accepted constraint_spine (`requires cflag1<T> && cflag2<T>`)
     let r_acs = run_pair(&PairSpec {
@@ -2637,17 +2641,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(
-        &r_acs,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_acs, &BTreeSet::new(), &mut census);
 
     // (d) refused scoped == 0 (`unrelated::f`)
     let r_r0 = run_pair(&PairSpec {
@@ -2669,17 +2663,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(
-        &r_r0,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_r0, &BTreeSet::new(), &mut census);
 
     // (e) refused scoped == 1 with hider == false (edited include shows `::f`, no `acme::f`)
     let dep_no_f = "namespace adl { struct S {}; void f(S) {} }\n";
@@ -2704,17 +2688,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(
-        &r_r1,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_r1, &BTreeSet::new(), &mut census);
 
     // (f) refused created (`acme::f` newly created)
     let r_rc = run_pair(&PairSpec {
@@ -2744,17 +2718,7 @@ fn condition2_census_covers_all_axes() {
         .filter(|(_, n)| n.contains("New") || n.contains("f("))
         .map(|(k, _)| *k)
         .collect();
-    classify(
-        &r_rc,
-        &created_set,
-        &mut refused_scoped0,
-        &mut refused_scoped1_no_hider,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_rc, &created_set, &mut census);
 
     // (h) refused scoped 1 non-moving source member (MF1 / WA1: read-only `legacy::f(int)` + global `::f(long)`).
     let dep_wa1 = r"
@@ -2786,29 +2750,63 @@ fn condition2_census_covers_all_axes() {
         "WA1 read-only source member MUST be refused in census: {:?}",
         r_wa1.findings()
     );
-    let mut refused_scoped1_non_moving = 0usize;
-    classify(
-        &r_wa1,
-        &BTreeSet::new(),
-        &mut refused_scoped0,
-        &mut refused_scoped1_non_moving,
-        &mut refused_created,
-        &mut accepted_scoped2,
-        &mut accepted_scoped1_hider,
-        &mut accepted_non_overloadable,
-        &mut accepted_constraint_spine,
-    );
+    classify(&r_wa1, &BTreeSet::new(), &mut census);
 
-    let census: BTreeMap<&str, usize> = BTreeMap::from([
-        ("accepted.scoped_2", accepted_scoped2),
-        ("accepted.scoped_1_with_hider", accepted_scoped1_hider),
-        ("accepted.non_overloadable", accepted_non_overloadable),
-        ("accepted.constraint_spine", accepted_constraint_spine),
-        ("refused.scoped_0", refused_scoped0),
-        ("refused.scoped_1_no_hider", refused_scoped1_no_hider),
-        ("refused.scoped_1_non_moving_source", refused_scoped1_non_moving),
-        ("refused.created", refused_created),
-    ]);
+    // (i) refused scoped 3 although the post-image has a hider (WP-189 FR2
+    //     MF1, WA-H): read-only `legacy::f(int)` beside an owned mover
+    //     `legacy::f(double)`, the template in a header.
+    let dep_hide = "namespace legacy { inline int f(int) { return 1; } }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let r_hide = run_pair(&PairSpec {
+        pre_files: &[
+            ("dep.h", dep_hide),
+            (
+                "hdr.h",
+                "#include \"dep.h\"\nnamespace legacy { inline int f(double) { return 4; } template <class T> int g(T t) { return f(t); } }\n",
+            ),
+            ("main.cpp", "#include \"hdr.h\"\nint u() { return legacy::g(adl::S{}); }\n"),
+        ],
+        post_files: &[
+            ("dep.h", dep_hide),
+            (
+                "hdr.h",
+                "#include \"dep.h\"\nnamespace acme { inline int f(double) { return 4; } template <class T> int g(T t) { return f(t); } }\n",
+            ),
+            ("main.cpp", "#include \"hdr.h\"\nint u() { return acme::g(adl::S{}); }\n"),
+        ],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert!(r_hide.accepted().is_empty(), "WA-H must be refused: {:?}", r_hide.accepted());
+    classify(&r_hide, &BTreeSet::new(), &mut census);
+
+    // (j) refused scoped 4 (WP-189 FR2 MF2, WA-S): a read-only stayer template
+    //     in `legacy` loses the owned mover `legacy::f(int)`.
+    let dep_stay = "inline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\nnamespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let r_stay = run_pair(&PairSpec {
+        pre_files: &[
+            ("owned.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+            ("dep.h", dep_stay),
+            (
+                "main.cpp",
+                "#include \"owned.h\"\n#include \"dep.h\"\nint u() { return legacy::g(adl::S{}); }\n",
+            ),
+        ],
+        post_files: &[
+            ("owned.h", "namespace acme { inline int f(int) { return 1; } }\n"),
+            ("dep.h", dep_stay),
+            (
+                "main.cpp",
+                "#include \"owned.h\"\n#include \"dep.h\"\nint u() { return legacy::g(adl::S{}); }\n",
+            ),
+        ],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert!(r_stay.accepted().is_empty(), "WA-S must be refused: {:?}", r_stay.accepted());
+    classify(&r_stay, &BTreeSet::new(), &mut census);
+
     eprintln!("CONDITION2_CENSUS: {census:?}");
     for (k, v) in &census {
         assert!(*v >= 1, "census bucket {k} must be exercised: {census:?}");
@@ -3840,8 +3838,9 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
 ///
 /// EVERY non-moving cell (30 core cells + extra `<=>`/`swap`/`using-third`/
 /// `legacy-friend`/`Declared.existing` cells) MUST be REFUSED (`Changed`, 0
-/// accepted), and EVERY honest moving-member control (all 5 shapes) MUST be
-/// ACCEPTED (`findings.is_empty()`, `Verified`).
+/// accepted), with the non-moving member `scoped` 3 (WP-189 FR2 MF1), and
+/// EVERY stayer that loses a genuine mover (all 5 shapes) MUST be REFUSED with
+/// the mover `scoped` 4 (WP-189 FR2 MF2; FR1 accepted them as controls).
 #[test]
 fn mf1_non_moving_source_member_adversarial_matrix() {
     #[derive(Clone, Copy, Debug)]
@@ -4041,17 +4040,18 @@ fn mf1_non_moving_source_member_adversarial_matrix() {
                     "{label}: WA1 non-moving source member MUST NOT be accepted (got {:?})",
                     res.accepted()
                 );
-                // Verify directly that the pre-image differing element got `scoped == 1`.
-                let pre_has_scoped_1 = res
+                // Verify directly that the pre-image differing element got
+                // `scoped == 3` (WP-189 FR2 MF1: no hider makes it pass).
+                let pre_has_scoped_3 = res
                     .pre_out
                     .relaxed
                     .iter()
                     .flat_map(|u| u.sites.iter())
                     .flat_map(|s| s.elems.iter())
-                    .any(|e| e.scoped == 1);
+                    .any(|e| e.scoped == SCOPED_NON_MOVING);
                 assert!(
-                    pre_has_scoped_1,
-                    "{label}: non-moving source member in pre MUST receive scoped == 1"
+                    pre_has_scoped_3,
+                    "{label}: non-moving source member in pre MUST receive scoped == 3"
                 );
             }
         }
@@ -4221,10 +4221,13 @@ fn mf1_non_moving_source_member_adversarial_matrix() {
         );
     }
 
-    // --- Honest moving-member controls (ALL 5 shapes) ---
-    // Prove ZERO over-refusal when the owned source member genuinely MOVES
-    // from `legacy` to `acme` (tested both with the moved template and with a
-    // read-only stayer in `legacy` that loses the mover).
+    // --- Stayers that lose a mover (ALL 5 shapes; WP-189 FR2 MF2, WA-S) ---
+    // The owned source member genuinely MOVES from `legacy` to `acme`, but the
+    // read-only stayer template in `legacy` that loses it did not move: the
+    // mover is `scoped` 4 there and the pair is refused. ADL on the mover's
+    // class `M` is no argument: an argument that converts to `M` has no
+    // associated namespace, bound the mover before and nothing after. (FR1
+    // accepted these as "honest moving-member controls".)
     let moving_controls: &[(&str, &str, &str, &str, &str)] = &[
         (
             "control/unqual_call",
@@ -4292,20 +4295,30 @@ fn mf1_non_moving_source_member_adversarial_matrix() {
         });
         assert!(res.ns_used, "{label}: namespace rule must be used");
         assert!(
-            res.findings().is_empty(),
-            "{label}: honest moving-member control MUST verify cleanly (findings: {:?})",
+            res.has_finding(FindingKind::Changed),
+            "{label}: a stayer that loses a mover MUST be refused (findings: {:?})",
             res.findings()
         );
         assert!(
-            !res.accepted().is_empty(),
-            "{label}: honest moving-member control MUST accept the pattern difference"
+            res.accepted().is_empty(),
+            "{label}: a stayer that loses a mover MUST NOT be accepted: {:?}",
+            res.accepted()
+        );
+        assert!(
+            res.pre_out
+                .relaxed
+                .iter()
+                .flat_map(|u| u.sites.iter())
+                .flat_map(|s| s.elems.iter())
+                .any(|e| e.scoped == SCOPED_STAYER),
+            "{label}: the lost mover MUST be scoped 4 at the stayer's site"
         );
     }
 }
 
 /// Rung-1 two-view census measuring exact MF1 refusal counts on:
 /// - the 7 condition-2 baseline axes (unchanged),
-/// - the 5 honest moving-member controls (0 refused after MF1),
+/// - the 5 stayer-loses-mover cells (refused after FR2 MF2),
 /// - the 30 non-moving source-member WA1 cells (0 refused before MF1 -> 30 refused after MF1),
 /// - and confirming 0 additional refusals on existing destination-member (WA2) pairs.
 #[test]
@@ -4328,6 +4341,497 @@ fn rung1_mf1_refusal_census() {
         res_wa2.findings().is_empty() && res_wa2.accepted().len() == 1,
         "WA2 destination existing overload stays within §8 pattern_accepted limit: {:?}",
         res_wa2.findings()
+    );
+}
+
+// ===========================================================================
+// WP-189 fix round 2: MF1 (WA-H), MF2 (WA-S), SF-A, SF-B, N-a
+// (`/Volumes/AgentWork/slip-helper/.build/review-189/b/findings.md`)
+// ===========================================================================
+
+/// Files with `NS` replaced by `legacy` (pre) or `acme` (post) in every file
+/// not in `ro`; read-only files are the same on both sides.
+fn fr2_images(
+    files: &[(&str, &str)],
+    ro: &[&str],
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let side = |ns: &str| -> Vec<(String, String)> {
+        files
+            .iter()
+            .map(|(n, s)| {
+                let text = if ro.contains(n) { (*s).to_owned() } else { s.replace("NS", ns) };
+                ((*n).to_owned(), text)
+            })
+            .collect()
+    };
+    (side("legacy"), side("acme"))
+}
+
+fn fr2_borrow(v: &[(String, String)]) -> Vec<(&str, &str)> {
+    v.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect()
+}
+
+/// One migration pair (`acme -> legacy`) of `files`.
+fn fr2_mig(files: &[(&str, &str)], ro: &[&str], existing: &[&str]) -> PairResult {
+    let (pre, post) = fr2_images(files, ro);
+    run_pair(&PairSpec {
+        pre_files: &fr2_borrow(&pre),
+        post_files: &fr2_borrow(&post),
+        read_only_files: ro,
+        rules: vec![ns_rule("acme", "legacy")],
+        existing_names: existing,
+        ..PairSpec::base()
+    })
+}
+
+/// The post-image key of the template whose name contains `needle`.
+fn fr2_key(res: &PairResult, needle: &str) -> Digest {
+    res.post_out
+        .names
+        .iter()
+        .find(|(_, n)| n.starts_with("template") && n.contains(needle))
+        .unwrap_or_else(|| panic!("no unit named like `{needle}` in {:?}", res.post_out.names))
+        .0
+}
+
+/// `key` has a `changed` finding and no accepted pair.
+fn fr2_refused(res: &PairResult, key: Digest) -> bool {
+    res.findings().iter().any(|f| f.kind == FindingKind::Changed && f.key == Some(key))
+        && !res.accepted().iter().any(|a| a.key == key)
+}
+
+/// The scoped classes of the elements one image of `key`'s first set site has
+/// and the other lacks: `(pre-only, post-only)`, with the lacking image's
+/// `hider`.
+fn fr2_diff(res: &PairResult, key: Digest) -> (Vec<(u64, bool)>, Vec<(u64, bool)>) {
+    let unit = |units: &[slip_model::relaxed::RelaxedUnit]| {
+        units.iter().find(|u| u.key == key).cloned().expect("relaxed unit of the key")
+    };
+    let (pu, qu) = (unit(&res.pre_out.relaxed), unit(&res.post_out.relaxed));
+    let mut pre_only = Vec::new();
+    let mut post_only = Vec::new();
+    for (p, q) in pu.sites.iter().zip(&qu.sites) {
+        for e in &p.elems {
+            if !q.elems.iter().any(|o| o.ref_bytes == e.ref_bytes) {
+                pre_only.push((e.scoped, q.hider));
+            }
+        }
+        for e in &q.elems {
+            if !p.elems.iter().any(|o| o.ref_bytes == e.ref_bytes) {
+                post_only.push((e.scoped, p.hider));
+            }
+        }
+    }
+    (pre_only, post_only)
+}
+
+/// WP-189 FR2 MF1 (WA-H): a source-namespace member that does not move and
+/// that the pre-image found set held never passes because the post-image has a
+/// hider. Re-check b's pairs (`cxx/w_hide.cpp`, `w_hide_inline.cpp`,
+/// `w_hide_op.cpp`, `w_two_view.cpp`), with the moved template in an owned
+/// header (`tpl.h`, so MF3's main-file exemption does not apply). Out of the
+/// run each binds differently (`-DOUTSIDE`): `w_hide` `g(1)` 1 -> 4,
+/// `w_hide_inline` 1 -> 4, `w_hide_op` `put(o, 1)` 1 -> no viable `<<`,
+/// `w_two_view` `g(1)` 1 -> 5. All refused, the lost member `scoped` 3 with
+/// the post-image's hider true.
+#[test]
+fn fr2_mf1_hider_never_passes_a_non_moving_member() {
+    let adl = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let cases: &[(&str, &[(&str, &str)], &[&str], &[&str], &str)] = &[
+        (
+            "w_hide/read-only",
+            &[
+                ("dep.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+                ("adl.h", adl),
+                (
+                    "tpl.h",
+                    "#include \"dep.h\"\n#include \"adl.h\"\nnamespace NS { inline int f(double) { return 4; } template <class T> int g(T t) { return f(t); } }\n",
+                ),
+                ("main.cpp", "#include \"tpl.h\"\nint in_run() { return NS::g(adl::S{}); }\n"),
+            ],
+            &["dep.h", "adl.h"],
+            &[],
+            "::g(",
+        ),
+        (
+            "w_hide/owned-pinned",
+            &[
+                ("pin.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+                ("adl.h", adl),
+                (
+                    "tpl.h",
+                    "#include \"pin.h\"\n#include \"adl.h\"\nnamespace NS { inline int f(double) { return 4; } template <class T> int g(T t) { return f(t); } }\n",
+                ),
+                ("main.cpp", "#include \"tpl.h\"\nint in_run() { return NS::g(adl::S{}); }\n"),
+            ],
+            &["adl.h"],
+            &[],
+            "::g(",
+        ),
+        (
+            "w_hide_inline/read-only",
+            &[
+                ("dep.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+                ("adl.h", adl),
+                (
+                    "tpl.h",
+                    "#include \"dep.h\"\n#include \"adl.h\"\nnamespace NS { inline namespace v1 { inline int f(double) { return 4; } } template <class T> int g(T t) { return f(t); } }\n",
+                ),
+                ("main.cpp", "#include \"tpl.h\"\nint in_run() { return NS::g(adl::S{}); }\n"),
+            ],
+            &["dep.h", "adl.h"],
+            &[],
+            "::g(",
+        ),
+        (
+            "w_hide_op/read-only",
+            &[
+                (
+                    "dep.h",
+                    "struct Out {};\nnamespace legacy { inline int operator<<(Out&, int) { return 1; } }\nnamespace adl { struct S {}; inline int operator<<(Out&, S) { return 3; } }\n",
+                ),
+                (
+                    "tpl.h",
+                    "#include \"dep.h\"\nnamespace NS { struct Own {}; inline int operator<<(Out&, Own) { return 4; } template <class T> int put(Out& o, T t) { return o << t; } }\n",
+                ),
+                (
+                    "main.cpp",
+                    "#include \"tpl.h\"\nOut o;\nint in_run() { return NS::put(o, adl::S{}); }\n",
+                ),
+            ],
+            &["dep.h"],
+            &[],
+            "::put(",
+        ),
+        (
+            "w_two_view/read-only acme::f(char)",
+            &[
+                (
+                    "dep.h",
+                    "namespace legacy { inline int f(int) { return 1; } }\nnamespace acme { inline int f(char) { return 5; } }\n",
+                ),
+                ("adl.h", adl),
+                (
+                    "tpl.h",
+                    "#include \"dep.h\"\n#include \"adl.h\"\nnamespace NS { template <class T> int g(T t) { return f(t); } }\n",
+                ),
+                ("main.cpp", "#include \"tpl.h\"\nint in_run() { return NS::g(adl::S{}); }\n"),
+            ],
+            &["dep.h", "adl.h"],
+            &[],
+            "::g(",
+        ),
+        (
+            "w_two_view/owned existing acme::f(char)",
+            &[
+                ("dep.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+                ("dest.h", "namespace acme { inline int f(char) { return 5; } }\n"),
+                ("adl.h", adl),
+                (
+                    "tpl.h",
+                    "#include \"dep.h\"\n#include \"dest.h\"\n#include \"adl.h\"\nnamespace NS { template <class T> int g(T t) { return f(t); } }\n",
+                ),
+                ("main.cpp", "#include \"tpl.h\"\nint in_run() { return NS::g(adl::S{}); }\n"),
+            ],
+            &["dep.h", "adl.h"],
+            &["acme::f"],
+            "::g(",
+        ),
+    ];
+    for &(label, files, ro, existing, unit) in cases {
+        let res = fr2_mig(files, ro, existing);
+        assert!(res.ns_used, "{label}: the namespace rule is used");
+        let key = fr2_key(&res, unit);
+        assert!(
+            fr2_refused(&res, key),
+            "{label}: MUST be refused (findings {:?}, accepted {:?})",
+            res.findings(),
+            res.accepted()
+        );
+        let (pre_only, _) = fr2_diff(&res, key);
+        assert!(
+            pre_only.contains(&(SCOPED_NON_MOVING, true)),
+            "{label}: the lost non-moving member is scoped 3 with a post-image hider: {pre_only:?}"
+        );
+    }
+}
+
+/// WP-189 FR2 MF2 (WA-S): a mover found only in the pre-image is `scoped` 2
+/// only when the site's context also moved. Re-check b's pairs
+/// (`cxx/w_stay.cpp`, `w_stay_op.cpp`, `w_stay_unhide.cpp`): the stayer
+/// template does not move, so the lost mover is `scoped` 4 and every pair is
+/// refused. Out of the run (`-DOUTSIDE`): `w_stay` `g(1)` 1 -> `::f(long)` 2
+/// (read-only and pinned stayer alike), `w_stay_op` `put(o, 1)` 1 -> no viable
+/// `<<`, `w_stay_unhide` `g(1)` 4 -> 1.
+#[test]
+fn fr2_mf2_stayer_never_passes_a_lost_mover() {
+    let stay_glob = "inline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let cases: &[(&str, &[(&str, &str)], &[&str], &str)] = &[
+        (
+            "w_stay/read-only stayer",
+            &[
+                ("owned.h", "namespace NS { inline int f(int) { return 1; } }\n"),
+                ("glob.h", stay_glob),
+                ("dep.h", "namespace legacy { template <class T> int g(T t) { return f(t); } }\n"),
+                (
+                    "main.cpp",
+                    "#include \"owned.h\"\n#include \"glob.h\"\n#include \"dep.h\"\nint in_run() { return legacy::g(adl::S{}); }\n",
+                ),
+            ],
+            &["glob.h", "dep.h"],
+            "::g(",
+        ),
+        (
+            "w_stay/pinned owned stayer",
+            &[
+                ("owned.h", "namespace NS { inline int f(int) { return 1; } }\n"),
+                ("glob.h", stay_glob),
+                ("pin.h", "namespace legacy { template <class T> int g(T t) { return f(t); } }\n"),
+                (
+                    "main.cpp",
+                    "#include \"owned.h\"\n#include \"glob.h\"\n#include \"pin.h\"\nint in_run() { return legacy::g(adl::S{}); }\n",
+                ),
+            ],
+            &["glob.h"],
+            "::g(",
+        ),
+        (
+            "w_stay_op/read-only stayer",
+            &[
+                (
+                    "out.h",
+                    "#pragma once\nstruct Out {};\nnamespace adl { struct S {}; inline int operator<<(Out&, S) { return 3; } }\n",
+                ),
+                (
+                    "owned.h",
+                    "#include \"out.h\"\nnamespace NS { inline int operator<<(Out&, int) { return 1; } }\n",
+                ),
+                (
+                    "dep.h",
+                    "#include \"out.h\"\nnamespace legacy { template <class T> int put(Out& o, T t) { return o << t; } }\n",
+                ),
+                (
+                    "main.cpp",
+                    "#include \"owned.h\"\n#include \"dep.h\"\nOut o;\nint in_run() { return legacy::put(o, adl::S{}); }\n",
+                ),
+            ],
+            &["out.h", "dep.h"],
+            "::put(",
+        ),
+        (
+            "w_stay_unhide/pinned stayer in legacy::inner",
+            &[
+                (
+                    "dep.h",
+                    "namespace legacy { inline int f(int) { return 1; } }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n",
+                ),
+                (
+                    "own.h",
+                    "namespace NS { namespace inner { inline int f(double) { return 4; } } }\n",
+                ),
+                (
+                    "pin.h",
+                    "namespace legacy { namespace inner { template <class T> int g(T t) { return f(t); } } }\n",
+                ),
+                (
+                    "main.cpp",
+                    "#include \"dep.h\"\n#include \"own.h\"\n#include \"pin.h\"\nint in_run() { return legacy::inner::g(adl::S{}); }\n",
+                ),
+            ],
+            &["dep.h"],
+            "::g(",
+        ),
+    ];
+    for &(label, files, ro, unit) in cases {
+        let res = fr2_mig(files, ro, &[]);
+        assert!(res.ns_used, "{label}: the namespace rule is used");
+        let key = fr2_key(&res, unit);
+        assert!(
+            fr2_refused(&res, key),
+            "{label}: MUST be refused (findings {:?}, accepted {:?})",
+            res.findings(),
+            res.accepted()
+        );
+        let (pre_only, _) = fr2_diff(&res, key);
+        assert!(
+            pre_only.iter().any(|&(c, _)| c == SCOPED_STAYER),
+            "{label}: the lost mover is scoped 4 at a stayer site: {pre_only:?}"
+        );
+    }
+}
+
+/// WP-189 FR2 SF-A (kills Y6, the post-image `in_source` branch giving 2):
+/// re-check b's `y6_include.cpp`. An edited include order newly shows the
+/// read-only `legacy::f(int)` to a read-only stayer `legacy::g`; out of the run
+/// `g(1)` returns `::f(long)` 2 before and `legacy::f(int)` 1 after. The gained
+/// member is `scoped` 3 (no gained non-moving member ever passes): refused.
+#[test]
+fn fr2_sf_a_edited_include_shows_source_member_to_stayer_refused() {
+    let glob = "inline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let dep = "namespace legacy { inline int f(int) { return 1; } }\n";
+    let stay = "namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let pre: &[(&str, &str)] = &[
+        ("glob.h", glob),
+        ("dep.h", dep),
+        ("stay.h", stay),
+        ("own.h", "namespace legacy { struct M {}; }\n"),
+        (
+            "main.cpp",
+            "#include \"own.h\"\n#include \"glob.h\"\n#include \"stay.h\"\nint in_run() { return legacy::g(adl::S{}); }\nlegacy::M m;\n#include \"dep.h\"\n",
+        ),
+    ];
+    let post: &[(&str, &str)] = &[
+        ("glob.h", glob),
+        ("dep.h", dep),
+        ("stay.h", stay),
+        ("own.h", "namespace acme { struct M {}; }\n"),
+        (
+            "main.cpp",
+            "#include \"own.h\"\n#include \"glob.h\"\n#include \"dep.h\"\n#include \"stay.h\"\nint in_run() { return legacy::g(adl::S{}); }\nacme::M m;\n",
+        ),
+    ];
+    let res = run_pair(&PairSpec {
+        pre_files: pre,
+        post_files: post,
+        read_only_files: &["glob.h", "dep.h", "stay.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    let key = fr2_key(&res, "::g(");
+    assert!(
+        fr2_refused(&res, key),
+        "Y6: MUST be refused (findings {:?}, accepted {:?})",
+        res.findings(),
+        res.accepted()
+    );
+    let (_, post_only) = fr2_diff(&res, key);
+    assert!(
+        post_only.iter().any(|&(c, _)| c == SCOPED_NON_MOVING),
+        "Y6: the gained read-only source member is scoped 3: {post_only:?}"
+    );
+}
+
+/// WP-189 FR2 SF-B: matrix cells where an owned mover has the same name as a
+/// non-moving member of the source namespace (read-only or owned-but-pinned),
+/// for a named function, `operator<<`, `swap` and `begin`, the moved template
+/// in an owned header. The mover hides the non-moving member after the move
+/// (post-image `hider` true), and every cell is refused: the hider never makes
+/// a non-moving member pass (MF1).
+#[test]
+fn fr2_sf_b_mover_named_like_non_moving_member_matrix() {
+    let shapes: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "named-f",
+            "namespace adl { struct S {}; inline int f(S) { return 3; } }\n",
+            "namespace legacy { inline int f(int) { return 1; } }\n",
+            "inline int f(double) { return 4; } template <class T> int g(T t) { return f(t); }",
+            "int in_run() { return NS::g(adl::S{}); }\n",
+        ),
+        (
+            "operator<<",
+            "struct Out {};\nnamespace adl { struct S {}; inline int operator<<(Out&, S) { return 3; } }\n",
+            "namespace legacy { inline int operator<<(Out&, int) { return 1; } }\n",
+            "struct Own {}; inline int operator<<(Out&, Own) { return 4; } template <class T> int g(Out& o, T t) { return o << t; }",
+            "Out o;\nint in_run() { return NS::g(o, adl::S{}); }\n",
+        ),
+        (
+            "swap",
+            "namespace adl { struct S {}; inline void swap(S&, S&) {} }\nstruct B {};\n",
+            "namespace legacy { inline void swap(B&, B&) {} }\n",
+            "struct Own {}; inline void swap(Own&, Own&) {} template <class T> void g(T& a, T& b) { swap(a, b); }",
+            "void in_run(adl::S& a, adl::S& b) { NS::g(a, b); }\n",
+        ),
+        (
+            "begin",
+            "namespace adl { struct S {}; inline int* begin(S&) { return nullptr; } }\n",
+            "namespace legacy { template <class T, unsigned long N> T* begin(T (&a)[N]) { return a; } }\n",
+            "struct Own {}; inline int* begin(Own&) { return nullptr; } template <class T> auto g(T& c) { return begin(c); }",
+            "int* in_run(adl::S& s) { return NS::g(s); }\n",
+        ),
+    ];
+    let mut cells = 0usize;
+    for &(shape, witness, non_moving, tpl, use_) in shapes {
+        for (mech, nm_file) in [("read-only", "dep.h"), ("owned-pinned", "pin.h")] {
+            cells += 1;
+            let label = format!("{shape}/{mech}");
+            let tpl_h = format!(
+                "#include \"witness.h\"\n#include \"{nm_file}\"\nnamespace NS {{ {tpl} }}\n"
+            );
+            let main = format!("#include \"tpl.h\"\n{use_}");
+            let ro: &[&str] =
+                if mech == "read-only" { &["witness.h", "dep.h"] } else { &["witness.h"] };
+            let files: Vec<(&str, &str)> = vec![
+                ("witness.h", witness),
+                (nm_file, non_moving),
+                ("tpl.h", &tpl_h),
+                ("main.cpp", &main),
+            ];
+            let res = fr2_mig(&files, ro, &[]);
+            assert!(res.ns_used, "{label}: the namespace rule is used");
+            let key = fr2_key(&res, "::g(");
+            assert!(
+                fr2_refused(&res, key),
+                "{label}: MUST be refused (findings {:?}, accepted {:?})",
+                res.findings(),
+                res.accepted()
+            );
+            let (pre_only, _) = fr2_diff(&res, key);
+            assert!(
+                pre_only.contains(&(SCOPED_NON_MOVING, true)),
+                "{label}: lost non-moving member scoped 3 beside a post-image hider: {pre_only:?}"
+            );
+        }
+    }
+    assert_eq!(cells, 8);
+}
+
+/// WP-189 FR2 N-a (pins Y2, the `owned_in_pre` check): a read-only pre-image
+/// `legacy::f(int)` whose key is in `moved_keys` because the edit dropped the
+/// read-only include and an owned `acme::f(int)` (the same mapped key) is
+/// declared after the moved template. The pre-image site held the read-only
+/// member; the post-image site does not see the mover. Without the
+/// `owned_in_pre` check the lost element would be `scoped` 2 and the pair
+/// accepted; it is `scoped` 3 and refused. Out of the run `g(1)` binds
+/// `legacy::f(int)` before and finds no `f` after.
+#[test]
+fn fr2_n_a_read_only_member_with_moved_key_refused() {
+    let adl = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let pre: &[(&str, &str)] = &[
+        ("dep.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+        ("adl.h", adl),
+        (
+            "tpl.h",
+            "#include \"dep.h\"\n#include \"adl.h\"\nnamespace legacy { template <class T> int g(T t) { return f(t); } }\n",
+        ),
+        ("main.cpp", "#include \"tpl.h\"\nint in_run() { return legacy::g(adl::S{}); }\n"),
+    ];
+    let post: &[(&str, &str)] = &[
+        ("dep.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+        ("adl.h", adl),
+        (
+            "tpl.h",
+            "#include \"adl.h\"\nnamespace acme { template <class T> int g(T t) { return f(t); } }\nnamespace acme { inline int f(int) { return 1; } }\n",
+        ),
+        ("main.cpp", "#include \"tpl.h\"\nint in_run() { return acme::g(adl::S{}); }\n"),
+    ];
+    let res = run_pair(&PairSpec {
+        pre_files: pre,
+        post_files: post,
+        read_only_files: &["dep.h", "adl.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    let key = fr2_key(&res, "::g(");
+    let (pre_only, _) = fr2_diff(&res, key);
+    assert!(
+        pre_only.iter().any(|&(c, _)| c == SCOPED_NON_MOVING),
+        "N-a: the read-only member is scoped 3 although its key moved: {pre_only:?}"
+    );
+    assert!(
+        fr2_refused(&res, key),
+        "N-a: MUST be refused (findings {:?}, accepted {:?})",
+        res.findings(),
+        res.accepted()
     );
 }
 

@@ -1317,9 +1317,12 @@ with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
 and every differing element carrying a mapped key outside `created` and having
 `scoped == 2` or (`scoped == 1` with `hider` true on the lacking image's
-lexical chain, failing closed on any `using namespace` directive on that chain;
-applies identically to `non_overloadable` and `constraint_spine` sites,
-`digest.md` §8.1)); or it is a string site accepted with a namespace rule in
+lexical chain, failing closed on any `using namespace` directive on that chain);
+`scoped == 3` (a non-moving member of a source namespace, `digest.md` §8.1)
+never passes by `hider` and passes only under the main-file exemption below,
+`scoped == 4` (a destination member at a site whose context did not move) and
+`scoped == 0` never pass; this applies identically to `non_overloadable` and
+`constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
 the declaration, equal non-empty `marks`, and every claim holding in both
 parses of this observer. If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
@@ -3092,8 +3095,16 @@ empty message.
   beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
   condition 2") would bind identically. Non-moving members of the source
   namespace (read-only dependency members or owned-but-pinned/unmoved members)
-  are **not** inside this limit: they receive `scoped = 1` (`digest.md` §8.1)
-  and are refused (`changed`) whenever the post-image has no hider. For
+  are **not** inside this limit: they receive `scoped = 3` (`digest.md` §8.1)
+  and are refused (`changed`) whether or not the post-image has a hider (a
+  hider does not stop ADL, nor a call whose argument converts to a parameter
+  type, from reaching the lost member outside the run; WP-189 FR2 MF1, WA-H).
+  Nor is a template whose own context does not move (a *stayer*: a read-only
+  or pinned template of the source namespace) inside it: a mover its set held
+  in the pre-image is `scoped = 4` (`digest.md` §8.1), and the pair is refused
+  (`changed`), since an instantiation outside the run with an argument that
+  converts to the mover's parameter type gets no ADL into the destination and
+  loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). For
   `non_overloadable` and `constraint_spine` sites (`digest.md` §8.1), ISO C++
   (`[over.match.oper]/1`, `[temp.constr.op]/1`) guarantees no user-defined
   operator can be selected for any template arguments, while condition 2 still

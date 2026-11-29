@@ -17,8 +17,8 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, pattern_digest,
-    set_payload_digest_checked,
+    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_RULE, SetElem,
+    SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
@@ -883,9 +883,11 @@ fn find_relaxed(
 
 /// Checks §3.3 condition 2 for elements present in `has` and absent in `lacks`
 /// (each list sorted by `ref_bytes` or searched). Every differing element must
-/// carry a mapped key outside `created`, and must have `scoped == 2` or
-/// (`scoped == 1` with `lacks_hider` true). A keyless differing element (`None`)
-/// refuses.
+/// carry a mapped key outside `created`, and its class must pass
+/// (`m4-trusted-base-gaps.md` §3.3; WP-189 FR2): `SCOPED_RULE` passes;
+/// `SCOPED_ENCLOSING` passes with `lacks_hider` true; `SCOPED_NON_MOVING`,
+/// `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass on a hider. A keyless
+/// differing element (`None`) refuses.
 fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],
@@ -902,7 +904,11 @@ fn differing_elems_pass(
         if created.binary_search(&k).is_ok() {
             return false;
         }
-        let ok = e.scoped == 2 || (e.scoped == 1 && lacks_hider);
+        let ok = match e.scoped {
+            SCOPED_RULE => true,
+            SCOPED_ENCLOSING => lacks_hider,
+            _ => false,
+        };
         if !ok {
             return false;
         }

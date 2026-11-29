@@ -12,8 +12,8 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, frame_digest,
-    pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
+    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_NON_MOVING, SCOPED_STAYER, SetElem,
+    SiteKind, frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -356,6 +356,59 @@ fn step_2r_hider_and_created_refusal() {
     )
     .unwrap();
     assert_eq!(cmp_h2.accepted.len(), 1);
+
+    // 3b) WP-189 FR2 MF1/MF2: `scoped` 3 (a non-moving source member) and 4 (a
+    // destination member at a stayer) never pass, even with `hider` true on the
+    // lacking side, lost or gained.
+    for scoped in [SCOPED_NON_MOVING, SCOPED_STAYER] {
+        let elem = SetElem { ref_bytes: b"g".to_vec(), key: Some(d(0x60)), scoped };
+        let having = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, true, vec![elem.clone()])],
+        )];
+        let lacking = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x11,
+            b"sp",
+            vec![set_site(false, 1, true, vec![])],
+        )];
+        let lost = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &having, post: &lacking, ..cx }),
+        )
+        .unwrap();
+        assert!(lost.accepted.is_empty(), "lost scoped {scoped} with a hider must be refused");
+        assert_eq!(lost.relaxed_stats.refused, 1);
+        let having_post = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x11,
+            b"sp",
+            vec![set_site(false, 1, true, vec![elem])],
+        )];
+        let lacking_pre = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, true, vec![])],
+        )];
+        let gained = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &lacking_pre, post: &having_post, ..cx }),
+        )
+        .unwrap();
+        assert!(gained.accepted.is_empty(), "gained scoped {scoped} with a hider must be refused");
+        assert_eq!(gained.relaxed_stats.refused, 1);
+    }
 
     // 4) Differing element in `created` -> refused even with `scoped == 2`.
     let created_elem = SetElem { ref_bytes: b"c".to_vec(), key: Some(d(0x77)), scoped: 2 };
