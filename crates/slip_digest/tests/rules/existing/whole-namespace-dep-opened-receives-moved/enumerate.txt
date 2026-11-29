@@ -1,0 +1,2 @@
+differs: hand-written existing.txt lists acme::newlib whole while legacy::newlib maps to it (W3 expands to members)
+-whole acme::newlib
