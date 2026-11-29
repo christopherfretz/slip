@@ -1,0 +1,7 @@
+spec: equivalence §7
+spec: namespace-migration §9.4
+spec: edits §8.4
+run: migrate --from legacy --to acme
+state: verified_with_residue
+allow: residue
+xfail: needs M4-R5

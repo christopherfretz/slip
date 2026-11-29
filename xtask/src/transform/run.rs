@@ -587,13 +587,25 @@ pub fn first_line_difference(expected: &str, got: &str) -> Option<String> {
 }
 
 /// In area `migrate`, each line of `expect.txt` must appear in `got` (as a
-/// set of lines, ignoring extra lines printed by `slip migrate`). Returns the
-/// first expected line missing from `got`, if any.
-pub fn first_missing_line(expected: &str, got: &str) -> Option<String> {
+/// set of lines, ignoring non-refusal extra lines printed by `slip migrate`),
+/// and the set of `refuse(` lines in `got` must equal the set in `expect.txt`
+/// (so an unexpected extra refusal fails). Returns the first missing expected
+/// line or unexpected refusal line, if any.
+pub fn migrate_output_difference(expected: &str, got: &str) -> Option<String> {
     let got_lines: std::collections::BTreeSet<&str> = got.lines().collect();
     for (i, line) in expected.lines().enumerate() {
         if !got_lines.contains(line) {
             return Some(format!("output line {}: expected `{line}` not found in stdout", i + 1));
+        }
+    }
+    let expected_refuses: std::collections::BTreeSet<&str> =
+        expected.lines().filter(|l| l.starts_with("refuse(")).collect();
+    for (i, line) in got.lines().enumerate() {
+        if line.starts_with("refuse(") && !expected_refuses.contains(line) {
+            return Some(format!(
+                "output line {}: unexpected refusal `{line}` not in expect.txt",
+                i + 1
+            ));
         }
     }
     None
@@ -1136,7 +1148,7 @@ fn compare(
     }
     let out = normalise(&ran.stdout, &ctx.tree, &ctx.store);
     if test.area == "migrate" {
-        if let Some(s) = first_missing_line(expect, &out) {
+        if let Some(s) = migrate_output_difference(expect, &out) {
             d.push(s);
         }
     } else if let Some(s) = first_line_difference(expect, &out) {

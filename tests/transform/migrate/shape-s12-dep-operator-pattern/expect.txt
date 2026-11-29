@@ -1,0 +1,1 @@
+refuse(operator_split) a.cpp:5:12 pin legacy::same

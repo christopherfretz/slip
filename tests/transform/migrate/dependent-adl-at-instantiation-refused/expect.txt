@@ -1,0 +1,1 @@
+refuse(dependent_adl) a.cpp:5:10 pin legacy::call

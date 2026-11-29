@@ -36,14 +36,27 @@
 //! (`kiln_ast/src/written_refs.rs:270-277`). The rule is kept for when
 //! Kiln records one.
 //!
-//! **Roles left out.** Kiln WP-2820 F1 (`20794f7ed`, in the pin since
-//! WP-163) records an overloaded operator used as an operator
-//! (`RefRole::Operator`) and a user-defined literal's suffix
-//! (`RefRole::UdSuffix`). Kiln recorded neither at `4a83f6e3c`, and their
-//! reading is a later package's (`docs/wp/WP-096.md` "For Kiln" 4,
-//! `spec/api.md` §6.7). [`left_out`] is the one place that drops them:
-//! every list here leaves them out, so every caller sees what it saw at
-//! the old pin.
+//! **Roles left out and the full adapter (WP-176).** Kiln WP-2820 F1
+//! (`20794f7ed`, in the pin since WP-163) records an overloaded operator used
+//! as an operator (`RefRole::Operator`) and a user-defined literal's suffix
+//! (`RefRole::UdSuffix`). Existing callers (`written_refs`, `dependent_names`,
+//! `instances` — rename, digest spelling, script) keep leaving them out via
+//! [`left_out`] so their behaviour is unchanged. The full adapter for
+//! namespace migration (`docs/wp/WP-176.md`, `docs/design/09-namespace-migration.md`
+//! §6.1, rule R6b) adds:
+//!
+//! - [`all_written_refs`] (`Vec<DetailedRef>`), [`all_dependent_names`], and
+//!   [`all_instances`]: include `Operator` and `UdSuffix`, and expose `how`,
+//!   the using-directive, the found-in scope ([`FoundScope`] / [`LocalScope`]),
+//!   using-shadow details ([`UsingShadow`]), ADL associated sets
+//!   ([`AssocSet`]), closing tokens, and `rewritten` / `reversed` flags;
+//! - [`associated_set`] / [`associated_set_of_types`]: computes the associated
+//!   set from canonical types under `[basic.lookup.argdep]/3`, failing closed
+//!   with [`AssocSetResult::Unknown`] on any dependent or unknown type;
+//! - [`operator_exprs`] (`Vec<OperatorExpr>`): walks the written AST for every
+//!   operator expression with a class, enumeration, or dependent-overloadable
+//!   operand (built-in selections included), pairing with Kiln's rows where
+//!   present and verifying agreement.
 //!
 //! **Destructors** are declaration names (the identifier after `~`); the
 //! **origin** of a template's pattern is the template ([`origin`]).
@@ -58,11 +71,22 @@ use crate::kiln::ast::ids::TemplateNameId;
 use crate::kiln::ast::names::{DeclNameKind as NameKind, DeclNameView};
 use crate::kiln::ast::templates::SpecKind;
 use crate::kiln::ast::types::{Nns, TemplateName, TypeView};
-use crate::kiln::ast::written_refs::{QualLink, REF_UNRESOLVED, WrittenRef as Entry, WrittenRefs};
+use crate::kiln::ast::written_refs::{
+    QualLink, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, WrittenRef as Entry, WrittenRefId,
+    WrittenRefs,
+};
 use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
 use crate::kiln::source::symbol::Symbol;
 use crate::kiln::source::{Loc, Span};
+
+pub use crate::written_assoc::{
+    AssocSet, AssocSetResult, AssocUnknown, associated_set, associated_set_of_types,
+};
+pub use crate::written_ops::{
+    CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW,
+    CAUSE_UNRESOLVED_CALLEE, OperatorCallee, OperatorExpr, OperatorKind, operator_exprs,
+};
 
 /// The syntactic role of a written name: Kiln's `RefRole`
 /// (`kiln_ast/src/written_refs.rs:43`, Kiln `spec/ast.md` §18.4).
@@ -167,6 +191,130 @@ pub struct Instance {
     pub adl: Option<AdlSetId>,
 }
 
+/// Classification of a non-namespace scope in which a written reference was
+/// found (`docs/wp/WP-176.md` decision 2; `docs/design/09-namespace-migration.md`
+/// §6.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LocalScope {
+    /// Function body, compound block, or `requires`-expression body (including
+    /// a block-scope `extern` declaration found by unqualified lookup).
+    Block,
+    /// Function parameter scope (including implicit parameters and contract
+    /// result names).
+    FunctionParams,
+    /// Class scope: own member, inherited base-class member, or
+    /// injected-class-name.
+    ClassOrBase,
+    /// Template parameter scope.
+    TemplateParams,
+    /// Lambda closure scope: lambda parameters, init-captures, or declarations
+    /// inside the lambda's call operator.
+    Lambda,
+    /// Enumeration scope: a scoped enumerator, or an unscoped enumerator
+    /// referenced inside its own enumeration or qualified by it.
+    Enumeration,
+}
+
+/// The scope in which a written reference was found (`docs/wp/WP-176.md`
+/// decision 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FoundScope {
+    /// A namespace scope (`ast.tu` for the global namespace, or the primary
+    /// namespace declaration `ast.primary_context(ns)`).
+    Namespace(DeclId),
+    /// A non-namespace (local) scope.
+    Local(LocalScope),
+}
+
+impl FoundScope {
+    /// Whether the name was found in a local (non-namespace) scope.
+    pub fn is_local(self) -> bool {
+        matches!(self, Self::Local(_))
+    }
+
+    /// The namespace declaration, if the name was found in a namespace scope.
+    pub fn namespace(self) -> Option<DeclId> {
+        match self {
+            Self::Namespace(ns) => Some(ns),
+            Self::Local(_) => None,
+        }
+    }
+}
+
+/// Details of a name found through a using-declaration or `using enum`
+/// (`docs/wp/WP-176.md` decision 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UsingShadow {
+    /// The `UsingShadow` or `ConstructorUsingShadow` declaration found by
+    /// lookup (`entry.found`).
+    pub shadow: DeclId,
+    /// The `Using` or `UsingEnum` declaration that introduced `shadow`
+    /// (`Ast::shadow_using`).
+    pub using_decl: Option<DeclId>,
+    /// The underlying declaration reached through `shadow`
+    /// (`Ast::strip_shadow`, matching `Ast::using_named`).
+    pub underlying: DeclId,
+}
+
+/// A written reference with full lookup provenance, including `Role::Operator`
+/// and `Role::UdSuffix` (`docs/wp/WP-176.md` decisions 1 and 2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetailedRef {
+    /// The Kiln written-reference entry id.
+    pub id: WrittenRefId,
+    /// The syntactic role (all roles, `Operator` and `UdSuffix` included).
+    pub role: Role,
+    /// The span of the name or operator token alone (Kiln `spec/ast.md` §18.2,
+    /// §18.13).
+    pub name: Span,
+    /// The first token of the whole written name, qualifiers included.
+    pub first: Loc,
+    /// What the name denotes after resolution (`entry.entity`).
+    pub referent: DeclId,
+    /// What lookup found when it differs from `referent` (`entry.found`).
+    pub found: Option<DeclId>,
+    /// The innermost declaration whose extent holds the name.
+    pub enclosing: Option<DeclId>,
+    /// The written name starts with `::`.
+    pub global: bool,
+    /// How lookup found the name (`entry.how`, Kiln `spec/ast.md` §18.7.2).
+    pub how: Lookup,
+    /// The using-directive the name was found through, if any (Kiln §18.7.3).
+    pub using_directive: Option<DeclId>,
+    /// The scope in which the name was found (namespace or local scope).
+    pub found_in: FoundScope,
+    /// For a name found through a using-declaration or `using enum`, the
+    /// shadow, introducing declaration, and underlying declaration.
+    pub using_shadow: Option<UsingShadow>,
+    /// For `Adl` and `Both` entries that carry a Kiln ADL set (Kiln §18.7.4),
+    /// the associated namespaces, classes, and enumerations copied from Kiln.
+    ///
+    /// **Known limit before Kiln WP-3730 (pin `040bc36bf`):** this is Kiln's
+    /// recorded `AdlSet`, which is too small under Kiln WP-3730 (fixed in Kiln
+    /// `e9d3c680`, not yet in Slip's pin) when a class is first added as an
+    /// enclosing class, base class, member enum's class, or template-template
+    /// argument's class before being reached as a type. Consumers MUST use the
+    /// walk's associated set ([`OperatorExpr::assoc`] / [`associated_set`])
+    /// instead of `DetailedRef::adl` until Slip's Kiln pin holds WP-3730.
+    pub adl: Option<AssocSet>,
+    /// The closing `]` or `)` location for `Role::Operator` subscript or call
+    /// operators (Kiln §18.13).
+    pub close: Option<Loc>,
+    /// Whether an operator was selected via a rewritten comparison candidate
+    /// (`REF_REWRITTEN`, Kiln §18.13).
+    pub rewritten: bool,
+    /// Whether an operator was selected via a reversed synthesized candidate
+    /// (`REF_REVERSED`, Kiln §18.13).
+    pub reversed: bool,
+}
+
+impl DetailedRef {
+    /// Whether lookup found a using-shadow (`self.using_shadow.is_some()`).
+    pub fn via_using(&self) -> bool {
+        self.using_shadow.is_some()
+    }
+}
+
 /// For the span of every dependent name ([`dependent_names`]), the rows of
 /// Kiln's per-specialisation table of every main-table entry with that
 /// span (whatever its role), each once, sorted by `(spec, entity, found,
@@ -176,7 +324,14 @@ pub struct Instance {
 /// its shape. Empty when the unit was parsed without `written`.
 pub fn instances(unit: &Unit<'_>) -> std::collections::HashMap<Span, Vec<Instance>> {
     let ast = unit.ast();
-    instances_of(&ast.written_refs, |spec, at| in_template_head(ast, spec, at))
+    instances_of(&ast.written_refs, left_out, |spec, at| in_template_head(ast, spec, at))
+}
+
+/// Like [`instances`], but includes `Role::Operator` and `Role::UdSuffix`
+/// dependent entries (`docs/wp/WP-176.md` decision 1).
+pub fn all_instances(unit: &Unit<'_>) -> std::collections::HashMap<Span, Vec<Instance>> {
+    let ast = unit.ast();
+    instances_of(&ast.written_refs, |_| false, |spec, at| in_template_head(ast, spec, at))
 }
 
 /// Whether `at` lies in the template parameter list of the function
@@ -200,12 +355,13 @@ pub fn in_template_head(ast: &Ast, spec: DeclId, at: Span) -> bool {
 
 fn instances_of(
     table: &WrittenRefs,
+    skip: impl Fn(Role) -> bool,
     head: impl Fn(DeclId, Span) -> bool,
 ) -> std::collections::HashMap<Span, Vec<Instance>> {
     let mut out: std::collections::HashMap<Span, Vec<Instance>> = std::collections::HashMap::new();
     for (_, r) in table.specs() {
         let e = table.get(r.entry);
-        if e.entity.is_some() || left_out(e.role) || head(r.spec, e.range) {
+        if e.entity.is_some() || skip(e.role) || head(r.spec, e.range) {
             // A row's entry is a dependent one (Kiln §18.9.1); an entry
             // that has an entity is a written reference, not read here.
             continue;
@@ -335,25 +491,286 @@ fn refs_of(table: &WrittenRefs, shadow: impl Fn(DeclId) -> bool) -> Vec<WrittenR
     out
 }
 
-/// The entries without a referent, deduplicated (equal in role, range and
-/// `unresolved`; the first entry's `enclosing` kept), in unit order.
-pub fn dependent_names(unit: &Unit<'_>) -> Vec<DependentName> {
-    dependent_names_in(unit, ORDER)
+/// All written references of `unit` that have a referent — including
+/// [`Role::Operator`] and [`Role::UdSuffix`] — with full lookup provenance
+/// (`docs/wp/WP-176.md` decisions 1 and 2), deduplicated, in unit order.
+/// Empty when the unit was parsed without `written`.
+pub fn all_written_refs(unit: &Unit<'_>) -> Vec<DetailedRef> {
+    all_written_refs_in(unit, ORDER)
 }
 
-fn dependent_names_in(unit: &Unit<'_>, order: Order) -> Vec<DependentName> {
-    let mut out = dependents_of(&unit.ast().written_refs);
+fn all_written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<DetailedRef> {
+    let ast = unit.ast();
+    let table = &ast.written_refs;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (id, e) in table.iter() {
+        let Some(referent) = e.entity else { continue };
+        if !seen.insert((e.role, span_key(e.range), referent)) {
+            continue;
+        }
+        let (first, global) = first_of(table, id.index(), e);
+        let using_shadow = using_shadow_of(ast, e.found);
+        let using_directive = table.using_directive(id);
+        let found_in = found_scope_of(ast, table, id, e, referent);
+        let adl = table.adl_set(id).map(AssocSet::from_kiln);
+        let close = table.lead(id).map(|l| l.close).filter(|l| l.is_valid());
+        let rewritten = e.flags & REF_REWRITTEN != 0;
+        let reversed = e.flags & REF_REVERSED != 0;
+        out.push(DetailedRef {
+            id,
+            role: e.role,
+            name: e.range,
+            first,
+            referent,
+            found: e.found,
+            enclosing: e.enclosing,
+            global,
+            how: e.how,
+            using_directive,
+            found_in,
+            using_shadow,
+            adl,
+            close,
+            rewritten,
+            reversed,
+        });
+    }
     out.sort_by(|a, b| order(unit, a.name, b.name));
     out
 }
 
-/// The entries of `table` without a referent, deduplicated, in the
-/// table's order.
+/// If `found` is a using-shadow (`UsingShadow` or `ConstructorUsingShadow`),
+/// returns its [`UsingShadow`] details (the shadow, introducing `Using` /
+/// `UsingEnum` declaration, and underlying declaration).
+pub(crate) fn using_shadow_of(ast: &Ast, found: Option<DeclId>) -> Option<UsingShadow> {
+    let shadow = found?;
+    if !matches!(
+        ast.decls.get(shadow).kind(),
+        DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+    ) {
+        return None;
+    }
+    Some(UsingShadow {
+        shadow,
+        using_decl: ast.shadow_using(shadow),
+        underlying: ast.strip_shadow(shadow),
+    })
+}
+
+/// Classifies the scope in which written-reference entry `e` (with resolved
+/// `referent`) was found (`docs/wp/WP-176.md` decision 2).
+pub(crate) fn found_scope_of(
+    ast: &Ast,
+    table: &WrittenRefs,
+    _id: WrittenRefId,
+    e: &Entry,
+    referent: DeclId,
+) -> FoundScope {
+    let qual_entity = match e.qualifier.link() {
+        QualLink::Entry(q) => table.get(q).entity,
+        QualLink::None | QualLink::Global | QualLink::Specifier => None,
+    };
+    let target = e.found.unwrap_or(referent);
+    scope_of_decl(ast, target, e.how, e.enclosing, qual_entity)
+}
+
+/// Classifies the scope in which `decl` (`entry.found.unwrap_or(referent)`)
+/// was found under lookup mode `how`.
+fn scope_of_decl(
+    ast: &Ast,
+    decl: DeclId,
+    how: Lookup,
+    enclosing: Option<DeclId>,
+    qual_entity: Option<DeclId>,
+) -> FoundScope {
+    match how {
+        Lookup::Injected => return FoundScope::Local(LocalScope::ClassOrBase),
+        Lookup::Builtin => return FoundScope::Namespace(ast.tu),
+        Lookup::Member => {
+            if let Some(c) = ast.decls.get(decl).ctx()
+                && is_lambda_record(ast, c)
+            {
+                return FoundScope::Local(LocalScope::Lambda);
+            }
+            return FoundScope::Local(LocalScope::ClassOrBase);
+        }
+        Lookup::Adl => return adl_scope_of_decl(ast, decl),
+        Lookup::None | Lookup::Unqualified | Lookup::Qualified | Lookup::Both => {}
+    }
+
+    let node = ast.decls.get(decl);
+    match node.kind() {
+        DeclKind::TemplateTypeParm
+        | DeclKind::NonTypeTemplateParm
+        | DeclKind::TemplateTemplateParm => return FoundScope::Local(LocalScope::TemplateParams),
+        DeclKind::ParmVar | DeclKind::ImplicitParam | DeclKind::ContractResultName => {
+            if let Some(c) = node.ctx()
+                && ast.call_op_lambda(c).is_some()
+            {
+                return FoundScope::Local(LocalScope::Lambda);
+            }
+            return FoundScope::Local(LocalScope::FunctionParams);
+        }
+        DeclKind::EnumConstant => {
+            if let Some(enum_decl) = node.ctx()
+                && ast.decls.get(enum_decl).kind() == DeclKind::Enum
+            {
+                let enum_first = ast.first(enum_decl);
+                let in_enum_scope = !ast.is_transparent(enum_decl)
+                    || enclosing.is_some_and(|enc| {
+                        ast.first(enc) == enum_first
+                            || ast.decls.get(enc).ctx().is_some_and(|c| ast.first(c) == enum_first)
+                    })
+                    || (how == Lookup::Qualified
+                        && qual_entity.is_some_and(|q| ast.first(q) == enum_first));
+                if in_enum_scope {
+                    return FoundScope::Local(LocalScope::Enumeration);
+                }
+                // Unscoped enumerator found via its transparent enclosing scope.
+                return scope_of_ctx(ast, ast.decls.get(enum_decl).ctx());
+            }
+            return FoundScope::Local(LocalScope::Enumeration);
+        }
+        DeclKind::Var | DeclKind::Function
+            if node.misc().local_extern() && how != Lookup::Qualified =>
+        {
+            if let Some(lex) = ast.decls.lexical_ctx(decl) {
+                return scope_of_ctx(ast, Some(lex));
+            }
+            return FoundScope::Local(LocalScope::Block);
+        }
+        _ => {}
+    }
+
+    scope_of_ctx(ast, node.ctx())
+}
+
+/// Walks a declaration context chain to the nearest semantic scope owner
+/// (namespace or local scope), skipping transparent `LinkageSpec` / `Export`
+/// wrappers and template wrappers.
+fn scope_of_ctx(ast: &Ast, start: Option<DeclId>) -> FoundScope {
+    let mut cur = start;
+    for _ in 0..ORIGIN_LIMIT {
+        let Some(c) = cur else { return FoundScope::Namespace(ast.tu) };
+        let node = ast.decls.get(c);
+        match node.kind() {
+            DeclKind::TranslationUnit => return FoundScope::Namespace(ast.tu),
+            DeclKind::Namespace => return FoundScope::Namespace(ast.primary_context(c)),
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => {
+                if is_lambda_record(ast, c) {
+                    return FoundScope::Local(LocalScope::Lambda);
+                }
+                return FoundScope::Local(LocalScope::ClassOrBase);
+            }
+            DeclKind::Function
+            | DeclKind::CXXMethod
+            | DeclKind::CXXConstructor
+            | DeclKind::CXXDestructor
+            | DeclKind::CXXConversion
+            | DeclKind::CXXDeductionGuide => {
+                if ast.call_op_lambda(c).is_some() {
+                    return FoundScope::Local(LocalScope::Lambda);
+                }
+                return FoundScope::Local(LocalScope::Block);
+            }
+            DeclKind::RequiresExprBody => return FoundScope::Local(LocalScope::Block),
+            DeclKind::Enum => return FoundScope::Local(LocalScope::Enumeration),
+            // Transparent wrappers (`LinkageSpec`, `Export`), template
+            // declarations, and any other intermediate contexts walk upward.
+            _ => {
+                cur = node.ctx();
+            }
+        }
+    }
+    FoundScope::Namespace(ast.tu)
+}
+
+/// Scope of an ADL-found declaration: its innermost enclosing namespace (for
+/// namespace-scope functions and hidden friends of namespace-scope classes),
+/// or the local class/block scope for a hidden friend of a local class.
+fn adl_scope_of_decl(ast: &Ast, decl: DeclId) -> FoundScope {
+    let mut cur = ast.decls.get(decl).ctx();
+    let mut saw_record = false;
+    for _ in 0..ORIGIN_LIMIT {
+        let Some(c) = cur else { return FoundScope::Namespace(ast.tu) };
+        let node = ast.decls.get(c);
+        match node.kind() {
+            DeclKind::TranslationUnit => return FoundScope::Namespace(ast.tu),
+            DeclKind::Namespace => return FoundScope::Namespace(ast.primary_context(c)),
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => {
+                saw_record = true;
+                cur = node.ctx();
+            }
+            DeclKind::Function
+            | DeclKind::CXXMethod
+            | DeclKind::CXXConstructor
+            | DeclKind::CXXDestructor
+            | DeclKind::CXXConversion
+            | DeclKind::CXXDeductionGuide
+            | DeclKind::RequiresExprBody => {
+                return FoundScope::Local(if saw_record {
+                    LocalScope::ClassOrBase
+                } else {
+                    LocalScope::Block
+                });
+            }
+            _ => cur = node.ctx(),
+        }
+    }
+    FoundScope::Namespace(ast.tu)
+}
+
+/// Whether `d` is a lambda's closure `CXXRecord`.
+fn is_lambda_record(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(d).kind(),
+        DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+    ) && ast.decls.record(d).is_some_and(|r| r.lambda.is_some())
+}
+
+/// The entries without a referent, deduplicated (equal in role, range and
+/// `unresolved`; the first entry's `enclosing` kept), in unit order.
+pub fn dependent_names(unit: &Unit<'_>) -> Vec<DependentName> {
+    dependent_names_in(unit, left_out, ORDER)
+}
+
+/// Like [`dependent_names`], but includes [`Role::Operator`] and
+/// [`Role::UdSuffix`] (`docs/wp/WP-176.md` decision 1).
+pub fn all_dependent_names(unit: &Unit<'_>) -> Vec<DependentName> {
+    dependent_names_in(unit, |_| false, ORDER)
+}
+
+fn dependent_names_in(
+    unit: &Unit<'_>,
+    skip: impl Fn(Role) -> bool,
+    order: Order,
+) -> Vec<DependentName> {
+    let mut out = dependents_of_filtered(&unit.ast().written_refs, skip);
+    out.sort_by(|a, b| order(unit, a.name, b.name));
+    out
+}
+
+/// The entries of `table` without a referent (excluding [`left_out`] roles),
+/// deduplicated, in the table's order.
+#[cfg(test)]
 fn dependents_of(table: &WrittenRefs) -> Vec<DependentName> {
+    dependents_of_filtered(table, left_out)
+}
+
+/// The entries of `table` without a referent, excluding roles for which `skip`
+/// returns true, deduplicated, in the table's order.
+fn dependents_of_filtered(table: &WrittenRefs, skip: impl Fn(Role) -> bool) -> Vec<DependentName> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (_, e) in table.iter() {
-        if e.entity.is_some() || left_out(e.role) {
+        if e.entity.is_some() || skip(e.role) {
             continue;
         }
         let unresolved = e.flags & REF_UNRESOLVED != 0;

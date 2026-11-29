@@ -77,6 +77,8 @@ pub mod sites;
 pub mod snippet;
 pub mod tree;
 pub mod written;
+mod written_assoc;
+mod written_ops;
 
 pub use check::KilnCheck;
 pub use lookups::Lookups;
