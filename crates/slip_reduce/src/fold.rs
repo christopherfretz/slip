@@ -1510,6 +1510,26 @@ fn resolve_policy(
 
     let mut index_one = |key: Digest, info: &EntityInfo| {
         let norm = normalise_signature(&info.name);
+        // SF-H3 (WP-175 FR8): an entity first declared at block scope (`extern int x;`,
+        // `int h();` in a function body) displays unqualified, as clang's qualified name
+        // does (`slip_digest::display_name`, which digests depend on, is unchanged), and the
+        // merged name is the least observed: index it under its enclosing-namespace-
+        // qualified name as well, so `stay legacy::x` names it. A bare `stay x` still
+        // names nothing.
+        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
+        if !base.contains("::") && !info.namespace_path.is_empty() {
+            let mut qualified = String::new();
+            for seg in &info.namespace_path {
+                qualified.push_str(&String::from_utf8_lossy(seg));
+                qualified.push_str("::");
+            }
+            qualified.push_str(&norm);
+            let qualified = normalise_signature(&qualified);
+            if let Some(paren) = qualified.find('(') {
+                by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
+            }
+            by_full.entry(qualified).or_default().push(key);
+        }
         if let Some(paren) = norm.find('(') {
             by_base.entry(norm[..paren].to_owned()).or_default().push(key);
         }

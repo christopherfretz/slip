@@ -2969,3 +2969,53 @@ fn render_mfh1_wh1_block_scope_ties() {
         link(tag, &r, &["a.cpp"]);
     }
 }
+
+/// SF-H3 (FR8): a block-first entity displays unqualified (`x`, `h()`, `hh()`, as clang's
+/// qualified name), and the policy names it by its enclosing-namespace-qualified name:
+/// `stay legacy::h`, `stay legacy::hh` and `stay legacy::x` resolve, observed with and
+/// without a namespace-scope declaration elsewhere; each keeps its tied function with it.
+#[test]
+fn render_sfh3_block_first_names() {
+    for (tag, pol, gx, hh) in [
+        ("sfh3_a4_stay_h", "stay legacy::h\n", false, true),
+        ("sfh3_a4_stay_x_h", "stay legacy::x\nstay legacy::h\n", true, true),
+    ] {
+        let r = run(tag, &a4_files(false), &A4_OBS, pol);
+        let s = r.summary();
+        assert_eq!(r.stays("legacy::g"), gx, "{tag}: {s}");
+        assert_eq!(stays_either(&r, "legacy::x"), gx, "{tag}: {s}");
+        assert_eq!(r.stays("legacy::h2"), hh, "{tag}: {s}");
+        assert_eq!(stays_either(&r, "legacy::h"), hh, "{tag}: {s}");
+        link(tag, &r, &A4_MAINS);
+    }
+    // Only `g.cpp` and `m.cpp` observed: `x` and `h` are seen at block scope only, so no
+    // observed name of theirs is qualified. Declared only, both pairs stay (S2 on the
+    // functions); the policy names the entity itself (S3).
+    let obs: [(&str, &[&str]); 2] = [("g.cpp", &[]), ("m.cpp", &[])];
+    for (tag, pol, name) in [
+        ("sfh3_a4_g_only_stay_x", "stay legacy::x\n", "legacy::x"),
+        ("sfh3_a4_g_only_stay_h", "stay legacy::h()\n", "legacy::h"),
+    ] {
+        let r = run(tag, &a4_files(false), &obs, pol);
+        let s = r.summary();
+        let reasons = r.out.stay_set.get(&key_either(&r, name)).map(<[StayReason]>::to_vec);
+        assert_eq!(reasons, Some(vec![StayReason::S3Policy]), "{tag}: {s}");
+        assert!(r.stays("legacy::g") && r.stays("legacy::h2"), "{tag}: {s}");
+    }
+    let files = [
+        (
+            "x.h",
+            "namespace legacy {\nstruct Y { int v; };\nint g2() { int hh(); return hh(); }\n\
+             int hh() { return 3; }\nstruct Z { int v; };\n}\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) { return y.v + z.v + \
+             $(legacy::g2)(); }\nint main() { return 0; }\n",
+        ),
+    ];
+    let r = run("sfh3_blockfn_stay_hh", &files, &one("a.cpp"), "stay legacy::hh\n");
+    assert!(r.stays("legacy::g2") && stays_either(&r, "legacy::hh"), "{}", r.summary());
+    assert!(!r.stays("legacy::Y") && !r.stays("legacy::Z"), "{}", r.summary());
+    link("sfh3_blockfn_stay_hh", &r, &["a.cpp"]);
+}
