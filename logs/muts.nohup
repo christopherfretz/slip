@@ -1,0 +1,2 @@
+D5 directives trigraph-on only: crates/slip_apply/src/compose.rs: pattern found 0 times
+D7 next_ends_line no CR: crates/slip_apply/src/compose.rs: pattern found 0 times

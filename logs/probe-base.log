@@ -1,0 +1,90 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 2.52s
+     Running tests/zz_review174e_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174e_apply-377218e7b23c3652)
+
+running 8 tests
+test zze_copy_into_context ... RES ctx-dir-before: OK "static_assert(1);\nint x = 1;\n#define M\nstatic_assert(1);\n int x = 1;\nnamespace n { M }\n" spells []
+RES ctx-dir-after: OK "int x = 1;\nint q = 0;\n#define M int x = 1;\nint q = 0;\nnamespace n { M }\n" spells []
+RES ctx-line-comment: OK "static_assert(1);\nint x = 1;\nint y = 2; // was:\nstatic_assert(1);\n int x = 1;\n" spells []
+RES ctx-string: OK "static_assert(1);\nint x = 1;\nconst char* s = \"\nstatic_assert(1);\nint x = 1;\";\n" spells []
+ok
+test zze_copy_into_directive ... RES dir-root: OK "int g = 0;\nint x = 1;\n#define M int y = 2;\nM\n" spells []
+RES dir-copy: OK "int g = 0;\nint x = 1;\n#define M\nint g = 0;\n int x = 1;\nM\n" spells []
+RES dir-copy-after: OK "int x = 1;\nint g = 0;\n#define M int x = 1;\nint g = 0;\nM\n" spells []
+RES lit-comment-copy: OK "int g = 0;\nint x = 1;\nint y = 2; // was:\nint g = 0;\n int x = 1;\n" spells []
+ok
+test zze_exchange_and_duplicate ... RES xchg-space: OK "int v = -\n#define M 1\n#undef M\n M;\n" spells []
+RES xchg-adjacent: OK "int v = -\n#define M 1\n#undef M\nM;\n" spells []
+RES xchg-order: OK "int v = -\nint before_M;\nint after_minus;\n M;\n" spells []
+RES xchg-ref-minus: OK "int v = -\nint after_minus;\n;\n" spells []
+RES xchg-ref-M: OK "int v =\nint before_M;\n M;\n" spells []
+RES dup-root: OK "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y = Z 0;\n" spells []
+RES dup-space: OK "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y =\n#define G 1 +\n G\n#define G 1 +\n#undef G\n G\n#undef G\n 0;\n" spells []
+ok
+test zze_f7_line_comment_trailing_blanks ... RES f7-root: OK "int a; // c\nint g = 1;  \nint b;\n" spells []
+RES f7-copy-12: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+RES f7-copy-11: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+RES f7s-root: ERR Invalid("sections.insertions.edits[0]: the insertion offset or its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES f7s-copy: ERR Invalid("sections.insertions.edits[0]: the insertion offset or its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+ok
+test zze_gap_edges ... RES gap-shift-after-first: OK "int v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES gap-shift-before-second: ERR validate: sections.insertions.edits[0].token: a before insertion's offset is past its bound token
+RES gap-le-after-first: OK "bool v = 1 <\n/*INS*/\n= 2;\n" spells []
+RES gap-spaceship: OK "auto v = 1 <=\n/*INS*/\n> 2;\n" spells []
+RES gap-arrowstar: OK "struct S { int m; }; int S::*pm = &S::m; S s; S* ps = &s; int v = ps->\n/*INS*/\n*pm;\n" spells []
+RES gap-ellipsis: OK "void f(int, .\n/*INS*/\n..);\n" spells []
+RES gap-digraph-cut: OK "int v[] = <\n/*INS*/\n% 1 %>;\n" spells []
+RES gap-template-gg: OK "template <class T> struct A {}; A<A<int>\n/*INS*/\n> x;\n" spells []
+RES gap-ucn-inside: OK "int caf\\\n\n/*INS*/\nu00e9 = 1; int w = caf\\u00e9;\n" spells []
+RES gap-utf8-ident: ERR Invalid("sections.insertions.edits[0]: the insertion offset or its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-raw-delim: ERR Invalid("sections.insertions.edits[0]: the insertion offset or its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-ucn-at7: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES gap-ucn-at8: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES gap-ucn-at11: ERR Invalid("sections.insertions.edits[0]: the insertion offset or its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-hdr-include: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES gap-hdr-has: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES gap-paste-arg: OK "#define CAT(a, b) a ## b\nint xy = 1; int v = CAT(x,\n+ 0 +\n y);\n" spells []
+ok
+test zze_line_starts ... RES ls-export-splice-import: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES ls-export-alone: OK "int a;\nint s = 0;\n export int f();\n" spells []
+RES ls-export-brace: OK "int a;\nint s = 0;\n export { int f(); }\n" spells []
+RES ls-int-module: OK "int a;\nint s = 0;\n int module;\n" spells []
+RES ls-module-assign: OK "int module; int b;\nint s = 0;\n module = 1;\n" spells []
+RES ls-module-semi: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES ls-module-dot: OK "struct S { int x; } module; int f() { return\nint s = 0;\n module.x; }\n" spells []
+RES ls-pragma-hash: OK "int a;\nint s = 0;\n _Pragma(\"message(\\\"# x\\\")\") int b;\n" spells []
+RES ls-string-digraph: OK "int a; const char* s =\nint s = 0;\n \"%:x\";\n" spells []
+RES ls-comment-then-hash: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES ls-lcomment-hash: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES ls-import-ident: OK "int\nint s = 0;\n import; int f() { return import; }\n" spells []
+RES ls-import-ident-x: OK "int import, x; int f() { return\nint s = 0;\n import\n, x; }\n" spells []
+ok
+test zze_meet_across_splice_and_comment ... RES meet-splice-root: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c1: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c2: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c12: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-outer: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c1b: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c2b: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-root: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c1: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c2: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c12: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-outer: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c1b: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c2b: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-sp-root: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c1: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c2: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c12: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-outer: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c1b: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c2b: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+ok
+test zze_two_files_edge ... RES twofiles-edge: ERR Invalid("/src/main.cc: insertions of two files meet at one place of the post-image, and no claim orders them (spec/edits.md §7.1)")
+RES twofiles-edge-nl: OK "int p = 1;\nint after_p;\nint before_q;\nint q = 2;\n" spells []
+RES twofiles-header-includer: OK "namespace legacy {\nint f();\n}\nnamespace acme = legacy;\nusing namespace acme;\nint g = acme::f();\n" spells []
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+

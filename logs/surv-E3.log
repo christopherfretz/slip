@@ -1,0 +1,14 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 4.80s
+     Running tests/zz_review174e_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174e_apply-377218e7b23c3652)
+
+running 1 test
+RES e3-spliced-opener: OK "#define IGN(...) 0\nint v = IGN(a\nint s = 0;\n /\\\n* c */ # b);\n" spells []
+RES e6-after-comment-hash: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES e5-before-hash: OK "int a;\nint s = 0;\n#define G 1\nint b = G;\n" spells []
+RES e5-after-at-line-start: OK "int a;\nint s = 0;\n#define G 1\nint b = G;\n" spells []
+RES e5-after-before-include: OK "int a;\nint s = 0;\n#include <cstddef>\nint b;\n" spells []
+test zze_survivors ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s
+

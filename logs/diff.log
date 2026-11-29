@@ -1,0 +1,171 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:509:9
+    |
+509 |     let mut pick = |r: &mut Rng, m: usize| -> Vec<u64> {
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:613:9
+    |
+613 |     let mut bump = |s: &str, stats: &mut BTreeMap<String, usize>| *stats.entry(s.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: `slip_apply` (test "zz_review174d_apply") generated 2 warnings (run `cargo fix --test "zz_review174d_apply" -p slip_apply` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 1.69s
+     Running tests/zz_review174d_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174d_apply-6f9fe6215e81860b)
+
+running 5 tests
+test zzd_crossed_sides_across_copy_edge ... CROSS root: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS copy-x: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS copy-y: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS split-at-10: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS split-at-11: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+TRAIL root: "int a;\nint g = 1;  \nint b;\n"
+TRAIL copy: "int a;\nint g = 1;  \nint b;\n"
+TRAIL copy8: "int a;\nint g = 1;  \nint b;\n"
+TRAILB root: "int a;\nint g = 1;  \nint b;\n"
+TRAILB copy9: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+TRAILB copy8: "int a;\nint g = 1;  \nint b;\n"
+ok
+test zzd_directive_found_only_with_trigraphs_off ... D5 Err("Invalid(\"sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token\")")
+ok
+test zzd_hand_shapes ... HAND h1-root: "int a; // note x\nint g = 1;\nint b;\n" spells []
+HAND h1-copy-ends-in-line-comment: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+HAND h2-root: "int a; /* note */\nint g = 1;\nint b;\n" spells []
+HAND h2-copy-ends-in-block-comment: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+HAND h2b-root: "int a;\nint g = 1;\n /* note */ int b;\n" spells []
+HAND h2b-copy-starts-in-block-comment: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+HAND h3-root: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+HAND h3-copy-of-y: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+HAND h4-raw-string-then-run: "auto s = R\"(a  )\"\n+ 0\n   ; int b;\n" spells []
+HAND h5-run-before-line-comment: "int x = 1 +\n  0 +\n   // c\n  2;\n" spells []
+HAND h6-hash-in-macro-args: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+HAND h7-inside-import: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+HAND h8-0-root: "int a;\nint g = 1; \\\n\\\n\nint b;\n" spells []
+HAND h8-0-copy: "int a;\nint g = 1; \\\n\\\n\nint b;\n" spells []
+HAND h8-1-root: "int a;\nint g = 1; \\\r\n\nint b;\n" spells []
+HAND h8-1-copy: "int a;\nint g = 1; \\\r\n\nint b;\n" spells []
+HAND h8-2-root: "int a;\nint g = 1; ??/\r\n??/\n\nint b;\n" spells []
+HAND h8-2-copy: "int a;\nint g = 1; ??/\r\n??/\n\nint b;\n" spells []
+HAND h8-3-root: "int a;\nint g = 1; \\\n\\\r\n\\ \n\nint b;\n" spells []
+HAND h8-3-copy: "int a;\nint g = 1; \\\n\\\r\n\\ \n\nint b;\n" spells []
+ok
+test zzd_root_vs_copy_differential ... STAT include1 identical: 2926
+STAT include1 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 49
+STAT include1 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 2
+STAT include1 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 5
+STAT include1 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 5
+STAT include1 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 1
+STAT include1 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT include2 identical: 2724
+STAT include2 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 41
+STAT include2 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 1
+STAT include2 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 5
+STAT include2 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 5
+STAT include2 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 1
+STAT include2 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 1
+STAT nest2 identical: 7945
+STAT nest2 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 98
+STAT nest2 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 201
+STAT nest2 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 57
+STAT nest2 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 135
+STAT nest2 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 53
+STAT nest2 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 103
+STAT nest2 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 34
+STAT nest2 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 63
+STAT nest2 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 8
+STAT nest2 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 31
+STAT nest2 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT nest2 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 7
+STAT nest2 refused: Invalid("sections.insertions.edits[6]: a copy carries the insertion fr: 1
+STAT nest2 refused: Invalid("sections.insertions.edits[6]: the edit is not effective: it i: 1
+STAT nest3 identical: 7479
+STAT nest3 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 120
+STAT nest3 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 262
+STAT nest3 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 99
+STAT nest3 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 227
+STAT nest3 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 59
+STAT nest3 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 159
+STAT nest3 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 54
+STAT nest3 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 90
+STAT nest3 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 17
+STAT nest3 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 39
+STAT nest3 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 1
+STAT nest3 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 13
+STAT root built: 2990
+STAT root refused: Invalid("/src/a.cc: an insertion would start a line with tex: 1
+STAT root refused: Invalid("sections.insertions.edits[0]: a preprocessing direc: 9
+STAT single identical: 16748
+STAT single refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 122
+STAT single refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 212
+STAT single refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 96
+STAT single refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 151
+STAT single refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 64
+STAT single refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 111
+STAT single refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 39
+STAT single refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 76
+STAT single refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 13
+STAT single refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 39
+STAT single refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 1
+STAT single refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 8
+STAT split identical: 7994
+STAT split refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 106
+STAT split refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 108
+STAT split refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 107
+STAT split refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 64
+STAT split refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 58
+STAT split refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 62
+STAT split refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 36
+STAT split refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 24
+STAT split refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 11
+STAT split refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 16
+STAT split refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT split refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 6
+STAT split-full identical: 2826
+STAT split-full refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 25
+STAT split-full refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 6
+STAT split-full refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 5
+STAT split-full refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 1
+STAT split-full refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 1
+STAT split-in-outer identical: 7980
+STAT split-in-outer refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 106
+STAT split-in-outer refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 114
+STAT split-in-outer refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 105
+STAT split-in-outer refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 70
+STAT split-in-outer refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 58
+STAT split-in-outer refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 64
+STAT split-in-outer refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 36
+STAT split-in-outer refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 24
+STAT split-in-outer refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 11
+STAT split-in-outer refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 17
+STAT split-in-outer refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT split-in-outer refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 7
+STAT two identical: 7535
+STAT two refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 106
+STAT two refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 170
+STAT two refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 76
+STAT two refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 122
+STAT two refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 45
+STAT two refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 101
+STAT two refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 20
+STAT two refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 66
+STAT two refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 11
+STAT two refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 19
+STAT two refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT two refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 5
+PROBLEMS 0
+ok
+test zzd_trigraph_hash_directive ... TRI ??= inside: Err("Invalid(\"sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token\")")
+TRI # inside (control): Err("Invalid(\"sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token\")")
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.13s
+
+DIFF exit=0

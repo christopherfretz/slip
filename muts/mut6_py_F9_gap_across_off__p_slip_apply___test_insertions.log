@@ -1,0 +1,85 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 4.41s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 49 tests
+test directive_found_only_with_trigraphs_off ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... FAILED
+test fr3_directive_continuations_refused ... ok
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_copy_starting_with_space_after_code_matches_root ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... ok
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... ok
+test fr3_insertion_with_inner_splice ... ok
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test fr3_splice_in_macro_argument ... ok
+test fr3_trigraph_splice ... FAILED
+test fr3_runs_meeting_at_one_offset ... ok
+test fr4_crossed_sides_across_a_copy_edge_keep_the_root_order ... ok
+test fr4_include_copies_keep_order_and_two_files_refuse ... ok
+test fr4_trailing_white_space_matches_root ... ok
+test inner_copy_conjuncts ... ok
+test fr3_splice_at_end_of_included_file ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test fr4_directive_spellings_refused ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... ok
+patching file a.h
+test zzb_dependent_landings_with_insertions ... ok
+test insert_patch_form ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test inner_copy_of_unrelated_edit_suppresses_travel ... ok
+test fr4_runs_meeting_at_a_copy_edge_variants ... ok
+test fr4_text_after_a_run_would_begin_a_directive_refused ... ok
+test fr4_clamp_gaps_and_insertion_gaps_refused ... FAILED
+test fr3_splice_after_last_insertion_is_closed ... ok
+test fr3_spaced_splice_is_a_splice ... ok
+
+failures:
+
+---- adv_line_splice_chains_macros_and_double_backslash stdout ----
+
+thread 'adv_line_splice_chains_macros_and_double_backslash' (98372) panicked at crates/slip_apply/tests/insertions.rs:1828:9:
+Ok(Built { overlay: Overlay { edits: Digest(cd2c24facfa8daa44c0048fb8db934af5b4b44ab3b65021bf37b543014fc93fa), files: [OverlayFile { path: [47, 115, 114, 99, 47, 98, 115, 50, 46, 99, 99], pre: Content { size: 19, content: Digest(f536bb3192900296f2095e68605387cfe9c27826d0361be5b4461b5f130c96d7) }, post: Content { size: 23, content: Digest(5feea1851993f8f4607fd7674fbd0b5a7302b19dea46aaebe7df90843829ed7f) } }], spellings: [] }, blobs: [(Digest(5feea1851993f8f4607fd7674fbd0b5a7302b19dea46aaebe7df90843829ed7f), [47, 47, 32, 99, 111, 109, 109, 101, 110, 116, 32, 92, 92, 10, 10, 103, 59, 10, 102, 111, 111, 59, 10])] })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fr3_trigraph_splice stdout ----
+
+thread 'fr3_trigraph_splice' (98860) panicked at crates/slip_apply/tests/insertions.rs:2842:22:
+trigraph-1: comment form not refused: Ok(([105, 110, 116, 32, 98, 32, 61, 32, 50, 59, 10, 105, 110, 116, 32, 97, 32, 61, 32, 49, 59, 32, 47, 47, 32, 99, 32, 63, 63, 47, 10, 10, 105, 110, 116, 32, 115, 59, 10, 105, 110, 116, 32, 99, 32, 61, 32, 51, 59, 10], []))
+
+---- fr4_clamp_gaps_and_insertion_gaps_refused stdout ----
+
+thread 'fr4_clamp_gaps_and_insertion_gaps_refused' (98973) panicked at crates/slip_apply/tests/insertions.rs:3133:40:
+in-string: sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)
+
+
+failures:
+    adv_line_splice_chains_macros_and_double_backslash
+    fr3_trigraph_splice
+    fr4_clamp_gaps_and_insertion_gaps_refused
+
+test result: FAILED. 46 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

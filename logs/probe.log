@@ -1,0 +1,14 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 3.64s
+     Running tests/zz_review174e_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174e_apply-377218e7b23c3652)
+
+running 1 test
+test zze_copy_into_context ... RES ctx-dir-before: OK "static_assert(1);\nint x = 1;\n#define M\nstatic_assert(1);\n int x = 1;\nnamespace n { M }\n" spells []
+RES ctx-dir-after: OK "int x = 1;\nint q = 0;\n#define M int x = 1;\nint q = 0;\nnamespace n { M }\n" spells []
+RES ctx-line-comment: OK "static_assert(1);\nint x = 1;\nint y = 2; // was:\nstatic_assert(1);\n int x = 1;\n" spells []
+RES ctx-string: OK "static_assert(1);\nint x = 1;\nconst char* s = \"\nstatic_assert(1);\nint x = 1;\";\n" spells []
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.01s
+
+PROBE exit=0
