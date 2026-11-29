@@ -1319,17 +1319,20 @@ a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
 and every differing element carrying a mapped key outside `created` and having
-`scoped == 2` or (`scoped == 1` with `hider` true on the lacking image's
+`scoped == 2` as an element the post-image has and the pre-image lacks (a
+gained mover), or (`scoped == 1` with `hider` true on the lacking image's
 lexical chain, failing closed on any `using namespace` directive on that chain);
-`scoped == 3` (a non-moving member of a source namespace, `digest.md` §8.1)
-never passes by `hider`, and passes only as an element the pre-image has and
-the post-image lacks at a site written in the observer's **main file** in both
-images (`RelaxedSite::main`: the site's expansion is in the main file's own
-buffer, not in an inclusion of any file, the main file included; the
-**main-file exemption**, WP-189 FR2 MF3: every instantiation of a template
-defined there is in this translation unit, so `sel` covers them all, and an
-observer that `#include`s that file sees the site in an inclusion and keeps
-it strict); `scoped == 4` (a destination member at a site whose context did
+`scoped == 2` as an element the pre-image has and the post-image lacks (a
+**lost mover**: the mover is in the post-image but its set no longer holds it,
+WP-189 FR3) and `scoped == 3` (a non-moving member of a source namespace,
+`digest.md` §8.1) never pass by `hider`, and pass only as elements the
+pre-image has and the post-image lacks at a site written in the observer's
+**main file** in both images (`RelaxedSite::main`: the site's expansion is in
+the main file's own buffer, not in an inclusion of any file, the main file
+included; the **main-file exemption**, WP-189 FR2 MF3, FR3: every
+instantiation of a template defined there is in this translation unit, so
+`sel` covers them all, and an observer that `#include`s that file sees the
+site in an inclusion and keeps it strict); `scoped == 4` (a destination member at a site whose context did
 not move) and `scoped == 0` never pass; this applies identically to
 `non_overloadable` and `constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
 the declaration, equal non-empty `marks`, and every claim holding in both
@@ -3098,11 +3101,17 @@ empty message.
   (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
   pattern_accepted:` lines in text) so a reader can inspect every template to
   which this limit applies. It does **not** show that a hypothetical
-  instantiation outside the run (with an argument type whose ADL does not find
-  the same overload, or for which an overload in the moved/destination
-  namespace becomes a better match — e.g. an existing destination overload
-  beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
-  condition 2") would bind identically. Non-moving members of the source
+  instantiation outside the run for which an overload in the
+  moved/destination namespace becomes a better match (a gained element: e.g.
+  an existing destination overload beating the old callee,
+  `notes/m4-trusted-base-gaps.md` §3.4 "Limit of condition 2") would bind
+  identically. A **lost mover** is not inside this limit (WP-189 FR3): a
+  mover the pre-image's set held and the post-image's lacks, at a site whose
+  context moved (an edit that declares the mover after the template instead
+  of before), is `scoped = 2` in the pre-image and is refused (`changed`)
+  outside the main file, since an instantiation outside the run with an
+  argument that converts to the mover's parameter type and has no associated
+  namespace in the destination loses it (`reorder_mover`). Non-moving members of the source
   namespace (read-only dependency members or owned-but-pinned/unmoved members)
   are **not** inside this limit: they receive `scoped = 3` (`digest.md` §8.1)
   and are refused (`changed`) whether or not the post-image has a hider (a
@@ -3114,8 +3123,8 @@ empty message.
   (`changed`), since an instantiation outside the run with an argument that
   converts to the mover's parameter type gets no ADL into the destination and
   loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
-  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3) accepts a lost
-  non-moving member at a site written in the observer's main file because
+  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3) accepts a lost
+  non-moving member or a lost mover at a site written in the observer's main file because
   no other translation unit can instantiate that template; its residual
   limit is **a translation unit outside the database that `#include`s that
   `.cpp` file** (an observer in the run that does sees the site in an

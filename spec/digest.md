@@ -1966,10 +1966,12 @@ no `RelaxedUnit` is emitted.
       a destination member present in pre, gets `3`. Outside target
       namespaces, `1` for an enclosing namespace (including the global
       namespace) and `0` otherwise.
-    - Condition 2 (`spec/verify.md` §4 step 2r) passes `2`; `1` only with
-      `hider` in the lacking image; `3` only under the main-file exemption;
-      never `0` or `4`.
-  - `main` (WP-189 FR2 MF3): `true` when the site's expansion location is in
+    - Condition 2 (`spec/verify.md` §4 step 2r) passes `2` when gained (in
+      the post-image only) and, when lost (in the pre-image only), only under
+      the main-file exemption (WP-189 FR3); `1` only with `hider` in the
+      lacking image; `3` only under the main-file exemption; never `0` or
+      `4`.
+  - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
     the observer's main file's own buffer range (`SourceManager::include_loc`
     invalid, and the buffer is the parse's main file), so not in an inclusion
     of any file, a re-inclusion of the main file included; `false` when the
