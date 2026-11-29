@@ -2256,8 +2256,19 @@ five conditions hold (any failure keeps byte `0`, strict):
    completely is edited by `m`; a partly covered token fails closed. Each
    maximal monotonic run of consecutive tokens edited by one `m` must begin at
    `m`'s `lo` and end at `m`'s `hi` (else the literal is strict). At least one
-   marked run is required. Between two unmarked tokens `s_j` is written; `s_j`
-   beside a marked run is not written.
+   marked run is required. Every separator `s_j` outside a marked run (between
+   unmarked tokens, immediately before or after a marked run, and between two
+   adjacent marked runs) is written into unmarked content so that no byte
+   outside the markable spans is dropped; only separators strictly inside one
+   marked run are absorbed into that marker.
+
+Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
+`legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
+full `::legacy::g` matches `whole_written_range`), a span covering a full
+template-id such as `legacy::f<int>` (only a span covering the template name
+`legacy::f` matches the written reference), and a requalified macro body
+forwarded through `XSTR` (the edited tokens sit on a `#define` directive line,
+which produces no written-reference file range).
 
 ## 10. Indeterminate units
 

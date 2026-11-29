@@ -1930,3 +1930,1379 @@ void corpus_probe() {
         .unwrap();
     });
 }
+
+/// Runs a single-file `slip_apply::build` overlay pair and returns its verify
+/// shard.
+fn run_apply_pair(
+    tag: &str,
+    src: &str,
+    keys: &[&str],
+    edits: Vec<(&str, usize, Vec<TestPiece>)>,
+) -> Shard {
+    let fx = Fx::new(tag, &[("a.cpp", src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let ks: Vec<Digest> = keys.iter().map(|k| fx.pre_key(&o, k)).collect();
+    let (ov, ov_id) = fx.build_overlay(&[("a.cpp", edits)], ks);
+    let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
+    shard
+}
+
+fn assert_verified_with_strings(tag: &str, shard: &Shard) {
+    let v = shard
+        .verdict
+        .as_ref()
+        .unwrap_or_else(|| panic!("{tag}: missing verdict; outcome={:?}", shard.outcome));
+    assert_eq!(v.kind, VerdictKind::Verified, "{tag}: expected Verified, got {v:?}");
+    let strings: u64 = shard.relaxed.as_ref().map_or(0, |r| r.iter().map(|a| a.strings).sum());
+    assert!(strings >= 1, "{tag}: expected strings >= 1, got {strings}");
+}
+
+fn assert_mismatch_changed(tag: &str, shard: &Shard) {
+    let v = shard
+        .verdict
+        .as_ref()
+        .unwrap_or_else(|| panic!("{tag}: missing verdict; outcome={:?}", shard.outcome));
+    assert_eq!(v.kind, VerdictKind::Mismatch, "{tag}: expected Mismatch, got {v:?}");
+    assert!(
+        v.findings.iter().any(|f| f.kind == FindingKind::Changed),
+        "{tag}: expected FindingKind::Changed, got {:?}",
+        v.findings
+    );
+}
+
+/// WP-188 FR1 (WA1 / MF1): every separator `s_j` outside a marked run (before a
+/// marked run, after a marked run, between two adjacent marked runs, at the
+/// start/end of the stringised argument, or next to a forged insertion span) is
+/// written into unmarked content and checked byte-for-byte.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gstr_wa1_separator_beside_marked_run_variants() {
+    // ── 1. Before a marked run (Pair A1 + full separator variant matrix) ────
+    let pre_before_nospace = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(0==legacy::f());
+}
+";
+    let pre_before_space = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(0== legacy::f());
+}
+";
+
+    // Honest before-no-space control -> Verified.
+    let s = run_apply_pair(
+        "wa1-before-honest-nospace",
+        pre_before_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-before-honest-nospace", &s);
+
+    // Honest before-with-space control -> Verified.
+    let s = run_apply_pair(
+        "wa1-before-honest-space",
+        pre_before_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-before-honest-space", &s);
+
+    // Pair A1: added space before marked run (`0==legacy::f()` -> `0== acme::f()`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-a1-before-add-space",
+        pre_before_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0== ")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-a1-before-add-space", &s);
+
+    // Added comment where no space was (`0==/*c*/acme::f()`, produces space) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-before-add-comment",
+        pre_before_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0==/*c*/")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-before-add-comment", &s);
+
+    // Comment replacing an existing space (`0== legacy::f()` -> `0==/*c*/acme::f()`,
+    // stringised literal is identical `"0== acme::f()"`) -> Verified.
+    let s = run_apply_pair(
+        "wa1-before-comment-keeps-space",
+        pre_before_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0== ", 0, lit("0==/*c*/")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-before-comment-keeps-space", &s);
+
+    // Added space + line splice before marked run (`0== \\\nacme::f()`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-before-add-space-splice",
+        pre_before_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0== \\\n")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-before-add-space-splice", &s);
+
+    // Line splice replacing an existing space (`0== legacy::f()` -> `0==\\\nacme::f()`,
+    // removes the space in `[cpp.stringize]`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-before-splice-removes-space",
+        pre_before_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0== ", 0, lit("0==\\\n")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-before-splice-removes-space", &s);
+
+    // Pure line splice where no space was (`0==legacy::f()` -> `0==\\\nacme::f()`):
+    // fails closed -> Mismatch (line splice touching `==` token boundary).
+    let s = run_apply_pair(
+        "wa1-before-pure-splice",
+        pre_before_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0==\\\n")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-before-pure-splice", &s);
+
+    // Plain newline where no space was (`0==\nacme::f()`, produces space) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-before-add-newline",
+        pre_before_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0==\n")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-before-add-newline", &s);
+
+    // Removed space before marked run (`0== legacy::f()` -> `0==acme::f()`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-before-remove-space",
+        pre_before_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0== ", 0, lit("0==")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-before-remove-space", &s);
+
+    // ── 2. After a marked run (Pair A2 + full separator variant matrix) ─────
+    let pre_after_nospace = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f()==0);
+}
+";
+    let pre_after_space = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f ()==0);
+}
+";
+
+    // Honest after-no-space control -> Verified.
+    let s = run_apply_pair(
+        "wa1-after-honest-nospace",
+        pre_after_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-after-honest-nospace", &s);
+
+    // Honest after-with-space control -> Verified.
+    let s = run_apply_pair(
+        "wa1-after-honest-space",
+        pre_after_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-after-honest-space", &s);
+
+    // Pair A2: added space after marked run (`legacy::f()==0` -> `acme::f ()==0`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-a2-after-add-space",
+        pre_after_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("()==0", 0, lit(" ()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-a2-after-add-space", &s);
+
+    // Added comment after marked run (`acme::f/*c*/()==0`, produces space) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-after-add-comment",
+        pre_after_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("()==0", 0, lit("/*c*/()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-after-add-comment", &s);
+
+    // Comment replacing an existing space after marked run -> Verified.
+    let s = run_apply_pair(
+        "wa1-after-comment-keeps-space",
+        pre_after_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            (" ()==0", 0, lit("/*c*/()==0")),
+        ],
+    );
+    assert_verified_with_strings("wa1-after-comment-keeps-space", &s);
+
+    // Added space + line splice after marked run (`acme::f \\\n()==0`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-after-add-space-splice",
+        pre_after_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("()==0", 0, lit(" \\\n()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-after-add-space-splice", &s);
+
+    // Line splice replacing an existing space after marked run (`acme::f\\\n()==0`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-after-splice-removes-space",
+        pre_after_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            (" ()==0", 0, lit("\\\n()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-after-splice-removes-space", &s);
+
+    // Pure line splice where no space was (`acme::f\\\n()==0`):
+    // fails closed -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-after-pure-splice",
+        pre_after_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("()==0", 0, lit("\\\n()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-after-pure-splice", &s);
+
+    // Plain newline where no space was after marked run -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-after-add-newline",
+        pre_after_nospace,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("()==0", 0, lit("\n()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-after-add-newline", &s);
+
+    // Removed space after marked run (`legacy::f ()==0` -> `acme::f()==0`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-after-remove-space",
+        pre_after_space,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            (" ()==0", 0, lit("()==0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-after-remove-space", &s);
+
+    // ── 3. Forged overlays with adjacent insertion spans (before & after) ───
+    {
+        // Forged insertion span immediately BEFORE the markable span:
+        // pre:  ASSERT(0==legacy::f());
+        // post: ASSERT(0== acme::f());
+        let fx = Fx::new("wa1-forged-ins-before", &[("a.cpp", pre_before_nospace)]);
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key_f = fx.pre_key(&o, "legacy::f()");
+        let post = pre_before_nospace
+            .replace("namespace legacy", "namespace acme")
+            .replace("0==legacy::f()", "0== acme::f()");
+        let ns_pre = pre_before_nospace.find("legacy").unwrap() as u64;
+        let pre_lo = pre_before_nospace.find("legacy::f").unwrap() as u64;
+        let pre_hi = pre_lo + "legacy::f".len() as u64;
+        let post_sp = post.find(" acme::f").unwrap() as u64;
+        let post_lo = post_sp + 1;
+        let post_hi = post_lo + "acme::f".len() as u64;
+        let ov = Overlay {
+            edits: Digest([0x71; 32]),
+            files: vec![OverlayFile {
+                path: fx.path("a.cpp"),
+                pre: content(pre_before_nospace.as_bytes()),
+                post: content(post.as_bytes()),
+                spans: vec![
+                    OverlaySpan {
+                        pre_lo: ns_pre,
+                        pre_hi: ns_pre + 6,
+                        post_lo: ns_pre,
+                        post_hi: ns_pre + 4,
+                    },
+                    // Adjacent zero-width pre insertion span right before markable span:
+                    OverlaySpan { pre_lo, pre_hi: pre_lo, post_lo: post_sp, post_hi: post_sp + 1 },
+                    OverlaySpan { pre_lo, pre_hi, post_lo, post_hi },
+                ],
+            }],
+            spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+        };
+        let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
+        let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
+        assert_mismatch_changed("wa1-forged-ins-before", &shard);
+    }
+    {
+        // Forged insertion span immediately AFTER the markable span:
+        // pre:  ASSERT(legacy::f()==0);
+        // post: ASSERT(acme::f ()==0);
+        let fx = Fx::new("wa1-forged-ins-after", &[("a.cpp", pre_after_nospace)]);
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key_f = fx.pre_key(&o, "legacy::f()");
+        let post = pre_after_nospace
+            .replace("namespace legacy", "namespace acme")
+            .replace("legacy::f()==0", "acme::f ()==0");
+        let ns_pre = pre_after_nospace.find("legacy").unwrap() as u64;
+        let pre_lo = pre_after_nospace.find("legacy::f").unwrap() as u64;
+        let pre_hi = pre_lo + "legacy::f".len() as u64;
+        let post_lo = post.find("acme::f").unwrap() as u64;
+        let post_hi = post_lo + "acme::f".len() as u64;
+        let ov = Overlay {
+            edits: Digest([0x72; 32]),
+            files: vec![OverlayFile {
+                path: fx.path("a.cpp"),
+                pre: content(pre_after_nospace.as_bytes()),
+                post: content(post.as_bytes()),
+                spans: vec![
+                    OverlaySpan {
+                        pre_lo: ns_pre,
+                        pre_hi: ns_pre + 6,
+                        post_lo: ns_pre,
+                        post_hi: ns_pre + 4,
+                    },
+                    OverlaySpan { pre_lo, pre_hi, post_lo, post_hi },
+                    // Adjacent zero-width pre insertion span right after markable span:
+                    OverlaySpan { pre_lo: pre_hi, pre_hi, post_lo: post_hi, post_hi: post_hi + 1 },
+                ],
+            }],
+            spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+        };
+        let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
+        let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
+        assert_mismatch_changed("wa1-forged-ins-after", &shard);
+    }
+
+    // ── 4. Two adjacent marked runs (honest & modified separator) ───────────
+    // 4a. Pointer-to-member `legacy::T legacy::C::*` (two adjacent marked runs
+    //     separated by a single space, zero unmarked tokens between them) -> Verified.
+    {
+        let src = "\
+namespace legacy { struct T {}; struct C { T m; }; }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(static_cast<legacy::T legacy::C::*>(nullptr) == nullptr);
+}
+";
+        let s = run_apply_pair(
+            "wa1-adj-ptm-honest",
+            src,
+            &["legacy::T", "legacy::C"],
+            vec![
+                ("namespace legacy", 0, lit("namespace acme")),
+                ("legacy::T", 0, spelled(0, "acme::T")),
+                ("legacy::C", 0, spelled(1, "acme::C")),
+            ],
+        );
+        assert_verified_with_strings("wa1-adj-ptm-honest", &s);
+    }
+
+    // 4b. Two adjacent marked runs via `XSTR(ID(a)ID(b))` (no space between them)
+    //     vs `XSTR(ID(a) ID(b))` (space between them):
+    let adj_nospace = "\
+namespace legacy { int a(); int b(); }
+void fail(const char*);
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define ID(x) x
+#define CHECK(p, q) (((p)() + (q)()) ? (void)0 : fail(XSTR(ID(p)ID(q))))
+void check() {
+    CHECK(legacy::a, ::legacy::b);
+}
+";
+    let adj_space = "\
+namespace legacy { int a(); int b(); }
+void fail(const char*);
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define ID(x) x
+#define CHECK(p, q) (((p)() + (q)()) ? (void)0 : fail(XSTR(ID(p) ID(q))))
+void check() {
+    CHECK(legacy::a, ::legacy::b);
+}
+";
+    // Honest no-space between two adjacent marked runs -> Verified.
+    let s = run_apply_pair(
+        "wa1-adj-honest-nospace",
+        adj_nospace,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_verified_with_strings("wa1-adj-honest-nospace", &s);
+
+    // Honest space between two adjacent marked runs -> Verified.
+    let s = run_apply_pair(
+        "wa1-adj-honest-space",
+        adj_space,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_verified_with_strings("wa1-adj-honest-space", &s);
+
+    // Modified separator between two adjacent marked runs: added space -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-adj-add-space",
+        adj_nospace,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ID(p)ID(q)", 0, lit("ID(p) ID(q)")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_mismatch_changed("wa1-adj-add-space", &s);
+
+    // Modified separator between two adjacent marked runs: added comment -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-adj-add-comment",
+        adj_nospace,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ID(p)ID(q)", 0, lit("ID(p)/*c*/ID(q)")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_mismatch_changed("wa1-adj-add-comment", &s);
+
+    // Modified separator between two adjacent marked runs: added space+splice -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-adj-add-space-splice",
+        adj_nospace,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ID(p)ID(q)", 0, lit("ID(p) \\\nID(q)")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_mismatch_changed("wa1-adj-add-space-splice", &s);
+
+    // Modified separator between two adjacent marked runs: removed space -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-adj-remove-space",
+        adj_space,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ID(p) ID(q)", 0, lit("ID(p)ID(q)")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_mismatch_changed("wa1-adj-remove-space", &s);
+
+    // Modified separator between two adjacent marked runs: splice replacing space -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-adj-splice-removes-space",
+        adj_space,
+        &["legacy::a()", "legacy::b()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ID(p) ID(q)", 0, lit("ID(p)\\\nID(q)")),
+            ("legacy::a", 0, spelled(0, "acme::a")),
+            ("::legacy::b", 0, spelled(1, "::acme::b")),
+        ],
+    );
+    assert_mismatch_changed("wa1-adj-splice-removes-space", &s);
+
+    // ── 5. Marked run at START of stringised argument ───────────────────────
+    let start_src = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f() == 0);
+}
+";
+    let start_lead_ws = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT( legacy::f() == 0);
+}
+";
+    // Honest start -> Verified.
+    let s = run_apply_pair(
+        "wa1-start-honest",
+        start_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-start-honest", &s);
+
+    // Honest leading whitespace stripped by `[cpp.stringize]` -> Verified.
+    let s = run_apply_pair(
+        "wa1-start-leading-ws-stripped",
+        start_lead_ws,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ASSERT( ", 0, lit("ASSERT(")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("wa1-start-leading-ws-stripped", &s);
+
+    // Unexplained token added before start marked run (`+acme::f() == 0`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-start-unexplained-before",
+        start_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("ASSERT(", 1, lit("ASSERT(+")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("wa1-start-unexplained-before", &s);
+
+    // Unexplained space after start marked run -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-start-unexplained-space-after",
+        start_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("() == 0", 0, lit(" () == 0")),
+        ],
+    );
+    assert_mismatch_changed("wa1-start-unexplained-space-after", &s);
+
+    // ── 6. Marked run at END of stringised argument ─────────────────────────
+    let end_nospace = "\
+namespace legacy { extern int v; }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(0==legacy::v);
+}
+";
+    let end_space = "\
+namespace legacy { extern int v; }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(0 == legacy::v);
+}
+";
+    let end_trail_ws = "\
+namespace legacy { extern int v; }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(0 == legacy::v );
+}
+";
+    // Honest end -> Verified.
+    let s = run_apply_pair(
+        "wa1-end-honest",
+        end_space,
+        &["legacy::v"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::v", 0, spelled(0, "acme::v")),
+        ],
+    );
+    assert_verified_with_strings("wa1-end-honest", &s);
+
+    // Honest trailing whitespace stripped by `[cpp.stringize]` -> Verified.
+    let s = run_apply_pair(
+        "wa1-end-trailing-ws-stripped",
+        end_trail_ws,
+        &["legacy::v"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::v", 0, spelled(0, "acme::v")),
+            (" );", 0, lit(");")),
+        ],
+    );
+    assert_verified_with_strings("wa1-end-trailing-ws-stripped", &s);
+
+    // Unexplained space before end marked run -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-end-add-space-before",
+        end_nospace,
+        &["legacy::v"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0== ")),
+            ("legacy::v", 0, spelled(0, "acme::v")),
+        ],
+    );
+    assert_mismatch_changed("wa1-end-add-space-before", &s);
+
+    // Unexplained comment before end marked run -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-end-add-comment-before",
+        end_nospace,
+        &["legacy::v"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0==", 0, lit("0==/*c*/")),
+            ("legacy::v", 0, spelled(0, "acme::v")),
+        ],
+    );
+    assert_mismatch_changed("wa1-end-add-comment-before", &s);
+
+    // Unexplained removed space before end marked run -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-end-remove-space-before",
+        end_space,
+        &["legacy::v"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("0 == ", 0, lit("0 ==")),
+            ("legacy::v", 0, spelled(0, "acme::v")),
+        ],
+    );
+    assert_mismatch_changed("wa1-end-remove-space-before", &s);
+
+    // Unexplained token after end marked run (`+0`) -> Mismatch.
+    let s = run_apply_pair(
+        "wa1-end-unexplained-after",
+        end_space,
+        &["legacy::v"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::v", 0, spelled(0, "acme::v")),
+            (");", 1, lit("+0);")),
+        ],
+    );
+    assert_mismatch_changed("wa1-end-unexplained-after", &s);
+}
+
+/// WP-188 FR1 (MF2): condition 4 alignment fails closed on a line splice or UCN
+/// inside an unmarked token (kills mutant G4) and inside an edited token (C8).
+#[test]
+fn gstr_mf2_alignment_line_splice_and_ucn() {
+    // Pair G4: line splice inside unmarked token `ca\\\nfe` + unexplained
+    // whitespace change `+1` -> ` + 1` after it. Under mutant G4 (alignment
+    // failures ignored and `cursor != lit_bytes.len()` dropped), this comes out
+    // Verified; unmutated, condition 4 rejects the literal so it stays strict ->
+    // Mismatch.
+    let g4_src = "\
+namespace legacy { int f(); }
+int cafe;
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f() + ca\\\nfe+1 == 1);
+}
+";
+    let s = run_apply_pair(
+        "mf2-g4-line-splice",
+        g4_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("+1", 0, lit(" + 1")),
+        ],
+    );
+    assert_mismatch_changed("mf2-g4-line-splice", &s);
+
+    // UCN identifier pair: UCN inside unmarked token `caf\\u00e9` + unexplained
+    // whitespace change `+1` -> ` + 1` -> also fails condition 4 -> Mismatch.
+    let ucn_src = "\
+namespace legacy { int f(); }
+int caf\\u00e9;
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f() + caf\\u00e9+1 == 1);
+}
+";
+    let s = run_apply_pair(
+        "mf2-g4-ucn",
+        ucn_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("+1", 0, lit(" + 1")),
+        ],
+    );
+    assert_mismatch_changed("mf2-g4-ucn", &s);
+
+    // Pair C8: line splice inside the edited token itself -> fails closed -> Mismatch.
+    let c8_src = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(leg\\\nacy::f() == 0);
+}
+";
+    let s = run_apply_pair(
+        "mf2-c8-splice-in-edited",
+        c8_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("leg\\\nacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("mf2-c8-splice-in-edited", &s);
+}
+
+/// WP-188 FR1 (SF1): kills surviving mutants R1, R2, R3, and R7 directly in
+/// `gstr.rs` (including a re-encoded invalid-UTF-8 file test for R7).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gstr_sf1_kills_r1_r2_r3_r7() {
+    // ── R1: `all_match` vs any-match in `check_pre_string_claims` ───────────
+    // `call.inc` (`ASSERT(f() == 0);`) is included inside BOTH `g()` (exempted
+    // in `Declared.changed`, where `f` denotes `other::f` in pre) AND `h()`
+    // (not exempted, where `f` denotes `legacy::f` in pre). Replacing `f` with
+    // `acme::f` makes `post_held` hold (both sites denote `acme::f` in post),
+    // while in pre `(call.inc, pre_lo, pre_hi)` has TWO resolved references
+    // (`other::f` and `legacy::f`). Unmutated `all_match` rejects the pre
+    // claim -> `h()` is Mismatch; mutant R1 (any-match) accepts -> Verified.
+    {
+        let call_inc = "    ASSERT(f() == 0);\n";
+        let a_cpp = "\
+namespace legacy { int f(); }
+namespace other { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void g() {
+    using other::f;
+#include \"call.inc\"
+}
+void h() {
+    using legacy::f;
+#include \"call.inc\"
+}
+";
+        let fx = Fx::new("sf1-r1", &[("call.inc", call_inc), ("a.cpp", a_cpp)]);
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key_f = fx.pre_key(&o, "legacy::f()");
+        let key_g = fx.pre_key(&o, "g()");
+        let (ov, ov_id) = fx.build_overlay(
+            &[
+                (
+                    "a.cpp",
+                    vec![
+                        ("namespace legacy", 0, lit("namespace acme")),
+                        ("using legacy::f", 0, lit("using acme::f")),
+                    ],
+                ),
+                ("call.inc", vec![("f", 0, spelled(0, "acme::f"))]),
+            ],
+            vec![key_f],
+        );
+        let (shard, _) =
+            fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![key_g]));
+        assert_mismatch_changed("sf1-r1", &shard);
+    }
+
+    // ── R2: unresolved-name check in `check_pre_string_claims` ──────────────
+    // `call.inc` (`ASSERT(f(v) == 0);`) is included inside BOTH
+    // `template <class T> void g(T v)` (exempted in `Declared.changed`, where
+    // unqualified `f(v)` is dependent/unresolved in pre, while qualified
+    // `acme::f(v)` resolves to the single non-template `acme::f(int)` in post!)
+    // AND `void h()` (not exempted, where `f(v)` resolves to `legacy::f(int)`).
+    // `post_held` holds in post; unmutated `check_pre_string_claims` rejects
+    // the pre claim because `unresolved` answers `(call.inc, pre_lo, pre_hi)`
+    // -> `h()` is Mismatch; mutant R2 accepts -> Verified.
+    {
+        let call_inc = "    ASSERT(f(v) == 0);\n";
+        let a_cpp = "\
+namespace legacy { int f(int); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+template <class T>
+void g(T v) {
+#include \"call.inc\"
+}
+void h() {
+    using legacy::f;
+    int v = 0;
+#include \"call.inc\"
+}
+";
+        let fx = Fx::new("sf1-r2", &[("call.inc", call_inc), ("a.cpp", a_cpp)]);
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key_f = fx.pre_key(&o, "legacy::f(int)");
+        let key_g = fx.pre_key(&o, "g");
+        let (ov, ov_id) = fx.build_overlay(
+            &[
+                (
+                    "a.cpp",
+                    vec![
+                        ("namespace legacy", 0, lit("namespace acme")),
+                        ("using legacy::f", 0, lit("using acme::f")),
+                    ],
+                ),
+                ("call.inc", vec![("f", 0, spelled(0, "acme::f"))]),
+            ],
+            vec![key_f],
+        );
+        let (shard, _) =
+            fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![key_g]));
+        assert_mismatch_changed("sf1-r2", &shard);
+    }
+
+    // ── R3: `count == 1` vs `>= 1` in `markable_edits_from_overlay` ─────────
+    // Valid `OVLY` v2 overlay with TWO obligations at the exact same post range
+    // `(0, post_lo, post_hi)`: a bogus lower key (`[0; 32]`) and the real key
+    // `key_f`. Under `count == 1`, the span is NOT markable, so `check()` gets
+    // `FindingKind::Changed` and zero accepted string sites; under mutant R3
+    // (`count >= 1`), `matched` picks the second (`key_f`), admitting the site
+    // and suppressing `FindingKind::Changed`.
+    {
+        let src = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f() == 0);
+}
+";
+        let fx = Fx::new("sf1-r3", &[("a.cpp", src)]);
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key_f = fx.pre_key(&o, "legacy::f()");
+        let bogus_key = Digest([0u8; 32]);
+        assert!(bogus_key < key_f);
+        let post =
+            src.replace("namespace legacy", "namespace acme").replace("legacy::f", "acme::f");
+        let ns_pre = src.find("legacy").unwrap() as u64;
+        let pre_lo = src.find("legacy::f").unwrap() as u64;
+        let pre_hi = pre_lo + "legacy::f".len() as u64;
+        let post_lo = post.find("acme::f").unwrap() as u64;
+        let post_hi = post_lo + "acme::f".len() as u64;
+        let ov = Overlay {
+            edits: Digest([0x73; 32]),
+            files: vec![OverlayFile {
+                path: fx.path("a.cpp"),
+                pre: content(src.as_bytes()),
+                post: content(post.as_bytes()),
+                spans: vec![
+                    OverlaySpan {
+                        pre_lo: ns_pre,
+                        pre_hi: ns_pre + 6,
+                        post_lo: ns_pre,
+                        post_hi: ns_pre + 4,
+                    },
+                    OverlaySpan { pre_lo, pre_hi, post_lo, post_hi },
+                ],
+            }],
+            spellings: vec![
+                Obligation { file: 0, lo: post_lo, hi: post_hi, key: bogus_key },
+                Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f },
+            ],
+        };
+        assert!(
+            markable_edits_from_overlay(&ov).is_empty(),
+            "span with two obligations at the same post range must not be markable"
+        );
+        let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
+        let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
+        assert_mismatch_changed("sf1-r3", &shard);
+        let strings: u64 = shard.relaxed.as_ref().map_or(0, |r| r.iter().map(|a| a.strings).sum());
+        assert_eq!(
+            strings, 0,
+            "sf1-r3: no string site may be accepted when two obligations share the span"
+        );
+    }
+
+    // ── R7: re-encoded file (`!load_report(file).is_clean()`) in `eval_string_site`
+    // Invalid UTF-8 byte `0xff` in a trailing comment forces Kiln to recode the
+    // file on load (`!is_clean()`), while all byte offsets BEFORE the comment
+    // still match raw offsets. Unmutated `eval_string_site` refuses to mark any
+    // token in a recoded file (`digest.relax.sites.strings == 0`, no relaxed
+    // unit); mutant R7 (`if true`) marks the token and emits a relaxed string
+    // site!
+    for (tag, prefix, suffix) in [
+        ("sf1-r7-recoded-eof", &b""[..], &b"// \xff\n"[..]),
+        ("sf1-r7-recoded-head", &b"// \xff\n"[..], &b""[..]),
+    ] {
+        let body = b"\
+namespace legacy { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f() == 0);
+}
+";
+        let mut pre_bytes = Vec::with_capacity(prefix.len() + body.len() + suffix.len());
+        pre_bytes.extend_from_slice(prefix);
+        pre_bytes.extend_from_slice(body);
+        pre_bytes.extend_from_slice(suffix);
+
+        let body_post = b"\
+namespace acme { int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(acme::f() == 0);
+}
+";
+        let mut post_bytes = Vec::with_capacity(prefix.len() + body_post.len() + suffix.len());
+        post_bytes.extend_from_slice(prefix);
+        post_bytes.extend_from_slice(body_post);
+        post_bytes.extend_from_slice(suffix);
+
+        let fx = Fx::new(tag, &[("a.cpp", "")]);
+        std::fs::write(fx.subject.join("a.cpp"), &pre_bytes).unwrap();
+        std::fs::write(fx.post.join("a.cpp"), &post_bytes).unwrap();
+
+        let o = fx.observer("a.cpp", &[], 0);
+        fx.map_and_publish(&o);
+        let key_f = fx.pre_key(&o, "legacy::f()");
+
+        let find_bytes = |hay: &[u8], needle: &[u8]| -> u64 {
+            hay.windows(needle.len()).position(|w| w == needle).unwrap() as u64
+        };
+        let ns_pre = find_bytes(&pre_bytes, b"legacy");
+        let ns_post = find_bytes(&post_bytes, b"acme");
+        let pre_lo = find_bytes(&pre_bytes, b"legacy::f");
+        let pre_hi = pre_lo + b"legacy::f".len() as u64;
+        let post_lo = find_bytes(&post_bytes, b"acme::f");
+        let post_hi = post_lo + b"acme::f".len() as u64;
+
+        let ov = Overlay {
+            edits: Digest([0x77; 32]),
+            files: vec![OverlayFile {
+                path: fx.path("a.cpp"),
+                pre: content(&pre_bytes),
+                post: content(&post_bytes),
+                spans: vec![
+                    OverlaySpan {
+                        pre_lo: ns_pre,
+                        pre_hi: ns_pre + 6,
+                        post_lo: ns_post,
+                        post_hi: ns_post + 4,
+                    },
+                    OverlaySpan { pre_lo, pre_hi, post_lo, post_hi },
+                ],
+            }],
+            spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+        };
+        let edits = markable_edits_from_overlay(&ov);
+        assert_eq!(edits.len(), 1);
+
+        // Direct walk check: recoded file must never admit a string site.
+        Fx::parse_pre(&o, |unit, subj| {
+            let tables = RelaxTables::from_unit(unit);
+            with_input(unit, subj, |input| {
+                let no_rules = slip_model::keys::RuleTable::empty();
+                let opts = Options {
+                    rules: &no_rules,
+                    read_only: ReadOnly::EVERY_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: false,
+                    rule_use: false,
+                    owned_lists: false,
+                };
+                let out = digest_relaxed(
+                    input,
+                    &opts,
+                    &[],
+                    Relax::for_strings(tables, RelaxSide::Pre, &edits),
+                );
+                assert!(
+                    out.relaxed.is_empty(),
+                    "{tag}: recoded file must admit zero relaxed string sites, got {:?}",
+                    out.relaxed
+                );
+            })
+            .unwrap();
+        });
+
+        // End-to-end verify check: Mismatch and zero `digest.relax.sites.strings`.
+        let ov_id = fx.publish_overlay(&ov, &[&post_bytes]);
+        let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
+        assert_mismatch_changed(tag, &shard);
+        let site_count: u64 = shard
+            .counters
+            .iter()
+            .filter(|c| c.name == "digest.relax.sites.strings")
+            .map(|c| c.value)
+            .sum();
+        assert_eq!(site_count, 0, "{tag}: recoded file must emit zero string sites");
+    }
+}
+
+/// WP-188 FR1 (N4): pins the three documented fail-closed shapes (and their
+/// accepted counterparts where applicable).
+#[test]
+fn gstr_n4_fail_closed_shapes() {
+    // 1. Span on `legacy::g` inside `::legacy::g` fails closed; span on the full
+    //    `::legacy::g` is accepted.
+    let glob_src = "\
+namespace legacy { int g(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(::legacy::g() == 0);
+}
+";
+    let s = run_apply_pair(
+        "n4-glob-inner",
+        glob_src,
+        &["legacy::g()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::g", 0, spelled(0, "acme::g")),
+        ],
+    );
+    assert_mismatch_changed("n4-glob-inner", &s);
+    let s = run_apply_pair(
+        "n4-glob-whole",
+        glob_src,
+        &["legacy::g()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("::legacy::g", 0, spelled(0, "::acme::g")),
+        ],
+    );
+    assert_verified_with_strings("n4-glob-whole", &s);
+
+    // 2. Span on full template-id `legacy::f<int>` fails closed; span on the
+    //    template name `legacy::f` alone is accepted.
+    let tid_src = "\
+namespace legacy { template <class T> int f(); }
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+void check() {
+    ASSERT(legacy::f<int>() == 0);
+}
+";
+    let s = run_apply_pair(
+        "n4-template-id",
+        tid_src,
+        &["legacy::f"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f<int>", 0, spelled(0, "acme::f<int>")),
+        ],
+    );
+    assert_mismatch_changed("n4-template-id", &s);
+    let s = run_apply_pair(
+        "n4-template-name",
+        tid_src,
+        &["legacy::f"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("n4-template-name", &s);
+
+    // 3. Requalified macro body forwarded through `XSTR` (C5) fails closed.
+    let c5_src = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define NSF legacy::f
+#define ASSERT(x) ((x) ? (void)0 : fail(XSTR(x)))
+void check() {
+    ASSERT(NSF() == 0);
+}
+";
+    let s = run_apply_pair(
+        "n4-xstr-macro-body",
+        c5_src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("n4-xstr-macro-body", &s);
+}
+
+/// WP-188 FR1 (SF2): real corpus count for §4.2 KG5 alignment over libstdc++ 14
+/// (`-D_GLIBCXX_ASSERTIONS` activating real `__glibcxx_assert(...)` calls across
+/// STL headers), Slip's own C++ fixtures, Kiln's stringize conformance tests,
+/// and the 42-argument `q3` matrix.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gstr_kg5_corpus_alignment_count() {
+    // 1) libstdc++ 14 real STL headers with `-D_GLIBCXX_ASSERTIONS`
+    let libstdcxx_src = "\
+#include <cassert>
+#include <array>
+#include <bitset>
+#include <deque>
+#include <functional>
+#include <iterator>
+#include <list>
+#include <map>
+#include <memory>
+#include <numeric>
+#include <optional>
+#include <queue>
+#include <ranges>
+#include <set>
+#include <span>
+#include <stack>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <variant>
+#include <vector>
+#include <algorithm>
+
+void exercise_stl() {
+    std::vector<int> v{1, 2, 3};
+    assert(!v.empty() && v[0] == 1);
+    int x = v[0] + v.front() + v.back();
+    std::array<int, 3> a{1, 2, 3};
+    x += a[0] + a.front() + a.back();
+    std::string s = \"abc\";
+    x += s[0] + s.front() + s.back();
+    std::string_view sv = s;
+    x += sv[0] + sv.front() + sv.back();
+    std::span<int> sp(v);
+    x += sp[0] + sp.front() + sp.back();
+    std::deque<int> d{1, 2};
+    x += d[0] + d.front() + d.back();
+    std::optional<int> o = x;
+    x += *o;
+    std::unique_ptr<int> up = std::make_unique<int>(x);
+    x += *up;
+    std::shared_ptr<int> shp = std::make_shared<int>(x);
+    x += *shp;
+    std::bitset<8> bs;
+    bs.set(0);
+    std::sort(v.begin(), v.end());
+    (void)std::clamp(x, 0, 100);
+    assert(x >= 0);
+}
+";
+    let fx = Fx::new("kg5-libstdcxx", &[("stl.cpp", libstdcxx_src)]);
+    let o = fx.observer("stl.cpp", &["-D_GLIBCXX_ASSERTIONS"], 0);
+    let c = Fx::parse_pre(&o, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
+    assert!(
+        c.aligned_ok >= 2,
+        "expected >= 2 real STL/assert stringised literals, got {}",
+        c.aligned_ok
+    );
+    assert!(
+        c.failures.is_empty(),
+        "STOP 1: unexpected KG5 alignment failures on host STL headers: {:?}",
+        c.failures
+    );
+
+    // 2) Slip's own C++ fixture files containing stringised macros
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let fixture_paths = [
+        repo_root.join("tests/transform/rename/macro-argument-stringised/pre/a.cpp"),
+        repo_root.join("crates/slip_digest/tests/equal/_/name-value-assert/a.cpp"),
+    ];
+    let mut fx_ok = 0usize;
+    let mut fx_fails = Vec::new();
+    for (idx, p) in fixture_paths.iter().enumerate() {
+        let text = std::fs::read_to_string(p).unwrap();
+        let fxi = Fx::new(&format!("kg5-fx-{idx}"), &[("a.cpp", &text)]);
+        let oi = fxi.observer("a.cpp", &[], idx as u64);
+        let ci = Fx::parse_pre(&oi, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
+        fx_ok += ci.aligned_ok;
+        fx_fails.extend(ci.failures);
+    }
+    assert!(fx_ok >= 2);
+    assert!(fx_fails.is_empty(), "KG5 failures on slip fixtures: {fx_fails:?}");
+
+    // 3) Kiln's own stringize conformance/codegen test files (read-only)
+    let kiln_stringize_paths = [
+        repo_root.join("kiln/tests/conformance/cpp.replace/record/stringize.cpp"),
+        repo_root.join("kiln/tests/conformance/cpp.replace/record/stringize-check.cpp"),
+        repo_root.join("kiln/tests/conformance/cpp.replace/record/va-args-stringize.cpp"),
+        repo_root.join("kiln/tests/codegen/coverage_stringize.cpp"),
+    ];
+    let mut k_ok = 0usize;
+    for (idx, p) in kiln_stringize_paths.iter().enumerate() {
+        if !p.exists() {
+            continue;
+        }
+        let text = std::fs::read_to_string(p).unwrap();
+        let fxk = Fx::new(&format!("kg5-kiln-{idx}"), &[("k.cpp", &text)]);
+        let ok_obs = fxk.observer("k.cpp", &[], idx as u64);
+        let ck =
+            Fx::parse_pre(&ok_obs, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
+        k_ok += ck.aligned_ok;
+        // Any failure in Kiln's variadic stringize tests must be an empty
+        // variadic `""` (`missing_arg`), never a non-empty token mismatch.
+        for (reason, lit) in &ck.failures {
+            assert_eq!(*reason, "missing_arg");
+            assert!(lit.is_empty());
+        }
+    }
+    assert!(k_ok >= 3);
+
+    // 4) Verbatim 42-entry `q3.cpp` edge-case matrix (aligned vs intentionally
+    //    fail-closed shapes: spliced token, UCN identifier, empty/variadic arg)
+    let q3_src = r#"#define S(x) #x
+#define XS(x) S(x)
+#define V(...) #__VA_ARGS__
+#define OBJ legacy::f
+const char* a[] = {
+S(a  +   b),
+S( a ),
+S(a/*c*/b),
+S(a/*c*/+b),
+S("q\"x\\y"),
+S('\''),
+S('"'),
+S(R"(a\b"c)"),
+S(u8"x\n"),
+S(L'x'),
+S(a
+  b),
+S(f(1, 2)),
+S(a->b),
+S(x<y<int>>),
+S(::legacy::f),
+S(operator==),
+S(1.0e+10),
+S(0x1p-3),
+S(a ## b),
+S(a \
+b),
+S(le\
+gacy),
+S("a" "b"),
+S(),
+S(  ),
+S(a	b),
+S("é"),
+S(<:),
+S(%:),
+S(OBJ),
+XS(OBJ),
+XS(a  +   b),
+V(a,b ,  c),
+V(),
+S(R"x(q)" )x"),
+S(\),
+S(a ? b : c),
+S("\\"),
+S("\u00e9"),
+S(caf\u00e9),
+S(a		+
+
+  b),
+S( "x" /**/ ),
+S(a\
+  +b),
+};
+"#;
+    let fxq = Fx::new("kg5-q3", &[("q3.cpp", q3_src)]);
+    let oq = fxq.observer("q3.cpp", &[], 0);
+    let cq = Fx::parse_pre(&oq, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
+    assert_eq!(cq.empty_arg, 2);
+    assert!(cq.aligned_ok >= 35, "expected >= 35 aligned in q3 matrix, got {}", cq.aligned_ok);
+}

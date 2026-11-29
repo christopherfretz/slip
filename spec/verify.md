@@ -1650,9 +1650,14 @@ step-4 parse has at least one resolved written reference whose whole written
 range (qualifier, leading `::` or unqualified destructor `~` included) is
 **exact**ly the markable edit's non-empty pre range, no unresolved/dependent
 name answering that range, and every such reference's origin has the
-obligation's non-colliding pre-image key `K`. Under `--strict-strings` (§7.1)
-each such pair is a finding of kind `strings_changed`, ranked with
-`names_changed`.
+obligation's non-colliding pre-image key `K` (computed under an empty rule
+table and `ReadOnly::EVERY_FILE`; because no rules apply in the pre-image key
+space, ownership has no effect there). The exact-range check is one-sided:
+*pre* requires an exact single-name range, while *post* uses §10.2's `held`
+(any answering reference ending at `hi`), so extra tokens before the name in
+the post range are caught on the substituted copy by `stream'` equality. Under
+`--strict-strings` (§7.1) each such pair is a finding of kind
+`strings_changed`, ranked with `names_changed`.
 
 ## 5. The verify job
 
@@ -2848,7 +2853,10 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
 - `strings` and `--strict-strings` (WP-188, §4.4): `strings` is present only
   when an observer's shard has an accepted entry with `strings > 0`. `changed`
   is the number of distinct keys, `markers` is the sum of each key's greatest
-  observed `strings` count, and `listed` is the first 100 by `(name, key)`.
+  observed `strings` count (counting changed string sites/literals rather than
+  individual markers within one literal; a literal with two markers contributes
+  `1`, while keeping the JSON field name `markers`), and `listed` is the first
+  100 by `(name, key)`.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
   (at most 100, then `note: stringised argument changed: <n> more`). Under
   `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or
@@ -3027,9 +3035,12 @@ empty message.
   only outside the run remain outside verification, like any template
   instantiation.
 - **Stringised macro arguments read at run time** (WP-188). G-str (§4.4,
-  `digest.md` §9) shows that outside the names the run respelled, a stringised
-  argument literal is byte-for-byte what it was, and inside each marked run the
-  old bytes named `K` and the new bytes name `K` as C++ code in this observer.
+  `digest.md` §9) shows that outside the marked runs (including every separator
+  next to or between marked runs), a stringised argument literal is
+  byte-for-byte what it was, and inside each marked run the pre-image bytes
+  were exactly one name denoting `K` while the post-image obligation ending at
+  the run's end denotes `K` as C++ code in this observer (with any extra tokens
+  in the post range checked on the substituted copy by `stream'`).
   It does **not** show that a program which reads the string's text at run time
   (a test matching a failure message, a registry keyed by `#x`) behaves as
   before. Every such unit is reported as a `strings_changed` note (and becomes

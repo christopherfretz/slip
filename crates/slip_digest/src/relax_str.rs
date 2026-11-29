@@ -334,11 +334,24 @@ pub(crate) fn eval_string_site(
 
     // Condition 5 (continued): partition into unmarked stretches and marked
     // runs, verifying each marked run starts at `edit_lo` and ends at `edit_hi`.
+    // Every separator `s_j` outside a marked run (between unmarked tokens,
+    // immediately before or after a marked run, or between two adjacent marked
+    // runs) is written as unmarked content so no byte outside the markable
+    // spans is ever dropped (WA1/MF1).
     let mut parts: Vec<MarkedPart> = Vec::new();
     let mut marks: Vec<u64> = Vec::new();
+    let mut unmarked: Vec<u8> = Vec::new();
     let mut i = 0usize;
     while i < aligned.len() {
         if let Some(m_idx) = aligned[i].edited_by {
+            // Separator immediately before this marked run (either after an
+            // unmarked token or between two adjacent marked runs).
+            if sep_before[i] {
+                unmarked.push(b' ');
+            }
+            if !unmarked.is_empty() {
+                parts.push(MarkedPart::Unmarked(std::mem::take(&mut unmarked)));
+            }
             let start = i;
             i += 1;
             // Stay in the same run while consecutive tokens belong to the
@@ -360,22 +373,17 @@ pub(crate) fn eval_string_site(
             parts.push(MarkedPart::Marked(m.payload()));
             marks.push(m.claim_id);
         } else {
-            let start = i;
+            // Separator immediately before this unmarked token (either after
+            // another unmarked token or immediately after a marked run).
+            if sep_before[i] {
+                unmarked.push(b' ');
+            }
+            unmarked.extend_from_slice(aligned[i].sp_bytes);
             i += 1;
-            while i < aligned.len() && aligned[i].edited_by.is_none() {
-                i += 1;
-            }
-            let mut bytes = Vec::new();
-            for k in start..i {
-                // `s_j` between unmarked tokens is written; `s_j` beside a
-                // marked run is not (`k > start`).
-                if k > start && sep_before[k] {
-                    bytes.push(b' ');
-                }
-                bytes.extend_from_slice(aligned[k].sp_bytes);
-            }
-            parts.push(MarkedPart::Unmarked(bytes));
         }
+    }
+    if !unmarked.is_empty() {
+        parts.push(MarkedPart::Unmarked(unmarked));
     }
 
     // Require at least one marked run; untouched stringised literals stay strict.
@@ -385,4 +393,179 @@ pub(crate) fn eval_string_site(
 
     let kind_tag = u64::from(string_kind::row(&StringKind::Ordinary).tag);
     SiteDecision::String(StringSiteData { kind_tag, elem_type_digest, parts, marks })
+}
+
+/// Diagnostic counts from evaluating §4.2 conditions 2, 3 (KG1), and 4 (KG5)
+/// over every `StringLiteral` AST node of a parsed unit (WP-188 STOP 1 / SF2).
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kg5Counts {
+    pub stringize_total: usize,
+    pub cond2_fail: usize,
+    pub cond3_fail: usize,
+    pub empty_arg: usize,
+    pub aligned_ok: usize,
+    pub failures: Vec<(&'static str, String)>,
+}
+
+/// Evaluates §4.2 conditions 2, 3 (KG1), and 4 (KG5) on every `StringLiteral`
+/// AST node of `unit` (used by the WP-188 KG5 corpus alignment test).
+#[doc(hidden)]
+#[allow(clippy::too_many_lines)]
+pub fn kg5_alignment_counts(unit: &slip_kiln::Unit<'_>) -> Kg5Counts {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let Some(pp) = unit.pp_record() else {
+        return Kg5Counts::default();
+    };
+    let interner = Interner::new();
+    let lex_opts = LexOptions::default();
+
+    let mut out = Kg5Counts::default();
+    for raw in 1..=ast.exprs.len() {
+        let Ok(raw_u32) = u32::try_from(raw) else {
+            break;
+        };
+        let expr = ExprId::new(raw_u32);
+        let node = ast.exprs.get(expr);
+        if node.kind() != ExprKind::StringLiteral {
+            continue;
+        }
+        let loc = node.loc();
+        let Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. } = pp.origin(sm, loc)
+        else {
+            continue;
+        };
+        out.stringize_total += 1;
+
+        // Condition 2
+        let Some(StringKind::Ordinary) = StringKind::from_u8(node.aux()) else {
+            out.cond2_fail += 1;
+            continue;
+        };
+        let Some(lit_id) = StringLitId::try_new(node.a()) else {
+            out.cond2_fail += 1;
+            continue;
+        };
+        let lit_bytes = ast.strings.get(lit_id).1;
+        let lit_str = || String::from_utf8_lossy(lit_bytes).into_owned();
+        let Some(made) = pp.made(sm, loc) else {
+            out.cond2_fail += 1;
+            continue;
+        };
+        if made.kind != MadeKind::Stringize || made.exp != Some(e) || made.va_opt || made.invalid {
+            out.cond2_fail += 1;
+            continue;
+        }
+        let Some(arg_ix) = made.arg else {
+            out.cond2_fail += 1;
+            continue;
+        };
+        if pp.flags(e).contains(ExpFlags::REGROUPED) {
+            out.cond2_fail += 1;
+            continue;
+        }
+
+        // Condition 3 (KG1)
+        if ast.exprs.end_loc(expr).is_some_and(|end| end != loc) {
+            out.cond3_fail += 1;
+            continue;
+        }
+        let Some(made_text) = pp.made_text(sm, loc) else {
+            out.cond3_fail += 1;
+            continue;
+        };
+        let decoded = decode_string(made_text, LiteralOptions::default());
+        if decoded.has_error
+            || decoded.had_error
+            || decoded.encoding != Encoding::Ordinary
+            || decoded.ud_suffix.is_some()
+        {
+            out.cond3_fail += 1;
+            continue;
+        }
+        let CodeUnits::U8(decoded_bytes) = decoded.units else {
+            out.cond3_fail += 1;
+            continue;
+        };
+        if decoded_bytes.as_slice() != lit_bytes {
+            out.cond3_fail += 1;
+            continue;
+        }
+
+        // Condition 4 (KG5)
+        let Some(arg) = pp.args(e).nth(arg_ix as usize) else {
+            out.failures.push(("missing_arg", lit_str()));
+            continue;
+        };
+        if arg.toks.is_empty() {
+            out.empty_arg += 1;
+            continue;
+        }
+
+        let mut sp_list: Vec<&[u8]> = Vec::with_capacity(arg.toks.len());
+        let mut tok_err: Option<&'static str> = None;
+        for &tok_loc in arg.toks {
+            let sp_loc = sm.spelling_loc(tok_loc);
+            let Some((file, lo)) = sm.offset_of(sp_loc) else {
+                tok_err = Some("no_offset");
+                break;
+            };
+            let Some(end_loc) = token_end(sm, &interner, sp_loc, lex_opts) else {
+                tok_err = Some("no_token_end");
+                break;
+            };
+            let Some((end_file, hi)) = sm.offset_of(end_loc) else {
+                tok_err = Some("no_end_offset");
+                break;
+            };
+            if end_file != file || lo >= hi {
+                tok_err = Some("bad_span");
+                break;
+            }
+            let Some(sp_bytes) = sm.text(file).as_bytes().get(lo as usize..hi as usize) else {
+                tok_err = Some("oob_bytes");
+                break;
+            };
+            if sp_bytes.is_empty() || sp_bytes[0] == b' ' {
+                tok_err = Some("leading_space_tok");
+                break;
+            }
+            sp_list.push(sp_bytes);
+        }
+        if let Some(reason) = tok_err {
+            out.failures.push((reason, lit_str()));
+            continue;
+        }
+
+        let mut cursor = 0usize;
+        let mut aligned = true;
+        for (j, sp) in sp_list.iter().enumerate() {
+            if j == 0 {
+                if !lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
+                    aligned = false;
+                    break;
+                }
+                cursor += sp.len();
+            } else if lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
+                cursor += sp.len();
+            } else if lit_bytes.get(cursor) == Some(&b' ')
+                && lit_bytes.get(cursor + 1..).is_some_and(|rest| rest.starts_with(sp))
+            {
+                cursor += 1 + sp.len();
+            } else {
+                aligned = false;
+                break;
+            }
+        }
+        if !aligned || cursor != lit_bytes.len() {
+            out.failures.push(("byte_mismatch", lit_str()));
+        } else {
+            out.aligned_ok += 1;
+        }
+    }
+
+    out
 }

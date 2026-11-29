@@ -1562,9 +1562,10 @@ Content := size: uv, content: digest
 Kind `OVLY`, version 1 or 2, deterministic, one required section `overlay`
 (id 1). The **overlay id** is the container's content id. A writer writes
 version 2 iff at least one file carries a `Span` (as `slip_apply` does for
-every applied edit, one span per landed top-level piece — the piece's own
-ranges, never a minimised diff; WP-188), and version 1 otherwise (preserving
-version 1 bytes and content ids). Invariants, checked in this order, each over
+every applied edit, one span per landed top-level edit — the edit's own
+pre/post byte ranges, never a minimised diff; a multi-piece edit therefore
+produces one span covering all its pieces and is never markable by G-str;
+WP-188), and version 1 otherwise (preserving version 1 bytes and content ids). Invariants, checked in this order, each over
 its whole list: `files` not empty; every `path` canonical
 (`transform::is_canonical`); `files` strictly ascending by path; a version 1
 container has no span and a version 2 container has at least one span; every
