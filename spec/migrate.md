@@ -390,6 +390,15 @@ what the extractor writes, not in the encoding: no new field or code, and
 `FACT_BLOB_FORMAT` is not bumped (WP-175 is unreleased, so no blob of format
 1 was written by a released extractor without them).
 
+*Version rule (fix round 9).* `OwnershipEntry`'s `has_unit` bit and `unit`
+field (kind 1) and `NamespaceOpening`'s `owned_macro` bit (kind 3) are new in
+`FACT_BLOB_FORMAT` 1, which is not bumped (WP-175 is unreleased). A blob
+written before them reads as it did (no `unit`; `owned_macro` false, the
+refusing reading). A reader that predates them rejects a blob that sets them
+(the bits were reserved zero, malformed), so it fails closed rather than
+misread one. The elaborated and fixed-point ties are new uses of the existing
+`PrimaryLink` and member rows.
+
 #### Kind 5 — `existing` (`FACT_KIND_EXISTING`)
 
 Records **owned** entities already declared under `to` (residents, `09` §2 —
