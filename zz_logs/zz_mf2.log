@@ -1,0 +1,17 @@
+[S1-SIGTERM-midrun] xtask signal SIGTERM after 0.04s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 15: killed 4 child process(es), returned 0 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S2-SIGINT-midrun] xtask signal SIGINT after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 2: killed 4 child process(es), returned 2 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S3-SIGTERM-while-waiting-for-token] xtask signal SIGTERM after 0.02s; tokens 1/1; survivors []; scratch left []
+    ['slip: signal 15: killed 2 child process(es), returned 1 jobserver token(s)'] (started=2, tokens held at signal=1)
+[S6-SIGHUP-midrun] xtask signal SIGHUP after 0.00s; tokens 1/4; survivors [('s1.g1', 27047), ('s3.pid', 27042), ('s1.pid', 27040), ('s0.pid', 27032), ('s0.g1', 27034), ('s3.g1', 27043), ('s2.pid', 27041), ('s2.g1', 27046)]; scratch left ['/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-2.stdout', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-3.stderr', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-3.stdout', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-1.stderr', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-1.stdout', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-0.stderr', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-2.stderr', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0/job-0.stdout', '/build/slip-helper/zz-206b/fake/S6-SIGHUP-midrun/testroot/xtask-ci-out-27017-0']
+    [] (started=4, tokens held at signal=3)
+[S6b-SIGQUIT-midrun] xtask signal SIGQUIT after 0.01s; tokens 1/4; survivors [('s1.g1', 27513), ('s3.pid', 27508), ('s1.pid', 27504), ('s0.pid', 27501), ('s0.g1', 27512), ('s3.g1', 27516), ('s2.pid', 27506), ('s2.g1', 27507)]; scratch left ['/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-2.stdout', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-3.stderr', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-3.stdout', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-1.stderr', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-1.stdout', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-0.stderr', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-2.stderr', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0/job-0.stdout', '/build/slip-helper/zz-206b/fake/S6b-SIGQUIT-midrun/testroot/xtask-ci-out-27485-0']
+    [] (started=4, tokens held at signal=3)
+[S8-children-ignore-TERM-INT-HUP] xtask signal SIGTERM after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 15: killed 4 child process(es), returned 3 jobserver token(s)'] (started=4, tokens held at signal=3)
+Traceback (most recent call last):
+  File "/build/slip-helper/zz-206b/probes/zz_mf2.py", line 80, in <module>
+    report(tag, ws, p, fd, 4)
+    ~~~~~~^^^^^^^^^^^^^^^^^^^
+TypeError: report() missing 1 required positional argument: 't0'

@@ -1,0 +1,35 @@
+[C1-16tok-env-unset] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=4 ran=30/30
+    test: running 30 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=fifo:/build/slip-helper/zz-206b/fake/C1-16tok-env-unset/js.fifo, runner=none)
+[C2-16tok-envsh-cap-6GiB] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=2 ran=30/30
+    test: running 30 binaries (N=2, ci_jobs=4, mem_cap=2, jobserver=fifo:/build/slip-helper/zz-206b/fake/C2-16tok-envsh-cap-6GiB/js.fifo, runner=none)
+[C3-16tok-jobs16-cap1GiB] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=16 ran=30/30
+    test: running 30 binaries (N=16, ci_jobs=16, mem_cap=16, jobserver=fifo:/build/slip-helper/zz-206b/fake/C3-16tok-jobs16-cap1GiB/js.fifo, runner=none)
+[C4-16tok-jobs32-cap512MiB] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=17 ran=30/30
+    test: running 30 binaries (N=32, ci_jobs=32, mem_cap=32, jobserver=fifo:/build/slip-helper/zz-206b/fake/C4-16tok-jobs32-cap512MiB/js.fifo, runner=none)
+[C5-2tok-default] rc=0 tokens_in=2 tokens_after=2 peak_concurrent=3 ran=30/30
+    test: running 30 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=fifo:/build/slip-helper/zz-206b/fake/C5-2tok-default/js.fifo, runner=none)
+[C6-0tok-default] rc=0 tokens_in=0 tokens_after=0 peak_concurrent=1 ran=6/6
+    test: running 6 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=fifo:/build/slip-helper/zz-206b/fake/C6-0tok-default/js.fifo, runner=none)
+[C6b-no-jobserver-jobs8] rc=0 tokens_in=None tokens_after=None peak_concurrent=8 ran=30/30
+    test: running 30 binaries (N=8, ci_jobs=8, mem_cap=16, jobserver=none, runner=none)
+[C7a-jobs-whitespace] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=3 ran=8/8
+    test: running 8 binaries (N=3, ci_jobs=3, mem_cap=4, jobserver=fifo:/build/slip-helper/zz-206b/fake/C7a-jobs-whitespace/js.fifo, runner=none)
+[C7b-jobs-'3abc'] rc=1 tokens_in=16 tokens_after=16 peak_concurrent=None ran=0/2
+    ['error: invalid SLIP_CI_JOBS `3abc`: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+    ['error: invalid SLIP_CI_JOBS `3abc`: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+[C7b-jobs-'-1'] rc=1 tokens_in=16 tokens_after=16 peak_concurrent=None ran=0/2
+    ['error: invalid SLIP_CI_JOBS `-1`: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+    ['error: invalid SLIP_CI_JOBS `-1`: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+[C7b-jobs-'99999999999999999999999'] rc=1 tokens_in=16 tokens_after=16 peak_concurrent=None ran=0/2
+    ['error: invalid SLIP_CI_JOBS `99999999999999999999999`: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+    ['error: invalid SLIP_CI_JOBS `99999999999999999999999`: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+[C7b-jobs-''] rc=1 tokens_in=16 tokens_after=16 peak_concurrent=None ran=0/2
+    ['error: invalid SLIP_CI_JOBS ``: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+    ['error: invalid SLIP_CI_JOBS ``: expected positive integer', 'test: FAILED', 'ci: FAILED (test)']
+[C8-cap-huge] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=1 ran=6/6
+    test: running 6 binaries (N=1, ci_jobs=4, mem_cap=1, jobserver=fifo:/build/slip-helper/zz-206b/fake/C8-cap-huge/js.fifo, runner=none)
+[C8b-cap-empty] rc=1 tokens_in=16 tokens_after=16 peak_concurrent=None ran=0/2
+    ['error: invalid SLIP_TEST_RSS_CAP_KB ``: expected positive integer (KiB)', 'test: FAILED', 'ci: FAILED (test)']
+    ['error: invalid SLIP_TEST_RSS_CAP_KB ``: expected positive integer (KiB)', 'test: FAILED', 'ci: FAILED (test)']
+[C9-mem-smaller-than-one-cap] rc=0 tokens_in=16 tokens_after=16 peak_concurrent=1 ran=6/6
+    test: running 6 binaries (N=1, ci_jobs=4, mem_cap=1, jobserver=fifo:/build/slip-helper/zz-206b/fake/C9-mem-smaller-than-one-cap/js.fifo, runner=none)

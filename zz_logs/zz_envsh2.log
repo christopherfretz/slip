@@ -1,0 +1,151 @@
+CARGO_TARGET_DIR=/build/slip-helper/zz-206b/target-mut
+SLIP_TEST_RSS_CAP_KB=6291456
+MAKEFLAGS=--jobserver-auth=fifo:/run/slip/jobserver.fifo
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh
+ CARGO_TARGET_DIR="$t" _slip_cargo "$@";
+ _slip_folding_link "$CARGO_TARGET_DIR";
+    Blocking waiting for file lock on artifact directory
+    Finished `test` profile [unoptimized] target(s) in 9.42s
+     Running tests/ci.rs (/build/slip-helper/zz-206b/target-mut/debug/deps/ci-d74a763a2120d91a)
+    Finished `test` profile [unoptimized] target(s) in 4.30s
+     Running tests/ci.rs (/build/slip-helper/zz-206b/target-mut/debug/deps/ci-d74a763a2120d91a)
+
+running 20 tests
+
+running 20 tests
+test s2_parse_selects_steps_in_gate_order ... ok
+test s2_parse_selects_steps_in_gate_order ... ok
+test s2_missing_cargo_fails_the_step ... ok
+test s2_lint_step_fails_on_violations ... ok
+test s2_missing_cargo_fails_the_step ... ok
+test s2_lint_step_fails_on_violations ... ok
+test s2_failure_stops_the_gate ... ok
+test s2_failure_stops_the_gate ... ok
+test s2_transform_step_without_tests ... ok
+test s2_transform_step_with_a_test ... ok
+test s2_clang_lint_step ... ok
+test s2_transform_step_with_a_test ... ok
+test s2_transform_step_without_tests ... ok
+test s2_clang_lint_step ... ok
+test wp090_the_gate_never_blesses ... ok
+test wp090_the_gate_never_blesses ... ok
+test s2_usage_errors ... ok
+test s2_usage_errors ... ok
+test wp206_malformed_json_metadata_and_mismatch_fail_closed ... ok
+test wp206_malformed_json_metadata_and_mismatch_fail_closed ... ok
+test s2_binary_runs_cargo_steps ... ok
+test wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file ... ok
+test s2_binary_runs_cargo_steps ... ok
+test wp206_doc_tests_are_run_and_failure_fails_step ... ok
+test wp206_doc_tests_are_run_and_failure_fails_step ... ok
+test s2_keep_going ... ok
+test wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file ... ok
+test s2_keep_going ... ok
+test wp206_zero_binaries_fails_step ... ok
+test wp206_zero_binaries_fails_step ... ok
+test wp206_mf1_ci_jobs_env_respected_and_invalid_fails ... ok
+test wp206_mf1_ci_jobs_env_respected_and_invalid_fails ... ok
+test wp206_m13_pair_test_vars_stripped_from_test_binaries ... ok
+test wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent ... ok
+test wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent ... ok
+test wp206_m13_pair_test_vars_stripped_from_test_binaries ... ok
+test s2_full_gate_order ... ok
+test s2_full_gate_order ... ok
+test wp206_m12_runner_env_and_config_wrap_binaries ... FAILED
+
+failures:
+
+---- wp206_m12_runner_env_and_config_wrap_binaries stdout ----
+
+thread 'wp206_m12_runner_env_and_config_wrap_binaries' (29379) panicked at xtask/tests/ci.rs:680:5:
+==> test
+test: running 1 binary (N=2, ci_jobs=4, mem_cap=2, jobserver=fifo:/run/slip/jobserver.fifo, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+Running crates/fake_default/tests/alpha.rs (/tmp/slip-xtask-m12-cfg-29225-28/bins/alpha)
+alpha-ok
+test: ok (0.2s; 1 binary, longest alpha 0.0s)
+ci: ok
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp206_m12_runner_env_and_config_wrap_binaries
+
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+
+test wp206_m12_runner_env_and_config_wrap_binaries ... FAILED
+
+failures:
+
+---- wp206_m12_runner_env_and_config_wrap_binaries stdout ----
+
+thread 'wp206_m12_runner_env_and_config_wrap_binaries' (29396) panicked at xtask/tests/ci.rs:680:5:
+==> test
+test: running 1 binary (N=2, ci_jobs=4, mem_cap=2, jobserver=fifo:/run/slip/jobserver.fifo, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+Running crates/fake_default/tests/alpha.rs (/tmp/slip-xtask-m12-cfg-29221-28/bins/alpha)
+alpha-ok
+test: ok (0.2s; 1 binary, longest alpha 0.0s)
+ci: ok
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp206_m12_runner_env_and_config_wrap_binaries
+
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+
+error: test failed, to rerun pass `-p xtask --test ci`
+     Running tests/test_runner.rs (/build/slip-helper/zz-206b/target-mut/debug/deps/test_runner-6cf456102ad39eef)
+error: test failed, to rerun pass `-p xtask --test ci`
+     Running tests/test_runner.rs (/build/slip-helper/zz-206b/target-mut/debug/deps/test_runner-6cf456102ad39eef)
+
+running 16 tests
+
+running 16 tests
+test wp206_artifact_parser_picks_exact_test_executables ... ok
+test wp206_metadata_cross_check_rejects_missing_duplicate_and_extra ... ok
+test wp206_metadata_cross_check_rejects_missing_duplicate_and_extra ... ok
+test wp206_parser_and_metadata_fail_closed ... ok
+test wp206_parser_and_metadata_fail_closed ... ok
+test wp206_artifact_parser_picks_exact_test_executables ... ok
+test wp206_runner_resolution_config_and_errors ... ok
+test wp206_runner_resolution_config_and_errors ... ok
+test wp206_runner_wrapper_wraps_test_binaries ... ok
+test wp206_signal_killed_binary_fails_step_and_names_signal ... ok
+test wp206_signal_probe_entry ... ok
+test wp206_spawn_failures_fail_and_are_named ... ok
+test wp206_runner_decodes_signal_exits_above_128 ... ok
+test wp206_signal_killed_binary_fails_step_and_names_signal ... ok
+test wp206_signal_probe_entry ... ok
+test wp206_runner_wrapper_wraps_test_binaries ... ok
+test wp206_spawn_failures_fail_and_are_named ... ok
+test wp206_runner_decodes_signal_exits_above_128 ... ok
+test wp206_verdict_is_order_independent_and_times_file_works ... ok
+test wp206_verdict_is_order_independent_and_times_file_works ... ok
+test wp206_failing_binary_fails_step_and_runs_remaining ... ok
+test wp206_failing_binary_fails_step_and_runs_remaining ... ok
+test wp206_real_workspace_metadata_expected_targets_both_steps ... ok
+test wp206_real_workspace_metadata_expected_targets_both_steps ... ok
+test wp206_signal_cleanup_returns_tokens_and_kills_children ... ok
+test wp206_signal_cleanup_returns_tokens_and_kills_children ... ok
+test wp206_file_output_no_pipe_stall_large_output_and_heartbeat ... ok
+test wp206_file_output_no_pipe_stall_large_output_and_heartbeat ... ok
+test wp206_scheduler_respects_max_concurrency_and_jobserver_tokens ... ok
+test wp206_scheduler_respects_max_concurrency_and_jobserver_tokens ... ok
+test wp206_concurrency_formula_and_variants ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+
+error: 1 target failed:
+    `-p xtask --test ci`
+rc=101
+ALLDONE
+test wp206_concurrency_formula_and_variants ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+error: 1 target failed:
+    `-p xtask --test ci`
+rc=101
+ALLDONE

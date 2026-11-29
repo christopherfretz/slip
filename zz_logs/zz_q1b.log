@@ -1,0 +1,38 @@
+[W3b-killed-after-last-test-under-capped-run] rc=1 FAIL (expect FAIL) ran=['fake_default.dies'] leftovers=[]
+    test: running 1 binary (N=2, ci_jobs=4, mem_cap=2, jobserver=none, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+    error: test `dies` killed by signal 9 (SIGKILL) (runner exit 137)
+    failed test binaries:
+      dies (crates/fake_default/tests/dies.rs (/build/slip-helper/zz-206b/fake/W3b-killed-after-last-test-under-capped-run/bins/fake_default/dies)): killed by signal 9 (SIGKILL) (runner exit 137)
+    test: FAILED
+    ci: FAILED (test)
+[W3c-segv-under-capped-run] rc=1 FAIL (expect FAIL) ran=['fake_default.segv'] leftovers=[]
+    test: running 1 binary (N=2, ci_jobs=4, mem_cap=2, jobserver=none, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+    error: test `segv` killed by signal 11 (SIGSEGV) (runner exit 139)
+    failed test binaries:
+      segv (crates/fake_default/tests/segv.rs (/build/slip-helper/zz-206b/fake/W3c-segv-under-capped-run/bins/fake_default/segv)): killed by signal 11 (SIGSEGV) (runner exit 139)
+    test: FAILED
+    ci: FAILED (test)
+[W3d-exit-137-no-signal-under-capped-run] rc=1 FAIL (expect FAIL) ran=['fake_default.x137'] leftovers=[]
+    test: running 1 binary (N=2, ci_jobs=4, mem_cap=2, jobserver=none, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+    error: test `x137` killed by signal 9 (SIGKILL) (runner exit 137)
+    failed test binaries:
+      x137 (crates/fake_default/tests/x137.rs (/build/slip-helper/zz-206b/fake/W3d-exit-137-no-signal-under-capped-run/bins/fake_default/x137)): killed by signal 9 (SIGKILL) (runner exit 137)
+    test: FAILED
+    ci: FAILED (test)
+[W3e-rss-kill-under-capped-run] rc=1 FAIL (expect FAIL) ran=['fake_default.hog'] leftovers=[]
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=256, jobserver=none, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+    error: test `hog` killed by signal 9 (SIGKILL) (runner exit 137)
+    failed test binaries:
+      hog (crates/fake_default/tests/hog.rs (/build/slip-helper/zz-206b/fake/W3e-rss-kill-under-capped-run/bins/fake_default/hog)): killed by signal 9 (SIGKILL) (runner exit 137)
+    test: FAILED
+    ci: FAILED (test)
+[W3f-SLIP_TEST_RSS_CAP_KB=0-envsh-off-switch] rc=1 FAIL (expect PASS)   <<<<< UNEXPECTED ran=[] leftovers=[]
+    error: invalid SLIP_TEST_RSS_CAP_KB `0`: must be >= 1
+    test: FAILED
+    ci: FAILED (test)
+[F15-invalid-utf8-line-in-stream] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    test: FAILED
+    ci: FAILED (test)
+[F15b-raw-garbage-bytes] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    test: FAILED
+    ci: FAILED (test)

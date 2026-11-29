@@ -1,0 +1,165 @@
+[W1-exit0-after-FAILED] rc=0 PASS (expect PASS) ran=['fake_default.liar'] leftovers=[]
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 1 binary, longest liar 0.0s)
+    ci: ok
+[W2-prints-nothing] rc=0 PASS (expect PASS) ran=['fake_default.silent'] leftovers=[]
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 1 binary, longest silent 0.0s)
+    ci: ok
+[W3-killed-after-last-test] rc=1 FAIL (expect FAIL) ran=['fake_default.dies'] leftovers=[]
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    error: test `dies` killed by signal 9 (SIGKILL)
+    failed test binaries:
+      dies (crates/fake_default/tests/dies.rs (/build/slip-helper/zz-206b/fake/W3-killed-after-last-test/bins/fake_default/dies)): killed by signal 9 (SIGKILL)
+    test: FAILED
+    ci: FAILED (test)
+[W3b-killed-after-last-test-under-capped-run] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: runner env var(s) CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER set, but could not determine target triple via `rustc -vV`
+    test: FAILED
+    ci: FAILED (test)
+[W3c-segv-under-capped-run] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: runner env var(s) CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER set, but could not determine target triple via `rustc -vV`
+    test: FAILED
+    ci: FAILED (test)
+[W4a-test-false-target-not-built] rc=0 PASS (expect PASS) ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest alpha 0.0s)
+    ci: ok
+[W4b-test-false-target-built-as-test] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: unexpected test target `nottest` (/build/slip-helper/zz-206b/fake/W4b-test-false-target-built-as-test/crates/fake_default/tests/nottest.rs) not in selected cargo metadata targets
+    test: FAILED
+    ci: FAILED (test)
+[W5-duplicate-name-two-crates] rc=0 PASS (expect PASS) ran=['fake_default.common', 'pkg_b.common'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest common 0.0s)
+    ci: ok
+[W5b-two-targets-same-executable] rc=0 PASS (expect PASS) ran=['fake_default.one'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest one 0.0s)
+    ci: ok
+[W6-doctest-only-crate-alongside] rc=0 PASS (expect PASS) ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest alpha 0.0s)
+    ci: ok
+[W6b-doctest-only-crate-alone] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo metadata reported 0 targets with `test: true` for this step
+    test: FAILED
+    ci: FAILED (test)
+[W7-required-features-target-not-built] rc=1 FAIL (expect FAIL?)   <<<<< UNEXPECTED ran=[] leftovers=[]
+    error: missing 1 test target(s) declared in cargo metadata: needs_feature (/build/slip-helper/zz-206b/fake/W7-required-features-target-not-built/crates/fake_default/tests/needs_feature.rs)
+    test: FAILED
+    ci: FAILED (test)
+[W8-invalid-utf8-output] rc=0 PASS (expect PASS) ran=['fake_default.bytes'] leftovers=[]
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 1 binary, longest bytes 0.0s)
+    ci: ok
+[F1-truncated-last-line] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 3: malformed JSON: 1:40 (byte 39): unexpected end of input, expected a value
+    test: FAILED
+    ci: FAILED (test)
+[F2-stream-cut-at-line-boundary-no-build-finished] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: missing 1 test target(s) declared in cargo metadata: beta (/build/slip-helper/zz-206b/fake/F2-stream-cut-at-line-boundary-no-build-finished/crates/fake_default/tests/beta.rs)
+    test: FAILED
+    ci: FAILED (test)
+[F2b-no-build-finished-all-artifacts] rc=0 PASS (expect PASS?)   <<<<< UNEXPECTED ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest alpha 0.0s)
+    ci: ok
+[F3-non-json-line] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: malformed JSON: 1:1 (byte 0): unexpected 'C', expected a value
+    test: FAILED
+    ci: FAILED (test)
+[F4-json-array-line] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: expected JSON object
+    test: FAILED
+    ci: FAILED (test)
+[F4b-json-string-line] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: expected JSON object
+    test: FAILED
+    ci: FAILED (test)
+[F4c-object-no-reason] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: missing string `reason`
+    test: FAILED
+    ci: FAILED (test)
+[F4d-reason-not-string] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: missing string `reason`
+    test: FAILED
+    ci: FAILED (test)
+[F5-artifact-missing-profile] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: compiler-artifact missing boolean `profile.test`
+    test: FAILED
+    ci: FAILED (test)
+[F6-test-artifact-null-executable] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 1: test artifact `alpha` missing `executable`
+    test: FAILED
+    ci: FAILED (test)
+[F7-build-finished-false] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 3: build-finished reported success=false
+    test: FAILED
+    ci: FAILED (test)
+[F7b-build-finished-success-missing] rc=0 PASS (expect PASS?)   <<<<< UNEXPECTED ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest beta 0.0s)
+    ci: ok
+[F7c-build-finished-success-string] rc=0 PASS (expect PASS?)   <<<<< UNEXPECTED ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest alpha 0.0s)
+    ci: ok
+[F7d-two-build-finished-second-false] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo JSON stream line 4: build-finished reported success=false
+    test: FAILED
+    ci: FAILED (test)
+[F8a-metadata-truncated] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: malformed cargo metadata JSON: 1:2205 (byte 2204): unterminated string
+    test: FAILED
+    ci: FAILED (test)
+[F8b-metadata-no-packages] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo metadata: missing `packages` array
+    test: FAILED
+    ci: FAILED (test)
+[F8c-metadata-target-missing-test-field] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo metadata: package `fake_default` target missing `name`, `src_path`, or `test`
+    test: FAILED
+    ci: FAILED (test)
+[F8d-metadata-exits-nonzero] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: `/build/slip-helper/zz-206b/fake/F8d-metadata-exits-nonzero/bin/cargo metadata --no-deps --format-version 1` failed (exit status: 3): meta failing on purpose
+    test: FAILED
+    ci: FAILED (test)
+[F9-metadata-no-default-members] rc=0 PASS (expect FAIL)   <<<<< UNEXPECTED ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest beta 0.0s)
+    ci: ok
+[F9b-metadata-empty-default-members] rc=0 PASS (expect FAIL)   <<<<< UNEXPECTED ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest alpha 0.0s)
+    ci: ok
+[F9c-metadata-test-as-string] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: cargo metadata: package `fake_default` target missing `name`, `src_path`, or `test`
+    test: FAILED
+    ci: FAILED (test)
+[F10-binary-missing-on-disk] rc=1 FAIL (expect FAIL) ran=['fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    error: test `alpha` failed to run: No such file or directory (os error 2)
+    failed test binaries:
+      alpha (crates/fake_default/tests/alpha.rs (/build/slip-helper/zz-206b/fake/F10-binary-missing-on-disk/bins/fake_default/does-not-exist)): failed to run: No such file or directory (os error 2)
+    test: FAILED
+    ci: FAILED (test)
+[F11-extra-binary-not-in-metadata] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: unexpected test target `ghost` (/build/slip-helper/zz-206b/fake/F11-extra-binary-not-in-metadata/crates/fake_default/tests/ghost.rs) not in selected cargo metadata targets
+    test: FAILED
+    ci: FAILED (test)
+[F12-duplicate-artifact-line] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: duplicate test target `alpha` (/build/slip-helper/zz-206b/fake/F12-duplicate-artifact-line/crates/fake_default/tests/alpha.rs) in build output
+    test: FAILED
+    ci: FAILED (test)
+[F13-empty-stream] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    error: discovered 0 test binaries, expected 2 from cargo metadata
+    test: FAILED
+    ci: FAILED (test)
+[F14-cargo-build-nonzero-valid-stream] rc=1 FAIL (expect FAIL) ran=[] leftovers=[]
+    test: FAILED
+    ci: FAILED (test)
+[F15-invalid-utf8-in-stream] rc=0 PASS (expect FAIL)   <<<<< UNEXPECTED ran=['fake_default.alpha', 'fake_default.beta'] leftovers=[]
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.0s; 2 binaries, longest beta 0.0s)
+    ci: ok

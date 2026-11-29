@@ -1,0 +1,88 @@
+   Compiling libc v0.2.191
+   Compiling signal-hook v0.3.18
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_model)
+   Compiling errno v0.3.14
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_verify)
+   Compiling signal-hook-registry v1.4.8
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_exec)
+   Compiling xtask v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/xtask)
+    Finished `test` profile [unoptimized] target(s) in 20.94s
+     Running tests/ci.rs (/build/slip-helper/zz-206b/target-bare/debug/deps/ci-d74a763a2120d91a)
+
+running 20 tests
+test s2_parse_selects_steps_in_gate_order ... ok
+test s2_lint_step_fails_on_violations ... ok
+test s2_missing_cargo_fails_the_step ... ok
+test s2_transform_step_without_tests ... ok
+test s2_failure_stops_the_gate ... ok
+test wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file ... FAILED
+test s2_clang_lint_step ... ok
+test wp090_the_gate_never_blesses ... ok
+test s2_transform_step_with_a_test ... ok
+test wp206_zero_binaries_fails_step ... ok
+test wp206_malformed_json_metadata_and_mismatch_fail_closed ... ok
+test s2_usage_errors ... ok
+test wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent ... ok
+test wp206_doc_tests_are_run_and_failure_fails_step ... ok
+test s2_binary_runs_cargo_steps ... ok
+test s2_full_gate_order ... FAILED
+test wp206_m13_pair_test_vars_stripped_from_test_binaries ... FAILED
+test s2_keep_going ... ok
+test wp206_mf1_ci_jobs_env_respected_and_invalid_fails ... ok
+test wp206_m12_runner_env_and_config_wrap_binaries ... ok
+
+failures:
+
+---- wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file stdout ----
+
+thread 'wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file' (11418) panicked at xtask/tests/ci.rs:625:5:
+assertion `left == right` failed: ==> test
+error: missing 1 test target(s) declared in cargo metadata: beta (/tmp/slip-xtask-m6-m10-11395-14/crates/fake_default/tests/beta.rs)
+test: FAILED
+ci: FAILED (test)
+
+  left: Some(1)
+ right: Some(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s2_full_gate_order stdout ----
+
+thread 's2_full_gate_order' (11405) panicked at xtask/tests/ci.rs:401:5:
+==> lint
+lint: ok (0.0s)
+==> fmt
+fmt: ok (0.0s)
+==> clippy
+clippy: ok (0.0s)
+==> test
+test: running 1 binary (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+Running crates/fake_default/tests/alpha.rs (/tmp/slip-xtask-full-11395-3/bins/alpha)
+alpha-ok
+test: ok (0.2s; 1 binary, longest alpha 0.0s)
+==> kiln
+error: discovered 0 test binaries, expected 1 from cargo metadata
+kiln: FAILED
+ci: FAILED (kiln)
+
+
+---- wp206_m13_pair_test_vars_stripped_from_test_binaries stdout ----
+
+thread 'wp206_m13_pair_test_vars_stripped_from_test_binaries' (11417) panicked at xtask/tests/ci.rs:724:9:
+assertion `left == right` failed: kiln: stripped env var leaked to child binary:
+==> kiln
+error: discovered 0 test binaries, expected 1 from cargo metadata
+kiln: FAILED
+ci: FAILED (kiln)
+
+  left: Some(1)
+ right: Some(0)
+
+
+failures:
+    s2_full_gate_order
+    wp206_m13_pair_test_vars_stripped_from_test_binaries
+    wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file
+
+test result: FAILED. 17 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+error: test failed, to rerun pass `-p xtask --test ci`
