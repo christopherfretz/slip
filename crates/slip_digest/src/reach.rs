@@ -2153,6 +2153,7 @@ type FileSpan = (u32, u32, LocateHit);
 /// indexed by that macro expansion's base in `by_macro` using raw macro `Loc`
 /// offsets so multiple declarations expanded from one macro invocation remain
 /// disjoint instead of colliding at the single file-level `expansion_loc`.
+#[derive(Default)]
 struct UnitLocator {
     /// Per inclusion of a file (keyed by the inclusion's base location,
     /// [`inclusion_pos`]: a header included twice has two keys, so the rows
@@ -2180,12 +2181,7 @@ impl UnitLocator {
         let ast = w.ast;
         let sm = w.sm;
         if !ast.decl_extents.is_on() {
-            return Self {
-                by_file: BTreeMap::new(),
-                by_macro: HashMap::new(),
-                broken: false,
-                gave_up: Cell::new(false),
-            };
+            return Self::default();
         }
         let mut main_by_entity: HashMap<DeclId, usize> = HashMap::new();
         let mut def_by_entity: HashMap<DeclId, usize> = HashMap::new();
@@ -2627,9 +2623,9 @@ mod tests {
             // Now turn reach ON (fresh zeroed bitset) and write the same node into
             // the same stream: `expr.rs` MUST take the back-ref path AND mark `target`.
             w.reach = Some(ReachBits::new(p.ast.exprs.len()));
-            let before = crate::walk::BACKREFS.with(std::cell::Cell::get);
+            let before = crate::walk::BACKREFS.with(Cell::get);
             crate::expr::child(&mut w, &mut s, target);
-            let after = crate::walk::BACKREFS.with(std::cell::Cell::get);
+            let after = crate::walk::BACKREFS.with(Cell::get);
             assert!(after > before, "expected a back-reference on second write");
             assert!(
                 w.reach.as_ref().expect("reach on").contains(target),
