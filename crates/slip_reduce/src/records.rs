@@ -168,8 +168,9 @@ pub(crate) struct ClaimVal {
     pub sample: Sample,
     /// The observers that made this claim and no other at the site.
     pub single: Sample,
-    /// Pin set from shard section 44 (`pins`), present only on `Refuse` claims
-    /// of shards that carry section 44; unioned across refusing observers (WP-193).
+    /// Pin set from shard section 45 (`pins`), present only on `Refuse` claims
+    /// of shards that carry section 45; joined across refusing observers with
+    /// empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3; WP-193).
     pub pins: Option<Vec<Digest>>,
 }
 
@@ -184,6 +185,7 @@ impl ClaimVal {
         self.sample.join(&other.sample);
         self.single.join(&other.single);
         self.pins = match (self.pins.take(), &other.pins) {
+            (Some(a), Some(b)) if a.is_empty() || b.is_empty() => Some(Vec::new()),
             (Some(a), Some(b)) => Some(union(&a, b)),
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b.clone()),
@@ -541,12 +543,15 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     .copied()
     // 12 is unlisted (`spec/edits.md` §4.2); `rebuilt` is 13 (WP-118),
     // `captured_at_instance` is 14 (WP-152), `unsupported_role` is 15 (WP-149),
-    // `outcome_only` is 16 (WP-154).
+    // `outcome_only` is 16 (WP-154), `include_split` is 24 (WP-193),
+    // `nested_opening` is 25 (WP-193).
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
         15 => Some(Reason::UnsupportedRole),
         16 => Some(Reason::OutcomeOnly),
+        24 => Some(Reason::IncludeSplit),
+        25 => Some(Reason::NestedOpening),
         _ => None,
     })
 }

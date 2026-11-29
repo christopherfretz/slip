@@ -8,7 +8,7 @@ use crate::edits::{Edits, InsertStance, PinEntry, PinSite, Place, Stance};
 use crate::editset::{EditSet, InsertSite};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
-use crate::{FileRef, Phase, Status};
+use crate::{Digest, FileRef, Phase, Status};
 
 use super::At;
 use super::common::{
@@ -71,7 +71,7 @@ fn entries_violation(files: &[FileRef], entries: &[PinEntry]) -> Option<(Loc, &'
     None
 }
 
-/// Validates shard section 44 (`pins`) against the shard's phase, status and
+/// Validates shard section 45 (`pins`) against the shard's phase, status and
 /// `edits` section.
 pub(super) fn shard_violation(
     entries: &[PinEntry],
@@ -93,6 +93,14 @@ pub(super) fn shard_violation(
     }
     if let Some(v) = entries_violation(&e.files, entries) {
         return Some(v);
+    }
+    let subject_ids: BTreeSet<Digest> = e.subjects.iter().map(|s| s.id).collect();
+    for (i, entry) in entries.iter().enumerate() {
+        for (j, key) in entry.pins.iter().enumerate() {
+            if !subject_ids.contains(key) {
+                return Some((Loc::Pin(i, j), "a pin key is not a subject of edits"));
+            }
+        }
     }
     let mut refuse_sites: BTreeSet<PinSite> = BTreeSet::new();
     for c in &e.claims {
@@ -128,6 +136,14 @@ pub(super) fn editset_violation(x: &EditSet) -> Option<(Loc, &'static str)> {
     }
     if let Some(v) = entries_violation(&x.files, &x.pins) {
         return Some(v);
+    }
+    let subject_ids: BTreeSet<Digest> = x.subjects.iter().map(|s| s.id).collect();
+    for (i, entry) in x.pins.iter().enumerate() {
+        for (j, key) in entry.pins.iter().enumerate() {
+            if !subject_ids.contains(key) {
+                return Some((Loc::Pin(i, j), "a pin key is not a subject of the edit set"));
+            }
+        }
     }
     let mut refusal_sites: BTreeSet<PinSite> = BTreeSet::new();
     for r in &x.refusals {

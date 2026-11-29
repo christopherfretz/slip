@@ -2101,8 +2101,14 @@ fn set_edit_fields() {
     let what = broken(|x| x.edits[0].tiers = 0, "sections.set.edits[0].tiers");
     assert_eq!(what, "tiers is 0");
     broken(|x| x.edits[0].tiers = 32, "sections.set.edits[0].tiers");
-    let what = broken(|x| x.edits[0].tiers = tiers::T0 | tiers::T2, "sections.set.edits[0].tiers");
-    assert!(what.contains("not a refuse"), "{what}");
+    // Tier 2 is allowed on an edit (09 §9.2 owned macro-body edit); tier 3 / X are refused.
+    {
+        let mut x = sample();
+        x.edits[0].tiers = tiers::T0 | tiers::T2;
+        x.validate().unwrap();
+    }
+    let what = broken(|x| x.edits[0].tiers = tiers::T0 | tiers::T3, "sections.set.edits[0].tiers");
+    assert!(what.contains("not allowed"), "{what}");
     let what = broken(
         |x| x.edits[0].macro_site = Some(MacroSite { name_start: 0, name: b"M".to_vec() }),
         "sections.set.edits[0].tiers",

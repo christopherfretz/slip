@@ -1,11 +1,11 @@
-//! Reader guards and round-trips for shard section **44** (`pins`) and
+//! Reader guards and round-trips for shard section **45** (`pins`) and
 //! edit-set section **EDTS 3** (`pins`) (`spec/migrate.md` §8, `spec/model.md` §8,
 //! `spec/edits.md` §6; work package WP-193).
 
 use slip_model::container::Writer;
 use slip_model::edits::{
     Claim, Edits, Failure, FailureKind, InsertClaim, InsertStance, Piece, PinEntry, PinSite, Place,
-    Reason, SCHEME as EDITS_SCHEME, Side, Stance, tiers,
+    Reason, Role, SCHEME as EDITS_SCHEME, Side, Stance, Subject, tiers,
 };
 use slip_model::editset::{
     Cause, EditSet, InsertRefusal, InsertSite, Refusal, SCHEME as SET_SCHEME, SetInsertions,
@@ -13,11 +13,23 @@ use slip_model::editset::{
 };
 use slip_model::formats::{dump, undump};
 use slip_model::json;
+use slip_model::migrate::Consulted;
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 
 fn d(b: u8) -> Digest {
     Digest([b; 32])
+}
+
+fn seed(b: u8, display: &str) -> Subject {
+    Subject {
+        id: d(b),
+        rule: None,
+        role: Role::Seed,
+        of: Vec::new(),
+        flags: 0,
+        display: display.to_owned(),
+    }
 }
 
 fn file_ref(path: &[u8], size: u64, content: u8) -> FileRef {
@@ -81,7 +93,7 @@ fn sample_shard() -> Shard {
         transform: d(0x22),
         failure: None,
         files: vec![f.clone()],
-        subjects: Vec::new(),
+        subjects: vec![seed(1, "legacy::a()"), seed(2, "legacy::b()"), seed(3, "legacy::c()")],
         links: Vec::new(),
         claims: vec![
             refuse_claim(0, 10, 20, Reason::MacroBody),
@@ -148,7 +160,7 @@ fn sample_editset() -> EditSet {
         basis: d(0x33),
         state: SetState::Refused,
         files: vec![f],
-        subjects: Vec::new(),
+        subjects: vec![seed(1, "legacy::a()"), seed(2, "legacy::b()"), seed(3, "legacy::c()")],
         rules: Vec::new(),
         edits: Vec::new(),
         groups: Vec::new(),
@@ -267,7 +279,7 @@ fn editset_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
     w.finish()
 }
 
-/// Helper: rebuilds a `SHRD` container with a custom raw section 44 payload.
+/// Helper: rebuilds a `SHRD` container with a custom raw section 45 payload.
 fn shard_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
     let mut base = sample_shard();
     base.pins = None;
@@ -283,15 +295,15 @@ fn shard_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn section_44_round_trip_and_absent_preserves_bytes() {
+fn section_45_round_trip_and_absent_preserves_bytes() {
     let s = sample_shard();
     s.validate().expect("valid sample shard");
     let bytes = s.to_bytes();
-    let decoded = Shard::from_bytes(&bytes).expect("decode section 44");
+    let decoded = Shard::from_bytes(&bytes).expect("decode section 45");
     assert_eq!(decoded, s);
 
     let j = s.to_json();
-    let from_j = Shard::from_json(&j).expect("from_json section 44");
+    let from_j = Shard::from_json(&j).expect("from_json section 45");
     assert_eq!(from_j, s);
 
     let dumped = dump(&bytes).expect("dump");
@@ -299,7 +311,8 @@ fn section_44_round_trip_and_absent_preserves_bytes() {
     let undumped = undump(&parsed_dumped).expect("undump");
     assert_eq!(undumped, bytes);
 
-    // Omitting section 44 produces a shard with no section 44 on wire.
+    // Omitting section 45 produces a shard with no section 45 on wire (valid when
+    // section 41 `consulted` is absent, i.e. non-migration shards).
     let mut without = s;
     without.pins = None;
     let bytes_without = without.to_bytes();
@@ -310,8 +323,8 @@ fn section_44_round_trip_and_absent_preserves_bytes() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "exhaustive reader-guard table for section 44")]
-fn section_44_reader_guards_every_field() {
+#[allow(clippy::too_many_lines, reason = "exhaustive reader-guard table for section 45")]
+fn section_45_reader_guards_every_field() {
     // 1. Phase must be map.
     let m = shard_broken(
         |s| {
@@ -350,6 +363,7 @@ fn section_44_reader_guards_every_field() {
                 refusal: None,
             });
             e.files.clear();
+            e.subjects.clear();
             e.claims.clear();
             e.insertions.clear();
         },
@@ -445,7 +459,7 @@ fn section_44_reader_guards_every_field() {
     );
     assert!(m.contains("no refuse claim"), "{m}");
 
-    // 11. Refuse claim in edits missing from section 44.
+    // 11. Refuse claim in edits missing from section 45.
     let m = shard_broken(
         |s| {
             s.pins.as_mut().unwrap().pop();
@@ -454,7 +468,67 @@ fn section_44_reader_guards_every_field() {
     );
     assert!(m.contains("has no pin entry"), "{m}");
 
-    // Binary error offset for a site with no refuse claim points into section 44.
+    // 12. SF6: pin key not in `edits.subjects` is refused (validate, JSON, binary).
+    let m = shard_broken(
+        |s| s.pins.as_mut().unwrap()[0].pins = vec![d(1), d(0x99)],
+        "sections.pins[0].pins[1]",
+    );
+    assert!(m.contains("not a subject"), "{m}");
+    let mut enc = Encoder::new();
+    enc.count(3)
+        .uv(0)
+        .uv(0)
+        .uv(10)
+        .uv(20)
+        .count(1)
+        .digest(&d(0x99))
+        .uv(0)
+        .uv(0)
+        .uv(30)
+        .uv(40)
+        .count(0)
+        .uv(1)
+        .uv(0)
+        .uv(60)
+        .uv(1)
+        .uv(0)
+        .count(1)
+        .digest(&d(3));
+    let err = Shard::from_bytes(&shard_with_raw_pins(enc.as_bytes())).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
+    assert!(err.what.contains("not a subject"), "{err}");
+
+    // 13. SF6: migration shard (section 41 `consulted` present) with a `refuse` claim
+    //     and NO section 45 (`pins`) is refused — both for range and insertion refuses.
+    let m = shard_broken(
+        |s| {
+            s.consulted = Some(Consulted { basis: d(0x44), keys: vec![d(0x55)] });
+            s.pins = None;
+        },
+        "sections.pins",
+    );
+    assert!(m.contains("no pins section"), "{m}");
+
+    let m = shard_broken(
+        |s| {
+            s.consulted = Some(Consulted { basis: d(0x44), keys: vec![d(0x55)] });
+            s.edits.as_mut().unwrap().claims.retain(|c| c.stance != Stance::Refuse);
+            s.pins = None;
+        },
+        "sections.pins",
+    );
+    assert!(m.contains("no pins section"), "{m}");
+
+    // Migration shard with `consulted` and NO refuse claims (only `replace`) is valid without pins.
+    let mut ok_mig = sample_shard();
+    ok_mig.consulted = Some(Consulted { basis: d(0x44), keys: vec![d(0x55)] });
+    ok_mig.edits.as_mut().unwrap().claims.retain(|c| c.stance != Stance::Refuse);
+    ok_mig.edits.as_mut().unwrap().insertions.clear();
+    ok_mig.pins = None;
+    ok_mig.validate().expect("migration shard without refuses needs no pins section");
+    assert_eq!(Shard::from_bytes(&ok_mig.to_bytes()).unwrap(), ok_mig);
+
+    // Binary error offset for a site with no refuse claim points into section 45.
     let mut enc = Encoder::new();
     enc.count(1).uv(0).uv(0).uv(50).uv(56).count(0);
     let bad_bytes = shard_with_raw_pins(enc.as_bytes());
@@ -557,7 +631,19 @@ fn edts_section_3_reader_guards_every_field() {
     editset_broken(|x| x.pins[0].pins = vec![d(2), d(1)], "sections.pins[0].pins[1]");
     editset_broken(|x| x.pins[0].pins = vec![d(1), d(1)], "sections.pins[0].pins[1]");
 
-    // 6. Site has no refusal in the edit set (range & insertion).
+    // 6. SF6: pin key not in `EditSet.subjects` is refused (validate, JSON, binary).
+    let m = editset_broken(
+        |x| x.pins[0].pins = vec![d(1), d(0x99)],
+        "sections.pins[0].pins[1]",
+    );
+    assert!(m.contains("not a subject"), "{m}");
+    let mut enc = Encoder::new();
+    enc.count(1).uv(0).uv(0).uv(10).uv(20).count(1).digest(&d(0x99));
+    let err = EditSet::from_bytes(&editset_with_raw_pins(enc.as_bytes())).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
+    assert!(err.what.contains("not a subject"), "{err}");
+
+    // 7. Site has no refusal in the edit set (range & insertion).
     let m = editset_broken(
         |x| x.pins[1].site = PinSite::Range(Place { file: 0, lo: 50, hi: 55 }),
         "sections.pins[1].site",

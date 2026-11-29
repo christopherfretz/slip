@@ -151,6 +151,14 @@ pub enum Reason {
     /// no witness in this observer (`spec/landed/edits/WP-154.md` §5.2). The
     /// one reason a claim of stance `unresolved` may carry. Added by WP-154.
     OutcomeOnly = 16,
+    /// A namespace block or included header is split across `#include`
+    /// boundaries or read under disagreeing views (`09-namespace-migration.md`
+    /// §5.3). Added by WP-193.
+    IncludeSplit = 24,
+    /// A multi-component `--to` tail cannot be written directly onto an
+    /// `inline` or attributed namespace opening (`inline namespace a::b` and
+    /// `namespace [[attr]] a::b` are ill-formed in C++). Added by WP-193.
+    NestedOpening = 25,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.
@@ -294,7 +302,7 @@ pub enum PinSite {
 /// Pin set attached to one refused site (`docs/design/09-namespace-migration.md`
 /// §11.3, `spec/migrate.md` §8; WP-193).
 ///
-/// Carried in shard section **44** (`pins`) and edit-set section **EDTS 3** (`pins`).
+/// Carried in shard section **45** (`pins`) and edit-set section **EDTS 3** (`pins`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PinEntry {
     /// The refused site's key.

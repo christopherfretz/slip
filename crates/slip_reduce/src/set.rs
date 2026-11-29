@@ -1446,19 +1446,34 @@ impl Builder {
         let counters: Vec<Counter> =
             parts.counters.into_iter().map(|(name, value)| Counter { name, value }).collect();
 
-        // Pin sets (EDTS section 3, WP-193): union per site over refusing observers.
+        // Pin sets (EDTS section 3, WP-193): per-site join over refusing
+        // observers, with empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3).
         let mut pin_map: BTreeMap<PinSite, BTreeSet<Digest>> = BTreeMap::new();
+        let merge_pins = |map: &mut BTreeMap<PinSite, BTreeSet<Digest>>, site: PinSite, ps: &[Digest]| {
+            match map.entry(site) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(ps.iter().copied().collect());
+                }
+                std::collections::btree_map::Entry::Occupied(mut e) => {
+                    if ps.is_empty() || e.get().is_empty() {
+                        e.get_mut().clear();
+                    } else {
+                        e.get_mut().extend(ps.iter().copied());
+                    }
+                }
+            }
+        };
         for r in &site_refusals {
             if let Some(ps) = &r.pins {
                 let site =
                     PinSite::Range(Place { file: index[r.pid as usize], lo: r.lo, hi: r.hi });
-                pin_map.entry(site).or_default().extend(ps.iter().copied());
+                merge_pins(&mut pin_map, site, ps);
             }
         }
         for r in &insert_site_refusals {
             if let Some(ps) = &r.pins {
                 let site = PinSite::Insert(isite(r.site));
-                pin_map.entry(site).or_default().extend(ps.iter().copied());
+                merge_pins(&mut pin_map, site, ps);
             }
         }
         let pins: Vec<PinEntry> = pin_map

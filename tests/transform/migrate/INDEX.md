@@ -84,6 +84,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `requalify-r12-macro-no-edit` | §6.2 R12 (crossing expansion needing no edit is silent) | `M4-R1a` |
 | `requalify-r12-crossing-readonly-refused` | §6.2 R12, R1 (`not_owned` in read-only file) | `M4-R1a` |
 | `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §11.3 (`contested`); §6.2 R2(0), R4; `edits.md` §5.4 | `M4-R1a` |
+| `move-define-name-qualifier-contested` | §3.4 (`keep` vote); §9.3; §6.2 R3 (`contested`, WP-193 W5) | `M4-R1a` |
 | `two-view` | §2 (two views); §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
 | `dependency-keeps-old-root` | §2; §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
 | `new-root-already-used` | §2 (resident); §4 S5; §5.1 M4; §6.2 R5, R11; §17.4 pipeline | `M4-M1b`, `M4-R1b` |

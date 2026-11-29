@@ -1,4 +1,4 @@
-//! Pin-set union in `slip_reduce` (shard section 44 -> EDTS section 3; WP-193).
+//! Pin-set join in `slip_reduce` (shard section 45 -> EDTS section 3; WP-193).
 
 mod common;
 
@@ -263,4 +263,226 @@ fn reduce_omits_edts_section_3_when_no_shard_has_pins() {
     let reader =
         slip_model::container::Reader::open(&bytes, EditSet::KIND, EditSet::VERSION).unwrap();
     assert!(reader.section(3).is_none());
+}
+
+#[test]
+fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
+    // SF4 (`spec/migrate.md` §8.3): an empty pin set (`pin none`) means incurable
+    // and absorbs any non-empty pin set at the same site (`Some([]) ∪ Some(x) = Some([])`),
+    // independent of observer order, while remaining distinct from an absent pin set (`None`).
+    let (req, req_id) = request();
+    let f = file(b"/src/a.h", 100, 0x11);
+    let k1 = d(0x10);
+    let k2 = d(0x20);
+
+    // Observer 1 refuses [10, 20) with `pin none` (incurable) and insert @50 with {k2}.
+    let s1 = make_shard(
+        d(0x01),
+        req_id,
+        vec![f.clone()],
+        vec![seed(k1, "legacy::a()"), seed(k2, "legacy::b()")],
+        vec![refuse(0, 10, 20, Reason::NestedOpening, vec![k1])],
+        vec![InsertClaim {
+            file: 0,
+            at: 50,
+            side: Side::Before,
+            rank: 0,
+            stance: InsertStance::Refuse,
+            token: None,
+            pieces: Vec::new(),
+            subjects: vec![k2],
+            reason: Reason::Directive,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: Vec::new(),
+        }],
+        Some(vec![
+            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+                pins: vec![k2],
+            },
+        ]),
+    );
+
+    // Observer 2 refuses [10, 20) with {k1} and insert @50 with `pin none`.
+    let s2 = make_shard(
+        d(0x02),
+        req_id,
+        vec![f],
+        vec![seed(k1, "legacy::a()"), seed(k2, "legacy::b()")],
+        vec![refuse(0, 10, 20, Reason::MacroBody, vec![k1])],
+        vec![InsertClaim {
+            file: 0,
+            at: 50,
+            side: Side::Before,
+            rank: 0,
+            stance: InsertStance::Refuse,
+            token: None,
+            pieces: Vec::new(),
+            subjects: vec![k2],
+            reason: Reason::Directive,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: Vec::new(),
+        }],
+        Some(vec![
+            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k1] },
+            PinEntry {
+                site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+                pins: Vec::new(),
+            },
+        ]),
+    );
+
+    let dir_fwd = common::scratch("pins_absorb_fwd");
+    let fwd = reduce(
+        &req,
+        req_id,
+        d(0x99),
+        1,
+        &VecShards(vec![s1.clone(), s2.clone()]),
+        &Options::new(dir_fwd),
+    )
+    .unwrap();
+    let dir_rev = common::scratch("pins_absorb_rev");
+    let rev = reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s2, s1]), &Options::new(dir_rev))
+        .unwrap();
+
+    let expected = vec![
+        PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
+        PinEntry {
+            site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+            pins: Vec::new(),
+        },
+    ];
+    assert_eq!(fwd.edits.pins, expected);
+    assert_eq!(rev.edits.pins, expected);
+    // Empty pin sets (`Some([])`) are still written to EDTS section 3 (distinct from absent).
+    let bytes = fwd.edits.to_bytes();
+    let reader =
+        slip_model::container::Reader::open(&bytes, EditSet::KIND, EditSet::VERSION).unwrap();
+    assert!(reader.section(3).is_some());
+    assert_eq!(EditSet::from_bytes(&bytes).unwrap(), fwd.edits);
+}
+
+#[test]
+fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
+    // SF3: a refusal whose subjects are all unselected (`Role::Candidate` not linked
+    // to any `Seed`) is dropped by `outcome.rs`, and its pin entry MUST NOT appear in
+    // `EditSet.pins` (nor in EDTS section 3 when no selected refusal remains).
+    let (req, req_id) = request();
+    let f = file(b"/src/a.h", 100, 0x11);
+    let k_sel = d(0x10);
+    let k_unsel = d(0x20);
+    let unsel_subject = Subject {
+        id: k_unsel,
+        rule: None,
+        role: Role::Candidate,
+        of: Vec::new(),
+        flags: 0,
+        display: "legacy::unselected()".to_owned(),
+    };
+
+    // Case 1: only unselected refusals (range + insertion) alongside a selected replace ->
+    // Accepted, 0 refusals, 0 pins, EDTS section 3 omitted on wire!
+    let s_only_unsel = make_shard(
+        d(0x01),
+        req_id,
+        vec![f.clone()],
+        vec![seed(k_sel, "legacy::selected()"), unsel_subject.clone()],
+        vec![
+            Claim {
+                file: 0,
+                lo: 0,
+                hi: 6,
+                stance: Stance::Replace,
+                pieces: vec![Piece::Identifier { text: b"acme".to_vec(), key: None }],
+                subjects: vec![k_sel],
+                reason: Reason::None,
+                tiers: tiers::T0,
+                macro_site: None,
+                votes: 1,
+                notes: Vec::new(),
+            },
+            refuse(0, 10, 20, Reason::MacroBody, vec![k_unsel]),
+        ],
+        vec![InsertClaim {
+            file: 0,
+            at: 50,
+            side: Side::Before,
+            rank: 0,
+            stance: InsertStance::Refuse,
+            token: None,
+            pieces: Vec::new(),
+            subjects: vec![k_unsel],
+            reason: Reason::Directive,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: Vec::new(),
+        }],
+        Some(vec![
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k_unsel],
+            },
+            PinEntry {
+                site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+                pins: vec![k_unsel],
+            },
+        ]),
+    );
+
+    let dir1 = common::scratch("pins_unselected_only");
+    let res1 = reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s_only_unsel]), &Options::new(dir1))
+        .unwrap();
+    assert_eq!(res1.edits.state, SetState::Accepted);
+    assert!(res1.edits.refusals.is_empty());
+    assert!(res1.edits.insertions.refusals.is_empty());
+    assert!(res1.edits.pins.is_empty());
+    let bytes1 = res1.edits.to_bytes();
+    let reader1 =
+        slip_model::container::Reader::open(&bytes1, EditSet::KIND, EditSet::VERSION).unwrap();
+    assert!(reader1.section(3).is_none());
+
+    // Case 2: one selected refusal + one unselected refusal -> only the selected
+    // refusal and its pin entry survive into EDTS section 3.
+    let s_mixed = make_shard(
+        d(0x02),
+        req_id,
+        vec![f],
+        vec![seed(k_sel, "legacy::selected()"), unsel_subject],
+        vec![
+            refuse(0, 10, 20, Reason::MacroBody, vec![k_sel]),
+            refuse(0, 30, 40, Reason::Crossing, vec![k_unsel]),
+        ],
+        Vec::new(),
+        Some(vec![
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k_sel],
+            },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: vec![k_unsel],
+            },
+        ]),
+    );
+
+    let dir2 = common::scratch("pins_unselected_mixed");
+    let res2 =
+        reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s_mixed]), &Options::new(dir2)).unwrap();
+    assert_eq!(res2.edits.state, SetState::Refused);
+    assert_eq!(
+        res2.edits.pins,
+        vec![PinEntry {
+            site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+            pins: vec![k_sel],
+        }]
+    );
+    assert!(res2.edits.pins_of(PinSite::Range(Place { file: 0, lo: 30, hi: 40 })).is_none());
+    assert_eq!(EditSet::from_bytes(&res2.edits.to_bytes()).unwrap(), res2.edits);
 }

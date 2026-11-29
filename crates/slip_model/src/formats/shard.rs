@@ -2,6 +2,7 @@
 //! (`edits`, `binding`, `rule_use`, `spellings`; work package WP-060) and
 //! `negatives` (work package WP-117) and `found` (work package WP-135).
 
+use crate::edits::{InsertStance, Stance};
 use crate::json::Value;
 use crate::verdict::VerdictKind;
 use crate::wire::Encoder;
@@ -81,6 +82,9 @@ enum Loc {
     OwnedLists(owned_lists::Loc),
     OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
+    /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
+    /// and no `pins` section: at the `edits` payload.
+    NoPins,
 }
 
 impl Loc {
@@ -112,6 +116,7 @@ impl Loc {
             Loc::OwnedLists(l) => l.path(),
             Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
+            Loc::NoPins => "sections.pins".to_owned(),
         }
     }
 }
@@ -291,10 +296,25 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         return Some((Loc::OwnershipPending(l), what));
     }
     // `pins`, id 45 (WP-193): last.
-    if let Some(p) = &s.pins
-        && let Some((l, what)) = pins::shard_violation(p, phase, status, s.edits.as_ref())
-    {
-        return Some((Loc::Pins(l), what));
+    match &s.pins {
+        Some(p) => {
+            if let Some((l, what)) = pins::shard_violation(p, phase, status, s.edits.as_ref()) {
+                return Some((Loc::Pins(l), what));
+            }
+        }
+        None => {
+            if s.consulted.is_some()
+                && let Some(e) = &s.edits
+                && e.failure.is_none()
+                && (e.claims.iter().any(|c| c.stance == Stance::Refuse)
+                    || e.insertions.iter().any(|c| c.stance == InsertStance::Refuse))
+            {
+                return Some((
+                    Loc::NoPins,
+                    "a migration shard with a refuse claim has no pins section",
+                ));
+            }
+        }
     }
     None
 }
@@ -793,6 +813,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             Loc::Pins(l) => pins_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a pins violation without pins"), |o| o.of(l)),
+            Loc::NoPins => edits_at.as_ref().map_or_else(
+                || unreachable!("no pins section without edits"),
+                |o| o.of(edits::Loc::Section),
+            ),
         };
         return Err(malformed(at, what));
     }
