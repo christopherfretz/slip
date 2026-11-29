@@ -600,6 +600,9 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
+    /// Informational high-water counters from the cross-observer ownership fold
+    /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`).
+    ownership_counters: BTreeMap<String, u64>,
 }
 
 impl Report {
@@ -668,6 +671,7 @@ impl Report {
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
             ownership: None,
+            ownership_counters: BTreeMap::new(),
         }
     }
 
@@ -869,6 +873,29 @@ impl Report {
     /// [`Report::set_ownership`], if any.
     pub fn ownership(&self) -> Option<&OwnershipFoldResult> {
         self.ownership.as_ref()
+    }
+
+    /// Attaches informational resource counters from the cross-observer
+    /// ownership fold (`verify.ownership.peak.*`, `spec/verify.md` §9.6).
+    ///
+    /// # Panics
+    ///
+    /// If the run has no rules: a defect of the caller.
+    pub fn set_ownership_counters(
+        &mut self,
+        counters: impl IntoIterator<Item = (&'static str, u64)>,
+    ) {
+        assert!(self.has_rules(), "Report::set_ownership_counters in a run without rules");
+        self.ownership_counters.clear();
+        for (name, value) in counters {
+            self.ownership_counters.insert(name.to_owned(), value);
+        }
+    }
+
+    /// Informational ownership fold counters attached via
+    /// [`Report::set_ownership_counters`] (empty when not set).
+    pub fn ownership_counters(&self) -> &BTreeMap<String, u64> {
+        &self.ownership_counters
     }
 
     /// Whether the run's image is an overlay with at least one obligation.
@@ -1787,7 +1814,7 @@ impl Report {
             members.push(("agreement", self.agreement_json()));
         }
         if let Some(o) = &self.ownership {
-            members.push(("ownership", ownership_json(o)));
+            members.push(("ownership", ownership_json(o, &self.ownership_counters)));
         }
         if self.has_rebuilt() {
             members.push(("rebuilt", self.rebuilt_json()));
@@ -2600,7 +2627,7 @@ fn place_text(file: &[u8], line_no: u64, col: u64) -> String {
 }
 
 /// §9.6 `ownership` JSON member (`slip.verify.v1`).
-fn ownership_json(o: &OwnershipFoldResult) -> Value {
+fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> Value {
     let conflicts = o
         .conflicts
         .iter()
@@ -2655,7 +2682,7 @@ fn ownership_json(o: &OwnershipFoldResult) -> Value {
             ])
         })
         .collect();
-    obj(vec![
+    let mut fields = vec![
         ("observers", uv(o.folded_observers)),
         (
             "conflicts",
@@ -2665,5 +2692,12 @@ fn ownership_json(o: &OwnershipFoldResult) -> Value {
             "unkeyable",
             obj(vec![("total", uv(o.total_unkeyable)), ("listed", Value::Array(unkeyable))]),
         ),
-    ])
+    ];
+    if !counters.is_empty() {
+        fields.push((
+            "counters",
+            Value::Object(counters.iter().map(|(k, &v)| (k.clone(), uv(v))).collect()),
+        ));
+    }
+    obj(fields)
 }

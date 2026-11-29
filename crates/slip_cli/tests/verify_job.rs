@@ -3153,10 +3153,12 @@ fn run_report(
         }
     }
     if let Some(f) = folder {
-        f.finish(&mut r, params.limit, &|pos| {
-            shards.get(pos as usize).map_or_else(Vec::new, |(o, _)| o.main.path.clone())
-        })
-        .expect("ownership fold finish");
+        let peak = f
+            .finish(&mut r, params.limit, &|pos| {
+                shards.get(pos as usize).map_or_else(Vec::new, |(o, _)| o.main.path.clone())
+            })
+            .expect("ownership fold finish");
+        r.set_ownership_counters(peak.counters());
     }
     r
 }

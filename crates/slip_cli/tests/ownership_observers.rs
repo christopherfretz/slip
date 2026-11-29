@@ -314,10 +314,12 @@ fn run(shape: Shape<'_>) -> Ran {
         mains.push(o.main.path);
     }
     if let Some(f) = folder {
-        f.finish(&mut report, params.limit, &|pos| {
-            mains.get(pos as usize).cloned().unwrap_or_default()
-        })
-        .expect("ownership fold finish");
+        let peak = f
+            .finish(&mut report, params.limit, &|pos| {
+                mains.get(pos as usize).cloned().unwrap_or_default()
+            })
+            .expect("ownership fold finish");
+        report.set_ownership_counters(peak.counters());
     }
     let verdict = report.verdict();
     let _ = writeln!(
