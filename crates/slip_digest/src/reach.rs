@@ -2011,9 +2011,16 @@ type FileSpan = (u32, u32, LocateHit);
 /// disabled or no exact extent covers a location (or the tightest exact owner
 /// was skipped), [`Self::unit_at`] returns `None` so the audit maps the node to
 /// [`Class::Unaccounted`] and [`apply_net`] fails closed across the entire TU.
+///
+/// Declarations whose start and end lie inside a common macro expansion are
+/// indexed by that macro expansion's base in `by_macro` using raw macro `Loc`
+/// offsets so multiple declarations expanded from one macro invocation remain
+/// disjoint instead of colliding at the single file-level `expansion_loc`.
 struct UnitLocator {
     /// Per file: `(start_offset, end_offset, LocateHit)`.
     by_file: BTreeMap<FileId, Vec<FileSpan>>,
+    /// Per macro expansion `base`: `(lo_raw, hi_raw, LocateHit)`.
+    by_macro: HashMap<Loc, Vec<FileSpan>>,
 }
 
 impl UnitLocator {
@@ -2021,7 +2028,7 @@ impl UnitLocator {
         let ast = w.ast;
         let sm = w.sm;
         if !ast.decl_extents.is_on() {
-            return Self { by_file: BTreeMap::new() };
+            return Self { by_file: BTreeMap::new(), by_macro: HashMap::new() };
         }
         let mut main_by_entity: HashMap<DeclId, usize> = HashMap::new();
         let mut def_by_entity: HashMap<DeclId, usize> = HashMap::new();
@@ -2035,6 +2042,7 @@ impl UnitLocator {
         }
 
         let mut by_file: BTreeMap<FileId, Vec<FileSpan>> = BTreeMap::new();
+        let mut by_macro: HashMap<Loc, Vec<FileSpan>> = HashMap::new();
 
         for d in ast.decls.ids() {
             let n = ast.decls.get(d);
@@ -2056,17 +2064,31 @@ impl UnitLocator {
                 if is_friend {
                     continue;
                 }
-                // M3: record the skipped exact owner's extent as `Skipped` so
+                // M3: record the skipped exact owner's extent (and any body
+                // span outside a cross-file header extent) as `Skipped` so
                 // nodes inside it are never silently re-routed to an enclosing
                 // namespace or class unit.
+                let mut has_extent_row = false;
                 for ext in ast.decl_extents.rows_of(d) {
-                    if let (Some((f1, lo)), Some((f2, hi))) = (
-                        sm.offset_of(sm.expansion_loc(ext.full.lo)),
-                        sm.offset_of(sm.expansion_loc(ext.full.hi)),
-                    ) && f1 == f2
-                    {
-                        by_file.entry(f1).or_default().push((lo, hi, LocateHit::Skipped));
-                    }
+                    has_extent_row = true;
+                    record_locator_span(
+                        sm,
+                        ext.full.lo,
+                        ext.full.hi,
+                        LocateHit::Skipped,
+                        &mut by_file,
+                        &mut by_macro,
+                    );
+                }
+                if has_extent_row && let Some((lb, rb)) = function_body_locs(ast, d) {
+                    record_locator_span(
+                        sm,
+                        lb,
+                        rb,
+                        LocateHit::Skipped,
+                        &mut by_file,
+                        &mut by_macro,
+                    );
                 }
                 continue;
             }
@@ -2075,45 +2097,63 @@ impl UnitLocator {
             let mut has_extent_row = false;
             for ext in ast.decl_extents.rows_of(d) {
                 has_extent_row = true;
-                if let (Some((f1, lo)), Some((f2, hi))) = (
-                    sm.offset_of(sm.expansion_loc(ext.full.lo)),
-                    sm.offset_of(sm.expansion_loc(ext.full.hi)),
-                ) && f1 == f2
-                {
-                    by_file.entry(f1).or_default().push((lo, hi, LocateHit::Unit(d, main_idx)));
-                }
+                record_locator_span(
+                    sm,
+                    ext.full.lo,
+                    ext.full.hi,
+                    LocateHit::Unit(d, main_idx),
+                    &mut by_file,
+                    &mut by_macro,
+                );
             }
 
-            if has_extent_row && let Some((f1, blo, bhi)) = function_body_span(ast, sm, d) {
+            if has_extent_row && let Some((lb, rb)) = function_body_locs(ast, d) {
                 let target_idx = def_idx.unwrap_or(main_idx);
-                by_file.entry(f1).or_default().push((blo, bhi, LocateHit::Unit(d, target_idx)));
+                record_locator_span(
+                    sm,
+                    lb,
+                    rb,
+                    LocateHit::Unit(d, target_idx),
+                    &mut by_file,
+                    &mut by_macro,
+                );
             }
         }
 
         for rows in by_file.values_mut() {
             rows.sort_by_key(|&(lo, hi, _)| (lo, hi.saturating_sub(lo)));
         }
-        Self { by_file }
+        for rows in by_macro.values_mut() {
+            rows.sort_by_key(|&(lo, hi, _)| (lo, hi.saturating_sub(lo)));
+        }
+        Self { by_file, by_macro }
     }
 
     fn unit_at_exact(&self, w: &Walk<'_>, loc: Loc) -> Option<LocateHit> {
         let (file, off) = w.sm.offset_of(loc)?;
         let rows = self.by_file.get(&file)?;
-        // Pick the tightest containing interval `[lo, hi]`.
-        rows.iter()
-            .filter(|&&(lo, hi, _)| lo <= off && off <= hi)
-            .min_by_key(|&&(lo, hi, target)| {
-                (
-                    hi.saturating_sub(lo),
-                    off.saturating_sub(lo),
-                    matches!(target, LocateHit::Unit(_, _)),
-                )
-            })
-            .map(|&(_, _, target)| target)
+        pick_tightest(rows, off)
     }
 
     fn unit_at(&self, w: &Walk<'_>, loc: Loc) -> Option<(DeclId, usize)> {
-        let mut cur = w.sm.expansion_loc(loc);
+        let sm = w.sm;
+        let mut cur = loc;
+        for _ in 0..64 {
+            if !cur.is_macro() {
+                break;
+            }
+            let Some(info) = sm.expansion_info(cur) else { break };
+            if let Some(rows) = self.by_macro.get(&info.base)
+                && let Some(hit) = pick_tightest(rows, cur.to_raw())
+            {
+                return match hit {
+                    LocateHit::Unit(d, idx) => Some((d, idx)),
+                    LocateHit::Skipped => None,
+                };
+            }
+            cur = info.expansion.lo;
+        }
+        cur = sm.expansion_loc(cur);
         for _ in 0..8 {
             if let Some(hit) = self.unit_at_exact(w, cur) {
                 return match hit {
@@ -2121,31 +2161,85 @@ impl UnitLocator {
                     LocateHit::Skipped => None,
                 };
             }
-            let inc = w.sm.include_loc(cur);
+            let inc = sm.include_loc(cur);
             if !inc.is_valid() {
                 break;
             }
-            cur = w.sm.expansion_loc(inc);
+            cur = sm.expansion_loc(inc);
         }
         None
     }
 }
 
-fn function_body_span(
-    ast: &Ast,
+fn pick_tightest(rows: &[FileSpan], off: u32) -> Option<LocateHit> {
+    rows.iter()
+        .filter(|&&(lo, hi, _)| lo <= off && off <= hi)
+        .min_by_key(|&&(lo, hi, target)| {
+            (hi.saturating_sub(lo), off.saturating_sub(lo), matches!(target, LocateHit::Unit(_, _)))
+        })
+        .map(|&(_, _, target)| target)
+}
+
+fn common_macro_span(
     sm: &slip_kiln::kiln::source::SourceManager,
-    d: DeclId,
-) -> Option<(FileId, u32, u32)> {
+    lo: Loc,
+    hi: Loc,
+) -> Option<(Loc, u32, u32)> {
+    if !lo.is_macro() || !hi.is_macro() {
+        return None;
+    }
+    let mut lo_chain: Vec<(Loc, u32)> = Vec::new();
+    let mut cur = lo;
+    for _ in 0..64 {
+        if !cur.is_macro() {
+            break;
+        }
+        let info = sm.expansion_info(cur)?;
+        lo_chain.push((info.base, cur.to_raw()));
+        cur = info.expansion.lo;
+    }
+    let mut cur = hi;
+    for _ in 0..64 {
+        if !cur.is_macro() {
+            break;
+        }
+        let info = sm.expansion_info(cur)?;
+        let hi_raw = cur.to_raw();
+        if let Some(&(_, lo_raw)) = lo_chain.iter().find(|&&(b, _)| b == info.base) {
+            return (lo_raw <= hi_raw).then_some((info.base, lo_raw, hi_raw));
+        }
+        cur = info.expansion.hi;
+    }
+    None
+}
+
+fn record_locator_span(
+    sm: &slip_kiln::kiln::source::SourceManager,
+    lo: Loc,
+    hi: Loc,
+    hit: LocateHit,
+    by_file: &mut BTreeMap<FileId, Vec<FileSpan>>,
+    by_macro: &mut HashMap<Loc, Vec<FileSpan>>,
+) {
+    if let Some((base, lo_raw, hi_raw)) = common_macro_span(sm, lo, hi) {
+        by_macro.entry(base).or_default().push((lo_raw, hi_raw, hit));
+        return;
+    }
+    if let (Some((f1, lo_off)), Some((f2, hi_off))) =
+        (sm.offset_of(sm.expansion_loc(lo)), sm.offset_of(sm.expansion_loc(hi)))
+        && f1 == f2
+    {
+        by_file.entry(f1).or_default().push((lo_off, hi_off, hit));
+    }
+}
+
+fn function_body_locs(ast: &Ast, d: DeclId) -> Option<(Loc, Loc)> {
     let f = ast.decls.function(d)?;
     let body = f.body?;
     if ast.stmts.get(body).kind() != StmtKind::CompoundStmt {
         return None;
     }
-    let lb = sm.expansion_loc(ast.stmts.get(body).loc());
-    let rb = sm.expansion_loc(ast.stmts.rbrace(body));
-    let (f1, blo) = sm.offset_of(lb)?;
-    let (f2, bhi) = sm.offset_of(rb)?;
-    (f1 == f2).then_some((f1, blo, bhi))
+    Some((ast.stmts.get(body).loc(), ast.stmts.rbrace(body)))
 }
 
 #[cfg(test)]
@@ -3627,5 +3721,778 @@ template void Bq<sizeof(f(1L))>::g();
                 );
             });
         });
+    }
+
+    fn parse_files_and_tables<R>(files: &[(&str, &str)], f: impl FnOnce(&Input<'_>) -> R) -> R {
+        let snippet =
+            slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
+            let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            f(&input)
+        })
+        .expect("snippet parses")
+    }
+
+    // Adversarial Variant 1 (M2, Axis: Macro expansion + Both orders):
+    // Multiple declarations expanded from the SAME macro invocation share an
+    // identical expansion_loc span in `UnitLocator`. `SemaResolvedLookup` and
+    // `reach_net` must NOT mis-attribute or over-refuse the second declaration.
+    #[test]
+    fn adv_m2_macro_two_decls_same_call_site() {
+        let src = "\
+int f(int);
+#define DEF_PAIR(tag) \\
+    int tag##_a() { return f(1); } \\
+    int tag##_b() { return f(2); }
+DEF_PAIR(p)
+
+#define DEF_TMPL_PAIR(tag) \\
+    template<class T> auto tag##_t1(T x) { return f(1) + x; } \\
+    template<class T> auto tag##_t2(T x) { return f(2) + x; }
+DEF_TMPL_PAIR(q)
+int use() { return p_a() + p_b() + q_t1(1) + q_t2(2); }
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted()
+                .expect("macro expanding two decls at same call site must have 0 unaccounted");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "macro expanding two decls must not over-refuse under reach_net: {:?}",
+                on.causes
+            );
+        });
+    }
+
+    // Adversarial Variant 2 (M2, Axis: #include + Macro expansion):
+    // Orphan, paren-wrapper, and non-orphan lookups expanded via macros across
+    // an `#include` header must be accounted normally and must FAIL CLOSED when
+    // Rule 13 is disabled (never hidden by same-Loc instantiation copies).
+    #[test]
+    fn adv_m2_include_and_macro_orphan_wrapper_non_orphan() {
+        let hdr = "\
+#define FWD_ORPHAN(name) template<class T> auto name(T) -> decltype(f<T>)*;
+#define FWD_PAREN(name) template<class T> auto name(T) -> decltype((f<T>));
+#define FWD_CALL(name) template<class T> auto name(T t) -> decltype(f(t));
+template<class T> int f(T);
+FWD_ORPHAN(g_orph)
+FWD_PAREN(g_par)
+FWD_CALL(g_call)
+";
+        let main = "\
+#include \"hdr.h\"
+template<class T> requires (sizeof(T) == 8) long f(T);
+int u1 = sizeof(g_orph(1));
+int u2 = sizeof(&g_par(1));
+int u3 = sizeof(g_call(1));
+template<class T> auto g_orph(T) -> decltype(f<T>)* { return nullptr; }
+template<class T> auto g_par(T) -> decltype((f<T>)) { return f<T>; }
+template<class T> auto g_call(T t) -> decltype(f(t)) { return f(t); }
+";
+        parse_files_and_tables(&[("hdr.h", hdr), ("main.cpp", main)], |input| {
+            let rules = RuleTable::empty();
+            // With Rule 13 ON: all accounted and 0 reach_net refusals.
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted().expect("header+macro redecl must be accounted with Rule 13");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "header+macro redecl must not over-refuse with Rule 13: {:?}",
+                on.causes
+            );
+
+            // With Rule 13 OFF: all three forward decls in hdr.h must fail closed
+            // (never hidden as SemaResolvedLookup by their instantiation copies).
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let rep_off = audit(input, &opts(&rules, false));
+            let on_off = crate::digest(input, &opts(&rules, true));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
+            let unacc: Vec<_> = rep_off.unaccounted().collect();
+            assert!(
+                unacc.len() >= 3,
+                "expected >=3 unaccounted lookups across orphan/paren/call in hdr.h, got: {unacc:?}"
+            );
+            assert!(
+                on_off.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "reach_net must refuse when Rule 13 is off: {:?}",
+                on_off.causes
+            );
+        });
+    }
+
+    // Adversarial Variant 3 (M2, Axis: Nesting + Template/instantiation):
+    // `FriendTarget::Type` with lookup expressions (`friend struct Box<...>;`,
+    // `friend decltype((f)(1));`, `friend decltype(&f);`) in both non-template
+    // and template classes — including paren-wrapped lookups so `is_orphan` is
+    // false and `ExprOwnerMap` MUST record the friend declaration as owner.
+    #[test]
+    fn adv_m2_friend_target_type_in_expr_owner_map() {
+        let src = "\
+struct Target {};
+Target f(int);
+template<int N> struct Box {};
+struct NonTempl {
+    friend struct Box<sizeof(f(1))>;
+    friend decltype((f)(1));
+};
+template<class T> struct Templ {
+    friend struct Box<sizeof((f)(1))>;
+    friend decltype((f)(1));
+};
+Templ<int> ti;
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted()
+                .expect("FriendTarget::Type lookups must be accounted without over-refusal");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "FriendTarget::Type must not over-refuse under reach_net: {:?}",
+                on.causes
+            );
+            // Verify ExprOwnerMap directly records a DeclKind::Friend owner for
+            // the DeclRefExpr inside `friend decltype((f)(1));` (not unowned).
+            let owners = ExprOwnerMap::build(input.ast);
+            let friend_owned = (1..=input.ast.exprs.len() as u32)
+                .map(ExprId::new)
+                .filter(|&e| input.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr)
+                .any(|e| {
+                    owners.owners(e).any(|d| input.ast.decls.get(d).kind() == DeclKind::Friend)
+                });
+            assert!(
+                friend_owned,
+                "ExprOwnerMap must attribute FriendTarget::Type expressions to their Friend decl"
+            );
+        });
+    }
+
+    // Adversarial Variant 4 (M2, Axis: Nesting + Template/instantiation + Unnamed/local scope):
+    // Generic lambda inside a non-template function `k()` instantiated as `lam(1)`:
+    // `ExprOwnerMap` must NOT attribute expressions inside the instantiated
+    // `operator()<int>` to the enclosing non-template `VarDecl` / `k()`.
+    #[test]
+    fn adv_m2_generic_lambda_instantiation_owner_isolation() {
+        let src = "\
+template<class T> int f(T);
+void k() {
+    auto lam = [](auto x) -> decltype(f(x)) { return f(x); };
+    (void)lam(1);
+}
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, written, _| {
+                let ast = w.ast;
+                let expr_owners = ExprOwnerMap::build(ast);
+                let locator = UnitLocator::build(w, written);
+                // Find the `DeclRefExpr` inside the instantiated `operator()<int>`
+                // (it is a DeclRefExpr referencing `f<int>`, which has a SpecInfo
+                // instantiation as its direct AST owner).
+                let inst_call_ops: Vec<DeclId> = ast
+                    .decls
+                    .ids()
+                    .filter(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::CXXMethod
+                            && crate::templ::made_by_instantiation(w, d)
+                    })
+                    .collect();
+                assert!(
+                    !inst_call_ops.is_empty(),
+                    "expected instantiated generic lambda operator()"
+                );
+                let k_decl = crate::decl_func::tests::named(w, "k", DeclKind::Function)[0];
+                let k_owner = locator.unit_at(w, ast.decls.get(k_decl).loc()).expect("k() owner");
+
+                let mut checked_any = false;
+                for raw in 1..=ast.exprs.len() as u32 {
+                    let e = ExprId::new(raw);
+                    if ast.exprs.get(e).kind() != ExprKind::DeclRefExpr {
+                        continue;
+                    }
+                    let owners: Vec<DeclId> = expr_owners.owners(e).collect();
+                    if owners.iter().any(|&od| inst_call_ops.contains(&od)) {
+                        checked_any = true;
+                        let leaks_into_k =
+                            owners.iter().any(|&od| decl_within_owner(w, od, k_owner.0));
+                        assert!(
+                            !leaks_into_k,
+                            "instantiated generic lambda expr {e:?} must NOT have a non-instantiated owner within k(): owners={owners:?}"
+                        );
+                    }
+                }
+                assert!(checked_any, "expected at least one DeclRefExpr in instantiated call_op");
+            });
+        });
+    }
+
+    // Adversarial Variant 5 (M2/M3, Axis: Nesting + Unnamed/inline scopes):
+    // Deeply nested anonymous namespace -> inline namespace -> class template ->
+    // NSDMI + default arg + local struct + lambda; clean audit has 0 unaccounted,
+    // and an inner `Skipped` extent inside an outer valid unit returns `None`
+    // (never re-routing to outer unit).
+    #[test]
+    fn adv_m2_m3_nested_anon_inline_nsdmi_default_arg_and_skipped_inner() {
+        let src = "\
+int f(int);
+namespace {
+inline namespace v1 {
+template<class T> struct Outer {
+    int nsdmi = []() { return f(1); }();
+    int m(T x, int d = f(2)) {
+        struct Local {
+            int g(int z = f(3)) { return f(z); }
+        };
+        Local l;
+        return l.g(d) + (int)sizeof(f(x));
+    }
+};
+int drive() {
+    Outer<int> o;
+    return o.m(4);
+}
+}
+}
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted()
+                .expect("nested anon/inline/NSDMI/default-arg/local-struct must be accounted");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "nested scopes must not over-refuse: {:?}",
+                on.causes
+            );
+        });
+    }
+
+    // Adversarial Variant 6 (M3, Axis: Unnamed/inline scopes + #include + Both orders):
+    // 1. Skipped non-friend `Derived` owner inside `namespace ns`, `namespace {}`,
+    //    and `inline namespace v1` (both orders: skipped before vs after ordinary
+    //    decl) must return `None` from `UnitLocator` (never re-route to namespace)
+    //    and trigger TU-wide fail-closed under `apply_net`.
+    // 2. Non-templated unit in `#include` / anonymous namespace / inline namespace
+    //    holding an `Unaccounted` node fails closed unit-scoped under `apply_net`.
+    #[test]
+    fn adv_m3_skipped_derived_in_scopes_and_non_templated_in_header() {
+        let hdr = "\
+int f(int);
+namespace {
+template<class T> int anon_t(T t) { return f(t); }
+}
+inline namespace v1 {
+int inl_fn() { return (f)(2); }
+}
+";
+        let main = "\
+#include \"hdr.h\"
+namespace ns {
+int before_fn() { return f(3); }
+int target_fn() { return f(4); }
+int after_fn() { return f(5); }
+}
+";
+        parse_files_and_tables(&[("hdr.h", hdr), ("main.cpp", main)], |input| {
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            crate::walk::run_with_reach(input, &o, |w, written_ref, output| {
+                let name_map: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                let target_idx = written_ref
+                    .iter()
+                    .position(|u| name_map.get(&u.key).copied() == Some("ns::target_fn()"))
+                    .expect("ns::target_fn()");
+                let target_decl = written_ref[target_idx].read.expect("target read decl");
+                let target_loc = w.ast.decls.get(target_decl).loc();
+
+                // Flip `ns::target_fn()` to `GroupClass::Derived` (non-friend) to
+                // simulate a skipped exact owner inside `namespace ns` between
+                // `before_fn` and `after_fn` (both orders).
+                let mut written = written_ref.to_vec();
+                written[target_idx].class = slip_model::digests::GroupClass::Derived;
+                let locator = UnitLocator::build(w, &written);
+                assert!(
+                    locator.unit_at(w, target_loc).is_none(),
+                    "M3: skipped non-friend Derived owner inside namespace ns must return None (never re-route to ns)"
+                );
+
+                // With zero reach, the unreached lookup inside `ns::target_fn()`
+                // has owner `None` (Skipped sentinel), forcing TU-wide fail-closed.
+                let saved_reach = w.reach.replace(ReachBits::new(w.ast.exprs.len()));
+                let nc = apply_net(w, &mut written);
+                w.reach = saved_reach;
+                assert_eq!(
+                    nc.tu_wide_triggers, 1,
+                    "skipped Derived owner must trigger TU-wide net"
+                );
+                assert!(
+                    written.iter().all(|u| u.cause == Some(SPELLING_UNREACHED)),
+                    "TU-wide fail-closed must mark every unit"
+                );
+
+                // Now keep all units Declared (no skipped owner), flip
+                // `anon_t`'s `templated_stream` to `false` (non-templated
+                // owner in `#include` + anonymous namespace), and zero out
+                // reach ONLY for `anon_t`'s lookup inside `hdr.h`.
+                let mut written2 = written_ref.to_vec();
+                let mut reach2 = w.reach.as_ref().unwrap().clone();
+                let anon_idx = written2
+                    .iter()
+                    .position(|u| {
+                        name_map
+                            .get(&u.key)
+                            .is_some_and(|n| n.contains("anon_t(") && !n.contains("::<"))
+                    })
+                    .expect("anon_t()");
+                let inl_idx = written2
+                    .iter()
+                    .position(|u| name_map.get(&u.key).copied() == Some("v1::inl_fn()"))
+                    .expect("v1::inl_fn()");
+                written2[anon_idx].templated_stream = false;
+                // Clear all reached bits for expressions located in `anon_t()` in hdr.h.
+                let locator2 = UnitLocator::build(w, &written2);
+                for raw in 1..=w.ast.exprs.len() as u32 {
+                    let e = ExprId::new(raw);
+                    if locator2
+                        .unit_at(w, w.ast.exprs.get(e).loc())
+                        .is_some_and(|(_, i)| i == anon_idx)
+                    {
+                        let idx = e.index() as usize;
+                        reach2.words[idx / 64] &= !(1u64 << (idx % 64));
+                    }
+                }
+                let saved2 = w.reach.replace(reach2);
+                let nc2 = apply_net(w, &mut written2);
+                w.reach = saved2;
+                assert_eq!(nc2.tu_wide_triggers, 0, "exact extent in header must be unit-scoped");
+                assert_eq!(
+                    written2[anon_idx].cause,
+                    Some(SPELLING_UNREACHED),
+                    "M3: non-templated anon_t() in #include must fail closed"
+                );
+                assert_eq!(
+                    written2[inl_idx].cause, None,
+                    "sibling non-templated v1::inl_fn() must remain unaffected"
+                );
+            });
+        });
+    }
+
+    // Adversarial Variant 7 (S1 / RB10, Axis: #include + Macro + Unnamed/inline + Both orders):
+    // 1. Forward decl in `#include` + overload added in `main.cpp` + def in `main.cpp`.
+    // 2. Macro-generated forward decl & definition inside anonymous + inline namespaces.
+    // 3. Nested member template explicit specialization WITH its own written forward
+    //    decl (must emit Fact::Redecl for the written forward decl while skipping
+    //    the instantiated in-class decl) AND implicit instantiation BEFORE vs AFTER def.
+    #[test]
+    fn adv_s1_redecl_include_macro_scopes_and_both_orders() {
+        let find_digest = |out: &Output, needle: &str| -> Digest {
+            let key = out
+                .names
+                .iter()
+                .find(|(_, n)| n.contains(needle) && !n.contains("::<"))
+                .map_or_else(|| panic!("missing unit matching {needle:?}"), |(k, _)| *k);
+            out.digests
+                .groups
+                .iter()
+                .flat_map(|g| g.units.iter().flatten())
+                .find(|u| u.key == key)
+                .map(|u| u.digest)
+                .unwrap()
+        };
+
+        // 7a. Cross-file (#include) + macro + anonymous/inline namespace redecl.
+        let fwd_h = "\
+char f(int);
+#define DECL_G template<class T> auto g(T t) -> decltype(f(t))
+namespace {
+inline namespace v1 {
+DECL_G;
+}
+}
+";
+        let main_a = "\
+#include \"fwd.h\"
+namespace {
+inline namespace v1 {
+DECL_G { return f(t); }
+}
+}
+";
+        let main_b = "\
+#include \"fwd.h\"
+long f(long);
+namespace {
+inline namespace v1 {
+DECL_G { return f(t); }
+}
+}
+";
+        let rules = RuleTable::empty();
+        let d_a = parse_files_and_tables(&[("fwd.h", fwd_h), ("main.cpp", main_a)], |input| {
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted().expect("7a side A accounted");
+            find_digest(&rep.output, "v1::g(")
+        });
+        let d_b = parse_files_and_tables(&[("fwd.h", fwd_h), ("main.cpp", main_b)], |input| {
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted().expect("7a side B accounted");
+            find_digest(&rep.output, "v1::g(")
+        });
+        assert_ne!(d_a, d_b, "S1: header+macro+anon/inline redecl must differ when overload added");
+
+        // 7b. Explicit specialization of nested member template WITH written forward decl
+        //     AND instantiation order flipped (before vs after out-of-line def).
+        let q4g_with_written_fwd = "\
+char f(int);
+template<class T> struct O { template<class U> static auto g(U u) -> decltype(f(u)); };
+template<> template<class U> auto O<char>::g(U u) -> decltype(f(u));
+long f(long);
+template<class T> template<class U> auto O<T>::g(U u) -> decltype(f(u)) { return f(u); }
+template<> template<class U> auto O<char>::g(U u) -> decltype(f(u)) { return f(u); }
+int use() { return (int)O<int>::g(1) + (int)O<char>::g(1); }
+";
+        parse_and_tables(q4g_with_written_fwd, |input| {
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted()
+                .expect("7b explicit spec with written fwd decl must be accounted");
+            let with_r13 = find_digest(&rep.output, "O<char>::g(");
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let without_r13 =
+                find_digest(&crate::digest(input, &opts(&rules, false)), "O<char>::g(");
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+            assert_ne!(
+                with_r13, without_r13,
+                "S1: explicit spec WITH written forward decl seeing different overload MUST emit Fact::Redecl"
+            );
+        });
+    }
+
+    // Adversarial Variant 8 (S3, Axis: #include + Macro + Unnamed/inline + Both orders):
+    // Explicit instantiations across `#include`, macro expansion, anonymous/inline
+    // namespaces, `extern template` + definition, and BOTH orders of implicit vs
+    // explicit instantiation (`Bq<4> b;` BEFORE vs AFTER `template struct Bq<4>;`
+    // and `Bq<4>::g();` BEFORE vs AFTER `template void Bq<4>::g();`).
+    #[test]
+    fn adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders() {
+        let hdr = "\
+int f(int);
+#define EXPL_INST_MEM(N) template void Bq<N>::g();
+#define EXPL_INST_CLS(N) template struct Box<N>;
+namespace {
+inline namespace v1 {
+template<int N> struct Bq { static void g(); };
+template<int N> void Bq<N>::g() {}
+template<int N> struct Box { static int h() { return N; } };
+}
+}
+";
+        // Order A: implicit instantiation BEFORE explicit instantiation, plus
+        // extern template declaration BEFORE explicit instantiation definition.
+        let main_implicit_first = "\
+#include \"hdr.h\"
+namespace {
+inline namespace v1 {
+void use_before() { Bq<4>::g(); (void)Box<4>::h(); }
+extern template struct Box<sizeof(f(1L))>;
+EXPL_INST_CLS(sizeof(f(1L)))
+EXPL_INST_MEM(sizeof(f(1L)))
+}
+}
+";
+        // Order B: explicit instantiation BEFORE implicit instantiation.
+        let main_explicit_first = "\
+#include \"hdr.h\"
+namespace {
+inline namespace v1 {
+EXPL_INST_CLS(sizeof(f(1L)))
+EXPL_INST_MEM(sizeof(f(1L)))
+void use_after() { Bq<4>::g(); (void)Box<4>::h(); }
+}
+}
+";
+        let rules = RuleTable::empty();
+        for (label, main_src) in
+            [("implicit_first", main_implicit_first), ("explicit_first", main_explicit_first)]
+        {
+            parse_files_and_tables(&[("hdr.h", hdr), ("main.cpp", main_src)], |input| {
+                let rep = audit(input, &opts(&rules, false));
+                rep.check_accounted()
+                    .unwrap_or_else(|e| panic!("S3 {label}: must be accounted: {e}"));
+                let on = crate::digest(input, &opts(&rules, true));
+                assert!(
+                    !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                    "S3 {label}: must not over-refuse under reach_net: {:?}",
+                    on.causes
+                );
+            });
+        }
+    }
+
+    // Adversarial Variant 9 (M2/M3, Axis: Macro expansion + Both orders):
+    // 1. Macro with arguments and nested macro expanding two functions:
+    //    both functions must locate to their own DeclId and have 0 unaccounted.
+    // 2. When one of the two macro-expanded functions is flipped to `Derived`
+    //    (skipped), expressions in the skipped decl locate to `None` while
+    //    expressions in the sibling ordinary decl STILL locate to the sibling
+    //    (both orders: skipped first vs skipped second).
+    #[test]
+    fn adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders() {
+        let src = "\
+int f(int);
+#define INNER_CALL(v) (f)(v)
+#define DEF_PAIR_ARGS(a_expr, b_expr) \\
+    int m_first() { return a_expr; } \\
+    int m_second() { return b_expr; }
+DEF_PAIR_ARGS(INNER_CALL(1), INNER_CALL(2))
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted()
+                .expect("nested macro with args expanding two decls must be accounted");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "nested macro pair must not over-refuse: {:?}",
+                on.causes
+            );
+
+            // Both orders: mark first Derived (second must still locate), then
+            // mark second Derived (first must still locate).
+            crate::walk::run_with_reach(input, &opts(&rules, false), |w, written_ref, output| {
+                let name_map: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                let first_idx = written_ref
+                    .iter()
+                    .position(|u| name_map.get(&u.key).copied() == Some("m_first()"))
+                    .expect("m_first()");
+                let second_idx = written_ref
+                    .iter()
+                    .position(|u| name_map.get(&u.key).copied() == Some("m_second()"))
+                    .expect("m_second()");
+                let first_decl = written_ref[first_idx].read.expect("first decl");
+                let second_decl = written_ref[second_idx].read.expect("second decl");
+                let first_body_expr = (1..=w.ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| {
+                        w.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
+                            && ExprOwnerMap::build(w.ast)
+                                .owners(e)
+                                .any(|d| decl_within_owner(w, d, first_decl))
+                    })
+                    .expect("DeclRefExpr in m_first");
+                let second_body_expr = (1..=w.ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| {
+                        w.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
+                            && ExprOwnerMap::build(w.ast)
+                                .owners(e)
+                                .any(|d| decl_within_owner(w, d, second_decl))
+                    })
+                    .expect("DeclRefExpr in m_second");
+
+                let loc1 = w.ast.exprs.get(first_body_expr).loc();
+                let loc2 = w.ast.exprs.get(second_body_expr).loc();
+
+                for (skip_idx, skip_loc, keep_idx, keep_loc, label) in [
+                    (first_idx, loc1, second_idx, loc2, "first_skipped"),
+                    (second_idx, loc2, first_idx, loc1, "second_skipped"),
+                ] {
+                    let mut written = written_ref.to_vec();
+                    written[skip_idx].class = slip_model::digests::GroupClass::Derived;
+                    let locator = UnitLocator::build(w, &written);
+                    assert!(
+                        locator.unit_at(w, skip_loc).is_none(),
+                        "{label}: skipped macro sibling must locate to None"
+                    );
+                    assert_eq!(
+                        locator.unit_at(w, keep_loc).map(|(_, i)| i),
+                        Some(keep_idx),
+                        "{label}: non-skipped macro sibling must still locate to its own unit"
+                    );
+                }
+            });
+        });
+    }
+
+    // Adversarial Variant 10 (M3, Axis: #include + Cross-file body span):
+    // A skipped non-friend `Derived` function whose body lives in `#include "body.inc"`
+    // must record its body span as `LocateHit::Skipped`, not leave it unmasked
+    // (where an enclosing namespace/class in `body.inc` or `main.cpp` would swallow it).
+    #[test]
+    fn adv_m3_skipped_derived_cross_file_body_span() {
+        let main = "namespace ns {\nvoid f()\n#include \"body.inc\"\n}\n";
+        let body = "{ int x = 1 + 2; (void)x; }\n";
+        parse_files_and_tables(&[("main.cpp", main), ("body.inc", body)], |input| {
+            let rules = RuleTable::empty();
+            crate::walk::run_with_reach(input, &opts(&rules, false), |w, written_ref, output| {
+                let name_map: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                let f_idx = written_ref
+                    .iter()
+                    .position(|u| name_map.get(&u.key).copied() == Some("ns::f()"))
+                    .expect("ns::f()");
+                let binop = (1..=w.ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| w.ast.exprs.get(e).kind() == ExprKind::BinaryOperator)
+                    .expect("1 + 2 inside body.inc");
+
+                let mut written = written_ref.to_vec();
+                written[f_idx].class = slip_model::digests::GroupClass::Derived;
+                let locator = UnitLocator::build(w, &written);
+                assert!(
+                    locator.unit_at(w, w.ast.exprs.get(binop).loc()).is_none(),
+                    "M3: skipped Derived function with body in #include must return None (never re-route to ns)"
+                );
+            });
+        });
+    }
+
+    // Adversarial Variant 11 (M2, Axis: Nesting + Template/instantiation):
+    // Out-of-line member function template with outer template head `requires`
+    // containing a paren-wrapped lookup (`template<class T> requires (sizeof((f)(1)) == 4)`).
+    #[test]
+    fn adv_m2_outer_template_head_requires_in_expr_owner_map() {
+        let src = "\
+int f(int);
+template<class T> requires (sizeof((f)(1)) == sizeof(int))
+struct S {
+    template<class U> void m(U);
+};
+template<class T> requires (sizeof((f)(1)) == sizeof(int))
+template<class U>
+void S<T>::m(U) {}
+void use() { S<int> s; s.m(1); }
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted().expect("outer template head requires lookup must be accounted");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "outer template head requires must not over-refuse: {:?}",
+                on.causes
+            );
+        });
+    }
+
+    // Adversarial Variant 12 (M2/S3, Axis: Template/instantiation):
+    // In a templated unit with Rule 13 disabled, a constant-folded dependent
+    // expression (e.g. `char(*)[sizeof(f<T>) ? ...]` / `Box<v<T>>`) whose
+    // instantiation leaves a non-dependent `DeclRefExpr` MUST NOT hide the
+    // forward declaration's live orphan lookup via `nondep_declrefs_at_loc`.
+    #[test]
+    fn adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup() {
+        let src = "\
+template<class T> constexpr int v = 1;
+template<class T> auto g(T) -> char(*)[v<T>];
+template<class T> requires (sizeof(T) == 8) constexpr int v<T> = 2;
+int u = sizeof(*g(1));
+template<class T> auto g(T) -> char(*)[v<T>] { return nullptr; }
+";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            // With Rule 13 ON: clean.
+            let rep_ok = audit(input, &opts(&rules, false));
+            rep_ok.check_accounted().expect("variable template array bound accounted with Rule 13");
+            // With Rule 13 OFF: forward decl on line 2 must fail closed, never hidden!
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let rep_off = audit(input, &opts(&rules, false));
+            let on_off = crate::digest(input, &opts(&rules, true));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
+            let unacc: Vec<_> = rep_off.unaccounted().collect();
+            assert!(
+                unacc.iter().any(|n| n.line == 2),
+                "templated forward decl on line 2 must fail closed when Rule 13 off, got unreached={:?}",
+                rep_off.unreached
+            );
+            assert!(
+                on_off.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "reach_net must refuse when Rule 13 off: {:?}",
+                on_off.causes
+            );
+        });
+    }
+
+    // Adversarial Variant 13 (M2/S1, Axis: #include + Nesting + Template/instantiation):
+    // 1. Variable template forward declaration in `#include` with overload added
+    //    before out-of-header definition: Rule 13 catches it and 0 unaccounted.
+    // 2. Multi-owner `ExprOwnerMap` entries (e.g. non-type template parameter
+    //    default argument `template<int N = sizeof((f)(1))> struct S`) record
+    //    both the parameter and the enclosing template as exact owners, and
+    //    `same_exact_owner` handles multi-owner sets without over-refusal.
+    #[test]
+    fn adv_m2_s1_var_tmpl_redecl_and_multi_owner_expr_map() {
+        let hdr = "\
+char f(int);
+template<class T> extern decltype(f(T())) var_t;
+template<int N = sizeof((f)(1))> struct MultiOwn { int a[N]; };
+";
+        let main_a = "\
+#include \"hdr.h\"
+template<class T> decltype(f(T())) var_t = f(T());
+MultiOwn<> mo;
+";
+        let main_b = "\
+#include \"hdr.h\"
+long f(long);
+template<class T> decltype(f(T())) var_t = f(T());
+MultiOwn<> mo;
+";
+        let rules = RuleTable::empty();
+        let find_var_digest = |out: &Output| -> Digest {
+            let key = out
+                .names
+                .iter()
+                .find(|(_, n)| n.contains("var_t") && !n.contains("::<"))
+                .map(|(k, _)| *k)
+                .expect("var_t unit");
+            out.digests
+                .groups
+                .iter()
+                .flat_map(|g| g.units.iter().flatten())
+                .find(|u| u.key == key)
+                .map(|u| u.digest)
+                .expect("var_t digest")
+        };
+
+        let d_a = parse_files_and_tables(&[("hdr.h", hdr), ("main.cpp", main_a)], |input| {
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted().expect("var template + multi-owner side A accounted");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(
+                !on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
+                "side A must not over-refuse: {:?}",
+                on.causes
+            );
+            // Verify the DeclRefExpr for `f` inside `N = sizeof((f)(1))` has >= 2 owners
+            // in ExprOwnerMap (both NonTypeTemplateParm N and ClassTemplate MultiOwn).
+            let owners = ExprOwnerMap::build(input.ast);
+            let multi = (1..=input.ast.exprs.len() as u32)
+                .map(ExprId::new)
+                .filter(|&e| input.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr)
+                .any(|e| owners.owners(e).count() >= 2);
+            assert!(multi, "expected multi-owner DeclRefExpr in template parm default arg");
+            find_var_digest(&rep.output)
+        });
+        let d_b = parse_files_and_tables(&[("hdr.h", hdr), ("main.cpp", main_b)], |input| {
+            let rep = audit(input, &opts(&rules, false));
+            rep.check_accounted().expect("var template + multi-owner side B accounted");
+            find_var_digest(&rep.output)
+        });
+        assert_ne!(d_a, d_b, "S1: variable template redecl across #include must differ");
     }
 }

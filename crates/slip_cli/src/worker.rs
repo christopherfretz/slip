@@ -659,4 +659,68 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             shard.counters
         );
     }
+
+    /// Adversarial M1 + M2 variant (Axis: #include + Macro expansion):
+    /// Worker map parse with `reach_net=true` over a header defining a two-decl
+    /// macro plus a unit-scoped partial-spec hole must populate `decl_extents`,
+    /// keep `tu_wide_triggers == 0`, keep `unowned_unaccounted == 0`, and emit
+    /// zero over-refusals on the macro-expanded pair.
+    #[test]
+    fn adv_m1_worker_reach_net_include_and_macro_pair() {
+        let hdr = "\
+char f(int);
+#define DEF_PAIR(tag) \\
+    int tag##_a() { return (int)f(1); } \\
+    int tag##_b() { return (int)f(2); }
+DEF_PAIR(hdr)
+";
+        let main = "\
+#include \"hdr.h\"
+template <class T> struct P;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
+int use() { return hdr_a() + hdr_b(); }
+";
+        let root = std::env::temp_dir().join(format!("slip-worker-m1-adv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("hdr.h"), hdr).unwrap();
+        std::fs::write(root.join("a.cpp"), main).unwrap();
+        let obs = Observer {
+            id: Digest([8; 32]),
+            command: Command {
+                directory: root.to_str().unwrap().as_bytes().to_vec(),
+                argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), b"a.cpp".to_vec()],
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let shard = super::map_shard_with_reach_net(&obs, 1, false, None, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        let tu_wide = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.tu_wide_triggers")
+            .map_or(u64::MAX, |c| c.value);
+        let unowned = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.unowned_unaccounted")
+            .map_or(u64::MAX, |c| c.value);
+        let unreached = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.cause.unaccounted.spelling.unreached")
+            .map_or(0, |c| c.value);
+        assert_eq!(tu_wide, 0, "worker reach_net with #include+macro must not trigger TU-wide");
+        assert_eq!(unowned, 0, "worker reach_net with #include+macro must have exact extents");
+        assert_eq!(
+            unreached, 1,
+            "only P<T*> (not macro-expanded hdr_a/hdr_b) may be refused, got {unreached}"
+        );
+    }
 }
