@@ -177,9 +177,42 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
+               | foreign_opening = 6
 ```
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
+
+**Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
+extent or body is not within one inclusion of one file (its two ends,
+mapped out of macro expansions, lie in different inclusions: `open.h` =
+`namespace v2 {` and `close.h` = `}`, or a root written by `begin.h` /
+`end.h`) is a **foreign namespace**. It has no `NamespaceOpening` of its
+own, and:
+
+- its enclosing opening carries a `foreign_opening` barrier at its **home
+  span**, the part of its text in that opening's inclusion (an end reached
+  through an `#include` maps to that directive's range; with no such part,
+  the barrier covers the opening's whole body);
+- every opening inside it carries a `foreign_opening` barrier over its
+  whole body;
+- the units written in it (before any opening inside it) are recorded as
+  members **at the home span**, never at their own spans, so one span
+  holds them all and the fold can pin them together;
+- when it has no enclosing opening of this translation unit (the root
+  written by headers), an **owned** unit written in it fails the extract
+  closed (`unit_unknown: owned unit … is written in a namespace opened by
+  one included file and closed by another`): no opening of any file holds
+  its text, so nothing could move it. A dependency's units there are no
+  error (they stay, S1).
+
+*Version rule.* `foreign_opening` is a new `BarrierKind` code inside
+`FACT_BLOB_FORMAT` 1. WP-175 is unreleased, so no blob with format 1 was
+written without it and the format number is not bumped. A reader rejects
+an unlisted code (`unlisted BarrierKind value`, malformed), so a reader
+that predates code 6 fails closed on a blob that carries it rather than
+folding the opening as if it had no barrier. Any later code follows the
+same rule until the first release; after it, a new code bumps
+`FACT_BLOB_FORMAT`.
 
 #### Kind 4 — `primaries` (`FACT_KIND_PRIMARIES`)
 
@@ -346,6 +379,19 @@ the fold fails closed with
 `FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
 entity.
 
+**The mirror (WP-175 fix round 6).** Every owned **moving** key (an entity
+with `ever_owned == true` outside the stay set) MUST likewise appear as a
+`MemberUnit` or in `outside` in at least one `MembersFact`; otherwise the
+fold fails closed with `FoldError::MoverUnknown` (`fold: unit_unknown: owned
+moving unit …`): its uses would be requalified with nothing moving its
+text. Ownership entries of kind `specialisation`, `partial_specialisation`
+and `deduction_guide` are not checked here: such an entry may be a class
+member whose unit is its class (`template <> template <> int
+S<int>::mt<int>(int)`, a member partial specialisation, a member deduction
+guide), and the facts do not tell it from a namespace-scope unit. The case
+that leaves a unit unrecorded (a root written by headers) fails the extract
+closed for units of every kind (§2.2, kind 3).
+
 ### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
@@ -399,9 +445,29 @@ included inside another namespace) is not a block of the migration and has no
     found as the last opening starting before `lo` or one of its ancestors),
     and that member stays or *j*'s subtree holds a stayer.
 
+  The root is also flagged (WP-175 fix round 6) when:
+  - an opening of its subtree carries a `foreign_opening` barrier (MF-F1):
+    the fold does not see the foreign namespace's braces, so no wrap can be
+    placed in the subtree. This is unconditional, so deliberately
+    conservative: an all-mover root holding a foreign namespace could move
+    whole, but is kept whole once its movers are pinned;
+  - the readings disagree on the bounds of one opening (the same
+    `open_offset` with different `body_lo`, `body_hi` or `close_offset`: a
+    close brace placed by configuration; SF-F1) and the root's subtree holds
+    a stayer. The opening's bounds are then the union of the readings'
+    (least `body_lo`, greatest `body_hi` and `close_offset`). With no stayer
+    nothing is wrapped and the root moves; this is no longer a bad blob.
+
   A flagged root refuses `include_split` at `(open_offset, close_offset)`
   pinning its subtree movers, and no block of its subtree has runs. A span
   that every reading reads as a mover writes no wrap and does not flag.
+
+  The first check is implied by the second when the openings of the file
+  nest properly (two openings holding one span both enclose the innermost
+  opening holding it, so the second check fires for the one that is not
+  innermost, by its own stayer or by the innermost one's): it is kept as a
+  guard, and its "all readings stay" weakening (re-check f's H2) is an
+  equivalent mutant.
 - **Empty pin sets.** A block-level refusal (at the block's `(open_offset,
   close_offset)`) whose pin set is empty cannot be met by pinning. It is
   recorded instead at the block's root opening with the root's subtree movers
