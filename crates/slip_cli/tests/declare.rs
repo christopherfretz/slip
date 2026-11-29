@@ -1566,6 +1566,16 @@ fn pr2c_fixture() -> (Vec<Record>, Vec<Record>, Key, Key, Key) {
         Some(Digest([4; 32])),
     );
     let acme_old = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("old"), None);
+    let legacy_g =
+        key(KeyKind::Function, Parent::Unit(legacy.id()), ident("g"), Some(Digest([6; 32])));
+    // SF-A: a class member whose key parent has no record in `pre` (as with a
+    // function-local `static union`'s implicit constructor).
+    let orphan_local_ctor = key(
+        KeyKind::Function,
+        Parent::Unit(Digest([0xaa; 32])),
+        Name::Constructor,
+        Some(Digest([7; 32])),
+    );
     let pre = vec![
         rec(&legacy, "legacy"),
         rec(&legacy2, "legacy2"),
@@ -1576,6 +1586,7 @@ fn pr2c_fixture() -> (Vec<Record>, Vec<Record>, Key, Key, Key) {
         rec(&sub, "acme::sub"),
         rec(&old_sub, "old_sub"),
         rec(&acme_old, "acme::old"),
+        rec(&legacy_g, "legacy::g()"),
         rec(&x, "acme::x(int)"),
         rec(&cls, "acme::C"),
         rec(&method, "acme::C::m()"),
@@ -1584,6 +1595,7 @@ fn pr2c_fixture() -> (Vec<Record>, Vec<Record>, Key, Key, Key) {
         rec(&enum_t, "acme::E"),
         rec(&enumerator, "acme::E::A"),
         rec(&anon_union_field, "acme::au"),
+        rec(&orphan_local_ctor, "acme::f()::local(0)::(anonymous union)()"),
         rec(&glob, "glob()"),
         rec(&c_fn, "acme::cf()"),
         rec(&builtin, "__builtin_va_list"),
@@ -1698,18 +1710,20 @@ fn wp144_pr2c_existing_followups() {
     assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "D10: {e}");
     assert!(e.detail.contains("in no file"), "D10 message: {e}");
 
-    // P5 / R5: `existing` on a non-namespace parent (class member or
-    // enumerator) is refused; the enclosing class/enum and a namespace-scope
-    // anonymous union field (MF1) are accepted.
+    // P5 / R5 / SF-A: `existing` on a non-namespace parent (class member,
+    // enumerator, or missing parent record such as a function-local union's
+    // implicit constructor) is refused; the enclosing class/enum and a
+    // namespace-scope anonymous union field (MF1) are accepted.
     for text in [
         "relocate legacy => :: acme\nexisting acme::C::m()\n",
         "relocate legacy => :: acme\nexisting acme::C::v\n",
         "relocate legacy => :: acme\nexisting acme::C::Inner\n",
         "relocate legacy => :: acme\nexisting acme::E::A\n",
+        "relocate legacy => :: acme\nexisting acme::f()::local(0)::(anonymous union)()\n",
     ] {
         let e = go(text).unwrap_err();
-        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "P5/R5: {text}: {e}");
-        assert!(e.detail.contains("not a direct member of a namespace"), "P5/R5 msg: {e}");
+        assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "P5/R5/SF-A: {text}: {e}");
+        assert!(e.detail.contains("not a direct member of a namespace"), "P5/R5/SF-A msg: {e}");
     }
     let ok_cls = go("relocate legacy => :: acme\nexisting acme::C\n").expect("class in ns allowed");
     assert_eq!(ok_cls.existing, vec![cls.id()]);
@@ -1719,11 +1733,11 @@ fn wp144_pr2c_existing_followups() {
         go("relocate legacy => :: acme\nexisting acme::au\n").expect("anon union field allowed");
     assert_eq!(ok_au.existing, vec![anon_union_field.id()]);
 
-    // SF1: `Root`, `CLinkage`, and `Builtin` parents are refused with
-    // truthful messages (the walk never asks `existing` about them).
+    // SF1 / N4: `Root`, `<order>`, `CLinkage`, and `Builtin` parents are
+    // refused with truthful messages (the walk never asks `existing` about them).
     for (text, want) in [
         ("relocate legacy => :: acme\nexisting glob()\n", "global scope"),
-        ("relocate legacy => :: acme\nexisting <order>\n", "global scope"),
+        ("relocate legacy => :: acme\nexisting <order>\n", "order unit"),
         ("relocate legacy => :: acme\nexisting acme::cf()\n", "C language linkage"),
         ("relocate legacy => :: acme\nexisting __builtin_va_list\n", "builtin"),
     ] {
@@ -1733,6 +1747,36 @@ fn wp144_pr2c_existing_followups() {
             e.detail.contains(want) && !e.detail.contains("enclosing namespace member"),
             "SF1 message ({want}): {e}"
         );
+    }
+}
+
+// WP-144 PR 2c SF-B (kills M3e): a non-namespace entity `relocate` whose target
+// lies under a listed `existing` namespace is refused in both line orders.
+#[test]
+fn existing_refuses_entity_relocate_into_listed_namespace() {
+    let (pre, post, _, _, _) = pr2c_fixture();
+    let go = |text: &str| resolve(&read(text).unwrap(), &pre, &post);
+    for (text, line) in [
+        (
+            "relocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\nexisting acme::newlib\n",
+            3,
+        ),
+        (
+            "existing acme::newlib\nrelocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\n",
+            1,
+        ),
+        (
+            "relocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\nexisting acme\n",
+            3,
+        ),
+        (
+            "existing acme\nrelocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\n",
+            1,
+        ),
+    ] {
+        let e = go(text).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "SF-B: {text}: {e}");
+        assert!(e.detail.contains("encloses a rule's target"), "SF-B message: {e}");
     }
 }
 
@@ -1977,12 +2021,12 @@ fn existing_anon_union_member_accepted_and_verifies_equal() {
         named_findings(&pre_out, &post_base, &Exemptions::from_declared(&base_decl));
     assert!(base_findings.iter().any(|(k, _)| real(*k)), "control should fail: {base_findings:?}");
 
-    // Real C++ checks for P5 (class field), R5 (enumerator), SF1 (Root / CLinkage).
+    // Real C++ checks for P5 (class field), R5 (enumerator), SF1 (Root / CLinkage), N4 (`<order>`).
     for (line_text, want) in [
         ("existing acme::C::v", "not a direct member of a namespace"),
         ("existing acme::E::A", "not a direct member of a namespace"),
         ("existing glob()", "global scope"),
-        ("existing <order>", "global scope"),
+        ("existing <order>", "order unit"),
         ("existing acme::cf()", "C language linkage"),
     ] {
         let txt = format!("relocate legacy => :: acme\n{line_text}\n");
@@ -1990,6 +2034,62 @@ fn existing_anon_union_member_accepted_and_verifies_equal() {
         assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "{line_text}: {e}");
         assert!(e.detail.contains(want), "{line_text} msg ({want}): {e}");
     }
+}
+
+// WP-144 PR 2c SF-A (real C++): a function-local `static union`'s implicit
+// constructor has `Parent::Unit(pid)` with no pre-image record; P5 refuses
+// listing it in `existing` while listing its enclosing function `acme::f()`
+// verifies EQUAL.
+#[test]
+fn existing_refuses_function_local_union_implicit_ctor() {
+    let empty = RuleTable::empty();
+    let fl_pre = "namespace acme { int f() { static union { int lu; int lv; }; return lu; } }\n\
+                  namespace legacy { int g() { return 1; } }\n\
+                  int u() { return legacy::g() + acme::f(); }\n";
+    let fl_post = "namespace acme { int f() { static union { int lu; int lv; }; return lu; } int g() { return 1; } }\n\
+                   int u() { return acme::g() + acme::f(); }\n";
+    let fl_pre_files = [("t.cpp", fl_pre)];
+    let fl_post_files = [("t.cpp", fl_post)];
+    let (fl_pre_recs, fl_pre_facts) = with_files(&fl_pre_files, "t.cpp", |i| {
+        (
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+            facts(i, slip_digest::ReadOnly::NO_FILE),
+        )
+    });
+    let fl_post_recs = with_files(&fl_post_files, "t.cpp", |i| {
+        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+    });
+    let ctor_rec = fl_pre_recs
+        .iter()
+        .find(|r| r.name == "acme::f()::local(0)::(anonymous union)()")
+        .expect("function-local static union implicit ctor record");
+    let Parent::Unit(ctor_parent) = ctor_rec.key.as_ref().expect("key").parent else {
+        panic!("expected Parent::Unit on local union implicit ctor");
+    };
+    assert!(
+        !fl_pre_recs.iter().any(|r| r.id == ctor_parent),
+        "local union parent has no pre-image record (SF-A)"
+    );
+    let fl_bad = "relocate legacy => :: acme\nexisting acme::f()::local(0)::(anonymous union)()\n";
+    let e = resolve_with(&read(fl_bad).unwrap(), &fl_pre_recs, &fl_post_recs, &fl_pre_facts)
+        .unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "SF-A real C++: {e}");
+    assert!(e.detail.contains("not a direct member of a namespace"), "SF-A msg: {e}");
+    let fl_ok_lines = read("relocate legacy => :: acme\nexisting acme::f()\n").unwrap();
+    let fl_ok_res = resolve_with(&fl_ok_lines, &fl_pre_recs, &fl_post_recs, &fl_pre_facts).unwrap();
+    let fl_decl = finish(&fl_ok_lines, fl_ok_res, &[]).unwrap();
+    let fl_pre_out = digest_files(&fl_pre_files, "t.cpp", &empty, &[], &[], false);
+    let fl_post_out = digest_files(
+        &fl_post_files,
+        "t.cpp",
+        fl_decl.rules(),
+        fl_decl.existing(),
+        fl_decl.existing_local(),
+        true,
+    );
+    let fl_findings =
+        named_findings(&fl_pre_out, &fl_post_out, &Exemptions::from_declared(&fl_decl));
+    assert!(fl_findings.is_empty(), "SF-A enclosing fn verifies EQUAL: {fl_findings:?}");
 }
 
 // WP-144 PR 2c FR1 (MF2): a rule whose matched entity lies under a listed
@@ -2084,6 +2184,24 @@ fn existing_namespace_with_member_moved_out_verifies_equal() {
         ),
         (
             "existing acme::newlib\nrelocate legacy => :: acme\nrelocate legacy2 => acme::newlib :: sub\n",
+            1,
+        ),
+        // SF-B (kills M3e): non-namespace entity `relocate` whose target lies
+        // under a listed namespace is refused in both line orders.
+        (
+            "relocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\nexisting acme::newlib\n",
+            3,
+        ),
+        (
+            "existing acme::newlib\nrelocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\n",
+            1,
+        ),
+        (
+            "relocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\nexisting acme\n",
+            3,
+        ),
+        (
+            "existing acme\nrelocate legacy => :: other\nrelocate legacy::g() => acme::newlib :: g\n",
             1,
         ),
     ] {

@@ -857,7 +857,7 @@ fn resolve_existing(
     if k.kind != KeyKind::Namespace {
         match k.parent {
             Parent::Unit(pid) => {
-                if pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace) {
+                if pre.keys.get(&pid).is_none_or(|pk| pk.kind != KeyKind::Namespace) {
                     return Err(error(
                         n,
                         ErrorKind::Refused,
@@ -870,6 +870,7 @@ fn resolve_existing(
             }
             Parent::Root | Parent::CLinkage | Parent::Builtin => {
                 let why = match k.parent {
+                    Parent::Root if k.kind == KeyKind::Order => "is the order unit, not an entity",
                     Parent::Root => "is at global scope (not in a namespace)",
                     Parent::CLinkage => {
                         "has C language linkage (its key's parent is C linkage, not a namespace)"

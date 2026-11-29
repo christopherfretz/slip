@@ -478,6 +478,10 @@ impl Walk<'_> {
     /// Merges any previously recorded top-level probe-abort cause for `e`
     /// when `!ans` (so a later memo warm-up cannot drop an earlier abort
     /// cause) and records `cause` at top level or during `ns_table` build.
+    ///
+    /// Called by both `listed_res` and `existing_res`; the `existing_res`
+    /// fallback is belt-and-braces alongside `listed_res` and consumers'
+    /// `probe_causes` reads.
     fn finish_probe_cause(&mut self, e: DeclId, ans: bool, cause: Option<Cause>) -> Option<Cause> {
         if ans {
             return None;
@@ -1227,5 +1231,43 @@ mod tests {
         assert_eq!(ReadOnly::EVERY_FILE.class(ids[0]), Class::ReadOnly);
         assert_eq!(ReadOnly::NO_FILE.class(ids[0]), Class::Owned);
         assert_eq!((r.class(ids[0]), r.class(ids[1])), (Class::Owned, Class::ReadOnly));
+    }
+
+    // WP-144 PR 2c N3 (pins O3): once a top-level probe abort is recorded for
+    // `e`, `finish_probe_cause` preserves that cause when `!ans` and clears it
+    // when `ans` is `true`.
+    #[test]
+    fn finish_probe_cause_respects_ans_guard_and_reuses_abort_cause() {
+        let files = [("main.cpp", "namespace n { int f() { return 1; } }\n")];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = slip_model::keys::RuleTable::empty();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let mut w = crate::walk::Walk::new(&input, &rules);
+                let e = w
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        w.ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Function
+                    })
+                    .expect("f");
+                let c = super::PROBE_ABORT;
+                assert_eq!(w.finish_probe_cause(e, false, Some(c)), Some(c));
+                assert_eq!(w.finish_probe_cause(e, false, None), Some(c));
+                assert_eq!(w.finish_probe_cause(e, true, None), None);
+            },
+        )
+        .expect("the snippet parses");
     }
 }
