@@ -84,8 +84,8 @@ pub use crate::written_assoc::{
     AssocSet, AssocSetResult, AssocUnknown, associated_set, associated_set_of_types,
 };
 pub use crate::written_ops::{
-    CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW, OperatorCallee, OperatorExpr, OperatorKind,
-    operator_exprs,
+    CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW,
+    CAUSE_UNRESOLVED_CALLEE, OperatorCallee, OperatorExpr, OperatorKind, operator_exprs,
 };
 
 /// The syntactic role of a written name: Kiln's `RefRole`
@@ -287,7 +287,15 @@ pub struct DetailedRef {
     /// shadow, introducing declaration, and underlying declaration.
     pub using_shadow: Option<UsingShadow>,
     /// For `Adl` and `Both` entries that carry a Kiln ADL set (Kiln §18.7.4),
-    /// the associated namespaces, classes, and enumerations.
+    /// the associated namespaces, classes, and enumerations copied from Kiln.
+    ///
+    /// **Known limit before Kiln WP-3730 (pin `040bc36bf`):** this is Kiln's
+    /// recorded `AdlSet`, which is too small under Kiln WP-3730 (fixed in Kiln
+    /// `e9d3c680`, not yet in Slip's pin) when a class is first added as an
+    /// enclosing class, base class, member enum's class, or template-template
+    /// argument's class before being reached as a type. Consumers MUST use the
+    /// walk's associated set ([`OperatorExpr::assoc`] / [`associated_set`])
+    /// instead of `DetailedRef::adl` until Slip's Kiln pin holds WP-3730.
     pub adl: Option<AssocSet>,
     /// The closing `]` or `)` location for `Role::Operator` subscript or call
     /// operators (Kiln §18.13).

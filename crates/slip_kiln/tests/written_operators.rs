@@ -1954,6 +1954,301 @@ fn assoc_set_nested_function_types_memoised() {
     });
 }
 
+// ===========================================================================
+// Fix Round 2: NW1 (WP-3730), SF-A (M8, M3), SF-B (M7), N-e (WP-3722 ns-scope)
+// ===========================================================================
+
+#[test]
+#[ignore = "needs: Kiln WP-3730 (pin bump)"]
+fn detailed_ref_adl_from_kiln_wp_3730() {
+    // NW1 (from review probe `zz_d1`): `DetailedRef.adl` copies Kiln's
+    // interned `AdlSet`, which is too small at pin `040bc36bf` under Kiln
+    // WP-3730 (fixed in Kiln `e9d3c680`): `g(iv, ov)` records
+    // `ns=[outer_ns], classes=[Inner, Outer]` without `base_ns` / `B`, even
+    // though `operator_exprs` computes the full set for `iv - ov`.
+    let src = r"
+namespace base_ns { struct B {}; }
+namespace outer_ns {
+struct Outer : base_ns::B { struct Inner { operator int() const; }; operator int() const; };
+int g(Outer::Inner, Outer);
+int operator-(Outer::Inner, Outer);
+}
+outer_ns::Outer::Inner iv;
+outer_ns::Outer ov;
+int s1 = g(iv, ov);
+int s2 = iv - ov;
+";
+    with_unit("detailed_ref_adl_from_kiln_wp_3730", src, |u| {
+        let base_ns = find_ns(u, "base_ns");
+        let rec_b = find_decl(u, DeclKind::CXXRecord, "B");
+        assert_eq!(u.errors(), 0);
+
+        // Slip's own walk already computes the full set for `iv - ov`.
+        let walked = walked_with_text(u, src, "-");
+        assert_eq!(walked.len(), 1);
+        let walk_set = walked[0].assoc.as_known().expect("known walk assoc");
+        assert!(walk_set.namespaces.contains(&base_ns));
+        assert!(walk_set.classes.contains(&rec_b));
+
+        // Kiln's `DetailedRef.adl` on `g(iv, ov)` must also include `base_ns` and `B`.
+        let g_refs: Vec<DetailedRef> = all_written_refs(u)
+            .into_iter()
+            .filter(|r| matches!(span_text(u, src, r.name), "g" | "-"))
+            .collect();
+        let mut saw_adl = false;
+        for r in &g_refs {
+            if let Some(s) = &r.adl {
+                saw_adl = true;
+                assert!(
+                    s.namespaces.contains(&base_ns),
+                    "DetailedRef.adl (from Kiln) lacks base_ns for {:?}: {:?}",
+                    span_text(u, src, r.name),
+                    s
+                );
+                assert!(
+                    s.classes.contains(&rec_b),
+                    "DetailedRef.adl (from Kiln) lacks B for {:?}: {:?}",
+                    span_text(u, src, r.name),
+                    s
+                );
+            }
+        }
+        assert!(saw_adl, "expected at least one ref carrying DetailedRef.adl");
+    });
+}
+
+#[test]
+fn assoc_set_derives_from_enclosing_and_member_template_arg_m8() {
+    // SF-A (from review probe `zz_b3`, kills mutant M8):
+    // - A nested class `Outer::Inner : Outer` deriving from its own enclosing
+    //   class must walk `Outer`'s bases (`bb::B`), even as a single operand.
+    // - `Outer::M<Outer>` must walk `Outer`'s bases via its template argument.
+    // - `Outer::M<int>` must NOT include `Outer`'s bases (`bb`).
+    let src = r"
+namespace bb { struct B {}; }
+namespace on {
+struct Outer : bb::B { struct Inner; template <class T> struct M {}; };
+struct Outer::Inner : Outer {};
+}
+on::Outer::Inner iv;
+on::Outer::M<on::Outer> mo;
+on::Outer::M<int> mi;
+";
+    with_unit("assoc_set_derives_from_enclosing_and_member_template_arg_m8", src, |u| {
+        let bb = find_ns(u, "bb");
+        let rec_b = find_decl(u, DeclKind::CXXRecord, "B");
+        let inner_ty = var_type(u, "iv");
+        let m_outer_ty = var_type(u, "mo");
+        let m_int_ty = var_type(u, "mi");
+
+        let si = associated_set(u, &[inner_ty]).as_known().unwrap().clone();
+        assert!(si.namespaces.contains(&bb), "set(Outer::Inner : Outer) lacks bb");
+        assert!(si.classes.contains(&rec_b), "set(Outer::Inner : Outer) lacks B");
+
+        let sm = associated_set(u, &[m_outer_ty]).as_known().unwrap().clone();
+        assert!(sm.namespaces.contains(&bb), "set(Outer::M<Outer>) lacks bb");
+        assert!(sm.classes.contains(&rec_b), "set(Outer::M<Outer>) lacks B");
+
+        let smi = associated_set(u, &[m_int_ty]).as_known().unwrap().clone();
+        assert!(!smi.namespaces.contains(&bb), "over-inclusion: set(Outer::M<int>) contains bb");
+
+        // Order independence across `[iv, mo, mi]` and `[mi, mo, iv]`.
+        let fwd = associated_set(u, &[inner_ty, m_outer_ty, m_int_ty]).as_known().unwrap().clone();
+        let rev = associated_set(u, &[m_int_ty, m_outer_ty, inner_ty]).as_known().unwrap().clone();
+        assert_eq!(sorted_assoc(&fwd), sorted_assoc(&rev));
+        assert!(fwd.namespaces.contains(&bb));
+    });
+}
+
+#[test]
+fn assoc_set_member_pointer_class_bases_m3() {
+    // SF-A (from review probe `zz_b5`, kills mutant M3): a pointer-to-member
+    // `T X::*` must expand `X` fully (including `X`'s bases and template
+    // arguments) as well as the pointee type `T`, independent of operand order.
+    let src = r"
+namespace base_ns { struct B {}; }
+namespace outer_ns {
+struct Outer : base_ns::B {
+    struct Inner {};
+    int x;
+    void f(Inner);
+};
+}
+namespace a { struct X {}; }
+namespace w { template <class T> struct W { int y; }; }
+int outer_ns::Outer::* pm = nullptr;
+int outer_ns::Outer::Inner::* pim = nullptr;
+void (outer_ns::Outer::* pmf)(outer_ns::Outer::Inner) = nullptr;
+int w::W<a::X>::* pw = nullptr;
+outer_ns::Outer::Inner iv;
+outer_ns::Outer ov;
+";
+    with_unit("assoc_set_member_pointer_class_bases_m3", src, |u| {
+        let base_ns = find_ns(u, "base_ns");
+        let rec_b = find_decl(u, DeclKind::CXXRecord, "B");
+        let ns_a = find_ns(u, "a");
+        let rec_x = find_decl(u, DeclKind::CXXRecord, "X");
+
+        for v in ["pm", "pmf"] {
+            let s = associated_set(u, &[var_type(u, v)]).as_known().unwrap().clone();
+            assert!(s.namespaces.contains(&base_ns), "set({v}) lacks base_ns");
+            assert!(s.classes.contains(&rec_b), "set({v}) lacks B");
+        }
+
+        let spw = associated_set(u, &[var_type(u, "pw")]).as_known().unwrap().clone();
+        assert!(spw.namespaces.contains(&ns_a), "set(pw) lacks a");
+        assert!(spw.classes.contains(&rec_x), "set(pw) lacks X");
+
+        let ptr_inner_ty = var_type(u, "pim");
+        let outer_ty = var_type(u, "ov");
+        let ptr_outer_ty = var_type(u, "pm");
+        let fwd =
+            associated_set(u, &[ptr_inner_ty, outer_ty, ptr_outer_ty]).as_known().unwrap().clone();
+        let rev =
+            associated_set(u, &[ptr_outer_ty, outer_ty, ptr_inner_ty]).as_known().unwrap().clone();
+        assert_eq!(sorted_assoc(&fwd), sorted_assoc(&rev));
+        assert!(fwd.namespaces.contains(&base_ns));
+
+        let inner_ty = var_type(u, "iv");
+        let ptr_method_ty = var_type(u, "pmf");
+        let ptr_wrap_ty = var_type(u, "pw");
+        let fwd2 = associated_set(u, &[ptr_inner_ty, inner_ty, ptr_method_ty, ptr_wrap_ty])
+            .as_known()
+            .unwrap()
+            .clone();
+        let rev2 = associated_set(u, &[ptr_wrap_ty, ptr_method_ty, inner_ty, ptr_inner_ty])
+            .as_known()
+            .unwrap()
+            .clone();
+        assert_eq!(sorted_assoc(&fwd2), sorted_assoc(&rev2));
+        assert!(fwd2.namespaces.contains(&base_ns));
+        assert!(fwd2.namespaces.contains(&ns_a));
+    });
+}
+
+#[test]
+fn assoc_set_member_enum_no_enclosing_bases_m7() {
+    // SF-B (from review probe `zz_b6`, kills mutant M7): a member enumeration
+    // includes its enclosing class, but MUST NOT expand its enclosing class's
+    // base classes (nor its enclosing specialisation's template arguments).
+    let src = r"
+namespace base_ns { struct B {}; }
+namespace outer_ns {
+struct Outer : base_ns::B {
+    enum E { e0 };
+    enum class F { f0 };
+    struct Inner { enum G { g0 }; };
+};
+}
+namespace a { struct X {}; }
+namespace w { template <class T> struct W { enum H { h0 }; }; }
+outer_ns::Outer::E ev;
+outer_ns::Outer::F fv;
+outer_ns::Outer::Inner::G gv;
+outer_ns::Outer ov;
+w::W<a::X>::H hv;
+w::W<a::X> wv;
+";
+    with_unit("assoc_set_member_enum_no_enclosing_bases_m7", src, |u| {
+        let base_ns = find_ns(u, "base_ns");
+        let rec_b = find_decl(u, DeclKind::CXXRecord, "B");
+        let outer = find_decl(u, DeclKind::CXXRecord, "Outer");
+        let inner = find_decl(u, DeclKind::CXXRecord, "Inner");
+        let ns_a = find_ns(u, "a");
+
+        // `Outer::E` and `Outer::F`: include `Outer`, MUST NOT include `base_ns` or `B`.
+        for v in ["ev", "fv"] {
+            let s = associated_set(u, &[var_type(u, v)]).as_known().unwrap().clone();
+            assert!(s.classes.contains(&outer), "set({v}) must include enclosing class Outer");
+            assert!(
+                !s.namespaces.contains(&base_ns),
+                "over-inclusion: set({v}) must not include Outer's base namespace base_ns"
+            );
+            assert!(
+                !s.classes.contains(&rec_b),
+                "over-inclusion: set({v}) must not include Outer's base class B"
+            );
+        }
+
+        // `Outer::Inner::G`: includes `Inner`, MUST NOT include `base_ns` or `B`.
+        let sg = associated_set(u, &[var_type(u, "gv")]).as_known().unwrap().clone();
+        assert!(sg.classes.contains(&inner));
+        assert!(!sg.namespaces.contains(&base_ns));
+
+        // Combined with `Outer` (`ov`) in either order: DOES include `base_ns`.
+        let unscoped_ty = var_type(u, "ev");
+        let scoped_ty = var_type(u, "fv");
+        let nested_ty = var_type(u, "gv");
+        let outer_ty = var_type(u, "ov");
+        let fwd =
+            associated_set(u, &[unscoped_ty, scoped_ty, outer_ty]).as_known().unwrap().clone();
+        let rev =
+            associated_set(u, &[outer_ty, scoped_ty, unscoped_ty]).as_known().unwrap().clone();
+        assert_eq!(sorted_assoc(&fwd), sorted_assoc(&rev));
+        assert!(fwd.namespaces.contains(&base_ns));
+
+        let fwd2 =
+            associated_set(u, &[nested_ty, outer_ty, unscoped_ty]).as_known().unwrap().clone();
+        let rev2 =
+            associated_set(u, &[unscoped_ty, outer_ty, nested_ty]).as_known().unwrap().clone();
+        assert_eq!(sorted_assoc(&fwd2), sorted_assoc(&rev2));
+        assert!(fwd2.namespaces.contains(&base_ns));
+
+        // `W<a::X>::H` alone does not include `a`; paired with `W<a::X>` it does.
+        let spec_enum_ty = var_type(u, "hv");
+        let spec_wrap_ty = var_type(u, "wv");
+        let sh = associated_set(u, &[spec_enum_ty]).as_known().unwrap().clone();
+        assert!(!sh.namespaces.contains(&ns_a), "over-inclusion: set(W<a::X>::H) contains a");
+        let hw_fwd = associated_set(u, &[spec_enum_ty, spec_wrap_ty]).as_known().unwrap().clone();
+        let hw_rev = associated_set(u, &[spec_wrap_ty, spec_enum_ty]).as_known().unwrap().clone();
+        assert_eq!(sorted_assoc(&hw_fwd), sorted_assoc(&hw_rev));
+        assert!(hw_fwd.namespaces.contains(&ns_a));
+    });
+}
+
+#[test]
+#[ignore = "needs: Kiln WP-3722 (WP-191)"]
+fn op_using_directive_namespace_scope_in_class_with_member_op_kiln_3722() {
+    // N-e (Kiln WP-3722): namespace-scope `using namespace D;` visible inside
+    // a member function of a class declaring a member `operator+`, where
+    // `X::e1 + X::e1` resolves to `D::operator+` through the namespace-scope
+    // using-directive. At Kiln pin `040bc36bf`, Kiln leaves
+    // `using_directive == None`; fixed at WP-191's pin `fd3b10ed0`.
+    let src = r"
+namespace X {
+enum E { e1 = 1 };
+}
+namespace D {
+int operator+(X::E, X::E) { return 42; }
+}
+namespace U {
+using namespace D;
+struct Y {
+    int operator+(int) const { return 0; }
+    int f() const {
+        return X::e1 + X::e1;
+    }
+};
+}
+";
+    with_unit("op_using_directive_namespace_scope_in_class_with_member_op_kiln_3722", src, |u| {
+        let ns_d = find_ns(u, "D");
+        let rows = op_refs_with_text(u, src, "+");
+        assert_eq!(rows.len(), 1);
+        let udir = rows[0].using_directive.expect(
+            "Kiln WP-3722: `X::e1 + X::e1` inside `U::Y::f` must record namespace-scope `using namespace D`",
+        );
+        assert_eq!(u.ast().using_target(udir), Some(ns_d));
+
+        let walked = walked_with_text(u, src, "+");
+        assert_eq!(walked.len(), 1);
+        assert!(matches!(
+            walked[0].callee,
+            OperatorCallee::Function { using_directive: Some(d), .. } if d == udir
+        ));
+    });
+}
+
 #[test]
 #[ignore = "a measure: --ignored --nocapture"]
 fn operator_walk_cost_100k() {
