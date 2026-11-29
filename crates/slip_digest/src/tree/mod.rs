@@ -24,4 +24,27 @@ pub use spine::{
     check, copy_source_from_spine, copy_source_from_tree, holed, holed_at_places, holed_from_spine,
     spine,
 };
-pub use wire::{MAX_DECODE_DEPTH, SPINE_WIRE_VERSION};
+pub use wire::{MAX_DECODE_DEPTH, MAX_DECODE_ITEMS, SPINE_WIRE_VERSION};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one unit of summary work (a Merkle summary computed, or one entry
+/// visited while summarising a spine) for the linear-work tests (SF-B, fix
+/// round 2). Does nothing outside unit tests.
+#[inline]
+pub(crate) fn tick() {
+    #[cfg(test)]
+    WORK.with(|w| w.set(w.get() + 1));
+}
+
+/// The work counted on this thread since the last call.
+#[cfg(test)]
+pub(crate) fn take_work() -> usize {
+    WORK.with(|w| w.replace(0))
+}

@@ -2,21 +2,26 @@
 //! verification (`check`), holed recomputation from a spine, and authenticated
 //! copy-source lookup (`spec/digest.md`, `08` §9.2, WP-185).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
 
 use slip_model::Digest;
 
 use super::locate::{
-    covers_bounds, covers_interval, locate_in_spine, locate_in_tree, locate_in_tree_node,
-    merkle_bounds, merkle_count, node_covers, spine_node_bounds, touches_interval,
+    SpineIndex, covers_bounds, covers_interval, locate_in_spine_with, locate_in_tree,
+    locate_in_tree_node, node_covers, touches_interval,
 };
 use super::merkle::{
-    ByteRange, CopySource, EntityTree, ExprHoleInfo, Hole, MerkleT, RelExtent, Spine, SpineBody,
-    SpineMerkle, SpineNode, TreeError, TreeNode, ValueCategoryTag, empty_t_root, expr_hole_digest,
-    hole_digest, hole_sl2, list_t_hash, merkle_summary, merkle_t_hash, node_t_hash,
-    recompute_spine_node, recompute_spine_node_checked, recompute_tree_node, run_copy_digest,
+    ByteRange, CopySource, EntityTree, ExprHoleInfo, Hole, MerkleSummary, MerkleT, RelExtent,
+    Spine, SpineBody, SpineMerkle, SpineNode, TreeError, TreeNode, ValueCategoryTag, empty_t_root,
+    expr_hole_digest, hole_digest, hole_sl2, list_t_hash, merkle_leaf_summary,
+    merkle_merge_summary, merkle_t_hash, node_t_hash, recompute_spine_node,
+    recompute_spine_node_checked, recompute_tree_node, run_copy_digest,
 };
 use super::sl2::Sl2;
+use super::wire::{
+    BodyRef, MAX_DECODE_DEPTH, MAX_DECODE_ITEMS, MIN_TREE_NODE_BYTES, encode_parts,
+    pruned_decode_cost, tree_decode_cost,
+};
 use crate::Cause;
 
 /// Structured hole set organized as a prefix trie over [`NodePath`] so both
@@ -30,6 +35,18 @@ struct HoleTrie {
     list_runs: Vec<(u32, u32)>,
     /// Child indices that contain holes (whole-node or nested).
     children: BTreeMap<u32, HoleTrie>,
+}
+
+/// Iterative drop (MF3, fix round 2): the derived drop recurses once per path
+/// element, and a hole's path can be as long as the tree is deep (or longer,
+/// through the public [`holed`]).
+impl Drop for HoleTrie {
+    fn drop(&mut self) {
+        let mut stack: Vec<HoleTrie> = std::mem::take(&mut self.children).into_values().collect();
+        while let Some(mut t) = stack.pop() {
+            stack.extend(std::mem::take(&mut t.children).into_values());
+        }
+    }
 }
 
 impl HoleTrie {
@@ -97,12 +114,16 @@ impl HoleTrie {
         merge_runs(runs)
     }
 
-    fn merged_list_runs_for_spine(&self, merkle: Option<&SpineMerkle>) -> Vec<(u32, u32)> {
+    fn merged_list_runs_for_spine(
+        &self,
+        merkle: Option<&SpineMerkle>,
+        index: &SpineIndex,
+    ) -> Vec<(u32, u32)> {
         let mut runs = self.list_runs.clone();
         if let Some(m) = merkle {
             for (&idx, sub) in &self.children {
                 if sub.is_node_hole
-                    && let Some(c) = find_leaf_in_merkle(m, 0, idx)
+                    && let Some(c) = find_leaf_in_merkle(m, 0, idx, index)
                     && !c.flags.is_expr()
                 {
                     runs.push((idx, idx + 1));
@@ -131,18 +152,23 @@ fn merge_runs(mut runs: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     merged
 }
 
-fn find_leaf_in_merkle(merkle: &SpineMerkle, mut base: u32, target: u32) -> Option<&SpineNode> {
+fn find_leaf_in_merkle<'a>(
+    merkle: &'a SpineMerkle,
+    mut base: u32,
+    target: u32,
+    index: &SpineIndex,
+) -> Option<&'a SpineNode> {
     let mut cur = merkle;
     loop {
         match cur {
             SpineMerkle::Pruned { .. } => return None,
             SpineMerkle::Leaf(node) => return (base == target).then_some(node),
             SpineMerkle::Branch { left, right } => {
-                let lc = merkle_count(left);
-                if target < base + lc {
+                let lc = index.count(left);
+                if target < base.saturating_add(lc) {
                     cur = left;
                 } else {
-                    base += lc;
+                    base = base.saturating_add(lc);
                     cur = right;
                 }
             }
@@ -215,7 +241,11 @@ fn is_direct_or_paren_hole_tree(mut node: &TreeNode, mut trie: &HoleTrie) -> boo
 }
 
 /// SF4: spine counterpart of [`is_direct_or_paren_hole_tree`] (iterative).
-fn is_direct_or_paren_hole_spine(mut node: &SpineNode, mut trie: &HoleTrie) -> bool {
+fn is_direct_or_paren_hole_spine(
+    mut node: &SpineNode,
+    mut trie: &HoleTrie,
+    index: &SpineIndex,
+) -> bool {
     loop {
         if trie.is_node_hole {
             return true;
@@ -227,7 +257,7 @@ fn is_direct_or_paren_hole_spine(mut node: &SpineNode, mut trie: &HoleTrie) -> b
             let Some(merkle) = node.children.as_deref() else {
                 return false;
             };
-            let Some(child) = find_leaf_in_merkle(merkle, 0, 0) else {
+            let Some(child) = find_leaf_in_merkle(merkle, 0, 0, index) else {
                 return false;
             };
             node = child;
@@ -378,17 +408,13 @@ fn eval_tree_list_sl2(
 // ---------------------------------------------------------------------------
 // Spine construction (with full-tree fallback)
 
-/// Minimum canonical wire byte size of one `TreeNode` (`NodeHead` has 32 B
-/// shallow digest, 1 B flags, 1 B extent option tag, and at least 1 B for the
-/// `child_count` varint). Used by [`spine`] to guarantee the exact fallback
-/// rule without serialising huge trees when the pruned spine is already
-/// provably smaller.
-const MIN_TREE_NODE_BYTES: usize = 35;
-
 /// Builds a [`Spine`] for `tree` covering `places` (sites and every copy
 /// source inside a site). Chooses [`SpineBody::FullTree`] if and only if the
 /// full authenticated tree's canonical serialised byte length is `<=` the
-/// pruned spine's (`08` §9.2 "Sharing and bounds", SF6).
+/// pruned spine's (`08` §9.2 "Sharing and bounds", SF6), among the forms that
+/// [`Spine::decode`] accepts (SF-A, fix round 2): a pruned spine deeper than
+/// [`super::wire::MAX_DECODE_DEPTH`] falls back to the full tree, and when
+/// neither form decodes the result is [`TreeError::SpineLimit`].
 pub fn spine(tree: &EntityTree, places: &[ByteRange]) -> Result<Spine, TreeError> {
     if let Some(c) = tree.cause {
         return Err(TreeError::Indeterminate(c));
@@ -396,70 +422,227 @@ pub fn spine(tree: &EntityTree, places: &[ByteRange]) -> Result<Spine, TreeError
     let mut sorted = places.to_vec();
     sorted.sort();
     sorted.dedup();
+    if sorted.len() > MAX_DECODE_ITEMS {
+        return Err(TreeError::SpineLimit("more places than MAX_DECODE_ITEMS"));
+    }
 
     // Validate every place locates cleanly in `tree` before building.
-    let mut holes = Vec::with_capacity(sorted.len());
     for &p in &sorted {
-        holes.push(locate_in_tree(tree, p)?);
+        locate_in_tree(tree, p)?;
     }
 
     let pruned_root = build_pruned_spine_node(&tree.root, &sorted);
-    let pruned_spine = Spine { places: sorted.clone(), body: SpineBody::Pruned(pruned_root) };
+    let pruned_fits = pruned_decode_cost(&pruned_root).fits();
+    let full_cost = tree_decode_cost(&tree.root);
 
     // Exact byte-size fallback (SF6): every `TreeNode` encodes at least
     // `MIN_TREE_NODE_BYTES` (35 B), so if `pruned_len < total_tree_nodes * 35`
     // then `pruned_len < full_len` holds unconditionally without serialising
-    // the full tree. Otherwise compare exact canonical byte lengths.
-    let total_tree_nodes = count_tree_nodes(&tree.root);
-    let pruned_len = pruned_spine.encode().len();
-    if pruned_len >= total_tree_nodes.saturating_mul(MIN_TREE_NODE_BYTES) {
-        let full_spine = Spine { places: sorted, body: SpineBody::FullTree(tree.root.clone()) };
-        let full_len = full_spine.encode().len();
-        if full_len <= pruned_len {
-            return Ok(full_spine);
-        }
+    // the full tree. Otherwise compare exact canonical byte lengths, encoding
+    // the full tree in place (MF3: no clone to measure it).
+    let use_full = if !full_cost.fits() {
+        false
+    } else if !pruned_fits {
+        true
+    } else {
+        let pruned_len = encode_parts(&sorted, BodyRef::Pruned(&pruned_root)).len();
+        pruned_len >= full_cost.items.saturating_mul(MIN_TREE_NODE_BYTES)
+            && encode_parts(&sorted, BodyRef::FullTree(&tree.root)).len() <= pruned_len
+    };
+    if use_full {
+        // `TreeNode::clone` is iterative (MF3).
+        return Ok(Spine { places: sorted, body: SpineBody::FullTree(tree.root.clone()) });
     }
-
-    Ok(pruned_spine)
+    if pruned_fits {
+        return Ok(Spine { places: sorted, body: SpineBody::Pruned(pruned_root) });
+    }
+    Err(if full_cost.depth > MAX_DECODE_DEPTH {
+        TreeError::SpineLimit("entity tree deeper than MAX_DECODE_DEPTH")
+    } else {
+        TreeError::SpineLimit("entity tree has more nodes than MAX_DECODE_ITEMS")
+    })
 }
 
-fn count_tree_nodes(root: &TreeNode) -> usize {
-    let mut count = 0usize;
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        count += 1;
-        for c in &n.children {
-            stack.push(c);
+/// The summaries of every range `[lo, hi)` of the balanced split over
+/// `children` (`mid = lo + (hi - lo) / 2`), each computed once from its
+/// halves (SF-B: `O(k)` per expanded node, not `O(k log k)` per level).
+/// The recursion follows the split, so its depth is `log2(k)` (at most 21
+/// under `MAX_TREE_NODES`).
+struct LevelSums {
+    sums: HashMap<(usize, usize), MerkleSummary>,
+}
+
+impl LevelSums {
+    fn new(children: &[TreeNode], is_list: bool) -> LevelSums {
+        fn fill(
+            children: &[TreeNode],
+            lo: usize,
+            hi: usize,
+            is_list: bool,
+            out: &mut HashMap<(usize, usize), MerkleSummary>,
+        ) -> MerkleSummary {
+            let s = if hi - lo == 1 {
+                merkle_leaf_summary(&children[lo], is_list)
+            } else {
+                let mid = lo + (hi - lo) / 2;
+                let l = fill(children, lo, mid, is_list, out);
+                let r = fill(children, mid, hi, is_list, out);
+                merkle_merge_summary(&l, mid - lo, &r, hi - mid)
+            };
+            out.insert((lo, hi), s);
+            s
+        }
+        let mut sums = HashMap::with_capacity(children.len().saturating_mul(2));
+        if !children.is_empty() {
+            fill(children, 0, children.len(), is_list, &mut sums);
+        }
+        LevelSums { sums }
+    }
+
+    fn get(&self, lo: usize, hi: usize) -> MerkleSummary {
+        self.sums[&(lo, hi)]
+    }
+
+    /// Every child index of `children` that `node_covers` `p`, found by
+    /// descending only into ranges whose bounds meet `p` (a child's bounds
+    /// hold its extent, and a range's bounds hold its children's).
+    fn covering(&self, children: &[TreeNode], p: ByteRange, out: &mut Vec<usize>) {
+        let mut stack = vec![(0usize, children.len())];
+        while let Some((lo, hi)) = stack.pop() {
+            if !meets(self.get(lo, hi).bounds, p) {
+                continue;
+            }
+            if hi - lo == 1 {
+                let c = &children[lo];
+                if node_covers(c.extent, c.bounds, p) {
+                    out.push(lo);
+                }
+                continue;
+            }
+            let mid = lo + (hi - lo) / 2;
+            stack.push((mid, hi));
+            stack.push((lo, mid));
         }
     }
-    count
+}
+
+impl LevelSums {
+    /// The first (or, with `rev`, the last) child index whose child passes
+    /// `test`, descending only into ranges whose bounds pass `keep` (which
+    /// must hold for the bounds of every range above a passing child).
+    fn first_in(
+        &self,
+        children: &[TreeNode],
+        keep: impl Fn((u32, u32)) -> bool,
+        test: impl Fn(&TreeNode) -> bool,
+        rev: bool,
+    ) -> Option<usize> {
+        let mut stack = vec![(0usize, children.len())];
+        while let Some((lo, hi)) = stack.pop() {
+            if !self.get(lo, hi).bounds.is_some_and(&keep) {
+                continue;
+            }
+            if hi - lo == 1 {
+                if test(&children[lo]) {
+                    return Some(lo);
+                }
+                continue;
+            }
+            let mid = lo + (hi - lo) / 2;
+            if rev {
+                stack.push((lo, mid));
+                stack.push((mid, hi));
+            } else {
+                stack.push((mid, hi));
+                stack.push((lo, mid));
+            }
+        }
+        None
+    }
+
+    /// The tree's answer for list place `p` at a list node no child of
+    /// which covers `p` (`locate::find_list_run_in_tree`): the run of
+    /// touched children `(first, last)`, or else the insertion index. Each
+    /// child is read by its own extent first, then its bounds.
+    fn list_answer(&self, children: &[TreeNode], p: ByteRange) -> ListAnswer {
+        let eb = |c: &TreeNode| c.extent.map(RelExtent::bounds).or(c.bounds);
+        let at_or_after = |x: u32| {
+            self.first_in(
+                children,
+                |(_, hi)| hi >= x,
+                |c| eb(c).is_some_and(|(lo, _)| lo >= x),
+                false,
+            )
+        };
+        if p.is_empty() {
+            return ListAnswer { run: None, pos: at_or_after(p.offset) };
+        }
+        let touch = |c: &TreeNode| eb(c).is_some_and(|(lo, hi)| touches_interval(lo, hi, p));
+        let near = |b: (u32, u32)| meets(Some(b), p);
+        match self.first_in(children, near, touch, false) {
+            Some(first) => {
+                let last = self.first_in(children, near, touch, true).unwrap_or(first);
+                ListAnswer { run: Some((first, last)), pos: None }
+            }
+            None => ListAnswer { run: None, pos: at_or_after(p.end()) },
+        }
+    }
+}
+
+/// [`LevelSums::list_answer`]: `run` holds the first and last touched
+/// child, `pos` the insertion index when none is touched (`None`: after
+/// the last child).
+#[derive(Clone, Copy)]
+struct ListAnswer {
+    run: Option<(usize, usize)>,
+    pos: Option<usize>,
+}
+
+/// Whether `p` meets the closed interval of `bounds`: every split predicate
+/// of `build_pruned_spine_node` (covering, touching, list boundary) implies
+/// it, and a range's bounds hold every sub-range's, so a place that does not
+/// meet a range can be dropped for all of its sub-ranges.
+fn meets(bounds: Option<(u32, u32)>, p: ByteRange) -> bool {
+    bounds.is_some_and(|(lo, hi)| lo <= p.end() && p.offset <= hi)
 }
 
 /// Builds the minimal pruned [`SpineNode`] for `root` covering all `places`
-/// (iterative so 5,000-deep chains never overflow the Rust stack).
+/// (iterative so 5,000-deep chains never overflow the Rust stack). Each
+/// expanded node's range summaries are computed once ([`LevelSums`]) and
+/// each half keeps only the places that meet it (SF-B, fix round 2).
 #[allow(clippy::too_many_lines, reason = "iterative stack machine building pruned SpineNode")]
 fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
     // Iterative construction: each `TreeNode` that needs expansion produces a
     // `SpineNode` whose `children` Merkle tree expands only the paths needed
     // to locate every place in `active_places` and authenticate bracketing leaves.
+
+    /// One expanded node's children: their range summaries, the children
+    /// that MUST be expanded to `Leaf` (sorted), and whether any place
+    /// inspects this level (SF2: then `any_unknown` pruned subtrees are
+    /// split so `locate_in_spine` never meets `Pruned { any_unknown: true }`).
+    struct Level<'a> {
+        children: &'a [TreeNode],
+        is_list: bool,
+        inspected: bool,
+        expand: Vec<usize>,
+        sums: LevelSums,
+    }
+
     enum Task<'a> {
         EnterNode(&'a TreeNode, Vec<ByteRange>),
-        FinishNode(&'a TreeNode),
+        FinishNode(&'a TreeNode, usize),
         EnterMerkle {
-            children: &'a [TreeNode],
+            level: usize,
             lo: usize,
             hi: usize,
-            is_list: bool,
             /// Places that descend into a child of this node.
             active: Vec<ByteRange>,
             /// Places that stop at this node (non-list or list) without matching
-            /// Tie Rule 2, so multi-child union bounds must still be split (SF5)
-            /// and `any_unknown` pruned subtrees expanded (SF2).
+            /// Tie Rule 2, so multi-child union bounds must still be split (SF5).
             stop_places: Vec<ByteRange>,
-            /// Child indices that MUST be expanded to `Leaf`.
-            expand_leaves: BTreeSet<usize>,
-            /// List-run places whose boundary falls inside `[lo..hi)`.
-            list_places: Vec<ByteRange>,
+            /// List-run places whose boundary falls inside `[lo..hi)`, with
+            /// the tree's answer for each.
+            list_places: Vec<(ByteRange, ListAnswer)>,
         },
         FinishBranch,
         FinishLeaf,
@@ -470,8 +653,10 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
         Merkle(SpineMerkle),
     }
 
+    let mut levels: Vec<Option<Level<'_>>> = Vec::new();
     let mut tasks = vec![Task::EnterNode(root, places.to_vec())];
     let mut outs: Vec<Out> = Vec::new();
+    let mut covering: Vec<usize> = Vec::new();
 
     while let Some(task) = tasks.pop() {
         match task {
@@ -499,9 +684,12 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
                 //   preventing spurious `SpineTooShallow` on zero-length boundary
                 //   insertions like `g|(1)`, SF5) AND into `list_places` when `n`
                 //   is a list!
-                let mut per_child: BTreeMap<usize, Vec<ByteRange>> = BTreeMap::new();
+                let is_list = n.flags.is_list();
+                let sums = LevelSums::new(&n.children, is_list);
+                let mut descend: Vec<ByteRange> = Vec::new();
+                let mut expand: Vec<usize> = Vec::new();
                 let mut stop_places: Vec<ByteRange> = Vec::new();
-                let mut list_places: Vec<ByteRange> = Vec::new();
+                let mut list_places: Vec<(ByteRange, ListAnswer)> = Vec::new();
 
                 for &p in &active {
                     if n.flags.written()
@@ -512,48 +700,56 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
                         // Stops at `n` by Tie Rule 2.
                         continue;
                     }
-                    let mut covering_idx: Option<usize> = None;
-                    let mut multi = false;
-                    for (i, c) in n.children.iter().enumerate() {
-                        if node_covers(c.extent, c.bounds, p) {
-                            if covering_idx.is_some() {
-                                multi = true;
-                                break;
-                            }
-                            covering_idx = Some(i);
-                        }
-                    }
-                    if multi {
-                        for (i, c) in n.children.iter().enumerate() {
-                            if node_covers(c.extent, c.bounds, p) {
-                                per_child.entry(i).or_default().push(p);
-                            }
-                        }
-                    } else if let Some(idx) = covering_idx {
-                        per_child.entry(idx).or_default().push(p);
-                    } else {
+                    covering.clear();
+                    sums.covering(&n.children, p, &mut covering);
+                    if covering.is_empty() {
                         stop_places.push(p);
-                        if n.flags.is_list() {
-                            list_places.push(p);
+                        if is_list {
+                            // The children that end the tree's run or
+                            // mark its insertion point are expanded to
+                            // `Leaf`s, so `locate_in_spine` reads them
+                            // exactly (WP-185 FR2).
+                            let ans = sums.list_answer(&n.children, p);
+                            if let Some((first, last)) = ans.run {
+                                expand.push(first);
+                                expand.push(last);
+                            }
+                            expand.extend(ans.pos);
+                            list_places.push((p, ans));
                         }
+                    } else {
+                        descend.push(p);
+                        expand.extend_from_slice(&covering);
                     }
                 }
+                descend.sort();
+                descend.dedup();
+                expand.sort_unstable();
+                expand.dedup();
 
-                let expand_leaves: BTreeSet<usize> = per_child.keys().copied().collect();
-
-                tasks.push(Task::FinishNode(n));
-                tasks.push(Task::EnterMerkle {
+                let inspected =
+                    !descend.is_empty() || !stop_places.is_empty() || !list_places.is_empty();
+                let level = levels.len();
+                levels.push(Some(Level {
                     children: &n.children,
+                    is_list,
+                    inspected,
+                    expand,
+                    sums,
+                }));
+                tasks.push(Task::FinishNode(n, level));
+                tasks.push(Task::EnterMerkle {
+                    level,
                     lo: 0,
                     hi: n.children.len(),
-                    is_list: n.flags.is_list(),
-                    active: per_child_encode_places(&per_child),
+                    active: descend,
                     stop_places,
-                    expand_leaves,
                     list_places,
                 });
             }
-            Task::FinishNode(n) => {
+            Task::FinishNode(n, level) => {
+                // Every task of this level has run: free its summaries.
+                levels[level] = None;
                 let Some(Out::Merkle(m)) = outs.pop() else {
                     unreachable!("merkle always pushed before FinishNode");
                 };
@@ -566,33 +762,36 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
                     children: Some(Box::new(m)),
                 }));
             }
-            Task::EnterMerkle {
-                children,
-                lo,
-                hi,
-                is_list,
-                active,
-                stop_places,
-                expand_leaves,
-                list_places,
-            } => {
-                let slice = &children[lo..hi];
-                let count = slice.len();
-                let summary = merkle_summary(slice, is_list);
+            Task::EnterMerkle { level, lo, hi, active, stop_places, list_places } => {
+                let Some(lv) = levels[level].as_ref() else {
+                    unreachable!("a level lives until its FinishNode");
+                };
+                let count = hi - lo;
+                let summary = lv.sums.get(lo, hi);
+                let is_list = lv.is_list;
 
                 // Does any leaf inside `[lo..hi)` need expansion?
-                let has_expanded_leaf = expand_leaves.range(lo..hi).next().is_some();
+                let first = lv.expand.partition_point(|&i| i < lo);
+                let has_expanded_leaf = lv.expand.get(first).is_some_and(|&i| i < hi);
 
                 // SF2: if any place inspects this level and this subtree has
                 // `any_unknown`, split/expand so `locate_in_spine` never hits
                 // a `Pruned { any_unknown: true }` block.
-                let has_any_place =
-                    !active.is_empty() || !stop_places.is_empty() || !list_places.is_empty();
-                let needs_unknown_split = has_any_place && summary.any_unknown;
+                let needs_unknown_split = lv.inspected && summary.any_unknown;
 
                 // Does any `list_place` require splitting `[lo..hi)`?
-                let needs_list_split = list_places.iter().any(|&p| {
+                let needs_list_split = list_places.iter().any(|&(p, ans)| {
                     let Some((b_lo, b_hi)) = summary.bounds else { return false };
+                    // A block that `locate_in_spine` would count touched
+                    // (its bounds overlap `p`) must lie inside the tree's
+                    // run, or it would widen it.
+                    if !p.is_empty()
+                        && b_lo < p.end()
+                        && p.offset < b_hi
+                        && !ans.run.is_some_and(|(first, last)| first <= lo && hi - 1 <= last)
+                    {
+                        return true;
+                    }
                     if p.is_empty() {
                         b_lo < p.offset && p.offset < b_hi
                     } else {
@@ -629,7 +828,7 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
                     && !needs_stop_split
                 {
                     outs.push(Out::Merkle(SpineMerkle::Pruned {
-                        count: count as u32,
+                        count: u32::try_from(count).unwrap_or(u32::MAX),
                         t: summary.t,
                         a: summary.a,
                         bounds: summary.bounds,
@@ -640,7 +839,7 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
 
                 if count == 1 {
                     // Expand this single child node!
-                    let child = &children[lo];
+                    let child = &lv.children[lo];
                     let child_places: Vec<ByteRange> = active
                         .iter()
                         .copied()
@@ -651,27 +850,33 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
                     continue;
                 }
 
+                // Each half keeps only the places that meet its bounds: no
+                // predicate above holds for a place that does not (`meets`).
                 let mid = lo + count / 2;
+                let keep = |v: &[ByteRange], b: Option<(u32, u32)>| -> Vec<ByteRange> {
+                    v.iter().copied().filter(|&p| meets(b, p)).collect()
+                };
+                let keep_list = |v: &[(ByteRange, ListAnswer)], b: Option<(u32, u32)>| {
+                    v.iter().copied().filter(|&(p, _)| meets(b, p)).collect::<Vec<_>>()
+                };
+                let lb = lv.sums.get(lo, mid).bounds;
+                let rb = lv.sums.get(mid, hi).bounds;
                 tasks.push(Task::FinishBranch);
                 tasks.push(Task::EnterMerkle {
-                    children,
+                    level,
                     lo: mid,
                     hi,
-                    is_list,
-                    active: active.clone(),
-                    stop_places: stop_places.clone(),
-                    expand_leaves: expand_leaves.clone(),
-                    list_places: list_places.clone(),
+                    active: keep(&active, rb),
+                    stop_places: keep(&stop_places, rb),
+                    list_places: keep_list(&list_places, rb),
                 });
                 tasks.push(Task::EnterMerkle {
-                    children,
+                    level,
                     lo,
                     hi: mid,
-                    is_list,
-                    active,
-                    stop_places,
-                    expand_leaves,
-                    list_places,
+                    active: keep(&active, lb),
+                    stop_places: keep(&stop_places, lb),
+                    list_places: keep_list(&list_places, lb),
                 });
             }
             Task::FinishLeaf => {
@@ -699,13 +904,6 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
         Some(Out::Node(n)) => n,
         _ => unreachable!("root always produces SpineNode"),
     }
-}
-
-fn per_child_encode_places(per_child: &BTreeMap<usize, Vec<ByteRange>>) -> Vec<ByteRange> {
-    let mut out: Vec<ByteRange> = per_child.values().flatten().copied().collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -758,21 +956,32 @@ pub fn holed_from_spine(
     if site_places.is_empty() {
         return Ok(expected_tree_root);
     }
+    // SF-B: one index for every place, so each `locate` is linear in the
+    // part of the spine it walks.
+    let index = match &spine.body {
+        SpineBody::Pruned(root) => Some(SpineIndex::new(root)),
+        SpineBody::FullTree(_) => None,
+    };
     let mut holes = Vec::with_capacity(site_places.len());
     for &p in site_places {
-        holes.push(locate_in_spine(spine, p)?);
+        holes.push(locate_in_spine_with(spine, p, index.as_ref())?);
     }
     let hole_trie = HoleTrie::from_holes(&holes);
-    match &spine.body {
-        SpineBody::FullTree(root) => holed_tree_node(root, Some(&hole_trie)),
-        SpineBody::Pruned(root) => holed_spine_node(root, Some(&hole_trie)),
+    match (&spine.body, &index) {
+        (SpineBody::FullTree(root), _) => holed_tree_node(root, Some(&hole_trie)),
+        (SpineBody::Pruned(root), Some(index)) => holed_spine_node(root, Some(&hole_trie), index),
+        (SpineBody::Pruned(_), None) => unreachable!("a pruned body has an index"),
     }
 }
 
 /// Iterative holed-digest computation on a [`SpineNode`] (matches
 /// `holed_tree_node` identically for every subset of holes).
 #[allow(clippy::too_many_lines, reason = "iterative stack machine over SpineNode/SpineMerkle")]
-fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Digest, TreeError> {
+fn holed_spine_node(
+    root: &SpineNode,
+    root_trie: Option<&HoleTrie>,
+    index: &SpineIndex,
+) -> Result<Digest, TreeError> {
     enum Task<'a> {
         EnterNode(&'a SpineNode, Option<&'a HoleTrie>),
         FinishNonListNode(&'a SpineNode),
@@ -799,8 +1008,10 @@ fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Di
                 if n.flags.l2r_scalar()
                     && n.child_count == 1
                     && let Some(merkle) = n.children.as_deref()
-                    && let Some(child0) = find_leaf_in_merkle(merkle, 0, 0)
-                    && t.children.get(&0).is_some_and(|c| is_direct_or_paren_hole_spine(child0, c))
+                    && let Some(child0) = find_leaf_in_merkle(merkle, 0, 0, index)
+                    && t.children
+                        .get(&0)
+                        .is_some_and(|c| is_direct_or_paren_hole_spine(child0, c, index))
                 {
                     vals.push(absorbed_l2r_hole(n.expr_info)?);
                     continue;
@@ -820,7 +1031,7 @@ fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Di
                     .ok_or(TreeError::Malformed("missing merkle on non-empty spine node"))?;
 
                 if n.flags.is_list() {
-                    let runs = t.merged_list_runs_for_spine(Some(merkle));
+                    let runs = t.merged_list_runs_for_spine(Some(merkle), index);
                     let mut nested_indices: Vec<u32> = Vec::new();
                     for &idx in t.children.keys() {
                         if !index_in_runs(idx, &runs) && idx < n.child_count {
@@ -829,7 +1040,7 @@ fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Di
                     }
                     tasks.push(Task::FinishListNode(n, runs, nested_indices.clone()));
                     for &idx in nested_indices.iter().rev() {
-                        let child = find_leaf_in_merkle(merkle, 0, idx)
+                        let child = find_leaf_in_merkle(merkle, 0, idx, index)
                             .ok_or(TreeError::SpineTooShallow)?;
                         tasks.push(Task::EnterNode(child, t.children.get(&idx)));
                     }
@@ -850,7 +1061,7 @@ fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Di
             Task::EnterNonListMerkle(m, base, parent_trie) => match m {
                 SpineMerkle::Pruned { count, t, .. } => {
                     if let Some(pt) = parent_trie
-                        && pt.children.range(base..base + *count).next().is_some()
+                        && pt.children.range(base..base.saturating_add(*count)).next().is_some()
                     {
                         return Err(TreeError::SpineTooShallow);
                     }
@@ -866,9 +1077,13 @@ fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Di
                     tasks.push(Task::EnterNode(child, sub));
                 }
                 SpineMerkle::Branch { left, right } => {
-                    let lc = merkle_count(left);
+                    let lc = index.count(left);
                     tasks.push(Task::FinishNonListBranch);
-                    tasks.push(Task::EnterNonListMerkle(right, base + lc, parent_trie));
+                    tasks.push(Task::EnterNonListMerkle(
+                        right,
+                        base.saturating_add(lc),
+                        parent_trie,
+                    ));
                     tasks.push(Task::EnterNonListMerkle(left, base, parent_trie));
                 }
             },
@@ -887,7 +1102,7 @@ fn holed_spine_node(root: &SpineNode, root_trie: Option<&HoleTrie>) -> Result<Di
                 }
                 let merkle =
                     n.children.as_deref().ok_or(TreeError::Malformed("missing list merkle"))?;
-                let product = eval_spine_list_sl2(merkle, n.child_count, &runs, &overrides)?;
+                let product = eval_spine_list_sl2(merkle, n.child_count, &runs, &overrides, index)?;
                 vals.push(list_t_hash(&n.shallow, &product));
             }
         }
@@ -903,16 +1118,17 @@ fn eval_spine_list_sl2(
     n: u32,
     runs: &[(u32, u32)],
     overrides: &BTreeMap<u32, Digest>,
+    index: &SpineIndex,
 ) -> Result<Sl2, TreeError> {
     let hole_m = hole_sl2();
     let mut acc = Sl2::IDENTITY;
     let mut cursor = 0u32;
     for &(s, e) in runs {
-        let seg = eval_spine_list_range(merkle, 0, n, cursor, s.min(n), overrides)?;
+        let seg = eval_spine_list_range(merkle, (0, n), (cursor, s.min(n)), overrides, index)?;
         acc = acc.mul(&seg).mul(&hole_m);
         cursor = e.min(n);
     }
-    let tail = eval_spine_list_range(merkle, 0, n, cursor, n, overrides)?;
+    let tail = eval_spine_list_range(merkle, (0, n), (cursor, n), overrides, index)?;
     Ok(acc.mul(&tail))
 }
 
@@ -920,11 +1136,10 @@ fn eval_spine_list_sl2(
 /// `merkle` covering `[lo..hi)` iteratively (WA7).
 fn eval_spine_list_range(
     root: &SpineMerkle,
-    root_lo: u32,
-    root_hi: u32,
-    root_q_lo: u32,
-    root_q_hi: u32,
+    (root_lo, root_hi): (u32, u32),
+    (root_q_lo, root_q_hi): (u32, u32),
     overrides: &BTreeMap<u32, Digest>,
+    index: &SpineIndex,
 ) -> Result<Sl2, TreeError> {
     if root_q_lo >= root_q_hi {
         return Ok(Sl2::IDENTITY);
@@ -961,7 +1176,7 @@ fn eval_spine_list_range(
                 acc = acc.mul(&Sl2::from_digest(&d));
             }
             SpineMerkle::Branch { left, right } => {
-                let mid = lo + merkle_count(left);
+                let mid = lo.saturating_add(index.count(left));
                 // Push right first so left is popped and multiplied first!
                 if q_hi > mid {
                     stack.push((right, mid, hi, q_lo.max(mid), q_hi));
@@ -1000,26 +1215,32 @@ fn copy_source_from_tree_node(root: &TreeNode, place: ByteRange) -> Result<CopyS
             })
         }
         Hole::ListRun { path, start, end } => {
+            // A run's extent is the union of its children's subtree bounds,
+            // with the list node's macro flag: what a spine can read with its
+            // interior pruned (fix round 2; this read child extents and child
+            // macro flags before, and disagreed with the spine).
             let parent = tree_node_at(root, &path.0).ok_or(TreeError::OutOfBounds)?;
             let mut acc = Sl2::IDENTITY;
             let mut bounds: Option<(u32, u32)> = None;
-            let mut any_macro = false;
             for idx in *start..*end {
                 let c = parent.children.get(idx as usize).ok_or(TreeError::OutOfBounds)?;
                 acc = acc.mul(&Sl2::from_digest(&c.t_digest));
-                if let Some(ext) = c.extent {
-                    bounds = super::merkle::union_bounds(bounds, Some(ext.bounds()));
-                    any_macro |= ext.macro_expanded;
-                }
+                bounds = super::merkle::union_bounds(bounds, c.bounds);
             }
-            let extent = bounds.map(|(lo, hi)| RelExtent {
-                offset: lo,
-                len: hi - lo,
-                macro_expanded: any_macro,
-            });
+            let extent = run_extent(bounds, parent.extent);
             Ok(CopySource { hole, node_digest: run_copy_digest(&acc), extent, expr_info: None })
         }
     }
+}
+
+/// The extent of a list-run copy source: its children's union bounds, with
+/// the list node's macro flag.
+fn run_extent(bounds: Option<(u32, u32)>, parent_extent: Option<RelExtent>) -> Option<RelExtent> {
+    bounds.map(|(lo, hi)| RelExtent {
+        offset: lo,
+        len: hi - lo,
+        macro_expanded: parent_extent.is_some_and(|e| e.macro_expanded),
+    })
 }
 
 /// Verifies `spine` against `(expected_tree_root, expected_auth_root)`, locates
@@ -1031,41 +1252,49 @@ pub fn copy_source_from_spine(
     place: ByteRange,
 ) -> Result<CopySource, TreeError> {
     check(spine, expected_tree_root, expected_auth_root)?;
-    let hole = locate_in_spine(spine, place)?;
     match &spine.body {
-        SpineBody::FullTree(root) => copy_source_from_tree_node(root, place),
-        SpineBody::Pruned(root) => match &hole {
-            Hole::Node { path } => {
-                let node = spine_node_at(root, &path.0).ok_or(TreeError::SpineTooShallow)?;
-                let (t_digest, _, _, _) = recompute_spine_node(node)?;
-                Ok(CopySource {
-                    hole,
-                    node_digest: t_digest,
-                    extent: node.extent,
-                    expr_info: node.expr_info,
-                })
+        SpineBody::FullTree(root) => {
+            locate_in_spine_with(spine, place, None)?;
+            copy_source_from_tree_node(root, place)
+        }
+        SpineBody::Pruned(root) => {
+            let index = SpineIndex::new(root);
+            let hole = locate_in_spine_with(spine, place, Some(&index))?;
+            match &hole {
+                Hole::Node { path } => {
+                    let node =
+                        spine_node_at(root, &path.0, &index).ok_or(TreeError::SpineTooShallow)?;
+                    let (t_digest, _, _, _) = recompute_spine_node(node)?;
+                    Ok(CopySource {
+                        hole,
+                        node_digest: t_digest,
+                        extent: node.extent,
+                        expr_info: node.expr_info,
+                    })
+                }
+                Hole::ListRun { path, start, end } => {
+                    let parent =
+                        spine_node_at(root, &path.0, &index).ok_or(TreeError::SpineTooShallow)?;
+                    let empty = BTreeMap::new();
+                    let span = (0, parent.child_count);
+                    let acc = match parent.children.as_deref() {
+                        Some(m) => eval_spine_list_range(m, span, (*start, *end), &empty, &index)?,
+                        None => Sl2::IDENTITY,
+                    };
+                    let bounds = parent
+                        .children
+                        .as_deref()
+                        .and_then(|m| range_bounds_in_merkle(m, span, (*start, *end), &index));
+                    let extent = run_extent(bounds, parent.extent);
+                    Ok(CopySource {
+                        hole,
+                        node_digest: run_copy_digest(&acc),
+                        extent,
+                        expr_info: None,
+                    })
+                }
             }
-            Hole::ListRun { path, start, end } => {
-                let parent = spine_node_at(root, &path.0).ok_or(TreeError::SpineTooShallow)?;
-                let empty = BTreeMap::new();
-                let acc = match parent.children.as_deref() {
-                    Some(m) => {
-                        eval_spine_list_range(m, 0, parent.child_count, *start, *end, &empty)?
-                    }
-                    None => Sl2::IDENTITY,
-                };
-                let bounds = parent
-                    .children
-                    .as_deref()
-                    .and_then(|m| range_bounds_in_merkle(m, 0, parent.child_count, *start, *end));
-                let extent = bounds.map(|(lo, hi)| RelExtent {
-                    offset: lo,
-                    len: hi - lo,
-                    macro_expanded: parent.extent.is_some_and(|e| e.macro_expanded),
-                });
-                Ok(CopySource { hole, node_digest: run_copy_digest(&acc), extent, expr_info: None })
-            }
-        },
+        }
     }
 }
 
@@ -1077,23 +1306,27 @@ fn tree_node_at<'a>(root: &'a TreeNode, path: &[u32]) -> Option<&'a TreeNode> {
     Some(cur)
 }
 
-fn spine_node_at<'a>(root: &'a SpineNode, path: &[u32]) -> Option<&'a SpineNode> {
+fn spine_node_at<'a>(
+    root: &'a SpineNode,
+    path: &[u32],
+    index: &SpineIndex,
+) -> Option<&'a SpineNode> {
     let mut cur = root;
     for &idx in path {
         let m = cur.children.as_deref()?;
-        cur = find_leaf_in_merkle(m, 0, idx)?;
+        cur = find_leaf_in_merkle(m, 0, idx, index)?;
     }
     Some(cur)
 }
 
 /// Computes the union bounds over `[root_q_lo..root_q_hi)` in `root`
-/// iteratively (WA7).
+/// iteratively (WA7). Only called after `eval_spine_list_range` succeeded on
+/// the same range, so no pruned block straddles it.
 fn range_bounds_in_merkle(
     root: &SpineMerkle,
-    root_lo: u32,
-    root_hi: u32,
-    root_q_lo: u32,
-    root_q_hi: u32,
+    (root_lo, root_hi): (u32, u32),
+    (root_q_lo, root_q_hi): (u32, u32),
+    index: &SpineIndex,
 ) -> Option<(u32, u32)> {
     if root_q_lo >= root_q_hi {
         return None;
@@ -1111,10 +1344,10 @@ fn range_bounds_in_merkle(
                 }
             }
             SpineMerkle::Leaf(node) => {
-                acc = super::merkle::union_bounds(acc, spine_node_bounds(node));
+                acc = super::merkle::union_bounds(acc, index.bounds_of(node));
             }
             SpineMerkle::Branch { left, right } => {
-                let mid = lo + merkle_count(left);
+                let mid = lo.saturating_add(index.count(left));
                 if q_hi > mid {
                     stack.push((right, mid, hi, q_lo.max(mid), q_hi));
                 }
@@ -1126,7 +1359,3 @@ fn range_bounds_in_merkle(
     }
     acc
 }
-
-/// Ensures unused imports are not flagged while keeping `covers_bounds` ready.
-const _: fn(Option<(u32, u32)>, ByteRange) -> bool = covers_bounds;
-const _: fn(&SpineMerkle) -> Option<(u32, u32)> = merkle_bounds;

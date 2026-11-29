@@ -55,104 +55,104 @@ const MERKLE_BRANCH: u8 = 1;
 const MERKLE_LEAF: u8 = 2;
 
 /// Hard decode limit on total nodes / Merkle entries to prevent `DoS` allocations.
-const MAX_DECODE_ITEMS: usize = 2_000_000;
+/// Child reads a `FullTree` head announces count against it before they are
+/// read (MF2, fix round 2).
+pub const MAX_DECODE_ITEMS: usize = 2_000_000;
+
+/// Minimum encoded size of one `TreeNode` (MF2, fix round 2): a `NodeHead`
+/// with no extent and no `expr_info` is `shallow` (32 B), `flags` (1 B), the
+/// extent option tag (1 B) and `child_count` (a `uv`, at least 1 B), so 35 B.
+/// A `FullTree` head announcing `k` children is refused when the bytes left
+/// cannot hold `k` such nodes.
+pub(crate) const MIN_TREE_NODE_BYTES: usize = 35;
+
+/// Minimum encoded size of one place (two `uv`s).
+const MIN_PLACE_BYTES: usize = 2;
+
+/// Encoded size of one entry of the types table (a digest).
+const TYPE_BYTES: usize = 32;
 
 /// Hard decode limit on nesting depth (AST node + Merkle branch levels) so
 /// hostile linear chains cannot trigger pathological depth even under
 /// `MAX_DECODE_ITEMS`. Genuine chains of 20k+ operators remain well below this.
 pub const MAX_DECODE_DEPTH: usize = 65_536;
 
+/// The decode limits: [`Spine::decode`] uses [`LIMITS`]; unit tests pass
+/// small ones to reach each bound with small inputs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    pub depth: usize,
+    pub items: usize,
+}
+
+/// [`MAX_DECODE_DEPTH`] and [`MAX_DECODE_ITEMS`].
+pub(crate) const LIMITS: Limits = Limits { depth: MAX_DECODE_DEPTH, items: MAX_DECODE_ITEMS };
+
 impl Spine {
     /// Encodes this spine in its unique canonical binary form.
     pub fn encode(&self) -> Vec<u8> {
-        let mut enc = Encoder::new();
-        enc.u8(SPINE_WIRE_VERSION);
-
-        // Canonical sorted, deduplicated places.
-        let mut places = self.places.clone();
-        places.sort();
-        places.dedup();
-        enc.count(places.len());
-        for p in &places {
-            enc.uv(u64::from(p.offset)).uv(u64::from(p.len));
-        }
-
-        // Collect canonical sorted, deduplicated expression type table.
-        let mut type_set = BTreeSet::new();
-        match &self.body {
-            SpineBody::Pruned(root) => collect_spine_types(root, &mut type_set),
-            SpineBody::FullTree(root) => collect_tree_types(root, &mut type_set),
-        }
-        let types: Vec<Digest> = type_set.into_iter().collect();
-        enc.count(types.len());
-        for d in &types {
-            enc.digest(d);
-        }
-
-        match &self.body {
-            SpineBody::Pruned(root) => {
-                enc.u8(BODY_PRUNED);
-                encode_spine_node(&mut enc, root, &types);
-            }
-            SpineBody::FullTree(root) => {
-                enc.u8(BODY_FULL_TREE);
-                encode_tree_node(&mut enc, root, &types);
-            }
-        }
-
-        enc.into_bytes()
+        let body = match &self.body {
+            SpineBody::Pruned(root) => BodyRef::Pruned(root),
+            SpineBody::FullTree(root) => BodyRef::FullTree(root),
+        };
+        encode_parts(&self.places, body)
     }
 
     /// Decodes a spine from canonical binary bytes, rejecting any truncation,
     /// trailing garbage, non-canonical ordering, unknown flags, invalid `SL_2`
     /// matrix, or out-of-range type index.
     pub fn decode(bytes: &[u8]) -> Result<Spine, TreeError> {
-        let mut dec = Decoder::new(bytes);
-        let version = dec.u8().map_err(|_| TreeError::Malformed("missing version"))?;
-        if version != SPINE_WIRE_VERSION {
-            return Err(TreeError::Malformed("unsupported spine version"));
-        }
-
-        // Places: strictly ascending.
-        let place_count = dec.count().map_err(|_| TreeError::Malformed("places count"))?;
-        if place_count > MAX_DECODE_ITEMS {
-            return Err(TreeError::Malformed("too many places"));
-        }
-        let mut places = Vec::with_capacity(place_count);
-        for i in 0..place_count {
-            let offset = decode_u32(&mut dec, "place offset")?;
-            let len = decode_u32(&mut dec, "place len")?;
-            let p = ByteRange { offset, len };
-            if i > 0 && places[i - 1] >= p {
-                return Err(TreeError::Malformed("places not strictly ascending"));
-            }
-            places.push(p);
-        }
-
-        // Types table: strictly ascending.
-        let type_count = dec.count().map_err(|_| TreeError::Malformed("types count"))?;
-        if type_count > MAX_DECODE_ITEMS {
-            return Err(TreeError::Malformed("too many types"));
-        }
-        let mut types = Vec::with_capacity(type_count);
-        for i in 0..type_count {
-            let d = dec.digest().map_err(|_| TreeError::Malformed("type digest"))?;
-            if i > 0 && types[i - 1] >= d {
-                return Err(TreeError::Malformed("types table not strictly ascending"));
-            }
-            types.push(d);
-        }
-
-        let kind = dec.u8().map_err(|_| TreeError::Malformed("body kind"))?;
-        let body = match kind {
-            BODY_PRUNED => SpineBody::Pruned(decode_spine_node(&mut dec, &types)?),
-            BODY_FULL_TREE => SpineBody::FullTree(decode_tree_node(&mut dec, &types)?),
-            _ => return Err(TreeError::Malformed("unknown body kind")),
-        };
-
-        dec.finish().map_err(|_| TreeError::Malformed("trailing bytes after spine"))?;
-        Ok(Spine { places, body })
+        decode_limited(bytes, LIMITS)
     }
+}
+
+/// [`Spine::decode`] under `lim`.
+pub(crate) fn decode_limited(bytes: &[u8], lim: Limits) -> Result<Spine, TreeError> {
+    let mut dec = Decoder::new(bytes);
+    let version = dec.u8().map_err(|_| TreeError::Malformed("missing version"))?;
+    if version != SPINE_WIRE_VERSION {
+        return Err(TreeError::Malformed("unsupported spine version"));
+    }
+
+    // Places: strictly ascending.
+    let place_count = dec.count().map_err(|_| TreeError::Malformed("places count"))?;
+    if place_count > lim.items || place_count > dec.remaining() / MIN_PLACE_BYTES {
+        return Err(TreeError::Malformed("too many places"));
+    }
+    let mut places = Vec::with_capacity(place_count);
+    for i in 0..place_count {
+        let offset = decode_u32(&mut dec, "place offset")?;
+        let len = decode_u32(&mut dec, "place len")?;
+        let p = ByteRange { offset, len };
+        if i > 0 && places[i - 1] >= p {
+            return Err(TreeError::Malformed("places not strictly ascending"));
+        }
+        places.push(p);
+    }
+
+    // Types table: strictly ascending.
+    let type_count = dec.count().map_err(|_| TreeError::Malformed("types count"))?;
+    if type_count > lim.items || type_count > dec.remaining() / TYPE_BYTES {
+        return Err(TreeError::Malformed("too many types"));
+    }
+    let mut types = Vec::with_capacity(type_count);
+    for i in 0..type_count {
+        let d = dec.digest().map_err(|_| TreeError::Malformed("type digest"))?;
+        if i > 0 && types[i - 1] >= d {
+            return Err(TreeError::Malformed("types table not strictly ascending"));
+        }
+        types.push(d);
+    }
+
+    let kind = dec.u8().map_err(|_| TreeError::Malformed("body kind"))?;
+    let body = match kind {
+        BODY_PRUNED => SpineBody::Pruned(decode_spine_node(&mut dec, &types, lim)?),
+        BODY_FULL_TREE => SpineBody::FullTree(decode_tree_node(&mut dec, &types, lim)?),
+        _ => return Err(TreeError::Malformed("unknown body kind")),
+    };
+
+    dec.finish().map_err(|_| TreeError::Malformed("trailing bytes after spine"))?;
+    Ok(Spine { places, body })
 }
 
 fn collect_spine_types(root: &SpineNode, set: &mut BTreeSet<Digest>) {
@@ -336,7 +336,11 @@ fn decode_node_head(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<DecodedHe
 }
 
 #[allow(clippy::too_many_lines, reason = "iterative stack machine decoding SpineNode/SpineMerkle")]
-fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNode, TreeError> {
+fn decode_spine_node(
+    dec: &mut Decoder<'_>,
+    types: &[Digest],
+    lim: Limits,
+) -> Result<SpineNode, TreeError> {
     enum Task {
         ReadNode(usize),
         BuildNode(DecodedHead),
@@ -356,11 +360,11 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
     while let Some(task) = tasks.pop() {
         match task {
             Task::ReadNode(depth) => {
-                if depth > MAX_DECODE_DEPTH {
+                if depth > lim.depth {
                     return Err(TreeError::Malformed("spine exceeds max depth"));
                 }
                 items += 1;
-                if items > MAX_DECODE_ITEMS {
+                if items > lim.items {
                     return Err(TreeError::Malformed("spine exceeds max items"));
                 }
                 let head = decode_node_head(dec, types)?;
@@ -393,11 +397,11 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
                 }));
             }
             Task::ReadMerkle(is_list, depth) => {
-                if depth > MAX_DECODE_DEPTH {
+                if depth > lim.depth {
                     return Err(TreeError::Malformed("spine exceeds max depth"));
                 }
                 items += 1;
-                if items > MAX_DECODE_ITEMS {
+                if items > lim.items {
                     return Err(TreeError::Malformed("spine exceeds max items"));
                 }
                 let tag = dec.u8().map_err(|_| TreeError::Malformed("merkle tag"))?;
@@ -481,29 +485,51 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
     }
 }
 
-fn decode_tree_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<TreeNode, TreeError> {
+fn decode_tree_node(
+    dec: &mut Decoder<'_>,
+    types: &[Digest],
+    lim: Limits,
+) -> Result<TreeNode, TreeError> {
+    // MF2 (fix round 2): a head's children are one `Children` task with a
+    // counter, not one task per child, so the task stack is bounded by the
+    // depth; and the announced children count against `MAX_DECODE_ITEMS`
+    // (`pending`) and must fit in the bytes left before anything is pushed.
     enum Task {
         Read(usize),
+        Children { depth: usize, left: usize },
         Build(DecodedHead),
     }
 
     let mut tasks = vec![Task::Read(0)];
     let mut vals: Vec<TreeNode> = Vec::new();
     let mut items = 0usize;
+    let mut pending = 0usize;
 
     while let Some(task) = tasks.pop() {
         match task {
+            Task::Children { depth, left } => {
+                if left > 0 {
+                    tasks.push(Task::Children { depth, left: left - 1 });
+                    pending -= 1;
+                    tasks.push(Task::Read(depth));
+                }
+            }
             Task::Read(depth) => {
-                if depth > MAX_DECODE_DEPTH {
+                if depth > lim.depth {
                     return Err(TreeError::Malformed("full tree exceeds max depth"));
                 }
                 items += 1;
-                if items > MAX_DECODE_ITEMS {
+                if items > lim.items {
                     return Err(TreeError::Malformed("full tree exceeds max items"));
                 }
                 let head = decode_node_head(dec, types)?;
                 let k = head.child_count as usize;
-                if k > MAX_DECODE_ITEMS {
+                // Every announced child not yet read, these included, needs
+                // at least `MIN_TREE_NODE_BYTES` of what is left.
+                if pending.saturating_add(k) > dec.remaining() / MIN_TREE_NODE_BYTES {
+                    return Err(TreeError::Malformed("child count exceeds the bytes left"));
+                }
+                if items + pending + k > lim.items {
                     return Err(TreeError::Malformed("child count exceeds limit"));
                 }
                 if k == 0 {
@@ -515,10 +541,9 @@ fn decode_tree_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<TreeNode,
                         Vec::new(),
                     ));
                 } else {
+                    pending += k;
                     tasks.push(Task::Build(head));
-                    for _ in 0..k {
-                        tasks.push(Task::Read(depth + 1));
-                    }
+                    tasks.push(Task::Children { depth: depth + 1, left: k });
                 }
             }
             Task::Build(head) => {
@@ -543,4 +568,118 @@ fn decode_tree_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<TreeNode,
         Some(n) if vals.is_empty() => Ok(n),
         _ => Err(TreeError::Malformed("unexpected tree decode state")),
     }
+}
+
+/// What [`Spine::decode`] would count for a body: the deepest `depth` it
+/// checks against [`MAX_DECODE_DEPTH`] and the `items` it checks against
+/// [`MAX_DECODE_ITEMS`]. [`super::spine::spine`] uses it so it never emits a
+/// spine its own decoder refuses (SF-A, fix round 2). Iterative.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DecodeCost {
+    pub depth: usize,
+    pub items: usize,
+}
+
+impl DecodeCost {
+    pub(crate) const fn fits(self) -> bool {
+        self.depth <= MAX_DECODE_DEPTH && self.items <= MAX_DECODE_ITEMS
+    }
+}
+
+/// [`DecodeCost`] of a pruned body, counted as `decode_spine_node` counts:
+/// a node at depth `d` reads its Merkle at `d + 1`; a `Branch` at `d` reads
+/// both halves at `d + 1`; a `Leaf` at `d` reads its node at `d + 1`.
+pub(crate) fn pruned_decode_cost(root: &SpineNode) -> DecodeCost {
+    enum Item<'a> {
+        Node(&'a SpineNode, usize),
+        Merkle(&'a SpineMerkle, usize),
+    }
+    let mut cost = DecodeCost { depth: 0, items: 0 };
+    let mut stack = vec![Item::Node(root, 0)];
+    while let Some(item) = stack.pop() {
+        cost.items += 1;
+        match item {
+            Item::Node(n, d) => {
+                cost.depth = cost.depth.max(d);
+                if let Some(m) = n.children.as_deref() {
+                    stack.push(Item::Merkle(m, d + 1));
+                }
+            }
+            Item::Merkle(m, d) => {
+                cost.depth = cost.depth.max(d);
+                match m {
+                    SpineMerkle::Pruned { .. } => {}
+                    SpineMerkle::Branch { left, right } => {
+                        stack.push(Item::Merkle(left, d + 1));
+                        stack.push(Item::Merkle(right, d + 1));
+                    }
+                    SpineMerkle::Leaf(c) => stack.push(Item::Node(c, d + 1)),
+                }
+            }
+        }
+    }
+    cost
+}
+
+/// [`DecodeCost`] of a full-tree body: one item per node, a child one level
+/// below its parent.
+pub(crate) fn tree_decode_cost(root: &TreeNode) -> DecodeCost {
+    let mut cost = DecodeCost { depth: 0, items: 0 };
+    let mut stack = vec![(root, 0usize)];
+    while let Some((n, d)) = stack.pop() {
+        cost.items += 1;
+        cost.depth = cost.depth.max(d);
+        for c in &n.children {
+            stack.push((c, d + 1));
+        }
+    }
+    cost
+}
+
+/// The body of a spine by reference, so a full tree can be encoded (and
+/// measured) in place without cloning it (MF3, fix round 2).
+#[derive(Clone, Copy)]
+pub(crate) enum BodyRef<'a> {
+    Pruned(&'a SpineNode),
+    FullTree(&'a TreeNode),
+}
+
+/// Encodes `places` and `body` in the canonical form of [`Spine::encode`].
+pub(crate) fn encode_parts(places: &[ByteRange], body: BodyRef<'_>) -> Vec<u8> {
+    let mut enc = Encoder::new();
+    enc.u8(SPINE_WIRE_VERSION);
+
+    // Canonical sorted, deduplicated places.
+    let mut places = places.to_vec();
+    places.sort();
+    places.dedup();
+    enc.count(places.len());
+    for p in &places {
+        enc.uv(u64::from(p.offset)).uv(u64::from(p.len));
+    }
+
+    // Collect canonical sorted, deduplicated expression type table.
+    let mut type_set = BTreeSet::new();
+    match body {
+        BodyRef::Pruned(root) => collect_spine_types(root, &mut type_set),
+        BodyRef::FullTree(root) => collect_tree_types(root, &mut type_set),
+    }
+    let types: Vec<Digest> = type_set.into_iter().collect();
+    enc.count(types.len());
+    for d in &types {
+        enc.digest(d);
+    }
+
+    match body {
+        BodyRef::Pruned(root) => {
+            enc.u8(BODY_PRUNED);
+            encode_spine_node(&mut enc, root, &types);
+        }
+        BodyRef::FullTree(root) => {
+            enc.u8(BODY_FULL_TREE);
+            encode_tree_node(&mut enc, root, &types);
+        }
+    }
+
+    enc.into_bytes()
 }

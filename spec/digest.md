@@ -2908,7 +2908,7 @@ onto that node's own shallow stream.
 | Entity digest area | Fields attributed to shallow stream `s(n)` | Owning node `n` & children |
 |---|---|---|
 | **Shallow domain prefix** | 1-byte domain tag (`1` Decl, `2` Stmt, `3` Expr, `4..11` synthetic list/root/init-run/placeholder) + kind code | Every node `n` |
-| **Function / Method / Ctor / Dtor / Conv** (`decl_func.rs`) | `DeclFlags`, `FnStorage`, `FnSpec`, linkage, `ConstexprKind`, `Defaulted`, `inline`/`virtual`/`pure`/`final`/`override`/`deleted`/`explicit`, return type, `ExcSpec`, template head/args, attributes, cold decl data (`lexical_ctx` on entity root), `own_spelling` | Decl node; children: synthetic `ParamList` (list of `Param` decls, extent covering `(...)`), optional `CtorInitList` (list of `CtorInit` nodes, each covering `m(...)`), optional trailing `RequiresClause` `Expr`, optional body `Stmt` |
+| **Function / Method / Ctor / Dtor / Conv** (`decl_func.rs`) | `DeclFlags`, `FnStorage`, `FnSpec`, linkage, `ConstexprKind`, `Defaulted`, `inline`/`virtual`/`pure`/`final`/`override`/`deleted`/`explicit`, return type, `ExcSpec`, template head/args, attributes, cold decl data (`lexical_ctx` on every declaration node), `own_spelling` | Decl node; children: synthetic `ParamList` (list of `Param` decls, extent covering `(...)`), optional `CtorInitList` (list of `CtorInit` nodes, each covering `m(...)`), optional trailing `RequiresClause` `Expr`, optional body `Stmt` |
 | **Variable / Field / Param / Binding / Enumerator** (`decl.rs`) | `DeclFlags`, storage/TLS/spec, `ConstexprKind`, `InitStyle`, declared `QualType`, bitfield width flag, alignment/attributes (including `attrs::own_attrs` and own `default_arg` on block-scope function declaration parameters), evaluated `ConstValue` (when read in entity mode), cold decl data, `own_spelling` | Decl node; children: optional bitfield/default/initialiser `Expr` |
 | **Record / Class / Struct / Union / Enum** (`decl_class.rs`) | `DeclFlags`, `TagKind`, `DefinitionBits`, complete flag, base specs (virtual/access/base type), underlying enum type, scoped flag, attributes, cold decl data (`friends`, `record_pack`), `own_spelling`; named local classes/enums push onto `local.scopes` for `__func__`/`__PRETTY_FUNCTION__`/`__builtin_FUNCTION()` | Decl node (list); children: non-implicit member `Decl`s (and for lambda closures, capture init `Expr`s and call operator / call-operator template) / enumerators |
 | **Typedef / TypeAlias / Namespace / Using / Friend / StaticAssert / Template / Concept / Guide** (`decl_scope.rs`, `decl_templ.rs`) | `DeclFlags`, underlying/aliased `QualType` or target `Ref` / `Nns`, `FriendKind`/`FriendTarget`, template parameter list & `default_giver` defaults from later redeclarations, attributes, cold decl data, `own_spelling` | Decl node; children: template parameters, requires clause `Expr`, pattern `Decl`, concept constraint `Expr`, static_assert condition & message `Expr` |
@@ -2925,12 +2925,18 @@ owning root/parameter node in `t(n)` so `differ` corpus attribution holds
 with zero misses:
 - **Friends (`ColdDeclData::friends`, `FriendTarget`):** attributed to the
   befriending class definition via `decl_scope::class_definition`, while the
-  befriended entity records the befriending class in its root `lexical_ctx`;
-  verify also compares every unedited entity's full flat digest.
-- **Lexical contexts (`ColdDeclData::lexical_ctx`):** written on the entity
-  root via `decl_scope::lexical`, catching added friend declarations,
-  out-of-line member definitions moved to another namespace, and block-scope
-  redeclarations; verify also compares full flat digests for unedited entities.
+  befriended entity records the befriending class in its declaration node's
+  `lexical_ctx`; verify also compares every unedited entity's full flat digest.
+- **Lexical contexts (`ColdDeclData::lexical_ctx`):** written via
+  `decl_scope::lexical` on **every declaration node** (the entity root and
+  every declaration inside it: members, a template's pattern, parameters),
+  as the flat stream writes it in every declaration's stream, catching added
+  friend declarations, out-of-line member definitions moved to another
+  namespace, and block-scope redeclarations. A friend redeclaration of a
+  function template is in the redeclaration chain of the template's
+  **pattern**, not of the template, so it is caught on the pattern node
+  (WP-185 FR2: on the root only, it was missed). Verify also compares full
+  flat digests for unedited entities.
 - **Template parameter defaults from later redeclarations (`TemplateTables::defaults`):**
   resolved via `templ::default_giver` onto the template parameter node in `t(n)`
   and checked in the flat template unit digest.
@@ -2940,6 +2946,15 @@ with zero misses:
   declared function entity records the enclosing function in its root
   `lexical_ctx`; verify checks both the caller's holed tree digest and the
   callee's full digest.
+
+**`noexcept(expr)` and `explicit(expr)`.** As in the flat digest, a
+computed exception specification is **value-based**: `noexcept(e)` writes
+the evaluated specification (`ExcSpec`) into the declaration's shallow
+stream and has no child, so `noexcept(sizeof(int) == 4)` and
+`noexcept(sizeof(char) == 1)` hash equal. `explicit(e)` is
+**expression-based**: the expression is a child of the declaration node
+(`ColdDeclData::explicit_expr`), so two different expressions of the same
+value hash differently.
 
 The only digest outputs that remain outside `t(n)` are the separate `names`
 digest of §9 (predefined/source-location string values compared across units
@@ -2956,17 +2971,31 @@ Every node `n` carries:
   entity's first byte (`base_offset` in `base_file`). For a macro-expanded
   written node whose spelling lies in a macro body, `extent` is the written
   macro invocation or argument span and `macro_expanded = true`. Instantiated
-  template nodes carry their pattern node's extent (Kiln KS9). When Kiln's
-  `decl_extents` table is enabled (`FrontEndOptions::decl_extents` /
-  `-fkiln-decl-extents`, available at the current pin), `VarDecl` and `ParmVar`
-  nodes use `Ast::decl_extent(d).full` so decl-specifiers are covered (e.g.
-  `int e` in range-`for`, `int q = k` in `if`/`switch`);
+  template nodes carry their pattern node's extent (Kiln KS9). The entity's
+  first byte and every declaration's extent come from Kiln's `decl_extents`
+  table (`FrontEndOptions::decl_extents` / `-fkiln-decl-extents`):
+  `Ast::decl_extent(d).full` runs from a leading attribute or `template`
+  through the decl-specifiers, so they are covered (e.g. `int e` in
+  range-`for`, `int q = k` in `if`/`switch`). **A tree is defined only over
+  an AST that has the table** (WP-185 FR2, SF-C): without it every
+  `entity_tree` and `definition_tree` is indeterminate with cause
+  `Unaccounted("tree/no-decl-extents")` (§15.6), so `t` and `a` never depend
+  on the parse option. (Without the table the base falls back to the name
+  and the extents before it are lost; Kiln records no table-independent
+  declaration start for every declaration.)
 - `expr_info: opt<(ty: digest, value_category: u8)>` present iff
   `flags.IS_EXPR == 1` (`0 = LValue`, `1 = XValue`, `2 = PrValue`).
 
 Each subtree also tracks `bounds: opt<(lo: uv, hi: uv)>` (the union of the
 node's own extent and all descendants' extents) and `any_unknown: bool`
-(whether any written node in the subtree lacks a file extent).
+(whether any written node in the subtree lacks a file extent). Neither is on
+the wire for a node: both are **derived** from the node's `extent`, `flags`
+and its children's summary,
+`bounds(n) = extent(n) ∪ children_bounds(n)` and
+`any_unknown(n) = children_any_unknown(n) || (WRITTEN && extent == None)`,
+where `children_bounds` and `children_any_unknown` are the union and the
+disjunction over the children (`None` and `false` without children; the
+child's own for a transparent paren).
 
 The authentication digest `a(n)` is defined bottom-up and commits to every
 subtree's `t`-summary (`MerkleT`: either a 32-byte `Hash` for non-list parents
@@ -2979,16 +3008,34 @@ digest, `bounds`, `any_unknown`, and leaf `count`:
   `a_merkle(L, R) = H("slip.auth.merkle.v1", enc_merkle_t(L.t), enc_merkle_t(R.t), L.a, R.a, L.bounds, R.bounds, L.any_unknown, R.any_unknown, L.count, R.count)`.
 - Empty children: `a_empty = H("slip.auth.empty.v1", "")`.
 - Node:
-  `a(n) = H("slip.auth.node.v1", s(n), flags, extent, expr_info, child_count, a_children)`.
+  `a(n) = H("slip.auth.node.v1", s(n), flags, extent, expr_info, child_count, children_bounds, children_any_unknown, a_children)`,
+  where `a_children` is `a_empty`, the children's Merkle root `a`, or for a
+  transparent paren `a_leaf(c_0)`.
 
 Because `SL_2(F_p)` multiplication in `t(n)` is associative, checking `t_root`
 and `a_root` without binding each pruned block's `t`-summary in `a_leaf` /
 `a_merkle` would allow rewriting two or more pruned blocks while preserving
 their matrix product. Committing `enc_merkle_t` inside `a_leaf` and `a_merkle`
 binds every pruned block's exact `t`-summary under collision-resistant BLAKE3
-all the way to `a_root`, so a spine cannot forge any pruned sibling's `t`
-summary, extent, `bounds`, `any_unknown`, `count`, `flags`, `expr_info`, or
-shallow properties without breaking `a_root` or `t_root`.
+all the way to `a_root`.
+
+**Where every field is committed.** A pruned block under a `Branch` has its
+`t`, `a`, `bounds`, `any_unknown` and `count` committed by the parent
+`a_merkle`. A pruned block that is a node's **whole** children (no `Branch`
+above it) has no `a_merkle` above it: its `a` is `a_children`, its `count`
+is `child_count`, its `t` enters `t(n)`, and its `bounds` and `any_unknown`
+are `children_bounds` and `children_any_unknown`, committed in `a(n)` (WP-185
+FR2, MF1; before that nothing bound them, and a spine could set them to
+`None` / `false` and stop `locate_in_spine` above a child it hides). The
+root's own `bounds` and `any_unknown` are derived (above) from fields `a_root`
+commits. `check` (pruned and `FullTree`), the `FullTree` cache check and the
+decoder's `FullTree` rebuild compute `a(n)` with the same inputs. So a spine
+cannot change any pruned block's `t`, `a`, `bounds`, `any_unknown` or
+`count`, nor any expanded node's `shallow`, `flags`, `extent`, `expr_info` or
+`child_count`, without breaking `a_root` or `t_root`; the Merkle shape is
+fixed by the counts (`check` refuses a split other than `mid = lo + (hi - lo) / 2`).
+`spine.places` is not committed (§15.6); the types table only spells each
+`expr_info.ty`, which `a(n)` commits.
 
 ### 15.4 Holed digest `holed(entity, holes)`
 
@@ -3012,6 +3059,13 @@ insertion gap).
   parent's `SL_2(F_p)` product is `M(prefix) · M_hole · M(suffix)`. Because
   `M_hole` does not depend on `end - start`, inserting, deleting, or replacing
   any number of list elements hashes identically.
+- **Overlapping or touching runs** in one list are **merged** first: a
+  `Hole::Node` on a list child that is not an expression counts as the run
+  `[i..i+1)`; the runs are sorted, and each run that starts at or before the
+  end of the one before it joins it (`[1..3)` and `[2..5)`, or `[1..3)` and
+  `[3..5)`, give the digest of `[1..5)`; a gap `[3..3)` after `[1..3)` is
+  absorbed). Each merged run is one `M_hole`. Any other hole at an index
+  inside a merged run is absorbed by it.
 
 ### 15.5 Finding a hole: `locate(tree or spine, range)`
 
@@ -3062,6 +3116,14 @@ Given a relative `ByteRange { offset, len }`:
    overlaps `range`, or on a non-list parent a multi-leaf pruned subtree's
    `bounds` overlaps a non-empty sub-range), `locate_in_spine` refuses with
    `TreeError::SpineTooShallow` rather than stopping at the parent.
+   **List-run ends (WP-185 FR2).** Rule D reads each child's **own**
+   extent (or, without one, its bounds); a pruned block has only its
+   subtree's bounds, and a many-leaf block's first and last bounded leaves
+   may lie anywhere inside it. So in a spine a run's first and last children
+   must be expanded (`Leaf`), and an insertion index must come from a
+   `Leaf` or a count-1 pruned block (whose bounds are that child's);
+   otherwise `locate_in_spine` refuses with `SpineTooShallow`. `spine()`
+   expands exactly those children.
 
 ### 15.6 The spine, canonical wire format, and tree fallback
 
@@ -3072,14 +3134,21 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   `holed`, `holed_at_places`, `spine`, and `copy_source_from_tree` all return
   `Err(TreeError::Indeterminate(cause))`. The root node also carries
   `NodeFlags::INDETERMINATE` (committed into `a_root`), so `check`,
-  `holed_from_spine`, and `copy_source_from_spine` refuse even a manually
-  constructed spine for an indeterminate tree.
+  `holed_from_spine`, `copy_source_from_spine` and `locate_in_spine` (WP-185
+  FR2, SF-D) refuse even a manually constructed spine for an indeterminate
+  tree. A tree over an AST without Kiln's `decl_extents` table is
+  indeterminate (`Unaccounted("tree/no-decl-extents")`, §15.3).
 - Along each path to a place, every ancestor node is expanded; at each level
   the balanced binary Merkle tree expands any subtree whose authenticated
   `bounds` covers an active or stopping place, has `any_unknown == true`, or
   brackets a terminal list run, replacing all other subtrees with
-  `SpineMerkle::Pruned`. A block of `N` statements therefore needs at most
+  `SpineMerkle::Pruned`; in a list, the first and last children of a
+  place's run and the child at its insertion index are expanded to `Leaf`s
+  (§15.5). A block of `N` statements therefore needs at most
   `ceil(log2 N)` sibling pairs per site (at most 14 for `N = 10 000`).
+  Building is linear in the expanded nodes' children: each level's Merkle
+  summaries are computed once (`O(k)` for `k` children), not once per
+  split.
 - **Exact tree fallback:** `spine` stores `SpineBody::FullTree(tree.root)` if
   and only if its canonical encoded byte length is `<=` the canonical encoded
   byte length of `SpineBody::Pruned` (skipping `FullTree` serialisation only
@@ -3087,6 +3156,16 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   least 35 bytes). Every operation (`check`, `locate_in_spine`,
   `holed_from_spine`, `copy_source_from_spine`, `encode`, `decode`) accepts
   both variants transparently.
+- **Never a spine its own decoder refuses (WP-185 FR2, SF-A):** a body is a
+  candidate only if it is within the decode limits below (depth and items,
+  counted as `decode` counts them). If the pruned body is not, `spine`
+  stores the full tree; if neither is, `spine` returns
+  `TreeError::SpineLimit("entity tree deeper than MAX_DECODE_DEPTH")` or
+  `SpineLimit("entity tree has more nodes than MAX_DECODE_ITEMS")` (and
+  `SpineLimit("more places than MAX_DECODE_ITEMS")` for the places). A pruned
+  chain is deeper than its tree (a node, its Merkle branches and a `Leaf` per
+  level), so a deep honest entity falls back to the full tree before its
+  tree reaches the limit.
 - **Content key and `places` authentication:**
   `spine_key(t_root, a_root, places) = H("slip.spine.key.v1", t_root, a_root, sorted_dedup(places))`.
   Two observers that produce the same entity roots and the same set of places
@@ -3140,11 +3219,31 @@ TreeNode    := NodeHead, child_count × TreeNode (pre-order)
 
 `Spine::decode` is iterative (explicit heap stack), enforces strict ascending
 order on `places` and `types`, checks `lo <= hi`, `count > 0`, `SL_2` canonical
-range and `det == 1 (mod p)`, known flags, type index bounds, a total item
-ceiling (`2 000 000`), a nesting depth ceiling (`MAX_DECODE_DEPTH = 65 536`),
-and zero trailing bytes. `Drop`, `check`, `locate_in_spine`,
-`holed_from_spine`, and `copy_source_from_spine` are iterative over node/spine
-chains so untrusted input cannot overflow the call stack.
+range and `det == 1 (mod p)`, known flags, type index bounds, and zero
+trailing bytes, and bounds every count, length and depth before it reserves
+anything for it (WP-185 FR2, MF2):
+
+| Bound | Rule |
+|---|---|
+| depth | an item at decode depth `> MAX_DECODE_DEPTH = 65 536` is refused. Pruned body: a node at `d`, its Merkle at `d + 1`, each `Branch` half one deeper, a `Leaf`'s node one deeper than the `Leaf`. `FullTree`: the root at `0`, a child one deeper than its parent |
+| items | at most `MAX_DECODE_ITEMS = 2 000 000` nodes and Merkle entries are read |
+| places count | `<= MAX_DECODE_ITEMS` and `<=` bytes left `/ 2` (a place is at least 2 B) |
+| types count | `<= MAX_DECODE_ITEMS` and `<=` bytes left `/ 32` |
+| `FullTree` child count `k` | with `pending` children announced and not yet read: `pending + k <=` bytes left `/ 35` (a `TreeNode` is at least 35 B: shallow 32, flags 1, extent tag 1, child count 1; `expr_info` only with `IS_EXPR`), and `read + pending + k <= MAX_DECODE_ITEMS`, both checked at the head before anything is pushed; the children of a head are one counter, not `k` tasks |
+| Pruned-body child count, `Pruned` count | reserve nothing; `check` requires each node's `child_count` to equal its Merkle's leaf count, and each `Branch` to split its count at `mid` |
+| `uv` values | an offset, length, bound, count or type index above `u32::MAX` is refused |
+
+So a 41 B input claiming two million children is refused at its first head.
+
+Every function over a tree or a spine is iterative or recursive only along
+a balanced split (at most `log2` of the children, under 32 frames): `Drop`,
+`Clone`, `PartialEq` and `Debug` of `TreeNode`, `SpineNode` and
+`SpineMerkle` (hand-written; `Debug` prints a node's own fields and its
+number of children), the hole trie's `Drop`, `decode`, `encode`, `check`,
+`locate_in_tree`, `locate_in_spine`, `holed`, `holed_from_spine`,
+`copy_source_from_spine` and `spine` (which clones nothing per level). Untrusted
+input therefore cannot overflow the call stack, and an honest tree of
+`MAX_DECODE_DEPTH` levels is processed on an 8 MiB thread (WP-185 FR2, MF3).
 
 ## Tests
 

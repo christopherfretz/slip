@@ -188,6 +188,10 @@ pub enum TreeError {
     Malformed(&'static str),
     /// Entity tree is indeterminate or exceeded structural bounds.
     Indeterminate(Cause),
+    /// `spine` cannot emit a spine that [`Spine::decode`] accepts: both the
+    /// pruned form and the full tree exceed a decode limit (SF-A). The text
+    /// names the limit.
+    SpineLimit(&'static str),
 }
 
 impl std::fmt::Display for TreeError {
@@ -200,6 +204,7 @@ impl std::fmt::Display for TreeError {
             TreeError::AuthRootMismatch => f.write_str("spine authentication root mismatch"),
             TreeError::Malformed(why) => write!(f, "malformed spine: {why}"),
             TreeError::Indeterminate(c) => write!(f, "indeterminate entity tree: {c}"),
+            TreeError::SpineLimit(why) => write!(f, "no decodable spine: {why}"),
         }
     }
 }
@@ -226,7 +231,11 @@ pub enum MerkleT {
 
 /// One node of an authenticated entity tree (in-memory, also stored in
 /// `SpineBody::FullTree`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Clone`, `PartialEq`, `Debug` and `Drop` are written by hand and are
+/// iterative (MF3, fix round 2): the derived ones recurse once per level and
+/// overflow the stack on deep honest trees. `Debug` prints this node's own
+/// fields and the number of children, not the subtree.
 pub struct TreeNode {
     /// Hash of this node's shallow properties (`H("slip.tree.shallow.v1", ...)`).
     pub shallow: Digest,
@@ -268,7 +277,9 @@ pub struct EntityTree {
 }
 
 /// One expanded node in a pruned spine.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Clone`, `PartialEq`, `Debug` and `Drop` are hand-written and iterative
+/// (see [`TreeNode`]).
 pub struct SpineNode {
     pub shallow: Digest,
     pub flags: NodeFlags,
@@ -279,7 +290,9 @@ pub struct SpineNode {
 }
 
 /// A pruned balanced binary Merkle tree over a node's children `[lo..hi)`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Clone`, `PartialEq`, `Debug` and `Drop` are hand-written and iterative
+/// (see [`TreeNode`]).
 pub enum SpineMerkle {
     /// Pruned subtree covering `count` leaves (`count >= 1`).
     Pruned { count: u32, t: MerkleT, a: Digest, bounds: Option<(u32, u32)>, any_unknown: bool },
@@ -332,6 +345,307 @@ impl Drop for SpineMerkle {
         drain_spine_merkle_children(self, &mut stack);
         while let Some(mut m) = stack.pop() {
             drain_spine_merkle_children(&mut m, &mut stack);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Iterative Clone / PartialEq / Debug (MF3, fix round 2). The derived forms
+// recurse once per tree level; these use an explicit heap stack.
+
+impl TreeNode {
+    /// A copy of this node's own fields with `children` given.
+    fn with_children(&self, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode {
+            shallow: self.shallow,
+            flags: self.flags,
+            extent: self.extent,
+            expr_info: self.expr_info,
+            children,
+            t_digest: self.t_digest,
+            a_digest: self.a_digest,
+            bounds: self.bounds,
+            any_unknown: self.any_unknown,
+        }
+    }
+
+    fn own_fields_eq(&self, other: &TreeNode) -> bool {
+        self.shallow == other.shallow
+            && self.flags == other.flags
+            && self.extent == other.extent
+            && self.expr_info == other.expr_info
+            && self.children.len() == other.children.len()
+            && self.t_digest == other.t_digest
+            && self.a_digest == other.a_digest
+            && self.bounds == other.bounds
+            && self.any_unknown == other.any_unknown
+    }
+}
+
+impl Clone for TreeNode {
+    fn clone(&self) -> TreeNode {
+        struct Frame<'a> {
+            src: &'a TreeNode,
+            next: usize,
+            kids: Vec<TreeNode>,
+        }
+        let mut stack =
+            vec![Frame { src: self, next: 0, kids: Vec::with_capacity(self.children.len()) }];
+        loop {
+            let top = stack.last_mut().expect("clone stack non-empty");
+            let src = top.src;
+            if top.next < src.children.len() {
+                let c = &src.children[top.next];
+                top.next += 1;
+                stack.push(Frame { src: c, next: 0, kids: Vec::with_capacity(c.children.len()) });
+                continue;
+            }
+            let f = stack.pop().expect("clone stack non-empty");
+            let node = f.src.with_children(f.kids);
+            match stack.last_mut() {
+                Some(parent) => parent.kids.push(node),
+                None => return node,
+            }
+        }
+    }
+}
+
+impl PartialEq for TreeNode {
+    fn eq(&self, other: &TreeNode) -> bool {
+        let mut stack = vec![(self, other)];
+        while let Some((a, b)) = stack.pop() {
+            if !a.own_fields_eq(b) {
+                return false;
+            }
+            stack.extend(a.children.iter().zip(&b.children));
+        }
+        true
+    }
+}
+
+impl Eq for TreeNode {}
+
+impl std::fmt::Debug for TreeNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TreeNode")
+            .field("shallow", &self.shallow)
+            .field("flags", &self.flags)
+            .field("extent", &self.extent)
+            .field("expr_info", &self.expr_info)
+            .field("children", &format_args!("[{} children]", self.children.len()))
+            .field("t_digest", &self.t_digest)
+            .field("a_digest", &self.a_digest)
+            .field("bounds", &self.bounds)
+            .field("any_unknown", &self.any_unknown)
+            .finish()
+    }
+}
+
+impl SpineNode {
+    fn own_fields_eq(&self, other: &SpineNode) -> bool {
+        self.shallow == other.shallow
+            && self.flags == other.flags
+            && self.extent == other.extent
+            && self.expr_info == other.expr_info
+            && self.child_count == other.child_count
+            && self.children.is_some() == other.children.is_some()
+    }
+}
+
+/// One side of an iterative walk over a spine: a node or a Merkle entry.
+#[derive(Clone, Copy)]
+enum SpineRef<'a> {
+    Node(&'a SpineNode),
+    Merkle(&'a SpineMerkle),
+}
+
+/// Iterative deep copy of the spine part rooted at `root`.
+fn clone_spine_part(root: SpineRef<'_>) -> SpineOwned {
+    enum Task<'a> {
+        Enter(SpineRef<'a>),
+        FinishNode(&'a SpineNode),
+        FinishBranch,
+        FinishLeaf,
+    }
+    let mut tasks = vec![Task::Enter(root)];
+    let mut outs: Vec<SpineOwned> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Enter(SpineRef::Node(n)) => {
+                tasks.push(Task::FinishNode(n));
+                if let Some(m) = n.children.as_deref() {
+                    tasks.push(Task::Enter(SpineRef::Merkle(m)));
+                }
+            }
+            Task::Enter(SpineRef::Merkle(m)) => match m {
+                SpineMerkle::Pruned { count, t, a, bounds, any_unknown } => {
+                    outs.push(SpineOwned::Merkle(SpineMerkle::Pruned {
+                        count: *count,
+                        t: *t,
+                        a: *a,
+                        bounds: *bounds,
+                        any_unknown: *any_unknown,
+                    }));
+                }
+                SpineMerkle::Branch { left, right } => {
+                    tasks.push(Task::FinishBranch);
+                    tasks.push(Task::Enter(SpineRef::Merkle(right)));
+                    tasks.push(Task::Enter(SpineRef::Merkle(left)));
+                }
+                SpineMerkle::Leaf(c) => {
+                    tasks.push(Task::FinishLeaf);
+                    tasks.push(Task::Enter(SpineRef::Node(c)));
+                }
+            },
+            Task::FinishNode(n) => {
+                let children = if n.children.is_some() {
+                    let Some(SpineOwned::Merkle(m)) = outs.pop() else {
+                        unreachable!("clone: merkle pushed before its node finishes")
+                    };
+                    Some(Box::new(m))
+                } else {
+                    None
+                };
+                outs.push(SpineOwned::Node(SpineNode {
+                    shallow: n.shallow,
+                    flags: n.flags,
+                    extent: n.extent,
+                    expr_info: n.expr_info,
+                    child_count: n.child_count,
+                    children,
+                }));
+            }
+            Task::FinishBranch => {
+                let Some(SpineOwned::Merkle(right)) = outs.pop() else {
+                    unreachable!("clone: right branch pushed")
+                };
+                let Some(SpineOwned::Merkle(left)) = outs.pop() else {
+                    unreachable!("clone: left branch pushed")
+                };
+                outs.push(SpineOwned::Merkle(SpineMerkle::Branch {
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }));
+            }
+            Task::FinishLeaf => {
+                let Some(SpineOwned::Node(n)) = outs.pop() else {
+                    unreachable!("clone: leaf node pushed")
+                };
+                outs.push(SpineOwned::Merkle(SpineMerkle::Leaf(Box::new(n))));
+            }
+        }
+    }
+    outs.pop().expect("clone yields one value")
+}
+
+enum SpineOwned {
+    Node(SpineNode),
+    Merkle(SpineMerkle),
+}
+
+/// Iterative structural equality of two spine parts.
+fn spine_parts_eq(a: SpineRef<'_>, b: SpineRef<'_>) -> bool {
+    let mut stack = vec![(a, b)];
+    while let Some(pair) = stack.pop() {
+        match pair {
+            (SpineRef::Node(x), SpineRef::Node(y)) => {
+                if !x.own_fields_eq(y) {
+                    return false;
+                }
+                if let (Some(mx), Some(my)) = (x.children.as_deref(), y.children.as_deref()) {
+                    stack.push((SpineRef::Merkle(mx), SpineRef::Merkle(my)));
+                }
+            }
+            (SpineRef::Merkle(x), SpineRef::Merkle(y)) => match (x, y) {
+                (
+                    SpineMerkle::Pruned { count: c1, t: t1, a: a1, bounds: b1, any_unknown: u1 },
+                    SpineMerkle::Pruned { count: c2, t: t2, a: a2, bounds: b2, any_unknown: u2 },
+                ) => {
+                    if c1 != c2 || t1 != t2 || a1 != a2 || b1 != b2 || u1 != u2 {
+                        return false;
+                    }
+                }
+                (
+                    SpineMerkle::Branch { left: l1, right: r1 },
+                    SpineMerkle::Branch { left: l2, right: r2 },
+                ) => {
+                    stack.push((SpineRef::Merkle(r1), SpineRef::Merkle(r2)));
+                    stack.push((SpineRef::Merkle(l1), SpineRef::Merkle(l2)));
+                }
+                (SpineMerkle::Leaf(n1), SpineMerkle::Leaf(n2)) => {
+                    stack.push((SpineRef::Node(n1), SpineRef::Node(n2)));
+                }
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+impl Clone for SpineNode {
+    fn clone(&self) -> SpineNode {
+        match clone_spine_part(SpineRef::Node(self)) {
+            SpineOwned::Node(n) => n,
+            SpineOwned::Merkle(_) => unreachable!("node clone yields a node"),
+        }
+    }
+}
+
+impl Clone for SpineMerkle {
+    fn clone(&self) -> SpineMerkle {
+        match clone_spine_part(SpineRef::Merkle(self)) {
+            SpineOwned::Merkle(m) => m,
+            SpineOwned::Node(_) => unreachable!("merkle clone yields a merkle"),
+        }
+    }
+}
+
+impl PartialEq for SpineNode {
+    fn eq(&self, other: &SpineNode) -> bool {
+        spine_parts_eq(SpineRef::Node(self), SpineRef::Node(other))
+    }
+}
+
+impl Eq for SpineNode {}
+
+impl PartialEq for SpineMerkle {
+    fn eq(&self, other: &SpineMerkle) -> bool {
+        spine_parts_eq(SpineRef::Merkle(self), SpineRef::Merkle(other))
+    }
+}
+
+impl Eq for SpineMerkle {}
+
+impl std::fmt::Debug for SpineNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpineNode")
+            .field("shallow", &self.shallow)
+            .field("flags", &self.flags)
+            .field("extent", &self.extent)
+            .field("expr_info", &self.expr_info)
+            .field("child_count", &self.child_count)
+            .field(
+                "children",
+                &format_args!("{}", if self.children.is_some() { "[merkle]" } else { "None" }),
+            )
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SpineMerkle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SpineMerkle::Pruned { count, t, a, bounds, any_unknown } => f
+                .debug_struct("Pruned")
+                .field("count", count)
+                .field("t", t)
+                .field("a", a)
+                .field("bounds", bounds)
+                .field("any_unknown", any_unknown)
+                .finish(),
+            SpineMerkle::Branch { .. } => f.write_str("Branch { .. }"),
+            SpineMerkle::Leaf(n) => f.debug_tuple("Leaf").field(n).finish(),
         }
     }
 }
@@ -517,6 +831,19 @@ pub(crate) fn auth_merkle_hash(left: AuthBranchHalf<'_>, right: AuthBranchHalf<'
     tagged_digest(TAG_AUTH_MERKLE, e.as_bytes())
 }
 
+/// The children summary a node's `a(n)` commits (MF1, fix round 2): the
+/// Merkle root `a` over the children, and the children's union `bounds` and
+/// `any_unknown`. Committing the last two here (and not only in a parent's
+/// `a_leaf`) authenticates a whole-children `SpineMerkle::Pruned` block's
+/// `bounds` and `any_unknown`, which nothing else binds, and with them the
+/// root's own `bounds` and `any_unknown` (derived from its extent and these).
+#[derive(Clone, Copy)]
+pub(crate) struct AuthChildren<'a> {
+    pub root: &'a Digest,
+    pub bounds: Option<(u32, u32)>,
+    pub any_unknown: bool,
+}
+
 /// Authentication hash `a(n)` of a node.
 pub(crate) fn auth_node_hash(
     shallow: &Digest,
@@ -524,7 +851,7 @@ pub(crate) fn auth_node_hash(
     extent: Option<RelExtent>,
     expr_info: Option<ExprHoleInfo>,
     child_count: u32,
-    auth_children_root: &Digest,
+    children: AuthChildren<'_>,
 ) -> Digest {
     let mut e = Encoder::new();
     e.digest(shallow).u8(flags.0);
@@ -544,7 +871,9 @@ pub(crate) fn auth_node_hash(
             e.bool(false);
         }
     }
-    e.uv(u64::from(child_count)).digest(auth_children_root);
+    e.uv(u64::from(child_count));
+    encode_bounds(&mut e, children.bounds);
+    e.bool(children.any_unknown).digest(children.root);
     tagged_digest(TAG_AUTH_NODE, e.as_bytes())
 }
 
@@ -614,8 +943,18 @@ pub(crate) fn finalize_tree_node(
     let own_bounds = extent.map(RelExtent::bounds);
     let bounds = union_bounds(own_bounds, children_bounds);
     let any_unknown = children_unknown || (flags.written() && extent.is_none());
-    let a_digest =
-        auth_node_hash(&shallow, flags, extent, expr_info, child_count, &auth_children_root);
+    let a_digest = auth_node_hash(
+        &shallow,
+        flags,
+        extent,
+        expr_info,
+        child_count,
+        AuthChildren {
+            root: &auth_children_root,
+            bounds: children_bounds,
+            any_unknown: children_unknown,
+        },
+    );
 
     TreeNode {
         shallow,
@@ -644,18 +983,35 @@ pub(crate) struct MerkleSummary {
 pub(crate) fn merkle_summary(slice: &[TreeNode], is_list: bool) -> MerkleSummary {
     debug_assert!(!slice.is_empty());
     if slice.len() == 1 {
-        let c = &slice[0];
-        let t = if is_list {
-            MerkleT::Sl2(Sl2::from_digest(&c.t_digest))
-        } else {
-            MerkleT::Hash(c.t_digest)
-        };
-        let a = auth_leaf_hash(&t, &c.a_digest, c.bounds, c.any_unknown);
-        return MerkleSummary { t, a, bounds: c.bounds, any_unknown: c.any_unknown };
+        return merkle_leaf_summary(&slice[0], is_list);
     }
     let mid = slice.len() / 2;
     let left = merkle_summary(&slice[..mid], is_list);
     let right = merkle_summary(&slice[mid..], is_list);
+    merkle_merge_summary(&left, mid, &right, slice.len() - mid)
+}
+
+/// The summary of the one-child Merkle leaf over `c`.
+pub(crate) fn merkle_leaf_summary(c: &TreeNode, is_list: bool) -> MerkleSummary {
+    super::tick();
+    let t = if is_list {
+        MerkleT::Sl2(Sl2::from_digest(&c.t_digest))
+    } else {
+        MerkleT::Hash(c.t_digest)
+    };
+    let a = auth_leaf_hash(&t, &c.a_digest, c.bounds, c.any_unknown);
+    MerkleSummary { t, a, bounds: c.bounds, any_unknown: c.any_unknown }
+}
+
+/// The summary of a Merkle branch over halves `left` (`left_count` leaves)
+/// and `right` (`right_count` leaves).
+pub(crate) fn merkle_merge_summary(
+    left: &MerkleSummary,
+    left_count: usize,
+    right: &MerkleSummary,
+    right_count: usize,
+) -> MerkleSummary {
+    super::tick();
     let t = match (left.t, right.t) {
         (MerkleT::Hash(lh), MerkleT::Hash(rh)) => MerkleT::Hash(merkle_t_hash(&lh, &rh)),
         (MerkleT::Sl2(lm), MerkleT::Sl2(rm)) => MerkleT::Sl2(lm.mul(&rm)),
@@ -667,14 +1023,14 @@ pub(crate) fn merkle_summary(slice: &[TreeNode], is_list: bool) -> MerkleSummary
             a: &left.a,
             bounds: left.bounds,
             any_unknown: left.any_unknown,
-            count: mid as u32,
+            count: u32::try_from(left_count).unwrap_or(u32::MAX),
         },
         AuthBranchHalf {
             t: &right.t,
             a: &right.a,
             bounds: right.bounds,
             any_unknown: right.any_unknown,
-            count: (slice.len() - mid) as u32,
+            count: u32::try_from(right_count).unwrap_or(u32::MAX),
         },
     );
     MerkleSummary {
@@ -754,7 +1110,11 @@ pub(crate) fn recompute_tree_node(root: &TreeNode) -> Result<CheckedSummary, Tre
             n.extent,
             n.expr_info,
             child_count,
-            &auth_children_root,
+            AuthChildren {
+                root: &auth_children_root,
+                bounds: children_bounds,
+                any_unknown: children_unknown,
+            },
         );
         if n.t_digest != t_digest
             || n.a_digest != a_digest
@@ -918,7 +1278,11 @@ pub(crate) fn recompute_spine_node_checked(
                     n.extent,
                     n.expr_info,
                     n.child_count,
-                    &auth_children_root,
+                    AuthChildren {
+                        root: &auth_children_root,
+                        bounds: children_bounds,
+                        any_unknown: children_unknown,
+                    },
                 );
                 vals.push(Val::Node(t_digest, a_digest, bounds, any_unknown));
             }

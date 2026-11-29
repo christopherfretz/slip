@@ -96,6 +96,17 @@ const DOMAIN_SYNTH_INIT_RUN: u64 = 11;
 /// pathological shared DAGs while accommodating huge functions/expressions.
 const MAX_TREE_NODES: usize = 1_000_000;
 
+/// Nesting bound of [`TreeBuilder::run_tasks`] (WP-185 FR2, MF3). The task
+/// loop is iterative, but a few constructs build a sub-tree with a nested
+/// loop (a `try`'s handlers, a condition variable's initialiser, an
+/// initialiser list's filler, a block-scope function's parameters), so a
+/// nesting of those takes one `run_tasks` frame each: about 22 KB in the
+/// test profile (`try` nested 300 deep fits 8 MiB, 450 does not; 2,500 fits
+/// `STACK_SIZE`, 3,500 does not). Past this bound the tree is indeterminate
+/// (`tree/nesting-limit`); 512 frames take about 11 MB, under a quarter of
+/// [`crate::STACK_SIZE`].
+const MAX_TREE_NESTING: usize = 512;
+
 /// On-demand context for computing [`EntityTree`]s in one parsed translation
 /// unit. Nothing is computed for entities nobody asks about.
 pub struct TreeContext<'a> {
@@ -222,7 +233,7 @@ impl<'a> TreeContext<'a> {
         };
         let mut builder = TreeBuilder::new(&mut self.walk, ext, place_map);
         let mut root = builder.build_decl_tree(read, e, true, false);
-        let cause = builder.cause;
+        let cause = builder.cause.or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
         }
@@ -266,7 +277,7 @@ impl<'a> TreeContext<'a> {
         };
         let mut builder = TreeBuilder::new(&mut self.walk, ext, place_map);
         let mut root = builder.build_definition_root(e, def);
-        let cause = builder.cause;
+        let cause = builder.cause.or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
         }
@@ -282,6 +293,18 @@ impl<'a> TreeContext<'a> {
             cause,
         })
     }
+}
+
+/// SF-C (WP-185 FR2): a tree is defined only over an AST that records Kiln's
+/// declaration extents (`FrontEndOptions::decl_extents`). The entity base
+/// and every declaration's extent come from that table (`DeclExtent::full`:
+/// from a leading attribute or `template` through the decl-specifiers);
+/// without it the base falls back to the name and the extents before it are
+/// lost, so `t` and `a` would differ by parse options. Kiln records no
+/// table-independent declaration start for every declaration (`begin_loc`
+/// only where it differs for a few kinds), so the tree refuses instead.
+fn no_decl_extents(ast: &Ast) -> Option<Cause> {
+    (!ast.decl_extents.is_on()).then_some(Cause::Unaccounted("tree/no-decl-extents"))
 }
 
 /// Sets [`NodeFlags::INDETERMINATE`] on an entity tree's root and recomputes
@@ -347,6 +370,8 @@ struct TreeBuilder<'a, 'b, 'c> {
     template_default_src: HashMap<DeclId, DeclId>,
     /// Total nodes constructed in this entity tree.
     node_count: usize,
+    /// Nested [`TreeBuilder::run_tasks`] calls (bounded by [`MAX_TREE_NESTING`]).
+    nesting: usize,
     /// First indeterminate cause encountered, if any.
     cause: Option<Cause>,
 }
@@ -432,6 +457,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             local_slots: HashMap::new(),
             template_default_src: HashMap::new(),
             node_count: 0,
+            nesting: 0,
             cause: None,
         }
     }
@@ -470,9 +496,21 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     }
 
     /// Runs the unified iterative work loop starting from `initial` and returns
-    /// the constructed root [`TreeNode`].
-    #[allow(clippy::too_many_lines, reason = "iterative task dispatch loop over AST nodes")]
+    /// the constructed root [`TreeNode`]; past [`MAX_TREE_NESTING`] nested
+    /// calls, a placeholder, and the tree is indeterminate.
     fn run_tasks(&mut self, initial: BuildTask) -> TreeNode {
+        if self.nesting >= MAX_TREE_NESTING {
+            self.note_cause(Some(Cause::Unaccounted("tree/nesting-limit")));
+            return Self::make_placeholder("nesting/limit");
+        }
+        self.nesting += 1;
+        let node = self.run_task_loop(initial);
+        self.nesting -= 1;
+        node
+    }
+
+    #[allow(clippy::too_many_lines, reason = "iterative task dispatch loop over AST nodes")]
+    fn run_task_loop(&mut self, initial: BuildTask) -> TreeNode {
         let mut tasks = vec![initial];
         let mut results: Vec<TreeNode> = Vec::new();
 
@@ -1122,7 +1160,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
         // `ColdDeclData` rows: non-child rows into `s`, expression/decl child
         // rows into `children`.
-        self.expand_decl_cold(&mut s, d, e, is_root, definition_class, &mut children);
+        self.expand_decl_cold(&mut s, d, e, definition_class, &mut children);
 
         // Attributes (WA5: a parameter of a block-scope function declaration
         // carries its own attributes via `attrs::own_attrs`, since
@@ -1775,7 +1813,6 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         s: &mut Stream,
         d: DeclId,
         e: DeclId,
-        is_root: bool,
         definition_class: bool,
         children: &mut Vec<BuildTask>,
     ) {
@@ -1784,12 +1821,13 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         let mut chain = self.w.redecls(ast.first(d));
         chain.reverse();
 
-        // `lexical_ctx`: written on the entity root so changes to an entity's
-        // lexical contexts (friends, out-of-line namespace, block-scope
-        // redeclarations) are attributed directly to `t`.
-        if is_root {
-            crate::decl_scope::lexical(self.w, s, d);
-        }
+        // `lexical_ctx`: written on every declaration node, as the flat
+        // stream writes it in every declaration's stream (`decl_stream` ->
+        // `decl_scope::cold`), so changes to an entity's lexical contexts
+        // (friends, out-of-line namespace, block-scope redeclarations) are
+        // attributed to `t`. A function template's friend redeclaration is
+        // in its pattern's chain, not the template's (WP-185 FR2).
+        crate::decl_scope::lexical(self.w, s, d);
 
         // delete_message, explicit_expr: child?.
         let del_msg = chain.iter().find_map(|&x| cold.delete_message.get(x).copied());

@@ -8,18 +8,18 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use slip_digest::Input;
 use slip_digest::tree::{
     ByteRange, EntityTree, ExprHoleInfo, Hole, MAX_DECODE_DEPTH, MerkleT, NodeFlags, RelExtent,
     Sl2, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext, TreeError, TreeNode,
     ValueCategoryTag, check, copy_source_from_spine, copy_source_from_tree, expr_hole_digest,
     hole_digest, holed, holed_at_places, holed_from_spine, locate_in_spine, locate_in_tree, spine,
 };
+use slip_digest::{Cause, Input};
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
-use slip_kiln::snippet::{Extra, Parsed, Snippet, parse, parse_with_tables};
+use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with, parse_with_tables};
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
@@ -38,7 +38,8 @@ fn on_walk_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 fn parse_cpp<R>(src: &str, std: &str, f: impl FnOnce(&Parsed<'_>) -> R) -> R {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
-    parse(&snippet, |p| {
+    // Trees need Kiln's declaration extents (SF-C, WP-185 FR2).
+    parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
         f(p)
     })
@@ -52,7 +53,7 @@ fn parse_files<R>(
     f: impl FnOnce(&Parsed<'_>) -> R,
 ) -> R {
     let snippet = Snippet { files, main, include: &[""], std };
-    parse(&snippet, |p| {
+    parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
         f(p)
     })
@@ -492,7 +493,7 @@ fn spine_subset_equals_direct() {
             }
             let files = [("main.cpp", src.as_str())];
             let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
-            let res = parse(&snippet, |p| {
+            let res = parse_with_tables(&snippet, &Extra::default(), |p| {
                 if p.errors > 0 {
                     return;
                 }
@@ -596,7 +597,7 @@ fn spine_size_bound() {
             }
             let files = [("main.cpp", src.as_str())];
             let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
-            let _ = parse(&snippet, |p| {
+            let res = parse_with_tables(&snippet, &Extra::default(), |p| {
                 if p.errors > 0 {
                     return;
                 }
@@ -621,6 +622,10 @@ fn spine_size_bound() {
                     }
                 });
             });
+            // A fixture that does not parse is skipped; a callback panic is not.
+            if let Err(e) = res {
+                assert!(!e.contains("panicked"), "{e}");
+            }
         }
 
         assert!(sizes.len() >= 200, "measured {} entities (< 200)", sizes.len());
@@ -1552,6 +1557,16 @@ fn merkle_blocks(m: &SpineMerkle, base: u32, out: &mut Vec<(u32, u32, bool)>) {
     }
 }
 
+/// The first `n` consecutive adjacent pruned blocks of `bl` (a run's end
+/// children are `Leaf`s since WP-185 FR2, so the first pruned blocks of a
+/// list need not be adjacent).
+fn adjacent_pruned(bl: &[(u32, u32, bool)], n: usize) -> Vec<(u32, u32, bool)> {
+    bl.windows(n)
+        .find(|w| w.iter().all(|b| b.2) && w.windows(2).all(|p| p[0].1 == p[1].0))
+        .unwrap_or_else(|| panic!("need {n} adjacent pruned blocks: {bl:?}"))
+        .to_vec()
+}
+
 fn set_pruned_sl2(m: &mut SpineMerkle, base: u32, lo: u32, v: Sl2) -> bool {
     match m {
         SpineMerkle::Pruned { t, .. } => {
@@ -1592,6 +1607,17 @@ fn tree_of_fn_with_tables(src: &str, name: &str) -> EntityTree {
         with_ctx(p, |c| c.entity_tree(find_fn(p.ast, name)))
     })
     .expect("snippet parses with tables")
+}
+
+/// A tree over a parse without Kiln's declaration extents: refused (SF-C).
+fn tree_of_fn_without_tables(src: &str, name: &str) -> EntityTree {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
+        with_ctx(p, |c| c.entity_tree(find_fn(p.ast, name)))
+    })
+    .expect("snippet parses")
 }
 
 fn tree_of_named_entity(src: &str, name: &str) -> EntityTree {
@@ -1639,14 +1665,16 @@ fn find_ctor(ast: &Ast) -> DeclId {
 fn sl2_pruned_siblings_malleable_forgery_rejected() {
     let pad: String = (0..40).map(|_| "  e();\n").collect();
     let pre = format!(
-        "void a(); void a2(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a();\n  b(); c();\n  d();\n{pad}}}\n"
+        "void a(); void a2(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a();\n  b(); c(); c(); c();\n  d();\n{pad}}}\n"
     );
     let post = format!(
         "void a(); void a2(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a2();\n  d();\n{pad}}}\n"
     );
     let tpre = tree_of_fn(&pre, "f");
     let tpost = tree_of_fn(&post, "f");
-    let site = rel_range_of(&pre, &tpre, "b(); c();");
+    // The run's end children are `Leaf`s (WP-185 FR2): four statements leave
+    // a pruned block inside it.
+    let site = rel_range_of(&pre, &tpre, "b(); c(); c(); c();");
     let post_gap = ByteRange::new(rel_range_of(&post, &tpost, "\n  d();").offset + 3, 0);
 
     let Hole::ListRun { path, start, end } = locate_in_tree(&tpre, site).unwrap() else {
@@ -1710,11 +1738,13 @@ fn sl2_pruned_siblings_malleable_forgery_rejected() {
 #[test]
 fn sl2_copy_source_run_forgery_rejected() {
     let pad: String = (0..40).map(|_| "  e();\n").collect();
+    // Four statements: the run's end children are `Leaf`s (WP-185 FR2), the
+    // two inside it a pruned block.
     let pre = format!(
-        "void a(); void b(); void c(); void d(); void e(); void x();\nvoid f() {{\n  a();\n  b(); c();\n  d();\n{pad}}}\n"
+        "void a(); void b(); void c(); void d(); void e(); void x();\nvoid f() {{\n  a();\n  b(); c(); c(); c();\n  d();\n{pad}}}\n"
     );
     let tpre = tree_of_fn(&pre, "f");
-    let site = rel_range_of(&pre, &tpre, "b(); c();");
+    let site = rel_range_of(&pre, &tpre, "b(); c(); c(); c();");
     let honest = copy_source_from_tree(&tpre, site).unwrap();
     let Hole::ListRun { path, start, end } = honest.hole.clone() else { panic!() };
     let sp = spine(&tpre, &[site]).unwrap();
@@ -1726,29 +1756,23 @@ fn sl2_copy_source_run_forgery_rejected() {
     let g0 = sl2_prod(&mpre);
     let tx = tree_of_fn("void x();\nvoid f() { x(); x(); }\n", "f");
     let mx = Sl2::from_digest(&tx.root.children.last().unwrap().children[0].t_digest);
-    let fake_run = mx.mul(&mx);
+    let fake = mx.mul(&mx);
 
     let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
     let list = spine_node_mut(root, &path.0).unwrap();
     let merkle = list.children.as_deref_mut().unwrap();
     let mut bl = Vec::new();
     merkle_blocks(merkle, 0, &mut bl);
-    let run: Vec<_> = bl.iter().filter(|b| b.0 >= start && b.1 <= end).copied().collect();
-    let prefix: Vec<_> = bl.iter().filter(|b| b.1 <= start).copied().collect();
-    assert_eq!(run.len(), 2);
-    assert!(run.iter().all(|b| b.2));
-    let pp = prefix.iter().find(|b| b.2).copied().expect("pruned prefix");
-    let s_prod = genuine(end, list_pre.children.len() as u32);
-    let a_new = g0.mul(&sl2_inv(&s_prod)).mul(&sl2_inv(&fake_run));
-    let lft = sl2_prod(
-        &prefix.iter().filter(|x| x.0 < pp.0).map(|x| genuine(x.0, x.1)).collect::<Vec<_>>(),
-    );
-    let rgt = sl2_prod(
-        &prefix.iter().filter(|x| x.0 > pp.0).map(|x| genuine(x.0, x.1)).collect::<Vec<_>>(),
-    );
-    assert!(set_pruned_sl2(merkle, 0, pp.0, sl2_inv(&lft).mul(&a_new).mul(&sl2_inv(&rgt))));
-    assert!(set_pruned_sl2(merkle, 0, run[0].0, mx));
-    assert!(set_pruned_sl2(merkle, 0, run[1].0, mx));
+    let rp = bl.iter().find(|b| b.2 && b.0 >= start && b.1 <= end).copied().expect("pruned run");
+    let pp = bl.iter().find(|b| b.2 && b.1 <= start).copied().expect("pruned prefix");
+    // total = A * pp * B * rp * C; with rp := fake, pp' keeps the product.
+    let a_ = genuine(0, pp.0);
+    let b_ = genuine(pp.1, rp.0);
+    let c_ = genuine(rp.1, list_pre.children.len() as u32);
+    let pp_new = sl2_inv(&a_).mul(&g0).mul(&sl2_inv(&c_)).mul(&sl2_inv(&fake)).mul(&sl2_inv(&b_));
+    assert_eq!(a_.mul(&pp_new).mul(&b_).mul(&fake).mul(&c_), g0, "product preserved");
+    assert!(set_pruned_sl2(merkle, 0, pp.0, pp_new));
+    assert!(set_pruned_sl2(merkle, 0, rp.0, fake));
 
     let forged = Spine::decode(&forged.encode()).unwrap();
     assert_eq!(
@@ -1787,7 +1811,8 @@ fn wa1_adversarial_variants_rejected() {
         merkle_blocks(merkle, 0, &mut bl);
         let pruned: Vec<_> = bl.iter().filter(|b| b.2).copied().collect();
         assert!(pruned.len() >= 3, "need >= 3 pruned blocks: {pruned:?}");
-        let (b0, b1) = (pruned[0], pruned[1]);
+        let adj = adjacent_pruned(&bl, 2);
+        let (b0, b1) = (adj[0], adj[1]);
         assert_eq!(b0.1, b1.0, "adjacent pruned blocks");
         assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
         assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1))));
@@ -1812,8 +1837,8 @@ fn wa1_adversarial_variants_rejected() {
         let merkle = spine_node_mut(root, &path.0).unwrap().children.as_deref_mut().unwrap();
         let mut bl = Vec::new();
         merkle_blocks(merkle, 0, &mut bl);
-        let pruned: Vec<_> = bl.iter().filter(|b| b.2).copied().collect();
-        let (b0, b1, b2) = (pruned[0], pruned[1], pruned[2]);
+        let adj = adjacent_pruned(&bl, 3);
+        let (b0, b1, b2) = (adj[0], adj[1], adj[2]);
         assert_eq!(b0.1, b1.0);
         assert_eq!(b1.1, b2.0);
         assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
@@ -1885,7 +1910,8 @@ fn wa1_adversarial_variants_rejected() {
         let mut bl = Vec::new();
         merkle_blocks(merkle, 0, &mut bl);
         let pruned: Vec<_> = bl.iter().filter(|b| b.2).copied().collect();
-        let (b0, b1) = (pruned[0], pruned[1]);
+        let adj = adjacent_pruned(&pruned, 2);
+        let (b0, b1) = (adj[0], adj[1]);
         assert_eq!(b0.1, b1.0);
         assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
         assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1))));
@@ -2268,14 +2294,13 @@ fn wa6_vardecl_k10_full_extent_and_fallback_unaligned() {
             "{label} (K10 ON): body change outside VarDecl hole must differ"
         );
 
-        // With `decl_extents` OFF: `VarDecl` extent starts at the declarator name,
-        // so `locate` MUST answer `Unaligned` — NEVER the enclosing `for`/`if`/`switch`!
-        let ta_off = tree_of_fn(a, "f");
-        let ra_off = rel_range_of(a, &ta_off, needle);
+        // With `decl_extents` OFF the tree is refused (SF-C, WP-185 FR2):
+        // `locate` fails closed, NEVER the enclosing `for`/`if`/`switch`.
+        let ta_off = tree_of_fn_without_tables(a, "f");
         assert_eq!(
-            locate_in_tree(&ta_off, ra_off),
-            Err(TreeError::Unaligned),
-            "{label} (K10 OFF): must return Unaligned rather than swallowing body"
+            locate_in_tree(&ta_off, range_before),
+            Err(TreeError::Indeterminate(Cause::Unaccounted("tree/no-decl-extents"))),
+            "{label} (K10 OFF): must refuse rather than swallowing body"
         );
     }
 }
@@ -2286,7 +2311,9 @@ fn wa6_rewritten_operator_k1_k8_never_enlarges_hole() {
     let post = "struct R { int r; };\nstruct X { int i; };\nbool operator<(R, int);\nR operator<=>(X, X);\nbool f(X a, X b, X z) { return z < a; }\n";
     let ta = tree_of_fn(pre, "f");
     let tb = tree_of_fn(post, "f");
-    let sa = rel_in_entity(pre, &ta, "b", 1);
+    // The entity starts at `bool` (its declaration's full extent): the
+    // `b` of `a < b` is the third `b` from there.
+    let sa = rel_in_entity(pre, &ta, "b", 2);
     let sb = rel_in_entity(post, &tb, "a", 1);
 
     let Hole::Node { path: pa } = locate_in_tree(&ta, sa).unwrap() else {
@@ -2874,4 +2901,585 @@ fn sf6_fallback_rule_is_exact() {
             assert!(chosen_len < full_len);
         }
     }
+}
+
+// ===========================================================================
+// FR2 (WP-185 fix round 2).
+
+/// Runs `f` on a thread with a stack of `bytes`.
+fn on_stack<R: Send>(bytes: usize, f: impl FnOnce() -> R + Send) -> R {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(bytes)
+            .spawn_scoped(scope, f)
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked")
+    })
+}
+
+/// Every `Pruned` block of a spine (whole children of a node or inside a
+/// branch), in visit order, by mutable reference.
+fn for_each_pruned(root: &mut SpineNode, f: &mut dyn FnMut(&mut SpineMerkle)) {
+    let mut nodes: Vec<&mut SpineNode> = vec![root];
+    while let Some(n) = nodes.pop() {
+        let mut merkles: Vec<&mut SpineMerkle> = n.children.as_deref_mut().into_iter().collect();
+        while let Some(m) = merkles.pop() {
+            match m {
+                SpineMerkle::Pruned { .. } => f(m),
+                SpineMerkle::Branch { left, right } => {
+                    merkles.push(right);
+                    merkles.push(left);
+                }
+                SpineMerkle::Leaf(c) => nodes.push(c),
+            }
+        }
+    }
+}
+
+/// A forgery of one `Pruned` block's bounds, `any_unknown` and count.
+type PrunedEdit = dyn Fn(&mut Option<(u32, u32)>, &mut bool, &mut u32);
+
+/// The spine with the `k`th `Pruned` block's metadata changed by `edit`,
+/// or `None` past the last block or when the edit changes nothing.
+fn forge_pruned(sp: &Spine, k: usize, edit: &PrunedEdit) -> Option<Spine> {
+    let mut forged = sp.clone();
+    let SpineBody::Pruned(root) = &mut forged.body else { return None };
+    let mut i = 0usize;
+    let mut changed = false;
+    for_each_pruned(root, &mut |m| {
+        if i == k
+            && let SpineMerkle::Pruned { bounds, any_unknown, count, .. } = m
+        {
+            let before = (*bounds, *any_unknown, *count);
+            edit(bounds, any_unknown, count);
+            changed = before != (*bounds, *any_unknown, *count);
+        }
+        i += 1;
+    });
+    changed.then_some(forged)
+}
+
+/// The edits of the forgery sweep: each metadata field of a pruned block.
+#[allow(clippy::type_complexity)]
+fn pruned_edits() -> Vec<(&'static str, Box<PrunedEdit>)> {
+    vec![
+        (
+            "bounds None",
+            Box::new(|b: &mut Option<(u32, u32)>, _: &mut bool, _: &mut u32| *b = None),
+        ),
+        (
+            "bounds lo+1",
+            Box::new(|b, _, _| *b = b.filter(|&(l, h)| l < h).map(|(l, h)| (l + 1, h))),
+        ),
+        (
+            "bounds hi-1",
+            Box::new(|b, _, _| *b = b.filter(|&(l, h)| l < h).map(|(l, h)| (l, h - 1))),
+        ),
+        ("bounds hi+1", Box::new(|b, _, _| *b = b.map(|(l, h)| (l, h + 1)))),
+        (
+            "bounds lo-1",
+            Box::new(|b, _, _| *b = b.filter(|&(l, _)| l > 0).map(|(l, h)| (l - 1, h))),
+        ),
+        ("bounds Some", Box::new(|b, _, _| *b = Some(b.unwrap_or((0, 1))))),
+        ("any_unknown flip", Box::new(|_, u, _| *u = !*u)),
+        ("count+1", Box::new(|_, _, c| *c += 1)),
+    ]
+}
+
+/// MF1 repro 1: the root's children are one pruned block whose bounds are
+/// set to `None`. `a(n)` commits the children's bounds, so it is refused.
+#[test]
+fn fr2_mf1_root_children_pruned_bounds_forgery_rejected() {
+    let src = "int g(int);\nvoid f() { g(12); }\n";
+    let t = tree_of_fn(src, "f");
+    let lit = rel_range_of(src, &t, "12");
+    let sp = Spine::decode(&spine(&t, &[]).unwrap().encode()).unwrap();
+    let SpineBody::Pruned(root) = &sp.body else { panic!("expected a pruned spine") };
+    let Some(SpineMerkle::Pruned { count, bounds, .. }) = root.children.as_deref() else {
+        panic!("expected the root's children as one pruned block")
+    };
+    assert_eq!(*count, 2);
+    assert!(bounds.is_some());
+    let forged = forge_pruned(&sp, 0, &|b, _, _| *b = None).unwrap();
+    let forged = Spine::decode(&forged.encode()).unwrap();
+    assert_eq!(check(&forged, t.t_root, t.a_root), Err(TreeError::AuthRootMismatch));
+    assert_eq!(
+        holed_from_spine(&forged, t.t_root, t.a_root, &[lit]),
+        Err(TreeError::AuthRootMismatch)
+    );
+    assert_eq!(
+        copy_source_from_spine(&forged, t.t_root, t.a_root, lit).map(|_| ()),
+        Err(TreeError::AuthRootMismatch)
+    );
+}
+
+/// MF1 repro 2: `g2(12)` -> `g2(2, 3)` on a variadic callee. The argument
+/// list's one child is pruned with bounds `(14, 16)`; forged to `(14, 15)` it
+/// would make the site `12` a gap and match the post digest. Refused.
+#[test]
+fn fr2_mf1_arg_list_pruned_bounds_forgery_rejected() {
+    let pre = "void g2(...);\nvoid f() { g2(12); }\n";
+    let post = "void g2(...);\nvoid f() { g2(2, 3); }\n";
+    let tp = tree_of_fn(pre, "f");
+    let tq = tree_of_fn(post, "f");
+    let s_pre = rel_range_of(pre, &tp, "12");
+    let s_post = rel_range_of(post, &tq, "2, 3");
+    let h_post = holed_at_places(&tq, &[s_post]).unwrap();
+    assert_ne!(holed_at_places(&tp, &[s_pre]).unwrap(), h_post);
+    let gap = ByteRange::new(s_pre.end(), 0);
+    let sp = Spine::decode(&spine(&tp, &[gap]).unwrap().encode()).unwrap();
+    let mut forged = sp.clone();
+    let SpineBody::Pruned(root) = &mut forged.body else { panic!("expected a pruned spine") };
+    let mut done = 0;
+    let mut nodes: Vec<&mut SpineNode> = vec![root];
+    while let Some(n) = nodes.pop() {
+        let is_args = n.flags.synthetic_list();
+        match n.children.as_deref_mut() {
+            Some(SpineMerkle::Pruned { count: 1, bounds: Some(b), .. }) if is_args => {
+                assert_eq!(*b, (s_pre.offset, s_pre.end()));
+                b.1 = b.0 + 1;
+                done += 1;
+            }
+            Some(SpineMerkle::Leaf(c)) => nodes.push(c),
+            Some(SpineMerkle::Branch { left, right }) => {
+                let mut ms: Vec<&mut SpineMerkle> = vec![left, right];
+                while let Some(m) = ms.pop() {
+                    match m {
+                        SpineMerkle::Leaf(c) => nodes.push(c),
+                        SpineMerkle::Branch { left, right } => {
+                            ms.push(left);
+                            ms.push(right);
+                        }
+                        SpineMerkle::Pruned { .. } => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(done, 1, "the argument list's children are one pruned block");
+    let forged = Spine::decode(&forged.encode()).unwrap();
+    assert_eq!(check(&forged, tp.t_root, tp.a_root), Err(TreeError::AuthRootMismatch));
+    let got = holed_from_spine(&forged, tp.t_root, tp.a_root, &[s_pre]);
+    assert_eq!(got, Err(TreeError::AuthRootMismatch));
+}
+
+/// MF1 sweep: every pruned block of every spine of a few entities (one
+/// place each, and none), each metadata field forged: none is accepted.
+#[test]
+fn fr2_mf1_pruned_metadata_sweep_rejected() {
+    let sources = [
+        ("int g(int);\nvoid f() { g(12); }\n", "f"),
+        ("void g2(...);\nvoid f() { g2(12); }\n", "f"),
+        (
+            "int g(int, int);\nint f(int x) { int y = x * 2; if (y) { g(x, y); } return g(y, 3); }\n",
+            "f",
+        ),
+        ("int f(int a, int b) { for (int i = 0; i < a; ++i) b += i; return b; }\n", "f"),
+    ];
+    let edits = pruned_edits();
+    let (mut tried, mut accepted) = (0usize, Vec::new());
+    for (src, name) in sources {
+        let t = tree_of_fn(src, name);
+        let mut place_sets: Vec<Vec<ByteRange>> = vec![Vec::new()];
+        place_sets.extend(collect_locatable_places(&t, 64).into_iter().map(|p| vec![p]));
+        for places in place_sets {
+            let sp = spine(&t, &places).unwrap();
+            for k in 0.. {
+                let mut any = false;
+                for (what, edit) in &edits {
+                    let mut probe = sp.clone();
+                    let SpineBody::Pruned(root) = &mut probe.body else { break };
+                    let mut n = 0;
+                    for_each_pruned(root, &mut |_| n += 1);
+                    if k >= n {
+                        break;
+                    }
+                    any = true;
+                    let Some(forged) = forge_pruned(&sp, k, edit.as_ref()) else { continue };
+                    tried += 1;
+                    let Ok(forged) = Spine::decode(&forged.encode()) else { continue };
+                    if check(&forged, t.t_root, t.a_root).is_ok() {
+                        accepted.push(format!("{src:?} places {places:?} block {k}: {what}"));
+                    }
+                }
+                if !any {
+                    break;
+                }
+            }
+        }
+    }
+    eprintln!("MF1 sweep: {tried} forgeries, {} accepted", accepted.len());
+    assert!(tried > 200, "sweep too small: {tried}");
+    assert!(accepted.is_empty(), "accepted forgeries:\n{}", accepted.join("\n"));
+}
+
+fn vm_hwm_kb() -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    s.lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .and_then(|r| r.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// A `FullTree` whose `k` heads each claim `MAX_DECODE_ITEMS` children.
+fn child_count_bomb(k: usize) -> Vec<u8> {
+    use slip_model::wire::Encoder;
+    let mut e = Encoder::new();
+    e.u8(1).count(0).count(0).u8(1);
+    for _ in 0..k {
+        e.digest(&Digest([1; 32])).u8(0).bool(false).uv(slip_digest::tree::MAX_DECODE_ITEMS as u64);
+    }
+    e.into_bytes()
+}
+
+/// MF2: the reviewer's 41 B and 152 B child-count bombs are refused at the
+/// first head, before anything proportional to the claim is allocated.
+#[test]
+fn fr2_mf2_child_count_bombs_refused_at_the_head() {
+    for (k, len) in [(1usize, 41usize), (4, 152)] {
+        let bytes = child_count_bomb(k);
+        assert_eq!(bytes.len(), len);
+        let h0 = vm_hwm_kb();
+        let t0 = std::time::Instant::now();
+        let r = Spine::decode(&bytes).map(|_| ());
+        eprintln!("bomb of {len} B: {r:?} in {:?}; VmHWM {h0} -> {} kB", t0.elapsed(), vm_hwm_kb());
+        assert_eq!(r, Err(TreeError::Malformed("child count exceeds the bytes left")));
+    }
+}
+
+/// MF2: the places and types counts are bounded by the bytes left (2 B per
+/// place, 32 B per type): at the bound the count is read; past it, refused.
+#[test]
+fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
+    use slip_model::wire::Encoder;
+    // version, places count, then `rest` bytes.
+    let with_places = |n: usize, rest: usize| {
+        let mut e = Encoder::new();
+        e.u8(1).count(n);
+        for i in 0..rest {
+            e.u8(u8::try_from(i % 100).unwrap());
+        }
+        e.into_bytes()
+    };
+    // (A count above the bytes left is refused by the wire `count` itself.)
+    for rest in [1usize, 2, 10, 41] {
+        let at = Spine::decode(&with_places(rest / 2, rest)).map(|_| ());
+        assert_ne!(at, Err(TreeError::Malformed("too many places")), "{rest} bytes left");
+        let past = Spine::decode(&with_places(rest / 2 + 1, rest)).map(|_| ());
+        assert_eq!(past, Err(TreeError::Malformed("too many places")), "{rest} bytes left");
+    }
+    let with_types = |n: usize, rest: usize| {
+        let mut e = Encoder::new();
+        e.u8(1).count(0).count(n);
+        for i in 0..rest {
+            e.u8(u8::try_from(i % 100).unwrap());
+        }
+        e.into_bytes()
+    };
+    for rest in [1usize, 31, 32, 100] {
+        let at = Spine::decode(&with_types(rest / 32, rest)).map(|_| ());
+        assert_ne!(at, Err(TreeError::Malformed("too many types")), "{rest} bytes left");
+        let past = Spine::decode(&with_types(rest / 32 + 1, rest)).map(|_| ());
+        assert_eq!(past, Err(TreeError::Malformed("too many types")), "{rest} bytes left");
+    }
+    // One byte per item passes the wire `count`; 2 B per place does not.
+    let r = Spine::decode(&with_places(41, 41)).map(|_| ());
+    assert_eq!(r, Err(TreeError::Malformed("too many places")));
+}
+
+/// A pruned chain of `levels` nodes (node `i` at decode depth `2 i`); the
+/// last node ends in one pruned block when `pruned_end` (one level deeper).
+fn pruned_chain_ending(levels: usize, pruned_end: bool) -> Vec<u8> {
+    use slip_model::wire::Encoder;
+    let mut e = Encoder::new();
+    e.u8(1).count(0).count(0).u8(0);
+    for i in 0..levels {
+        e.digest(&Digest([1; 32])).u8(0).bool(false);
+        if i + 1 < levels {
+            e.uv(1).u8(2); // a Leaf
+        } else if pruned_end {
+            e.uv(1).u8(0).uv(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+            e.bool(false).bool(false);
+        } else {
+            e.uv(0);
+        }
+    }
+    e.into_bytes()
+}
+
+/// O4: the decode depth bound is exact in both bodies: an item at depth
+/// `MAX_DECODE_DEPTH` decodes, one at `MAX_DECODE_DEPTH + 1` does not.
+#[test]
+fn fr2_o4_decode_depth_bound_is_exact() {
+    assert_eq!(MAX_DECODE_DEPTH, 65_536);
+    let levels = MAX_DECODE_DEPTH / 2 + 1; // last node at depth 65,536
+    assert!(Spine::decode(&pruned_chain_ending(levels, false)).is_ok());
+    assert_eq!(
+        Spine::decode(&pruned_chain_ending(levels, true)).map(|_| ()),
+        Err(TreeError::Malformed("spine exceeds max depth"))
+    );
+    assert!(Spine::decode(&pruned_chain_ending(levels - 1, true)).is_ok());
+    // FullTree: a child at depth d + 1; the root is at 0.
+    assert!(Spine::decode(&deep_full_tree_chain_bytes(MAX_DECODE_DEPTH + 1)).is_ok());
+    assert_eq!(
+        Spine::decode(&deep_full_tree_chain_bytes(MAX_DECODE_DEPTH + 2)).map(|_| ()),
+        Err(TreeError::Malformed("full tree exceeds max depth"))
+    );
+}
+
+/// O3 and SF-D: an indeterminate tree (here: parsed without Kiln's
+/// declaration extents) is refused by `holed_at_places` with no places, and a
+/// hand-made full-tree spine of it is refused by `locate_in_spine`.
+#[test]
+fn fr2_o3_sf_d_indeterminate_refused_without_places_and_in_locate() {
+    let src = "int g(int);\nint f(int x) { return g(x + 1); }\n";
+    let t = tree_of_fn_without_tables(src, "f");
+    let why = TreeError::Indeterminate(Cause::Unaccounted("tree/no-decl-extents"));
+    assert_eq!(holed_at_places(&t, &[]), Err(why));
+    assert_eq!(holed(&t, &[]), Err(why));
+    let x = rel_range_of_nth(src, &t, "x", 1);
+    assert_eq!(holed_at_places(&t, &[x]), Err(why));
+    let manual = Spine { places: vec![], body: SpineBody::FullTree(t.root.clone()) };
+    assert!(matches!(locate_in_spine(&manual, x), Err(TreeError::Indeterminate(_))));
+    let root = t.root.extent.unwrap().range();
+    assert!(matches!(locate_in_spine(&manual, root), Err(TreeError::Indeterminate(_))));
+    // The template constructor's cause (not the table) too.
+    let src = "template <class T> struct S { int m; S() : m(1) {} };\n";
+    let t = parse_cpp(src, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
+    assert!(t.cause.is_some());
+    assert!(matches!(holed_at_places(&t, &[]), Err(TreeError::Indeterminate(_))));
+    let manual = Spine { places: vec![], body: SpineBody::FullTree(t.root.clone()) };
+    assert!(matches!(
+        locate_in_spine(&manual, ByteRange::new(0, 1)),
+        Err(TreeError::Indeterminate(_))
+    ));
+}
+
+/// Every entity's tree in `src`, by name, with or without Kiln's tables.
+fn entity_trees(src: &str, tables: bool) -> Vec<(String, EntityTree)> {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let g = |p: &Parsed<'_>| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
+        with_ctx(p, |c| {
+            let ents: Vec<DeclId> = c.entities();
+            ents.into_iter()
+                .map(|e| {
+                    let name = match p.ast.names.view(p.ast.decls.get(e).name()) {
+                        DeclNameView::Identifier(sym) => p.ast.symbols().as_str(sym).to_owned(),
+                        _ => String::from("?"),
+                    };
+                    (name, c.entity_tree(e))
+                })
+                .collect()
+        })
+    };
+    if tables {
+        parse_with_tables(&snippet, &Extra::default(), g).expect("parses")
+    } else {
+        parse_with(&snippet, &Extra::default(), g).expect("parses")
+    }
+}
+
+/// SF-C: `t` never depends on whether Kiln's declaration-extent table was
+/// on. With it, trees are determinate; without it every tree is refused
+/// (`tree/no-decl-extents`) and so is every use of it.
+#[test]
+fn fr2_sf_c_trees_without_decl_extents_are_refused() {
+    let src = "namespace n { int v = 1; }\n\
+               struct S { int m; int get() const { return m; } };\n\
+               enum E { a, b };\n\
+               [[nodiscard]] static inline int f(int x) { return x + 1; }\n\
+               template <class T> T id(T t) { return t; }\n\
+               using I = int;\n\
+               int w = f(2);\n";
+    let on = entity_trees(src, true);
+    let off = entity_trees(src, false);
+    assert_eq!(on.len(), off.len());
+    let why = Cause::Unaccounted("tree/no-decl-extents");
+    let mut determinate = 0;
+    for ((name, a), (name_off, b)) in on.iter().zip(&off) {
+        assert_eq!(name, name_off);
+        assert!(b.cause.is_some() && b.root.flags.indeterminate(), "{name}");
+        if a.cause.is_some() {
+            continue;
+        }
+        assert_eq!(b.cause, Some(why), "{name}");
+        determinate += 1;
+        let p = a.root.extent.unwrap().range();
+        assert!(locate_in_tree(a, p).is_ok(), "{name}");
+        assert!(spine(a, &[p]).is_ok(), "{name}");
+        let refused = TreeError::Indeterminate(why);
+        assert_eq!(locate_in_tree(b, p), Err(refused), "{name}");
+        assert_eq!(spine(b, &[p]).map(|_| ()), Err(refused), "{name}");
+        assert_eq!(holed_at_places(b, &[p]), Err(refused), "{name}");
+        assert_eq!(copy_source_from_tree(b, p).map(|_| ()), Err(refused), "{name}");
+    }
+    eprintln!(
+        "SF-C: {} entities, {determinate} determinate, all refused without the table",
+        on.len()
+    );
+    assert!(determinate >= 4, "only {determinate} determinate entities");
+}
+
+/// A `FullTree` chain of `levels` written nodes, each strictly inside its
+/// parent (honest: decode recomputes every cache).
+fn deep_honest_full_tree_bytes(levels: usize) -> Vec<u8> {
+    use slip_model::wire::Encoder;
+    let mut e = Encoder::new();
+    e.u8(1).count(0).count(0).u8(1);
+    let width = u32::try_from(levels).unwrap() * 2 + 2;
+    for i in 0..levels {
+        let off = u32::try_from(i).unwrap();
+        e.digest(&Digest([2; 32])).u8(NodeFlags::WRITTEN).bool(true);
+        e.uv(u64::from(off)).uv(u64::from(width - 2 * off)).bool(false);
+        e.uv(u64::from(i + 1 != levels));
+    }
+    e.into_bytes()
+}
+
+/// MF3: a 65,536-level honest `FullTree` on an 8 MiB thread: decode, check,
+/// locate, holed, copy source, `spine()`, clone, eq, debug and drop.
+#[test]
+fn fr2_mf3_deep_honest_full_tree_on_8_mib() {
+    on_stack(8 << 20, || {
+        let levels = 65_536usize;
+        let decoded = Spine::decode(&deep_honest_full_tree_bytes(levels)).unwrap();
+        let SpineBody::FullTree(root) = &decoded.body else { unreachable!() };
+        let (t, a) = (root.t_digest, root.a_digest);
+        assert_eq!(check(&decoded, t, a), Ok(()));
+        let inner = ByteRange::new(u32::try_from(levels - 1).unwrap(), 4);
+        let hole = locate_in_spine(&decoded, inner).unwrap();
+        assert!(matches!(&hole, Hole::Node { path } if path.0.len() == levels - 1));
+        let h = holed_from_spine(&decoded, t, a, &[inner]).unwrap();
+        assert!(copy_source_from_spine(&decoded, t, a, inner).is_ok());
+        let tree = EntityTree {
+            base_file: None,
+            base_offset: 0,
+            root: root.clone(),
+            t_root: t,
+            a_root: a,
+            cause: None,
+        };
+        assert_eq!(holed_at_places(&tree, &[inner]), Ok(h));
+        let sp = spine(&tree, &[inner]).unwrap();
+        assert!(sp.is_full_tree(), "a pruned chain is twice as deep");
+        let d = Spine::decode(&sp.encode()).unwrap();
+        assert_eq!(holed_from_spine(&d, t, a, &[inner]), Ok(h));
+        let copy = decoded.clone();
+        assert_eq!(copy, decoded);
+        assert!(!format!("{copy:?}").is_empty());
+        drop(copy);
+        drop(d);
+        drop(sp);
+        drop(tree);
+    });
+}
+
+/// MF3: a 200,000-long hole path through `holed` on a 2 MiB thread: the
+/// hole trie is built and dropped without recursion.
+#[test]
+fn fr2_mf3_long_hole_path_on_2_mib() {
+    let t = tree_of_fn("int f(int x) { return x; }\n", "f");
+    on_stack(2 << 20, || {
+        // (A path below a leaf is not refused by `holed`: the part of the
+        // trie past the tree is not visited. What is tested is the stack.)
+        let deep = Hole::Node { path: slip_digest::tree::NodePath(vec![0; 200_000]) };
+        let _ = holed(&t, &[deep]);
+        let both = [
+            Hole::Node { path: slip_digest::tree::NodePath(vec![0; 200_000]) },
+            Hole::Node { path: slip_digest::tree::NodePath(vec![0; 199_999]) },
+        ];
+        let _ = holed(&t, &both);
+    });
+}
+
+/// MF3 and SF-A: a 50,000-term chain parsed on the walk stack, then
+/// `spine()`, encode, decode, check and holed on an 8 MiB thread.
+#[test]
+fn fr2_mf3_fifty_thousand_term_chain_through_spine_on_8_mib() {
+    let n = 50_000usize;
+    let body: String = (0..n).map(|i| if i == 0 { "x" } else { " + x" }).collect();
+    let src = format!("int f(int x) {{ return {body}; }}\n");
+    let (t, site) = on_walk_stack(|| {
+        let t = tree_of_fn(&src, "f");
+        let site = rel_range_of_nth(&src, &t, "x", 1);
+        (t, site)
+    });
+    on_stack(8 << 20, || {
+        let direct = holed_at_places(&t, &[site]).unwrap();
+        let sp = spine(&t, &[site]).unwrap();
+        let d = Spine::decode(&sp.encode()).unwrap();
+        assert_eq!(check(&d, t.t_root, t.a_root), Ok(()));
+        assert_eq!(holed_from_spine(&d, t.t_root, t.a_root, &[site]), Ok(direct));
+        assert_eq!(locate_in_spine(&d, site), locate_in_tree(&t, site));
+        drop(d);
+        drop(sp);
+        drop(t);
+    });
+}
+
+/// MF3: clone, eq, debug and drop of a 400,000-level pruned spine on a
+/// 2 MiB thread.
+#[test]
+fn fr2_mf3_deep_spine_node_clone_eq_debug_on_2_mib() {
+    on_stack(2 << 20, || {
+        let leaf = || SpineNode {
+            shallow: Digest([1; 32]),
+            flags: NodeFlags(0),
+            extent: None,
+            expr_info: None,
+            child_count: 0,
+            children: None,
+        };
+        let mut cur = leaf();
+        for _ in 1..400_000 {
+            cur = SpineNode {
+                child_count: 1,
+                children: Some(Box::new(SpineMerkle::Leaf(Box::new(cur)))),
+                ..leaf()
+            };
+        }
+        let sp = Spine { places: vec![], body: SpineBody::Pruned(cur) };
+        let c = sp.clone();
+        assert_eq!(c, sp);
+        let mut other = sp.clone();
+        let SpineBody::Pruned(root) = &mut other.body else { unreachable!() };
+        let mut n: &mut SpineNode = root;
+        while let Some(SpineMerkle::Leaf(next)) = n.children.as_deref_mut() {
+            n = next;
+        }
+        n.shallow = Digest([9; 32]);
+        assert_ne!(other, sp);
+        assert!(!format!("{sp:?}").is_empty());
+        drop(other);
+        drop(c);
+        drop(sp);
+    });
+}
+
+/// MF3: the builder's nested task loops (here a `try` in a handler, 3,500
+/// deep: past `STACK_SIZE` before FR2) are bounded: past 512 the tree is
+/// indeterminate (`tree/nesting-limit`), not a stack overflow.
+#[test]
+fn fr2_mf3_builder_nesting_is_bounded() {
+    let nested = |n: usize| {
+        let mut body = String::new();
+        for _ in 0..n {
+            body.push_str("try { } catch (...) { ");
+        }
+        for _ in 0..n {
+            body.push_str("} ");
+        }
+        format!("void f() {{ {body} }}\n")
+    };
+    on_walk_stack(|| {
+        let t = tree_of_fn(&nested(400), "f");
+        assert_eq!(t.cause, None);
+        let t = tree_of_fn(&nested(3_500), "f");
+        assert_eq!(t.cause, Some(Cause::Unaccounted("tree/nesting-limit")));
+        assert!(t.root.flags.indeterminate());
+    });
 }
