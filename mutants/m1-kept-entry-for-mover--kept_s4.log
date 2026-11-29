@@ -1,0 +1,24 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 7.41s
+     Running tests/declare_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declare_writer-9b5a96cc113fc812)
+
+running 1 test
+test kept_s4 ... FAILED
+
+failures:
+
+---- kept_s4 stdout ----
+
+thread 'kept_s4' (13544) panicked at crates/slip_reduce/tests/declare_writer.rs:267:5:
+assertion `left == right` failed
+  left: "relocate legacy => :: acme\nkept legacy::M\nkept legacy::operator<<(int, legacy::M)\n"
+ right: "relocate legacy => :: acme\nkept legacy::operator<<(int, legacy::M)\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_s4
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_reduce --test declare_writer`

@@ -1,0 +1,28 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 11.03s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test kept_only_by_inclusion_verifies ... FAILED
+
+failures:
+
+---- kept_only_by_inclusion_verifies stdout ----
+--- lines
+# slip declare lines of the migration basis 5ebc572a855a25e76c3bc92cbba576fd3bd844e7c536c2a60b322ffdf33cace0 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+
+
+thread 'kept_only_by_inclusion_verifies' (61153) panicked at crates/slip_cli/tests/declared_writer.rs:709:5:
+assertion `left == right` failed
+  left: "relocate legacy => :: acme\n"
+ right: "relocate legacy => :: acme\nkept legacy::ByInc\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_only_by_inclusion_verifies
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

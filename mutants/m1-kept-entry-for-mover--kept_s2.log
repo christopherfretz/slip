@@ -1,0 +1,28 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 13.09s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test kept_s2 ... FAILED
+
+failures:
+
+---- kept_s2 stdout ----
+
+thread 'kept_s2' (62067) panicked at crates/slip_cli/tests/declared_writer.rs:419:67:
+# slip declare lines of the migration basis 6df36d48481f0aae0f655a9ff60a39f2471fcf246e2a64c8b411e1b35df3e761 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+kept legacy::M
+kept legacy::declared_only(int)
+kept legacy::get(legacy::M)
+
+line 3: no unit: no unit of the post-images is named `legacy::M`; units whose name contains `M`: `acme::M`, `acme::M::v`, `acme::get(acme::M)`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_s2
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

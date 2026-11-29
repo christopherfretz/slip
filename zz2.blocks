@@ -1,0 +1,184 @@
+
+==== r2-q1pl
+  ent 48ce37a7 [function] legacy::h()
+  ent d5cd870a [class] legacy::Mv
+  loc 48ce37a7 [function] legacy::h() @a.cpp
+  stay 48ce37a7 [S2DeclaredOnly]
+writer: ERR declared writer: kept_beside_mover: the key 48ce37a7dbdeb40e49bef013fdd8dbea1003a5e059919038439049035d028453 stays (program-wide) and moves (/build/slip-helper/zz-197r/slip_cli/zz_r197.74954.18ec9a7da67ca161/wp197-r2-q1pl-74954-2/s/a.cpp); an edit that keeps one entity of a key and moves another cannot be declared (spec/verify.md §9.2, TU-local entities of one name)
+
+
+==== r2-q1f
+  ent d5cd870a [class] legacy::Mv
+  loc 48ce37a7 [function] legacy::h() @a.cpp
+  loc 48ce37a7 [function] legacy::h() @b.cpp
+  stay 775ec4ed [S6Pin]
+writer: ERR declared writer: kept_beside_mover: the key 48ce37a7dbdeb40e49bef013fdd8dbea1003a5e059919038439049035d028453 stays (/build/slip-helper/zz-197r/slip_cli/zz_r197.74954.18ec9a7da67ca161/wp197-r2-q1f-74954-0/s/b.cpp) and moves (/build/slip-helper/zz-197r/slip_cli/zz_r197.74954.18ec9a7da67ca161/wp197-r2-q1f-74954-0/s/a.cpp); an edit that keeps one entity of a key and moves another cannot be declared (spec/verify.md §9.2, TU-local entities of one name)
+
+
+==== r2-q1ml
+  ent 73f952b7 [function] legacy::ml()
+  loc 73f952b7 [function] legacy::ml() @h.h
+--lines
+relocate legacy => :: acme
+readback: EQUAL
+  as legacy::ml() -> Some((Relocated, 2))
+  as local legacy::ml() @h.h -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== r2-q3-control
+  ent d5cd870a [class] legacy::Mv
+  res 952ced71 [class] acme::AR
+--lines
+relocate legacy => :: acme
+existing acme::AR
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+==== r2-q3h-alias
+  ent d5cd870a [class] legacy::Mv
+  res 674645f4 [alias] acme::AL
+--lines
+relocate legacy => :: acme
+existing acme::AL
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== r2-q2a
+  ent d5cd870a [class] legacy::Mv
+  ent e2174108 [class] legacy::X2
+  stay e2174108 [S1Dependency]
+--lines
+relocate legacy => :: acme
+kept legacy::X2
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as legacy::X2 -> Some((Kept, 3))
+--verify
+b.cpp: Verified
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+b.cpp: Verified
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+
+==== r2-q3k
+  ent d5cd870a [class] legacy::Mv
+  res 8a8b912d [function] acme::pl()
+  lres 8a8b912d [function] acme::pl() @h.h
+writer: ERR declared writer: resident_in_two_classes: the resident 8a8b912d38582afb99d780a6b0bb4e16d9ccf842c9f04bdcc9cb7de3fe821f23 is program-wide and local
+
+
+==== r2-q4e-other-tu
+  ent 38ada717 [function] legacy::k(int)
+  ent ad8f7f60 [function] legacy::k(int)
+  ent d5cd870a [class] legacy::Mv
+  stay 38ada717 [S2DeclaredOnly]
+  stay ad8f7f60 [S1Dependency]
+writer: ERR declared writer: ambiguous_name: `[function] legacy::k(int)` names 38ada717fd91c9af8affaef84c9804c1066c76a9b37cbff3bc93ac620a71aa73 and ad8f7f600bc555191823bd17494f3d5467de3b958a38432c22b54d805569dfee
+
+
+==== r2-q4e-same-tu
+  ent 38ada717 [function] legacy::k(int)
+  ent ad8f7f60 [function] legacy::k(int)
+  ent d5cd870a [class] legacy::Mv
+  stay 38ada717 [S2DeclaredOnly]
+  stay ad8f7f60 [S1Dependency]
+writer: ERR declared writer: ambiguous_name: `[function] legacy::k(int)` names 38ada717fd91c9af8affaef84c9804c1066c76a9b37cbff3bc93ac620a71aa73 and ad8f7f600bc555191823bd17494f3d5467de3b958a38432c22b54d805569dfee
+
+
+==== r2-q4f
+  ent 38ada717 [function] legacy::k(int)
+  ent ad8f7f60 [function] legacy::k(int)
+  ent d5cd870a [class] legacy::Mv
+  stay 38ada717 [S2DeclaredOnly]
+writer: ERR declared writer: ambiguous_name: `[function] legacy::k(int)` names 38ada717fd91c9af8affaef84c9804c1066c76a9b37cbff3bc93ac620a71aa73 and ad8f7f600bc555191823bd17494f3d5467de3b958a38432c22b54d805569dfee
+
+
+==== r2-q3j-c
+  ent d5cd870a [class] legacy::Mv
+--lines
+relocate legacy => :: acme
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Mismatch [Removed acme] [Added acme] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+
+==== r2-q3-using-legacy
+  ent 2a27308c [function] legacy::st(int)
+  ent d5cd870a [class] legacy::Mv
+  lres abeb0034 [using_declaration] acme::st @a.cpp
+  stay 2a27308c [S2DeclaredOnly]
+--lines
+relocate legacy => :: acme
+kept legacy::st(int)
+existing acme::st
+  existing_local abeb0034 @a.cpp
+readback: ERR line 4: no unit: no unit of the pre-images is named `acme::st`; units whose name contains `st`: `acme::<shadow legacy::st(int)>`, `acme::<using legacy::st>`, `legacy::st(int)`
+  as legacy::st(int) -> Some((Kept, 3))
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Mismatch [Removed acme::<shadow legacy::st(int)>] [Added acme::<shadow legacy::st(int)>] use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Mismatch [Removed acme::<shadow legacy::st(int)>] [Added acme::<shadow legacy::st(int)>] use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+
+==== r2-q3h-using
+  ent d5cd870a [class] legacy::Mv
+  lres 6a04e7cd [using_declaration] acme::O @a.cpp
+--lines
+relocate legacy => :: acme
+existing acme::O
+  existing_local 6a04e7cd @a.cpp
+readback: ERR line 3: no unit: no unit of the pre-images is named `acme::O`; units whose name contains `O`: `acme::<shadow other::O>`, `acme::<using other::O>`, `other::O`, `other::O::o`
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+
+==== r2-q4b
+  ent d5cd870a [class] legacy::Mv
+  loc f8fd2b1b [class] legacy::(anonymous namespace)::U @a.cpp
+  loc f8fd2b1b [class] legacy::(anonymous namespace)::U @b.cpp
+  stay 7b74686e [S3Policy]
+  stay ac3eb8e7 [S3Policy]
+--lines
+relocate legacy => :: acme
+kept legacy::(anonymous namespace)::U
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as local legacy::(anonymous namespace)::U @a.cpp -> Some((Kept, 3))
+  as local legacy::(anonymous namespace)::U @b.cpp -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0

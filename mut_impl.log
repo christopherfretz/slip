@@ -1,0 +1,17 @@
+m1-kept-entry-for-mover: kept_s4: killed; kept_s2: killed
+m2-s1-owned-in-one-observer-left-out: kept_dependency_in_other_observer: killed
+m3-local-resident-program-wide: existing_local_by_file: killed; residents_local_by_file_program_wide_by_key: killed
+m4-dependency-everywhere-in-kept: kept_not_listed_when_dependency_everywhere: killed
+m5-resident-and-colliding-mover-accepted: resident_and_colliding_mover_refused: killed
+m6-kind7-or-dropped: kept_only_by_inclusion: killed; kept_only_by_inclusion_verifies: killed
+d0-kind7-fact-not-written: kept_only_by_inclusion: killed
+d1-two-names-accepted: names_two_names_for_one_key_fail_closed: killed
+d1-undoing-rule-direction-swapped: declared_lines_round_trip: killed
+d2-kept-beside-mover-accepted: writer_refuses_local_kept_beside_mover_case5: killed; local_kept_beside_local_mover_refused: killed
+d3-residents-not-namespace-members: existing_program_wide: killed
+d4-declared-as-wrong-line: declared_lines_round_trip: killed
+d5-existing-dropped: probe_abort_indeterminate: killed
+STATUS-DIRTY
+?? crates/slip_cli/tests/zz_r197.rs
+
+MUTANTS-DONE

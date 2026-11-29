@@ -1,0 +1,28 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 11.24s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 19 tests
+test existing_program_wide ... ok
+test declared_lines_round_trip ... ok
+test kept_entry_for_a_mover_is_stale ... ok
+test existing_local_by_file ... ok
+test kept_not_listed_when_dependency_everywhere ... ok
+test kept_dependency_in_other_observer ... ok
+test kept_pin ... ok
+test kept_only_by_inclusion_verifies ... ok
+test kept_s2 ... ok
+test stale_when_kept_missing ... ok
+test kept_s7 ... ok
+test variant_extern_c_declared_only_fold_refuses ... ok
+test variant_alias_and_using_declaration_declared_relocated ... ok
+test variant_kept_signature_names_a_mover_does_not_read_back ... ok
+test variant_function_template_name_does_not_read_back ... ok
+test probe_abort_indeterminate ... ok
+test variant_resident_in_header_included_by_owned_and_readonly ... ok
+test variant_resident_collides_with_mover_in_one_view ... ok
+test variant_names_operators_udl_template_ids_anonymous ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+

@@ -1,0 +1,191 @@
+
+==== q3e
+  ent d5cd870a [class] legacy::Mv
+  res 3664aaaa [field] acme::X::x
+  res 55faa640 [function] acme::fx()
+  res 7e96b4fc [class] acme::X
+--lines
+relocate legacy => :: acme
+existing acme::X
+existing acme::X::x
+existing acme::fx()
+readback: ERR line 3: no unit: no unit of the pre-images is named `acme::X`; units whose name contains `X`: `acme::v1::X`, `acme::v1::X::x`
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== q3j
+  ent d5cd870a [class] legacy::Mv
+  res 2078a00b [function] acme::acme_c(int)
+  res 952ced71 [class] acme::AR
+--lines
+relocate legacy => :: acme
+existing acme::AR
+existing acme::acme_c(int)
+readback: ERR line 4: refused: `acme::acme_c(int)` has C language linkage (its key's parent is C linkage, not a namespace): it is never mapped by a namespace rule and cannot be listed in `existing`
+--verify
+a.cpp: Mismatch [Added legacy (the moved part of acme)] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+
+==== q3g
+  ent d5cd870a [class] legacy::Mv
+  res 0d58d95e [class_template] acme::FT
+  res 188806dd [function] acme::gg(acme::FT<type-parameter-0-0>)
+  res 6efdf871 [specialisation] acme::FT<int>
+  res da0e5b4c [function] acme::ff(acme::F)
+  res eaa74fc6 [function] acme::gg(acme::FT<int>)
+  res f0f32066 [function] acme::fg(acme::F)
+  res fb3d7a9d [class] acme::F
+--lines
+relocate legacy => :: acme
+existing acme::F
+existing acme::FT
+existing acme::FT<int>
+existing acme::ff(acme::F)
+existing acme::fg(acme::F)
+existing acme::gg(acme::FT<int>)
+existing acme::gg(acme::FT<type-parameter-0-0>)
+readback: ERR line 5: refused: `acme::FT<int>` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== q3g2
+  ent d5cd870a [class] legacy::Mv
+  res 21e88cc6 [class] acme::F2
+  res e0db4658 [function] acme::hf(acme::F2)
+--lines
+relocate legacy => :: acme
+existing acme::F2
+existing acme::hf(acme::F2)
+readback: EQUAL
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== q3i
+  ent d5cd870a [class] legacy::Mv
+  res 0fe105db [field] acme::RT<int>::i
+  res 11ad1ffa [class_template] acme::RT
+  res 2b6760a1 [function_template] acme::rf
+  res 5906da62 [field] acme::RT::t
+  res 80fb6d00 [specialisation] acme::rf<int>(int)
+  res 94e54a1b [specialisation] acme::rf<double>(double)
+  res a404abcc [specialisation] acme::RT<int>
+--lines
+relocate legacy => :: acme
+existing acme::RT
+existing acme::RT::t
+existing acme::RT<int>
+existing acme::RT<int>::i
+existing acme::rf
+existing acme::rf<double>(double)
+existing acme::rf<int>(int)
+readback: ERR line 4: refused: `acme::RT::t` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== q3f
+  ent d5cd870a [class] legacy::Mv
+  res 30c7d32b [enumeration] acme::E
+  res 34166e2b [enumerator] acme::e2
+  res 35e59009 [enumerator] acme::e1
+  res 781a0c9b [enumeration] acme::EC
+  res bfe119da [enumerator] acme::EC::x
+--lines
+relocate legacy => :: acme
+existing acme::E
+existing acme::EC
+existing acme::EC::x
+existing acme::e1
+existing acme::e2
+readback: ERR line 5: refused: `acme::EC::x` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== q3c
+  ent d5cd870a [class] legacy::Mv
+  res 1c98719b [variable] acme::iv
+  lres 11ce9e82 [variable] acme::cv @h.h
+  lres 76bfe555 [variable] acme::ce @h.h
+--lines
+relocate legacy => :: acme
+existing acme::ce
+existing acme::cv
+existing acme::iv
+  existing_local 11ce9e82 @h.h
+  existing_local 76bfe555 @h.h
+readback: EQUAL
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+
+==== q3h
+  ent d5cd870a [class] legacy::Mv
+  res 674645f4 [alias] acme::AL
+  lres 6a04e7cd [using_declaration] acme::O @a.cpp
+  lres 9c4beb7b [using_declaration] acme::of @a.cpp
+--lines
+relocate legacy => :: acme
+existing acme::AL
+existing acme::O
+existing acme::of
+  existing_local 6a04e7cd @a.cpp
+  existing_local 9c4beb7b @a.cpp
+readback: ERR line 4: no unit: no unit of the pre-images is named `acme::O`; units whose name contains `O`: `acme::<shadow other::O>`, `acme::<using other::O>`, `other::O`, `other::O::o`
+--verify
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Removed acme::<shadow other::of()>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::of()>] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+
+==== r2-q3-using-legacy
+  ent 2a27308c [function] legacy::st(int)
+  ent d5cd870a [class] legacy::Mv
+  lres abeb0034 [using_declaration] acme::st @a.cpp
+  stay 2a27308c [S2DeclaredOnly]
+--lines
+relocate legacy => :: acme
+kept legacy::st(int)
+existing acme::st
+  existing_local abeb0034 @a.cpp
+readback: ERR line 4: no unit: no unit of the pre-images is named `acme::st`; units whose name contains `st`: `acme::<shadow legacy::st(int)>`, `acme::<using legacy::st>`, `legacy::st(int)`
+--verify
+a.cpp: Mismatch [Removed acme::<shadow legacy::st(int)>] [Added acme::<shadow legacy::st(int)>] use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Mismatch [Removed acme::<shadow legacy::st(int)>] [Added acme::<shadow legacy::st(int)>] use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+
+
+==== r2-q3h-using
+  ent d5cd870a [class] legacy::Mv
+  lres 6a04e7cd [using_declaration] acme::O @a.cpp
+--lines
+relocate legacy => :: acme
+existing acme::O
+  existing_local 6a04e7cd @a.cpp
+readback: ERR line 3: no unit: no unit of the pre-images is named `acme::O`; units whose name contains `O`: `acme::<shadow other::O>`, `acme::<using other::O>`, `other::O`, `other::O::o`
+--verify
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0

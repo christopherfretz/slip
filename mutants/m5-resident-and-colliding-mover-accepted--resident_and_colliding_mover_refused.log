@@ -1,0 +1,23 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 5.75s
+     Running tests/declare_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declare_writer-9b5a96cc113fc812)
+
+running 1 test
+test resident_and_colliding_mover_refused ... FAILED
+
+failures:
+
+---- resident_and_colliding_mover_refused stdout ----
+
+thread 'resident_and_colliding_mover_refused' (51838) panicked at crates/slip_reduce/tests/declare_writer.rs:325:81:
+called `Result::unwrap_err()` on an `Ok` value: DeclaredLines { declared: Declared { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], created: [], removed: [], kept: [], files: Some(Ownership { owned: [[47, 115, 114, 99]], readonly: [[47, 115, 114, 99, 47, 100, 101, 112]], rebuilt: [] }), existing: [Digest(0202020202020202020202020202020202020202020202020202020202020202)], existing_local: [], tokens: [] }, text: "# slip declare lines of the migration basis 5bfd60b622932ab00ad81ca85dafd8e0923eba2d16b978bec7a1f2a31839f0e1 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt\nrelocate legacy => :: acme\nexisting acme::W\n", files: Ownership { owned: [[47, 115, 114, 99]], readonly: [[47, 115, 114, 99, 47, 100, 101, 112]], rebuilt: [] }, lines: ["# slip declare lines of the migration basis 5bfd60b622932ab00ad81ca85dafd8e0923eba2d16b978bec7a1f2a31839f0e1 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt", "relocate legacy => :: acme", "existing acme::W"], relocate_line: 1, from_key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kept: {}, existing: {Digest(0202020202020202020202020202020202020202020202020202020202020202): 2}, existing_local: {}, movers: {Digest(0101010101010101010101010101010101010101010101010101010101010101)}, local_movers: {} }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    resident_and_colliding_mover_refused
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_reduce --test declare_writer`

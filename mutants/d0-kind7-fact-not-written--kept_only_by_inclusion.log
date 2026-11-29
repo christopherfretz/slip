@@ -1,0 +1,25 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 11.37s
+     Running tests/relocate_fold.rs (/build/slip-helper/target-rev-197/debug/deps/relocate_fold-299eb1af21590855)
+
+running 1 test
+test kept_only_by_inclusion ... FAILED
+
+failures:
+
+---- kept_only_by_inclusion stdout ----
+
+thread 'kept_only_by_inclusion' (73233) panicked at crates/slip_refactor/tests/relocate_fold.rs:3120:5:
+assertion `left == right` failed
+  left: []
+ right: [("observer 0 own2.h", "legacy::ByInc"), ("observer 1 own2.h", "legacy::ByInc")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_only_by_inclusion
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 39 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_fold`

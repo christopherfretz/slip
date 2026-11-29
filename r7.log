@@ -1,0 +1,41 @@
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_snap_derive)
+   Compiling kiln_snap v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_source)
+   Compiling kiln_diag v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_diag)
+   Compiling kiln_ast v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_ast)
+   Compiling kiln_lex v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_lex)
+   Compiling kiln_oven v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_oven)
+   Compiling kiln_abi v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_abi)
+   Compiling kiln_sema v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_sema)
+   Compiling kiln_pp v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_pp)
+   Compiling kiln_llvm v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_llvm)
+   Compiling kiln_driver v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_driver)
+   Compiling slip_model v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_model)
+   Compiling kiln_codegen v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/build/slip-helper/zz-197r/r7/kiln/crates/kiln_parse)
+   Compiling slip_kiln v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_kiln)
+   Compiling slip_spelling v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_spelling)
+   Compiling slip_cdb v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_cdb)
+   Compiling slip_digest v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/build/slip-helper/zz-197r/r7/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 5m 13s
+     Running tests/relocate_fold.rs (/build/slip-helper/target-r7/debug/deps/relocate_fold-299eb1af21590855)
+
+running 1 test
+ZZOUT
+declared-only: OK stay=[("6c61c42c", [S2DeclaredOnly])] kept=["6c61c42c"]
+   own d5cd870a Class dep=false name=legacy::Mv
+through-readonly: OK stay=[("6c61c42c", [S2DeclaredOnly])] kept=["6c61c42c"]
+   own d5cd870a Class dep=false name=legacy::Mv
+braced-declared-only: OK stay=[("fdc90496", [S2DeclaredOnly])] kept=["fdc90496"]
+   own d5cd870a Class dep=false name=legacy::Mv
+defined: OK stay=[] kept=[]
+   own d5cd870a Class dep=false name=legacy::Mv
+
+test zz_r197_extern_c_on_fr7 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.02s
+
+EXIT 0

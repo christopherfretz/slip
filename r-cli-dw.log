@@ -1,0 +1,58 @@
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_snap_derive)
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_source)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_diag)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_ast)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_lex)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_model)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_oven)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_abi)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_sema)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_pp)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_llvm)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_spelling)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_driver)
+   Compiling libc v0.2.191
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_codegen)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_kiln)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/kiln/crates/kiln_parse)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cdb)
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-registry v1.4.8
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_digest)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_exec)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_apply)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_verify)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_script)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 3m 39s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 19 tests
+test kept_pin ... ok
+test kept_entry_for_a_mover_is_stale ... ok
+test kept_only_by_inclusion_verifies ... ok
+test existing_program_wide ... ok
+test declared_lines_round_trip ... ok
+test kept_s2 ... ok
+test kept_not_listed_when_dependency_everywhere ... ok
+test variant_extern_c_declared_only_fold_refuses ... ok
+test kept_s7 ... ok
+test stale_when_kept_missing ... ok
+test variant_function_template_name_does_not_read_back ... ok
+test variant_kept_signature_names_a_mover_does_not_read_back ... ok
+test variant_alias_and_using_declaration_declared_relocated ... ok
+test existing_local_by_file ... ok
+test probe_abort_indeterminate ... ok
+test kept_dependency_in_other_observer ... ok
+test variant_resident_in_header_included_by_owned_and_readonly ... ok
+test variant_resident_collides_with_mover_in_one_view ... ok
+test variant_names_operators_udl_template_ids_anonymous ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+
+EXIT 0

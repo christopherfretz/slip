@@ -1,0 +1,88 @@
+
+==== r4-inline-dep-unused
+  ent 38ada717 [function] legacy::k(int)
+  ent ad8f7f60 [function] legacy::k(int)
+  ent d5cd870a [class] legacy::Mv
+  stay 38ada717 [S2DeclaredOnly]
+  stay ad8f7f60 [S1Dependency]
+writer: ERR declared writer: ambiguous_name: `[function] legacy::k(int)` names 38ada717fd91c9af8affaef84c9804c1066c76a9b37cbff3bc93ac620a71aa73 and ad8f7f600bc555191823bd17494f3d5467de3b958a38432c22b54d805569dfee
+
+
+==== r4-byinc-friend
+  ent 3be54d80 [function] legacy::ff(legacy::F)
+  ent 719e41f7 [class_template] legacy::FT
+  ent 95225c0e [class] legacy::F
+  ent 958ea857 [function] legacy::gg(legacy::FT<int>)
+  ent d5cd870a [class] legacy::Mv
+  stay 3be54d80 [S1Dependency]
+  stay 719e41f7 [S1Dependency]
+  stay 779141d1 [S7Primary]
+  stay 95225c0e [S1Dependency]
+  stay 958ea857 [S1Dependency]
+writer: ERR declared writer: no_name: the key 779141d147fcd64154ef916c4b484e4b5bb7739e79c32849bce9d5306163a80c (program-wide) has no name
+
+
+==== r4-tf-class
+  ent 5ca65fb2 [function_template] legacy::tf
+  ent ccaf4fee [class] legacy::tf
+  ent d5cd870a [class] legacy::Mv
+  stay 5ca65fb2 [S3Policy]
+  stay ccaf4fee [S1Dependency, S3Policy]
+--lines
+relocate legacy => :: acme
+kept [function_template] legacy::tf
+readback: ERR line 3: no unit: no unit of the post-images is named `[function_template] legacy::tf`; units whose name contains `tf`: `legacy::tf`, `legacy::tf::z`, `template <class> int legacy::tf(type-parameter-0-0)`
+  as legacy::tf -> Some((Kept, 3))
+  as legacy::tf -> None
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified
+run: NotVerified stale 1 unused 0
+
+
+==== r4-tf-ns
+  ent 5ca65fb2 [function_template] legacy::tf
+  ent c2a3919d [class] legacy::tf::Z
+  ent d5cd870a [class] legacy::Mv
+  stay 5ca65fb2 [S3Policy]
+  stay c2a3919d [S1Dependency]
+--lines
+relocate legacy => :: acme
+kept legacy::tf
+readback: DIFFERENT Declared { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], created: [], removed: [], kept: [Digest(ab7a7f97c8b6ea6b8fb9eac6aa5df09104853d5e8336a151baab2bc675178cdb)], files: Some(Ownership { owned: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 122, 122, 95, 114, 49, 57, 55, 46, 51, 51, 52, 54, 52, 46, 49, 56, 101, 99, 57, 98, 49, 99, 97, 50, 55, 52, 55, 55, 99, 54, 47, 119, 112, 49, 57, 55, 45, 114, 52, 45, 116, 102, 45, 110, 115, 45, 51, 51, 52, 54, 52, 45, 51, 47, 115]], readonly: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 122, 122, 95, 114, 49, 57, 55, 46, 51, 51, 52, 54, 52, 46, 49, 56, 101, 99, 57, 98, 49, 99, 97, 50, 55, 52, 55, 55, 99, 54, 47, 119, 112, 49, 57, 55, 45, 114, 52, 45, 116, 102, 45, 110, 115, 45, 51, 51, 52, 54, 52, 45, 51, 47, 115, 47, 100, 101, 112]], rebuilt: [] }), existing: [], existing_local: [], tokens: [] }
+  writer Declared { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], created: [], removed: [], kept: [Digest(5ca65fb22206988cca1112ef865f1b74924f1435a76caa6842e4f25b64de7f01)], files: Some(Ownership { owned: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 122, 122, 95, 114, 49, 57, 55, 46, 51, 51, 52, 54, 52, 46, 49, 56, 101, 99, 57, 98, 49, 99, 97, 50, 55, 52, 55, 55, 99, 54, 47, 119, 112, 49, 57, 55, 45, 114, 52, 45, 116, 102, 45, 110, 115, 45, 51, 51, 52, 54, 52, 45, 51, 47, 115]], readonly: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 122, 122, 95, 114, 49, 57, 55, 46, 51, 51, 52, 54, 52, 46, 49, 56, 101, 99, 57, 98, 49, 99, 97, 50, 55, 52, 55, 55, 99, 54, 47, 119, 112, 49, 57, 55, 45, 114, 52, 45, 116, 102, 45, 110, 115, 45, 51, 51, 52, 54, 52, 45, 51, 47, 115, 47, 100, 101, 112]], rebuilt: [] }), existing: [], existing_local: [], tokens: [] }
+  as legacy::tf -> Some((Kept, 3))
+  as legacy::tf::Z -> None
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified
+run: NotVerified stale 1 unused 0
+
+
+==== r4-res-friend-tpl
+  ent d5cd870a [class] legacy::Mv
+  res 0d58d95e [class_template] acme::FT
+  res 5c4510db [function] acme::gg(acme::FT<long>)
+  res eaa74fc6 [function] acme::gg(acme::FT<int>)
+--lines
+relocate legacy => :: acme
+existing acme::FT
+existing acme::gg(acme::FT<int>)
+existing acme::gg(acme::FT<long>)
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0

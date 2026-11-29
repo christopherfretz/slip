@@ -1,0 +1,30 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 15.53s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test kept_not_listed_when_dependency_everywhere ... FAILED
+
+failures:
+
+---- kept_not_listed_when_dependency_everywhere stdout ----
+--- lines
+# slip declare lines of the migration basis f1cf2499cae667765ac443c6daa54e61298869c8e37db08f429a3d06b0f547c8 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+kept legacy::Dep
+
+
+thread 'kept_not_listed_when_dependency_everywhere' (22467) panicked at crates/slip_cli/tests/declared_writer.rs:682:5:
+assertion `left == right` failed
+  left: "relocate legacy => :: acme\nkept legacy::Dep\n"
+ right: "relocate legacy => :: acme\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_not_listed_when_dependency_everywhere
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

@@ -1,0 +1,36 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 15.05s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test declared_lines_round_trip ... FAILED
+
+failures:
+
+---- declared_lines_round_trip stdout ----
+--- lines
+# slip declare lines of the migration basis 2f1118a139dff2d7e841761bd9db78569b9585496b211cf779716b6ebe43af1a (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+kept legacy::declared_only(int)
+existing acme::R
+existing acme::s()
+
+
+thread 'declared_lines_round_trip' (50719) panicked at crates/slip_cli/tests/declared_writer.rs:544:5:
+assertion `left == right` failed
+  left: Some((Kept, 2, "kept legacy::declared_only(int)"))
+ right: Some((Kept, 3, "kept legacy::declared_only(int)"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    declared_lines_round_trip
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

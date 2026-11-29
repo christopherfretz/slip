@@ -1,0 +1,122 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+warning: unused import: `Declaration`
+  --> crates/slip_cli/tests/zz_r197.rs:36:24
+   |
+36 |     Basis, Collisions, Declaration, DeclaredLines, EntityNames, EntityRef, WriteError,
+   |                        ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `fold_with`, `fold_opts`, `lines`, and `written` are never used
+   --> crates/slip_cli/tests/zz_r197.rs:190:8
+    |
+ 92 | impl Run {
+    | -------- methods in this implementation
+...
+190 |     fn fold_with(&self, policy: &str) -> FoldOutput {
+    |        ^^^^^^^^^
+...
+195 |     fn fold_opts(
+    |        ^^^^^^^^^
+...
+236 |     fn lines(
+    |        ^^^^^
+...
+416 |     fn written(&self, policy: &str, collisions: Collisions<'_>) -> (FoldOutput, DeclaredLines) {
+    |        ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_cli` (test "zz_r197") generated 2 warnings (run `cargo fix --test "zz_r197" -p slip_cli` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 5.00s
+     Running tests/zz_r197.rs (/build/slip-helper/target-rev-197/debug/deps/zz_r197-a5403a41a4dadda1)
+
+running 3 tests
+--- verify
+a.cpp: Verified
+b.cpp: Mismatch [Changed ub()] [Removed legacy] [Removed legacy::W] [Removed legacy::W::b] [Added acme] [Added acme::W::b] [Added acme::W]
+run: NotVerified stale 0 unused 1
+
+--- verify
+a.cpp: Mismatch [Removed acme] [Removed acme::<using other::O>] [Removed acme::<shadow other::O>] [Added acme] [Added acme::<shadow other::O>] [Added acme::<using other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+ZZOUT
+==== r3-collide
+  ent 3efcc375 [class] legacy::W
+  res 53b3f1e5 [class] acme::W
+--lines
+relocate legacy => :: acme
+existing acme::W
+readback: EQUAL
+  as legacy::W -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Mismatch [Changed ub()] [Removed legacy] [Removed legacy::W] [Removed legacy::W::b] [Added acme] [Added acme::W::b] [Added acme::W]
+run: NotVerified stale 0 unused 1
+
+test zz_r3_collide_program_wide_lied_checked ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Mismatch [Changed ub()] [Removed legacy] [Removed legacy::w(int)] [Added acme] [Added acme::w(int)]
+run: NotVerified stale 0 unused 1
+
+ZZOUT
+==== r3-collide-fn
+  ent 0829d05d [function] legacy::w(int)
+  res c9abcfbe [function] acme::w(int)
+--lines
+relocate legacy => :: acme
+existing acme::w(int)
+readback: EQUAL
+  as legacy::w(int) -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Mismatch [Changed ub()] [Removed legacy] [Removed legacy::w(int)] [Added acme] [Added acme::w(int)]
+run: NotVerified stale 0 unused 1
+
+test zz_r3_collide_function_lied_checked ... ok
+--- verify
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+--- verify
+a.cpp: Mismatch [Removed acme::<using other::O>] [Added legacy (the moved part of acme)] [Added acme::<using other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+--- verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== r3-using-text
+-- text: "relocate legacy => :: acme\n"
+  existing [] local 0
+a.cpp: Mismatch [Removed acme] [Removed acme::<using other::O>] [Removed acme::<shadow other::O>] [Added acme] [Added acme::<shadow other::O>] [Added acme::<using other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+-- text: "relocate legacy => :: acme\nexisting acme::<using other::O>\n"
+  existing [] local 1
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+-- text: "relocate legacy => :: acme\nexisting acme::<shadow other::O>\n"
+  existing [] local 1
+a.cpp: Mismatch [Removed acme::<using other::O>] [Added legacy (the moved part of acme)] [Added acme::<using other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+-- text: "relocate legacy => :: acme\nexisting acme::<using other::O>\nexisting acme::<shadow other::O>\n"
+  existing [] local 2
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_r3_using_shadow_texts ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.31s
+
+EXIT 0

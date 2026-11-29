@@ -1,0 +1,29 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 14.79s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test kept_dependency_in_other_observer ... FAILED
+
+failures:
+
+---- kept_dependency_in_other_observer stdout ----
+--- lines
+# slip declare lines of the migration basis 6e00c3b33d1c7aaeae8f12a3b6f88e9950e8586ebb9d35365670c05742a37b58 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+
+
+thread 'kept_dependency_in_other_observer' (15979) panicked at crates/slip_cli/tests/declared_writer.rs:656:5:
+assertion `left == right` failed
+  left: "relocate legacy => :: acme\n"
+ right: "relocate legacy => :: acme\nkept legacy::Dep\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_dependency_in_other_observer
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

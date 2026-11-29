@@ -1,0 +1,25 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 1.96s
+     Running tests/declare_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declare_writer-9b5a96cc113fc812)
+
+running 1 test
+test residents_local_by_file_program_wide_by_key ... FAILED
+
+failures:
+
+---- residents_local_by_file_program_wide_by_key stdout ----
+
+thread 'residents_local_by_file_program_wide_by_key' (94485) panicked at crates/slip_reduce/tests/declare_writer.rs:433:5:
+assertion `left == right` failed
+  left: [Digest(0707070707070707070707070707070707070707070707070707070707070707), Digest(0808080808080808080808080808080808080808080808080808080808080808)]
+ right: [Digest(0808080808080808080808080808080808080808080808080808080808080808)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    residents_local_by_file_program_wide_by_key
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_reduce --test declare_writer`

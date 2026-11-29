@@ -1,0 +1,22 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 4.81s
+     Running tests/declare_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declare_writer-9b5a96cc113fc812)
+
+running 1 test
+test names_two_names_for_one_key_fail_closed ... FAILED
+
+failures:
+
+---- names_two_names_for_one_key_fail_closed stdout ----
+
+thread 'names_two_names_for_one_key_fail_closed' (77721) panicked at crates/slip_reduce/tests/declare_writer.rs:498:49:
+called `Result::unwrap_err()` on an `Ok` value: EntityNames { observers: [Digest(a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0), Digest(a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1)], rule: Some(MigrateRule { from: [[108, 101, 103, 97, 99, 121]], to: [[97, 99, 109, 101]] }), entities: {Digest(0303030303030303030303030303030303030303030303030303030303030303): NameOf { kind: Class, name: "legacy::A" }}, local: {}, residents: {}, local_residents: {} }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    names_two_names_for_one_key_fail_closed
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_reduce --test declare_writer`

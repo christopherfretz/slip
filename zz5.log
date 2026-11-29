@@ -1,0 +1,59 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_refactor)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+warning: unused import: `Declaration`
+  --> crates/slip_cli/tests/zz_r197.rs:36:24
+   |
+36 |     Basis, Collisions, Declaration, DeclaredLines, EntityNames, EntityRef, WriteError,
+   |                        ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `fold_with`, `fold_opts`, `lines`, and `written` are never used
+   --> crates/slip_cli/tests/zz_r197.rs:190:8
+    |
+ 92 | impl Run {
+    | -------- methods in this implementation
+...
+190 |     fn fold_with(&self, policy: &str) -> FoldOutput {
+    |        ^^^^^^^^^
+...
+195 |     fn fold_opts(
+    |        ^^^^^^^^^
+...
+236 |     fn lines(
+    |        ^^^^^
+...
+416 |     fn written(&self, policy: &str, collisions: Collisions<'_>) -> (FoldOutput, DeclaredLines) {
+    |        ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_cli` (test "zz_r197") generated 2 warnings (run `cargo fix --test "zz_r197" -p slip_cli` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 12.24s
+     Running tests/zz_r197.rs (/build/slip-helper/target-rev-197/debug/deps/zz_r197-a5403a41a4dadda1)
+
+running 2 tests
+ZZOUT
+==== r5-pin-friend-noinst
+  ent 719e41f7 [class_template] legacy::FT
+  ent d5cd870a [class] legacy::Mv
+  stay 719e41f7 [S3Policy]
+  stay 779141d1 [S7Primary]
+writer: ERR declared writer: no_name: the key 779141d147fcd64154ef916c4b484e4b5bb7739e79c32849bce9d5306163a80c (program-wide) has no name
+
+ZZOUT
+==== r5-pin-friend
+  ent 719e41f7 [class_template] legacy::FT
+  ent 779141d1 [function] legacy::gg(legacy::FT<int>)
+  ent d5cd870a [class] legacy::Mv
+  stay 719e41f7 [S3Policy]
+  stay 779141d1 [S7Primary]
+  stay 958ea857 [S7Primary]
+writer: ERR declared writer: no_name: the key 958ea8576a80670674d6ca3d48c67f50f6839fe3f6dd8673506fe707f2264b2a (program-wide) has no name
+test zz_r5_pinned_class_template_hidden_friend_not_instantiated ... 
+ok
+test zz_r5_pinned_class_template_hidden_friend_owned ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.04s
+
+EXIT 0

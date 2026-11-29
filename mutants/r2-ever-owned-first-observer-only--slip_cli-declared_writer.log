@@ -1,0 +1,48 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 16.87s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 19 tests
+test kept_dependency_in_other_observer ... FAILED
+test declared_lines_round_trip ... ok
+test existing_program_wide ... ok
+test kept_entry_for_a_mover_is_stale ... ok
+test existing_local_by_file ... ok
+test kept_not_listed_when_dependency_everywhere ... ok
+test kept_pin ... ok
+test kept_only_by_inclusion_verifies ... ok
+test kept_s7 ... ok
+test kept_s2 ... ok
+test stale_when_kept_missing ... ok
+test variant_extern_c_declared_only_fold_refuses ... ok
+test variant_alias_and_using_declaration_declared_relocated ... ok
+test variant_function_template_name_does_not_read_back ... ok
+test probe_abort_indeterminate ... ok
+test variant_kept_signature_names_a_mover_does_not_read_back ... ok
+test variant_resident_in_header_included_by_owned_and_readonly ... ok
+test variant_resident_collides_with_mover_in_one_view ... ok
+test variant_names_operators_udl_template_ids_anonymous ... ok
+
+failures:
+
+---- kept_dependency_in_other_observer stdout ----
+--- lines
+# slip declare lines of the migration basis e504f2701139fe6510430f153c1d091ad543253f9729ca71c1fd223f9a338a63 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+
+
+thread 'kept_dependency_in_other_observer' (77997) panicked at crates/slip_cli/tests/declared_writer.rs:656:5:
+assertion `left == right` failed
+  left: "relocate legacy => :: acme\n"
+ right: "relocate legacy => :: acme\nkept legacy::Dep\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kept_dependency_in_other_observer
+
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

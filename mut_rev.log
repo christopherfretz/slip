@@ -1,0 +1,10 @@
+r1-kind7-never-for-local: relocate_fold: 1 failed ['kept_only_by_inclusion_variants']; declared_writer: 0 failed []
+r2-ever-owned-first-observer-only: declared_writer: 1 failed ['kept_dependency_in_other_observer']; relocate_fold: 1 failed ['fold_ownership_two_observers']; fold: 0 failed []
+r3-resident-class-first-seen: fold: 0 failed []; declare_writer: 0 failed []; declared_writer: 0 failed []; relocate_fold: 0 failed []
+r4-names-kind-only: declare_writer: 1 failed ['names_two_names_for_one_key_fail_closed']; declared_writer: 0 failed []
+r5-keyed-in-ns-drops-inline: declared_writer: 0 failed []; relocate_fold: 0 failed []
+r6-beside-mover-ignores-local-movers: declare_writer: 1 failed ['local_kept_beside_local_mover_refused']; relocate_fold: 1 failed ['writer_refuses_local_kept_beside_mover_case5']; declared_writer: 0 failed []
+r7-two-classes-unchecked: declare_writer: 0 failed []; declared_writer: 0 failed []
+r8-collision-ignores-local-residents: declare_writer: 0 failed []; declared_writer: 0 failed []
+MUTANTS-DONE
+ALLDONE

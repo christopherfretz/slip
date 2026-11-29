@@ -1,0 +1,28 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 13.73s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test probe_abort_indeterminate ... FAILED
+
+failures:
+
+---- probe_abort_indeterminate stdout ----
+
+thread 'probe_abort_indeterminate' (70016) panicked at crates/slip_cli/tests/declared_writer.rs:420:9:
+assertion `left == right` failed: # slip declare lines of the migration basis da4c9c6b2470654b79761230f4b35413c13fa0b82330371ba04f9739872268be (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+existing acme::r()
+
+  left: Declared { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], created: [], removed: [], kept: [], files: Some(Ownership { owned: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 100, 101, 99, 108, 97, 114, 101, 100, 95, 119, 114, 105, 116, 101, 114, 46, 55, 48, 48, 48, 53, 46, 49, 56, 101, 99, 57, 97, 100, 54, 48, 48, 49, 57, 50, 56, 50, 49, 47, 119, 112, 49, 57, 55, 45, 112, 114, 111, 98, 101, 45, 97, 98, 111, 114, 116, 45, 55, 48, 48, 48, 53, 45, 48, 47, 115]], readonly: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 100, 101, 99, 108, 97, 114, 101, 100, 95, 119, 114, 105, 116, 101, 114, 46, 55, 48, 48, 48, 53, 46, 49, 56, 101, 99, 57, 97, 100, 54, 48, 48, 49, 57, 50, 56, 50, 49, 47, 119, 112, 49, 57, 55, 45, 112, 114, 111, 98, 101, 45, 97, 98, 111, 114, 116, 45, 55, 48, 48, 48, 53, 45, 48, 47, 115, 47, 100, 101, 112]], rebuilt: [] }), existing: [Digest(dd56a072a5999803e26032b66e721b65d3de4fd7fd6af2a9f1462631f077939f)], existing_local: [], tokens: [] }
+ right: Declared { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], created: [], removed: [], kept: [], files: Some(Ownership { owned: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 100, 101, 99, 108, 97, 114, 101, 100, 95, 119, 114, 105, 116, 101, 114, 46, 55, 48, 48, 48, 53, 46, 49, 56, 101, 99, 57, 97, 100, 54, 48, 48, 49, 57, 50, 56, 50, 49, 47, 119, 112, 49, 57, 55, 45, 112, 114, 111, 98, 101, 45, 97, 98, 111, 114, 116, 45, 55, 48, 48, 48, 53, 45, 48, 47, 115]], readonly: [[47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 57, 55, 114, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 100, 101, 99, 108, 97, 114, 101, 100, 95, 119, 114, 105, 116, 101, 114, 46, 55, 48, 48, 48, 53, 46, 49, 56, 101, 99, 57, 97, 100, 54, 48, 48, 49, 57, 50, 56, 50, 49, 47, 119, 112, 49, 57, 55, 45, 112, 114, 111, 98, 101, 45, 97, 98, 111, 114, 116, 45, 55, 48, 48, 48, 53, 45, 48, 47, 115, 47, 100, 101, 112]], rebuilt: [] }), existing: [], existing_local: [], tokens: [] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    probe_abort_indeterminate
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

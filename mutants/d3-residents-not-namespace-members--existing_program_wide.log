@@ -1,0 +1,29 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 17.19s
+     Running tests/declared_writer.rs (/build/slip-helper/target-rev-197/debug/deps/declared_writer-e7aecffc14b570e6)
+
+running 1 test
+test existing_program_wide ... FAILED
+
+failures:
+
+---- existing_program_wide stdout ----
+
+thread 'existing_program_wide' (32865) panicked at crates/slip_cli/tests/declared_writer.rs:419:67:
+# slip declare lines of the migration basis 061120fa8a92c08772d0a1a7b0aff7d75a0f7613d0f2eb3a3295a41f3aec66c3 (WP-197); the run's files are the command's --owned, --readonly and --rebuilt
+relocate legacy => :: acme
+existing acme::R
+existing acme::R::r
+
+line 4: refused: `acme::R::r` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    existing_program_wide
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_cli --test declared_writer`

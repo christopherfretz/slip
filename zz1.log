@@ -1,0 +1,830 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-197/crates/slip_cli)
+warning: unused import: `Declaration`
+  --> crates/slip_cli/tests/zz_r197.rs:36:24
+   |
+36 |     Basis, Collisions, Declaration, DeclaredLines, EntityNames, EntityRef, WriteError,
+   |                        ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `fold_with`, `fold_opts`, `path`, `lines`, and `written` are never used
+   --> crates/slip_cli/tests/zz_r197.rs:190:8
+    |
+ 92 | impl Run {
+    | -------- methods in this implementation
+...
+190 |     fn fold_with(&self, policy: &str) -> FoldOutput {
+    |        ^^^^^^^^^
+...
+195 |     fn fold_opts(
+    |        ^^^^^^^^^
+...
+228 |     fn path(&self, rel: &str) -> Vec<u8> {
+    |        ^^^^
+...
+236 |     fn lines(
+    |        ^^^^^
+...
+416 |     fn written(&self, policy: &str, collisions: Collisions<'_>) -> (FoldOutput, DeclaredLines) {
+    |        ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_cli` (test "zz_r197") generated 2 warnings (run `cargo fix --test "zz_r197" -p slip_cli` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 6.33s
+     Running tests/zz_r197.rs (/build/slip-helper/target-rev-197/debug/deps/zz_r197-a5403a41a4dadda1)
+
+running 28 tests
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q1g
+  ent d5cd870a [class] legacy::Mv
+  loc 48ce37a7 [function] legacy::h() @a.cpp
+  loc 48ce37a7 [function] legacy::h() @dep/d.h
+  stay 38dcab15 [S1Dependency]
+--lines
+relocate legacy => :: acme
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as local legacy::h() @a.cpp -> Some((Relocated, 2))
+  as local legacy::h() @dep/d.h -> None
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+test zz_q1_local_same_key_dependency_file_and_owned_mover ... 
+ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 2 kept_via 0
+b.cpp: Verified use 0 via 0 direct 2 kept_via 0
+run: NotVerified stale 2 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q1i
+  ent 429f4df5 [function] legacy::lone(int)
+  ent 616acbaa [class] legacy::LS
+  ent d5cd870a [class] legacy::Mv
+  stay 429f4df5 [S1Dependency, S2DeclaredOnly]
+  stay 616acbaa [S1Dependency]
+--lines
+relocate legacy => :: acme
+kept legacy::LS
+kept legacy::lone(int)
+readback: EQUAL
+  as legacy::lone(int) -> Some((Kept, 4))
+  as legacy::LS -> Some((Kept, 3))
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 2 kept_via 0
+b.cpp: Verified use 0 via 0 direct 2 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_inclusion_only_observer_only ... ok
+ZZOUT
+==== q1b2
+  ent d5cd870a [class] legacy::Mv
+  ent e8a3b773 [function] legacy::bf(int)
+  stay e8a3b773 [S1Dependency]
+--lines
+relocate legacy => :: acme
+kept legacy::bf(int)
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as legacy::bf(int) -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_inclusion_function_in_one_owned_in_other ... ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q1b
+  ent d5cd870a [class] legacy::Mv
+  ent ebdd67a2 [class] legacy::BI
+  stay ebdd67a2 [S1Dependency]
+--lines
+relocate legacy => :: acme
+kept legacy::BI
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as legacy::BI -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_inclusion_in_one_owned_in_other ... ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 1
+b.cpp: Verified
+run: NotVerified stale 1 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+ZZOUT
+==== q1f
+  ent d5cd870a [class] legacy::Mv
+  loc 48ce37a7 [function] legacy::h() @a.cpp
+  loc 48ce37a7 [function] legacy::h() @b.cpp
+  stay 3545d9c5 [S3Policy]
+  stay 9ffa0db2 [S3Policy]
+--lines
+relocate legacy => :: acme
+kept legacy::h()
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as local legacy::h() @a.cpp -> Some((Kept, 3))
+  as local legacy::h() @b.cpp -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 1
+b.cpp: Verified
+run: NotVerified stale 1 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+--- verify
+p.cpp: Verified use 0 via 1 direct 0 kept_via 0
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+test zz_q1_local_same_key_two_files_one_moves_one_stays ... ok
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q1h
+  ent d5cd870a [class] legacy::Mv
+  loc 3e79f308 [function] legacy::sh() @own2.h
+  stay 4a56262c [S1Dependency]
+--lines
+relocate legacy => :: acme
+kept legacy::sh()
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as local legacy::sh() @own2.h -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_local_static_in_header_by_inclusion_in_one_tu ... ok
+--- verify
+p.cpp: Verified use 0 via 1 direct 1 kept_via 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q1e
+  ent 3872e4e9 [class] legacy::P
+  ent d5cd870a [class] legacy::Mv
+  stay 3872e4e9 [S3Policy]
+--lines
+relocate legacy => :: acme
+kept legacy::P
+readback: EQUAL
+  as legacy::P -> Some((Kept, 3))
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+p.cpp: Verified use 0 via 1 direct 0 kept_via 0
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+p.cpp: Verified use 0 via 1 direct 1 kept_via 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_pinned_class_out_of_line_members_other_file ... ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 1 unused 0
+
+ZZOUT
+==== q1a
+  ent 81400a71 [class] legacy::Mine
+  ent ffa082df [function] legacy::df(int)
+  stay ffa082df [S1Dependency, S2DeclaredOnly]
+--lines
+relocate legacy => :: acme
+kept legacy::df(int)
+readback: EQUAL
+  as legacy::Mine -> Some((Relocated, 2))
+  as legacy::df(int) -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 1 unused 0
+
+test zz_q1_s1_function_owned_in_one_observer ... ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+--- verify
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q1d
+  ent 2a175677 [class_template] legacy::Box
+  ent 46af0c7a [partial_specialisation] legacy::Box<type-parameter-0-0 *>
+  ent d5cd870a [class] legacy::Mv
+  ent e8bdda43 [specialisation] legacy::Box<int>
+  stay 2a175677 [S7Primary]
+  stay 46af0c7a [S7Primary]
+  stay e8bdda43 [S3Policy]
+--lines
+relocate legacy => :: acme
+kept legacy::Box
+kept legacy::Box<int>
+kept legacy::Box<type-parameter-0-0 *>
+readback: EQUAL
+  as legacy::Box -> Some((Kept, 3))
+  as legacy::Box<type-parameter-0-0 *> -> Some((Kept, 5))
+  as legacy::Mv -> Some((Relocated, 2))
+  as legacy::Box<int> -> Some((Kept, 4))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_s7_class_template_and_specialisations_multi_tu ... ok
+--- verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3g
+  ent d5cd870a [class] legacy::Mv
+  res 0d58d95e [class_template] acme::FT
+  res da0e5b4c [function] acme::ff(acme::F)
+  res eaa74fc6 [function] acme::gg(acme::FT<int>)
+  res f0f32066 [function] acme::fg(acme::F)
+  res fb3d7a9d [class] acme::F
+--lines
+relocate legacy => :: acme
+existing acme::F
+existing acme::FT
+existing acme::ff(acme::F)
+existing acme::fg(acme::F)
+existing acme::gg(acme::FT<int>)
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_friend_first_declared_in_class ... --- verify
+a.cpp: Mismatch [Added legacy (the moved part of acme)] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+ok
+
+ZZOUT
+==== q3j
+  ent d5cd870a [class] legacy::Mv
+  res 952ced71 [class] acme::AR
+--lines
+relocate legacy => :: acme
+existing acme::AR
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Mismatch [Added legacy (the moved part of acme)] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+test zz_q3_extern_c_in_target ... ok
+--- verify
+b.cpp: Verified use 0 via 1 direct 1 kept_via 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q1c
+  ent 304c6d8c [class] legacy::C
+  ent a1d8bd22 [function_template] legacy::tu
+  stay 304c6d8c [S2DeclaredOnly]
+--lines
+relocate legacy => :: acme
+kept legacy::C
+readback: EQUAL
+  as legacy::C -> Some((Kept, 3))
+  as legacy::tu -> Some((Relocated, 2))
+--verify
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+b.cpp: Verified use 0 via 1 direct 1 kept_via 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q1_stayer_used_only_in_template_instantiated_in_one_tu ... ok
+--- verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3e
+  ent d5cd870a [class] legacy::Mv
+  res 55faa640 [function] acme::fx()
+  res 7e96b4fc [class] acme::X
+--lines
+relocate legacy => :: acme
+existing acme::X
+existing acme::fx()
+readback: ERR line 3: no unit: no unit of the pre-images is named `acme::X`; units whose name contains `X`: `acme::v1::X`, `acme::v1::X::x`
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_inline_namespace ... ok
+--- verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3k
+  ent d5cd870a [class] legacy::Mv
+  res 8a8b912d [function] acme::pl()
+--lines
+relocate legacy => :: acme
+existing acme::pl()
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_program_wide_in_one_observer_local_in_other ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3g2
+  ent d5cd870a [class] legacy::Mv
+  res 21e88cc6 [class] acme::F2
+  res e0db4658 [function] acme::hf(acme::F2)
+--lines
+relocate legacy => :: acme
+existing acme::F2
+existing acme::hf(acme::F2)
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_friend_only_declared_in_class ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3c
+  ent d5cd870a [class] legacy::Mv
+  res 1c98719b [variable] acme::iv
+  lres 11ce9e82 [variable] acme::cv @h.h
+  lres 76bfe555 [variable] acme::ce @h.h
+--lines
+relocate legacy => :: acme
+existing acme::ce
+existing acme::cv
+existing acme::iv
+  existing_local 11ce9e82 @h.h
+  existing_local 76bfe555 @h.h
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_inline_variable_and_const ... ok
+--- verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3i
+  ent d5cd870a [class] legacy::Mv
+  res 11ad1ffa [class_template] acme::RT
+  res 2b6760a1 [function_template] acme::rf
+--lines
+relocate legacy => :: acme
+existing acme::RT
+existing acme::rf
+readback: ERR line 4: no unit: no unit of the pre-images is named `acme::rf`; units whose name contains `rf`: `acme::rf<double>(double)`, `acme::rf<double>(double)::<definition>`, `acme::rf<int>(int)`, `template <class> int acme::rf(type-parameter-0-0)`
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_specialisation_of_dependency_template_in_target ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3d
+  ent d5cd870a [class] legacy::Mv
+  res 279794f7 [class] acme::TR
+  lres 7e34a670 [function] acme::ts() @to.h
+--lines
+relocate legacy => :: acme
+existing acme::TR
+existing acme::ts()
+  existing_local 7e34a670 @to.h
+readback: ERR line 3: dependency entity: `acme::TR` is a dependency entity (a declaration of it is in a read-only file, or it is a specialisation or an implicit member of one): it needs no `existing` line
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_resident_header_owned_and_readonly_includer ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3a2
+  ent d5cd870a [class] legacy::Mv
+  lres a9d75f60 [function] acme::hs() @a.cpp
+  lres a9d75f60 [function] acme::hs() @b.cpp
+  lres a9d75f60 [function] acme::hs() @h.h
+--lines
+relocate legacy => :: acme
+existing acme::hs()
+  existing_local a9d75f60 @a.cpp
+  existing_local a9d75f60 @b.cpp
+  existing_local a9d75f60 @h.h
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_static_declared_in_header_defined_in_cpp ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3a
+  ent d5cd870a [class] legacy::Mv
+  lres a9d75f60 [function] acme::hs() @h.h
+--lines
+relocate legacy => :: acme
+existing acme::hs()
+  existing_local a9d75f60 @h.h
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_static_in_header_two_tus ... ok
+--- verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3f
+  ent d5cd870a [class] legacy::Mv
+  res 30c7d32b [enumeration] acme::E
+  res 781a0c9b [enumeration] acme::EC
+--lines
+relocate legacy => :: acme
+existing acme::E
+existing acme::EC
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_unscoped_enum_enumerator ... ok
+--- verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q3b
+  ent d5cd870a [class] legacy::Mv
+  lres 793e9797 [class] acme::(anonymous namespace)::UC @h.h
+  lres d59b06e5 [function] acme::(anonymous namespace)::un() @h.h
+--lines
+relocate legacy => :: acme
+existing acme::(anonymous namespace)::UC
+existing acme::(anonymous namespace)::un()
+  existing_local 793e9797 @h.h
+  existing_local d59b06e5 @h.h
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified
+b.cpp: Verified
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q3_unnamed_namespace_in_header ... ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 3 kept_via 0
+run: NotVerified stale 1 unused 0
+
+ZZOUT
+==== q4d
+  ent 8a9c8af3 [variable_template] legacy::vt
+  ent cde45f6c [function] legacy::ov(int)
+  ent d5cd870a [class] legacy::Mv
+  ent eda277fe [function] legacy::ov(long)
+  stay 8a9c8af3 [S3Policy]
+  stay cde45f6c [S2DeclaredOnly]
+  stay eda277fe [S2DeclaredOnly]
+--lines
+relocate legacy => :: acme
+kept legacy::ov(int)
+kept legacy::ov(long)
+kept legacy::vt
+readback: EQUAL
+  as legacy::vt -> Some((Kept, 5))
+  as legacy::ov(int) -> Some((Kept, 3))
+  as legacy::Mv -> Some((Relocated, 2))
+  as legacy::ov(long) -> Some((Kept, 4))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Verified use 0 via 1 direct 3 kept_via 0
+run: NotVerified stale 1 unused 0
+
+--- verify
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Removed acme::<shadow other::of()>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::of()>] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+test zz_q4_overloads_declared_only ... ok
+ZZOUT
+
+==== q3h
+  ent d5cd870a [class] legacy::Mv
+  res 674645f4 [alias] acme::AL
+  lres 6a04e7cd [using_declaration] acme::O @a.cpp
+  lres 9c4beb7b [using_declaration] acme::of @a.cpp
+--lines
+relocate legacy => :: acme
+existing acme::AL
+existing acme::O
+existing acme::of
+  existing_local 6a04e7cd @a.cpp
+  existing_local 9c4beb7b @a.cpp
+readback: ERR line 4: no unit: no unit of the pre-images is named `acme::O`; units whose name contains `O`: `acme::<shadow other::O>`, `acme::<using other::O>`, `other::O`, `other::O::o`
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Mismatch [Removed acme::<shadow other::O>] [Removed acme::<shadow other::of()>] [Added legacy (the moved part of acme)] [Added acme::<shadow other::of()>] [Added acme::<shadow other::O>] use 0 via 1 direct 0 kept_via 0
+mv.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+test zz_q3_using_declaration_in_target ... ok
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 1 unused 0
+
+ZZOUT
+==== q4c
+  ent 5ca65fb2 [function_template] legacy::tf
+  ent c2a3919d [class] legacy::tf::Z
+  ent d5cd870a [class] legacy::Mv
+  stay 5ca65fb2 [S3Policy]
+--lines
+relocate legacy => :: acme
+kept legacy::tf
+readback: ERR line 3: no unit: no unit of the post-images is named `legacy::tf`; units whose name contains `tf`: `acme::tf`, `acme::tf::Z`, `template <class> int legacy::tf(type-parameter-0-0)`
+  as legacy::tf -> Some((Kept, 3))
+  as legacy::tf::Z -> Some((Relocated, 2))
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 1 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 1 unused 0
+
+test zz_q4_function_template_vs_namespace_same_text ... ok
+--- verify
+a.cpp: Verified use 0 via 0 direct 1 kept_via 0
+b.cpp: Verified
+run: NotVerified stale 1 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 0 direct 2 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+
+ZZOUT
+==== q4b
+  ent d5cd870a [class] legacy::Mv
+  loc f8fd2b1b [class] legacy::(anonymous namespace)::U @a.cpp
+  loc f8fd2b1b [class] legacy::(anonymous namespace)::U @b.cpp
+  stay 0794d725 [S3Policy]
+  stay 356918ba [S3Policy]
+--lines
+relocate legacy => :: acme
+kept legacy::(anonymous namespace)::U
+readback: EQUAL
+  as legacy::Mv -> Some((Relocated, 2))
+  as local legacy::(anonymous namespace)::U @a.cpp -> Some((Kept, 3))
+  as local legacy::(anonymous namespace)::U @b.cpp -> Some((Kept, 3))
+--verify
+a.cpp: Verified use 0 via 0 direct 1 kept_via 0
+b.cpp: Verified
+run: NotVerified stale 1 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 0 direct 2 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+--- verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+test zz_q4_same_name_two_unnamed_namespaces ... ok
+
+ZZOUT
+==== q6
+  ent 7e8cb5f7 [alias] legacy::DA
+  ent 914b9de2 [class] legacy::detail::D
+  ent f8804151 [function] legacy::rf(int)
+--lines
+relocate legacy => :: acme
+readback: EQUAL
+  as legacy::DA -> Some((Relocated, 2))
+  as legacy::detail::D -> Some((Relocated, 2))
+  as legacy::rf(int) -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_q6_declared_as_alias_using_redecl_nested_ns ... ok
+--- verify
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+ZZOUT
+==== q4a
+  ent 6880976f [variable] legacy::v
+  ent 6cf74f1d [class] legacy::v
+  ent d5cd870a [class] legacy::Mv
+  stay 6880976f [S3Policy]
+  stay 6cf74f1d [S3Policy]
+--lines
+relocate legacy => :: acme
+kept [class] legacy::v
+kept [variable] legacy::v
+readback: EQUAL
+  as legacy::v -> Some((Kept, 4))
+  as legacy::v -> Some((Kept, 3))
+  as legacy::Mv -> Some((Relocated, 2))
+--verify
+a.cpp: Verified use 0 via 1 direct 0 kept_via 0
+b.cpp: Verified
+run: Verified stale 0 unused 0
+--verify without kept: run: NotVerified stale 2 unused 0
+a.cpp: Verified use 0 via 1 direct 1 kept_via 0
+b.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 2 unused 0
+
+test zz_q4_same_text_two_kinds_across_tus ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.22s
+
+EXIT 0
