@@ -1,0 +1,147 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 8.88s
+     Running tests/zz_probe_175e.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175e-3ed3284a3e8323a9)
+
+running 3 tests
+test zze_q1_one_text_nested_ns_macro_escape ... PROBE zze_nested_macro_ns views:
+view m.cpp@241: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@19: {([[108, 101, 103, 97, 99, 121], [105, 110, 110, 101, 114]], false)}
+
+render zze_nested_macro_ns: 1 round(s), refusals per round [[]]
+
+thread 'zze_q1_one_text_nested_ns_macro_escape' (37909) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:503:9:
+zze_nested_macro_ns: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.37905.18ec8998097050b4/zze_nested_macro_ns-37905-1/zz_post/m.cpp:11:7: error: no type named 'Y' in namespace 'acme::inner'; did you mean 'acme::legacy::Y'?
+   11 | int g(acme::inner::Y &y) { return y.v; }
+      |       ^~~~~~~~~~~~~~
+      |       acme::legacy::Y
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.37905.18ec8998097050b4/zze_nested_macro_ns-37905-1/zz_post/x.h:5:8: note: 'acme::legacy::Y' declared here
+    5 | struct Y { int v; };
+      |        ^
+1 error generated.
+
+--- dep/d.h
+namespace legacy {
+struct Y;
+}
+
+--- x.h
+namespace acme {
+NS_OPEN
+
+} namespace legacy { 
+struct Y { int v; };
+} namespace acme { 
+
+NS_CLOSE
+}
+
+--- m.cpp
+#include "d.h"
+#define NS_OPEN
+#define NS_CLOSE
+#include "x.h"
+#undef NS_OPEN
+#undef NS_CLOSE
+#define NS_OPEN namespace inner {
+#define NS_CLOSE }
+#include "x.h"
+int f(legacy::Y &y) { return y.v; }
+int g(acme::inner::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::Y [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(27, 47)]
+x.h@19 AllMovers runs=[]
+m.cpp@241 AllMovers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test zze_q1_one_text_nested_ns_two_tus ... RAW zze_nested_two_tus_macro:
+view b.cpp@55: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@17: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@36: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@17 path=["legacy"] inc=false skipped=false ["?@44..64"] barriers=[]
+members b.cpp@55 path=["legacy"] inc=false skipped=false ["legacy::Mine@74..89"] barriers=[]
+members x.h@17 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@36 path=["legacy", "v2"] inc=false skipped=false ["legacy::Y@44..64"] barriers=[]
+stay ? [S1Dependency]
+block b.cpp@55 AllMovers runs=[] refusals=[]
+block x.h@17 Mixed runs=[(44, 64)] refusals=[]
+block x.h@36 AllMovers runs=[] refusals=[]
+
+render zze_nested_two_tus_macro: 1 round(s), refusals per round [[]]
+
+thread 'zze_q1_one_text_nested_ns_two_tus' (37937) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:225:18:
+no single entity named `legacy::v2::Y`; entities: ["legacy::Mine", "legacy::Y"]
+PROBE zze_nested_two_tus_macro: FAILED
+RAW zze_nested_two_tus_ifdef:
+view b.cpp@55: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@29: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["?@58..78"] barriers=[(19, 28, Directive), (28, 51, SkippedGroup), (51, 57, Directive), (79, 88, Directive), (88, 91, SkippedGroup), (91, 97, Directive)]
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[(19, 28, Directive), (91, 97, Directive)]
+members x.h@29 path=["legacy", "v2"] inc=false skipped=false ["legacy::Y@58..78"] barriers=[(51, 57, Directive), (79, 88, Directive)]
+members b.cpp@55 path=["legacy"] inc=false skipped=false ["legacy::Mine@74..89"] barriers=[]
+stay ? [S1Dependency]
+block b.cpp@55 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(58, 78)] refusals=[]
+block x.h@29 AllMovers runs=[] refusals=[]
+
+render zze_nested_two_tus_ifdef: 1 round(s), refusals per round [[]]
+
+thread 'zze_q1_one_text_nested_ns_two_tus' (37937) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:225:18:
+no single entity named `legacy::v2::Y`; entities: ["legacy::Mine", "legacy::Y"]
+PROBE zze_nested_two_tus_ifdef: FAILED
+ok
+test zze_raw_dumps ... RAW zzr_guard_in_fs_then_other:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["legacy::Y@43..55"] barriers=[(19, 30, Directive), (30, 56, SkippedGroup), (31, 31, Directive), (56, 62, Directive)]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 64, ["legacy::Y"])]
+
+RAW zzr_guard_in_other_then_fs:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=true [] barriers=[(19, 30, Directive), (30, 56, SkippedGroup), (31, 31, Directive), (56, 62, Directive)]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 64, [])]
+
+RAW zzr_emptyfs_other_mover:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 25, [])]
+
+RAW zzr_moverfs_other_empty:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false ["legacy::Y@19..23"] barriers=[(19, 23, MacroExpansion)]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 25, ["legacy::Y"])]
+
+RAW zzr_empty_ns_two_views:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 20, [])]
+
+RAW zzr_using_only_two_views:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false ["legacy::T@19..33"] barriers=[]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 35, ["legacy::T"])]
+
+ok
+
+failures:
+
+failures:
+    zze_q1_one_text_nested_ns_macro_escape
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175e`

@@ -1,0 +1,548 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unused imports: `FactBlob` and `StayReason`
+  --> crates/slip_refactor/tests/zz_probe_175b.rs:12:63
+   |
+12 |     BlockDisposition, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FactBlob, MembersFact, MigrateRule,
+   |                                                               ^^^^^^^^
+13 |     OwnershipFact, Policy, StayReason,
+   |                            ^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `dump` is never used
+   --> crates/slip_refactor/tests/zz_probe_175b.rs:169:4
+    |
+169 | fn dump(fx: &Fixture, out: &FoldOutput, rel: &str) {
+    |    ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_refactor` (test "zz_probe_175b") generated 2 warnings (run `cargo fix --test "zz_probe_175b" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 5.58s
+     Running tests/zz_probe_175b.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175b-4090a559056ad007)
+
+running 9 tests
+test zzb_b1_cases ... [b1_three_levels] stay legacy::a::b::sfn() [S2DeclaredOnly] kept=true
+[b1_three_levels] stay legacy::a::b::Dep [S1Dependency] kept=false
+[b1_three_levels] h.h block open=0 body=[18,96) close=97 disp=Mixed runs=[]
+[b1_three_levels] h.h block open=19 body=[32,78) close=79 disp=Mixed runs=[]
+[b1_three_levels] h.h block open=33 body=[46,76) close=77 disp=Mixed runs=[(47, 75, 2)]
+[b1_three_levels]   fact h.h path=["legacy"] open=0 members=[(80, 95, false)] barriers=[] skipped=false
+[b1_three_levels]   fact h.h path=["legacy", "a"] open=19 members=[] barriers=[] skipped=false
+[b1_three_levels]   fact h.h path=["legacy", "a", "b"] open=33 members=[(47, 58, true), (59, 75, true)] barriers=[] skipped=false
+[b1_three_levels] post-image of h.h:
+namespace acme {
+namespace a {
+namespace b {
+/*wrap<*/ } } } namespace legacy { namespace a { namespace b { void sfn();
+void Dep::f() {} /*>wrap*/ } } } namespace acme { namespace a { namespace b { 
+}
+}
+struct Mine {};
+}
+
+VERDICT b1_three_levels: pre_compiles=true post_compiles=true 
+[b1_three_levels_mid_mover] stay legacy::a::b::Dep [S1Dependency] kept=false
+[b1_three_levels_mid_mover] h.h block open=0 body=[18,83) close=84 disp=Mixed runs=[]
+[b1_three_levels_mid_mover] h.h block open=19 body=[32,81) close=82 disp=Mixed runs=[]
+[b1_three_levels_mid_mover] h.h block open=48 body=[61,79) close=80 disp=Mixed runs=[(62, 78, 1)]
+[b1_three_levels_mid_mover]   fact h.h path=["legacy"] open=0 members=[] barriers=[] skipped=false
+[b1_three_levels_mid_mover]   fact h.h path=["legacy", "a"] open=19 members=[(33, 47, false)] barriers=[] skipped=false
+[b1_three_levels_mid_mover]   fact h.h path=["legacy", "a", "b"] open=48 members=[(62, 78, true)] barriers=[] skipped=false
+[b1_three_levels_mid_mover] post-image of h.h:
+namespace acme {
+namespace a {
+struct Mid {};
+namespace b {
+/*wrap<*/ } } } namespace legacy { namespace a { namespace b { void Dep::f() {} /*>wrap*/ } } } namespace acme { namespace a { namespace b { 
+}
+}
+}
+
+VERDICT b1_three_levels_mid_mover: pre_compiles=true post_compiles=true 
+[b1_other_file_owned] stay legacy::a::sfn() [S2DeclaredOnly] kept=true
+[b1_other_file_owned] inner.h block open=0 body=[13,26) close=27 disp=AllStayers runs=[]
+[b1_other_file_owned]   fact inner.h path=["legacy", "a"] open=0 members=[(14, 25, true)] barriers=[] skipped=false
+[b1_other_file_owned] h.h block open=0 body=[18,54) close=55 disp=Mixed runs=[(19, 37, 1)]
+[b1_other_file_owned]   fact h.h path=["legacy"] open=0 members=[(19, 37, true), (38, 53, false)] barriers=[(19, 37, Include)] skipped=false
+[b1_other_file_owned] post-image of h.h:
+namespace acme {
+/*wrap<*/ } namespace legacy { #include "inner.h" /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT b1_other_file_owned: pre_compiles=true post_compiles=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/b1_other_file_owned-34260-2/zz_post/h.h:2:32: error: expected unqualified-id
+[b1_other_file_readonly] stay legacy::a::RoThing [S1Dependency] kept=false
+[b1_other_file_readonly] h.h block open=0 body=[18,57) close=58 disp=Mixed runs=[(19, 40, 1)]
+[b1_other_file_readonly]   fact h.h path=["legacy"] open=0 members=[(19, 40, true), (41, 56, false)] barriers=[(19, 40, Include)] skipped=false
+[b1_other_file_readonly] post-image of h.h:
+namespace acme {
+/*wrap<*/ } namespace legacy { #include "inner_ro.h" /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT b1_other_file_readonly: pre_compiles=true post_compiles=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/b1_other_file_readonly-34260-3/zz_post/h.h:2:32: error: expected unqualified-id
+[b1_inline_nested] stay legacy::Dep [S1Dependency] kept=false
+[b1_inline_nested] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[b1_inline_nested] h.h block open=0 body=[18,88) close=89 disp=Mixed runs=[]
+[b1_inline_nested] h.h block open=19 body=[40,70) close=71 disp=Mixed runs=[(41, 69, 2)]
+[b1_inline_nested]   fact h.h path=["legacy"] open=0 members=[(72, 87, false)] barriers=[] skipped=false
+[b1_inline_nested]   fact h.h path=["legacy", "v1"] open=19 members=[(41, 57, true), (58, 69, true)] barriers=[] skipped=false
+[b1_inline_nested] post-image of h.h:
+namespace acme {
+inline namespace v1 {
+/*wrap<*/ } } namespace legacy { inline namespace v1 { void Dep::f() {}
+void sfn(); /*>wrap*/ } } namespace acme { inline namespace v1 { 
+}
+struct Mine {};
+}
+
+VERDICT b1_inline_nested: pre_compiles=true post_compiles=true 
+[b1_unnamed_nested] stay ? [S1Dependency] kept=false
+[b1_unnamed_nested] h.h block open=0 body=[18,64) close=65 disp=Mixed runs=[]
+[b1_unnamed_nested] h.h block open=19 body=[30,46) close=47 disp=Mixed runs=[(31, 45, 1)]
+[b1_unnamed_nested]   fact h.h path=["legacy"] open=0 members=[(48, 63, false)] barriers=[] skipped=false
+[b1_unnamed_nested]   fact h.h path=["legacy", "(anonymous)"] open=19 members=[(31, 45, true)] barriers=[] skipped=false
+[b1_unnamed_nested] post-image of h.h:
+namespace acme {
+namespace {
+/*wrap<*/ } } namespace legacy { namespace { void U::f() {} /*>wrap*/ } } namespace acme { namespace { 
+}
+struct Mine {};
+}
+
+VERDICT b1_unnamed_nested: pre_compiles=true post_compiles=true 
+[b1_unnamed_nested_plain] stay legacy::sfn2() [S2DeclaredOnly] kept=true
+[b1_unnamed_nested_plain] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[b1_unnamed_nested_plain] h.h block open=0 body=[18,92) close=93 disp=Mixed runs=[(19, 30, 1), (63, 75, 1)]
+[b1_unnamed_nested_plain] h.h block open=31 body=[42,61) close=62 disp=AllMovers runs=[]
+[b1_unnamed_nested_plain]   fact h.h path=["legacy"] open=0 members=[(19, 30, true), (63, 75, true), (76, 91, false)] barriers=[] skipped=false
+[b1_unnamed_nested_plain]   fact h.h path=["legacy", "(anonymous)"] open=31 members=[(43, 60, false)] barriers=[] skipped=false
+[b1_unnamed_nested_plain] post-image of h.h:
+namespace acme {
+/*wrap<*/ } namespace legacy { void sfn(); /*>wrap*/ } namespace acme { 
+namespace {
+struct Hidden {};
+}
+/*wrap<*/ } namespace legacy { void sfn2(); /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT b1_unnamed_nested_plain: pre_compiles=true post_compiles=true 
+[b1_nested_form_inside] stay legacy::a::b::sfn() [S2DeclaredOnly] kept=true
+[b1_nested_form_inside] stay legacy::a::b::Dep [S1Dependency] kept=false
+[b1_nested_form_inside] h.h block open=0 body=[18,83) close=84 disp=Mixed runs=[]
+[b1_nested_form_inside] h.h block open=19 body=[35,65) close=66 disp=Mixed runs=[(36, 64, 2)]
+[b1_nested_form_inside]   fact h.h path=["legacy"] open=0 members=[(67, 82, false)] barriers=[] skipped=false
+[b1_nested_form_inside]   fact h.h path=["legacy", "a", "b"] open=19 members=[(36, 47, true), (48, 64, true)] barriers=[] skipped=false
+[b1_nested_form_inside] post-image of h.h:
+namespace acme {
+namespace a::b {
+/*wrap<*/ } } namespace legacy { namespace a::b { void sfn();
+void Dep::f() {} /*>wrap*/ } } namespace acme { namespace a::b { 
+}
+struct Mine {};
+}
+
+VERDICT b1_nested_form_inside: pre_compiles=true post_compiles=true 
+[b1_nested_form_root] stay legacy::a::b::Dep [S1Dependency] kept=false
+[b1_nested_form_root] h.h block open=0 body=[21,71) close=72 disp=Mixed runs=[]
+[b1_nested_form_root] h.h block open=22 body=[35,53) close=54 disp=Mixed runs=[(36, 52, 1)]
+[b1_nested_form_root]   fact h.h path=["legacy", "a"] open=0 members=[(55, 70, false)] barriers=[] skipped=false
+[b1_nested_form_root]   fact h.h path=["legacy", "a", "b"] open=22 members=[(36, 52, true)] barriers=[] skipped=false
+[b1_nested_form_root] post-image of h.h:
+namespace acme::a {
+namespace b {
+/*wrap<*/ } } namespace legacy::a { namespace b { void Dep::f() {} /*>wrap*/ } } namespace acme::a { namespace b { 
+}
+struct Mine {};
+}
+
+VERDICT b1_nested_form_root: pre_compiles=true post_compiles=true 
+[b1_siblings] stay legacy::a::sfn() [S2DeclaredOnly] kept=true
+[b1_siblings] h.h block open=0 body=[18,80) close=81 disp=Mixed runs=[]
+[b1_siblings] h.h block open=19 body=[32,45) close=46 disp=Mixed runs=[(33, 44, 1)]
+[b1_siblings] h.h block open=47 body=[60,78) close=79 disp=AllMovers runs=[]
+[b1_siblings]   fact h.h path=["legacy"] open=0 members=[] barriers=[] skipped=false
+[b1_siblings]   fact h.h path=["legacy", "a"] open=19 members=[(33, 44, true)] barriers=[] skipped=false
+[b1_siblings]   fact h.h path=["legacy", "b"] open=47 members=[(61, 77, false)] barriers=[] skipped=false
+[b1_siblings] post-image of h.h:
+namespace acme {
+namespace a {
+/*wrap<*/ } } namespace legacy { namespace a { void sfn(); /*>wrap*/ } } namespace acme { namespace a { 
+}
+namespace b {
+struct Mine2 {};
+}
+}
+
+VERDICT b1_siblings: pre_compiles=true post_compiles=true 
+[b1_macro_opens] stay legacy::a::sfn() [S2DeclaredOnly] kept=true
+[b1_macro_opens] h.h block open=47 body=[65,97) close=98 disp=Mixed runs=[(66, 80, 1)]
+[b1_macro_opens]   fact h.h path=["legacy"] open=47 members=[(66, 80, true), (81, 96, false)] barriers=[(66, 80, MacroExpansion)] skipped=false
+[b1_macro_opens] post-image of h.h:
+#define DECL_IN_A(n) namespace a { void n(); }
+namespace acme {
+/*wrap<*/ } namespace legacy { DECL_IN_A(sfn) /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT b1_macro_opens: pre_compiles=true post_compiles=true 
+[b1_macro_opens_split] stay legacy::a::sfn() [S2DeclaredOnly] kept=true
+[b1_macro_opens_split] h.h block open=47 body=[65,109) close=110 disp=Mixed runs=[]
+[b1_macro_opens_split] h.h block open=66 body=[66,92) close=92 disp=Mixed runs=[]
+[b1_macro_opens_split]   fact h.h path=["legacy"] open=47 members=[(93, 108, false)] barriers=[] skipped=false
+[b1_macro_opens_split]   fact h.h path=["legacy", "a"] open=66 members=[(73, 84, true)] barriers=[] skipped=false
+[b1_macro_opens_split] post-image of h.h:
+#define OPEN_A namespace a {
+#define CLOSE_A }
+namespace acme {
+OPEN_A
+void sfn();
+CLOSE_A
+struct Mine {};
+}
+
+VERDICT b1_macro_opens_split: pre_compiles=true post_compiles=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/b1_macro_opens_split-34260-11/zz_post/m.cpp:2:14: error: use of undeclared identifier 'legacy'
+[b1_empty_nested] stay legacy::sfn2() [S2DeclaredOnly] kept=true
+[b1_empty_nested] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[b1_empty_nested] h.h block open=0 body=[18,91) close=92 disp=Mixed runs=[(19, 30, 1), (46, 58, 1)]
+[b1_empty_nested] h.h block open=31 body=[44,44) close=45 disp=AllMovers runs=[]
+[b1_empty_nested] h.h block open=59 body=[72,73) close=74 disp=AllMovers runs=[]
+[b1_empty_nested]   fact h.h path=["legacy"] open=0 members=[(19, 30, true), (46, 58, true), (75, 90, false)] barriers=[] skipped=false
+[b1_empty_nested]   fact h.h path=["legacy", "a"] open=31 members=[] barriers=[] skipped=false
+[b1_empty_nested]   fact h.h path=["legacy", "b"] open=59 members=[] barriers=[] skipped=false
+[b1_empty_nested] post-image of h.h:
+namespace acme {
+/*wrap<*/ } namespace legacy { void sfn(); /*>wrap*/ } namespace acme { 
+namespace a {}
+/*wrap<*/ } namespace legacy { void sfn2(); /*>wrap*/ } namespace acme { 
+namespace b { }
+struct Mine {};
+}
+
+VERDICT b1_empty_nested: pre_compiles=true post_compiles=true 
+[b1_empty_nested_only] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[b1_empty_nested_only] h.h block open=0 body=[18,46) close=47 disp=AllStayers runs=[]
+[b1_empty_nested_only] h.h block open=19 body=[32,32) close=33 disp=AllMovers runs=[]
+[b1_empty_nested_only]   fact h.h path=["legacy"] open=0 members=[(34, 45, true)] barriers=[] skipped=false
+[b1_empty_nested_only]   fact h.h path=["legacy", "a"] open=19 members=[] barriers=[] skipped=false
+VERDICT b1_empty_nested_only: pre_compiles=true post_compiles=true 
+[b1_review1] stay legacy::a::Dep [S1Dependency] kept=false
+[b1_review1] h.h block open=0 body=[18,68) close=69 disp=Mixed runs=[]
+[b1_review1] h.h block open=19 body=[32,50) close=51 disp=Mixed runs=[(33, 49, 1)]
+[b1_review1]   fact h.h path=["legacy"] open=0 members=[(52, 67, false)] barriers=[] skipped=false
+[b1_review1]   fact h.h path=["legacy", "a"] open=19 members=[(33, 49, true)] barriers=[] skipped=false
+[b1_review1] post-image of h.h:
+namespace acme {
+namespace a {
+/*wrap<*/ } } namespace legacy { namespace a { void Dep::f() {} /*>wrap*/ } } namespace acme { namespace a { 
+}
+struct Mine {};
+}
+
+VERDICT b1_review1: pre_compiles=true post_compiles=true 
+[b1_two_observers] stay legacy::a::Dep [S1Dependency] kept=false
+[b1_two_observers] h.h block open=0 body=[18,108) close=109 disp=Mixed runs=[]
+[b1_two_observers] h.h block open=19 body=[32,90) close=91 disp=Mixed runs=[(49, 65, 1)]
+[b1_two_observers]   fact h.h path=["legacy"] open=0 members=[(92, 107, false)] barriers=[] skipped=false
+[b1_two_observers]   fact h.h path=["legacy", "a"] open=19 members=[(49, 65, true), (73, 89, false)] barriers=[(33, 48, Directive), (66, 72, Directive)] skipped=false
+[b1_two_observers]   fact h.h path=["legacy"] open=0 members=[(92, 107, false)] barriers=[] skipped=false
+[b1_two_observers]   fact h.h path=["legacy", "a"] open=19 members=[(73, 89, false)] barriers=[(33, 48, Directive), (48, 66, SkippedGroup), (66, 72, Directive)] skipped=true
+[b1_two_observers] post-image of h.h:
+namespace acme {
+namespace a {
+#ifdef WITH_DEP
+/*wrap<*/ } } namespace legacy { namespace a { void Dep::f() {} /*>wrap*/ } } namespace acme { namespace a { 
+#endif
+struct Mine2 {};
+}
+struct Mine {};
+}
+
+VERDICT b1_two_observers: pre_compiles=true post_compiles=true 
+==== B1 verdicts ====
+b1_three_levels: pre_compiles=true post_compiles=true 
+b1_three_levels_mid_mover: pre_compiles=true post_compiles=true 
+b1_other_file_owned: pre_compiles=true post_compiles=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/b1_other_file_owned-34260-2/zz_post/h.h:2:32: error: expected unqualified-id
+b1_other_file_readonly: pre_compiles=true post_compiles=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/b1_other_file_readonly-34260-3/zz_post/h.h:2:32: error: expected unqualified-id
+b1_inline_nested: pre_compiles=true post_compiles=true 
+b1_unnamed_nested: pre_compiles=true post_compiles=true 
+b1_unnamed_nested_plain: pre_compiles=true post_compiles=true 
+b1_nested_form_inside: pre_compiles=true post_compiles=true 
+b1_nested_form_root: pre_compiles=true post_compiles=true 
+b1_siblings: pre_compiles=true post_compiles=true 
+b1_macro_opens: pre_compiles=true post_compiles=true 
+b1_macro_opens_split: pre_compiles=true post_compiles=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/b1_macro_opens_split-34260-11/zz_post/m.cpp:2:14: error: use of undeclared identifier 'legacy'
+b1_empty_nested: pre_compiles=true post_compiles=true 
+b1_empty_nested_only: pre_compiles=true post_compiles=true 
+b1_review1: pre_compiles=true post_compiles=true 
+b1_two_observers: pre_compiles=true post_compiles=true 
+ok
+test zzb_mf1_cases ... [mf1_member_template] stay legacy::Dep [S1Dependency] kept=false
+[mf1_member_template] c.cpp block open=17 body=[35,89) close=90 disp=Mixed runs=[(36, 72, 1)]
+[mf1_member_template]   fact c.cpp path=["legacy"] open=17 members=[(36, 72, true), (73, 88, false)] barriers=[] skipped=false
+[mf1_member_template] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <class T> void Dep::g(T) {} /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_member_template: pre_compiles=true post_compiles=true 
+[mf1_nested_class_member] stay legacy::Dep [S1Dependency] kept=false
+[mf1_nested_class_member] c.cpp block open=17 body=[35,93) close=94 disp=Mixed runs=[(36, 76, 1)]
+[mf1_nested_class_member]   fact c.cpp path=["legacy"] open=17 members=[(36, 56, true), (57, 76, true), (77, 92, false)] barriers=[] skipped=false
+[mf1_nested_class_member] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { void Dep::In::h() {}
+int Dep::In::n = 1; /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_nested_class_member: pre_compiles=true post_compiles=true 
+[mf1_static_member_of_class_template] stay legacy::DT [S1Dependency] kept=false
+[mf1_static_member_of_class_template] c.cpp block open=17 body=[35,89) close=90 disp=Mixed runs=[(36, 72, 1)]
+[mf1_static_member_of_class_template]   fact c.cpp path=["legacy"] open=17 members=[(36, 72, true), (73, 88, false)] barriers=[] skipped=false
+[mf1_static_member_of_class_template] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <class T> int DT<T>::s = 0; /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_static_member_of_class_template: pre_compiles=true post_compiles=true 
+[mf1_explicit_spec_of_dep_member] stay legacy::DT [S1Dependency] kept=false
+[mf1_explicit_spec_of_dep_member] c.cpp block open=17 body=[35,118) close=119 disp=Mixed runs=[(36, 101, 1)]
+[mf1_explicit_spec_of_dep_member]   fact c.cpp path=["legacy"] open=17 members=[(36, 68, true), (69, 101, true), (102, 117, false)] barriers=[] skipped=false
+[mf1_explicit_spec_of_dep_member] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <> void DT<int>::f() {}
+template <> int DT<long>::s = 3; /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_explicit_spec_of_dep_member: pre_compiles=true post_compiles=true 
+[mf1_out_of_line_friend] stay legacy::fr(legacy::Dep &) [S1Dependency] kept=false
+[mf1_out_of_line_friend] stay legacy::Dep [S1Dependency] kept=false
+[mf1_out_of_line_friend] c.cpp block open=17 body=[35,70) close=71 disp=Mixed runs=[(36, 53, 1)]
+[mf1_out_of_line_friend]   fact c.cpp path=["legacy"] open=17 members=[(36, 53, true), (54, 69, false)] barriers=[] skipped=false
+[mf1_out_of_line_friend] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { void fr(Dep &) {} /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_out_of_line_friend: pre_compiles=true post_compiles=true 
+[mf1_deduction_guide] stay legacy::DG [S1Dependency] kept=false
+[mf1_deduction_guide] stay legacy::<deduction guide for DG> [S1Dependency] kept=false
+[mf1_deduction_guide] c.cpp block open=17 body=[35,82) close=83 disp=Mixed runs=[(36, 65, 1)]
+[mf1_deduction_guide]   fact c.cpp path=["legacy"] open=17 members=[(36, 65, true), (66, 81, false)] barriers=[] skipped=false
+[mf1_deduction_guide] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { DG(const char *) -> DG<long>; /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_deduction_guide: pre_compiles=true post_compiles=true 
+[mf1_in_nested_opening] stay legacy::a::Dep [S1Dependency] kept=false
+[mf1_in_nested_opening] c.cpp block open=17 body=[35,101) close=102 disp=Mixed runs=[]
+[mf1_in_nested_opening] c.cpp block open=36 body=[49,83) close=84 disp=Mixed runs=[(50, 82, 1)]
+[mf1_in_nested_opening]   fact c.cpp path=["legacy"] open=17 members=[(85, 100, false)] barriers=[] skipped=false
+[mf1_in_nested_opening]   fact c.cpp path=["legacy", "a"] open=36 members=[(50, 66, true), (67, 82, true)] barriers=[] skipped=false
+[mf1_in_nested_opening] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+namespace a {
+/*wrap<*/ } } namespace legacy { namespace a { void Dep::f() {}
+int Dep::x = 2; /*>wrap*/ } } namespace acme { namespace a { 
+}
+struct Mine {};
+}
+
+VERDICT mf1_in_nested_opening: pre_compiles=true post_compiles=true 
+[mf1_member_of_dep_class_template_partial] stay legacy::DT [S1Dependency] kept=false
+[mf1_member_of_dep_class_template_partial] c.cpp block open=17 body=[35,90) close=91 disp=Mixed runs=[(36, 73, 1)]
+[mf1_member_of_dep_class_template_partial]   fact c.cpp path=["legacy"] open=17 members=[(36, 73, true), (74, 89, false)] barriers=[] skipped=false
+[mf1_member_of_dep_class_template_partial] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <class T> void DT<T>::f() {} /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_member_of_dep_class_template_partial: pre_compiles=true post_compiles=true 
+[mf1_review1] stay legacy::Dep [S1Dependency] kept=false
+[mf1_review1] c.cpp block open=17 body=[35,85) close=86 disp=Mixed runs=[(36, 68, 1)]
+[mf1_review1]   fact c.cpp path=["legacy"] open=17 members=[(36, 52, true), (53, 68, true), (69, 84, false)] barriers=[] skipped=false
+[mf1_review1] post-image of c.cpp:
+#include "dep.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { void Dep::f() {}
+int Dep::x = 0; /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT mf1_review1: pre_compiles=true post_compiles=true 
+[mf1_owned_stayer_class_member] stay legacy::St [S2DeclaredOnly] kept=true
+[mf1_owned_stayer_class_member] h.h block open=0 body=[18,54) close=55 disp=AllStayers runs=[]
+[mf1_owned_stayer_class_member]   fact h.h path=["legacy"] open=0 members=[(19, 53, true)] barriers=[] skipped=false
+[mf1_owned_stayer_class_member] c.cpp block open=15 body=[33,66) close=67 disp=Mixed runs=[(34, 49, 1)]
+[mf1_owned_stayer_class_member]   fact c.cpp path=["legacy"] open=15 members=[(34, 49, true), (50, 65, false)] barriers=[] skipped=false
+[mf1_owned_stayer_class_member] post-image of c.cpp:
+#include "h.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { void St::h() {} /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+void use(legacy::St &s) { s.g(); }
+
+VERDICT mf1_owned_stayer_class_member: pre_compiles=true post_compiles=true 
+==== MF1 verdicts ====
+mf1_member_template: pre_compiles=true post_compiles=true 
+mf1_nested_class_member: pre_compiles=true post_compiles=true 
+mf1_static_member_of_class_template: pre_compiles=true post_compiles=true 
+mf1_explicit_spec_of_dep_member: pre_compiles=true post_compiles=true 
+mf1_out_of_line_friend: pre_compiles=true post_compiles=true 
+mf1_deduction_guide: pre_compiles=true post_compiles=true 
+mf1_in_nested_opening: pre_compiles=true post_compiles=true 
+mf1_member_of_dep_class_template_partial: pre_compiles=true post_compiles=true 
+mf1_review1: pre_compiles=true post_compiles=true 
+mf1_owned_stayer_class_member: pre_compiles=true post_compiles=true 
+ok
+test zzb_mf2_scaling ... MF2b openings 10: pp records 46874: parse 4.078s digest 5.099s facts(from digest) 0.0917s = 2.25% of parse, 1.00% of parse+digest
+MF2b openings 400: pp records 46874: parse 4.098s digest 5.463s facts(from digest) 0.1043s = 2.55% of parse, 1.09% of parse+digest
+MF2b openings 1600: pp records 46874: parse 4.315s digest 5.532s facts(from digest) 0.1615s = 3.74% of parse, 1.64% of parse+digest
+MF2b openings 3200: pp records 46874: parse 4.227s digest 5.647s facts(from digest) 0.2261s = 5.35% of parse, 2.29% of parse+digest
+MF2b openings 6400: pp records 46874: parse 4.485s digest 6.346s facts(from digest) 0.3564s = 7.95% of parse, 3.29% of parse+digest
+ok
+test zzb_mf2_variants ... MF2c empty_1600: parse 0.016s digest 0.012s facts 0.0148s
+MF2c one_opening_1600: parse 0.084s digest 0.242s facts 0.0480s
+MF2c openings_1600: parse 0.097s digest 0.254s facts 0.0645s
+MF2c other_ns_1600: parse 0.095s digest 0.244s facts 0.0091s
+MF2c acme_ns_1600: parse 0.097s digest 0.240s facts 0.0859s
+MF2c empty_3200: parse 0.026s digest 0.023s facts 0.0294s
+MF2c one_opening_3200: parse 0.158s digest 0.494s facts 0.0994s
+MF2c openings_3200: parse 0.189s digest 0.512s facts 0.1255s
+MF2c other_ns_3200: parse 0.182s digest 0.488s facts 0.0183s
+MF2c acme_ns_3200: parse 0.197s digest 0.488s facts 0.1747s
+MF2c empty_6400: parse 0.047s digest 0.045s facts 0.0617s
+MF2c one_opening_6400: parse 0.370s digest 1.002s facts 0.2084s
+MF2c openings_6400: parse 0.387s digest 1.041s facts 0.2683s
+MF2c other_ns_6400: parse 0.393s digest 0.987s facts 0.0370s
+MF2c acme_ns_6400: parse 0.388s digest 0.998s facts 0.3580s
+ok
+test zzb_mf3_sf1_cases ... [mf3_same_name] obs0 file=/build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/mf3_same_name-34260-46/own_acme.h program_wide=["acme::OnlyOwned"] local=[]
+[mf3_same_name] obs1 file=/build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/mf3_same_name-34260-46/own_acme.h program_wide=["acme::Same", "acme::OnlyOwned"] local=[]
+[mf3_same_name] residents existing=2 local=0
+[mf3_per_inclusion] obs1 file=/build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/mf3_per_inclusion-34260-47/own_acme2.h program_wide=["acme::Res"]
+[mf3_per_inclusion] residents existing=1 local=0
+[sf1_per_inclusion] stay legacy::Baked [S1Dependency] kept=true
+[sf1_per_inclusion] own_leg.h block open=0 body=[18,36) close=37 disp=AllStayers runs=[]
+[sf1_per_inclusion]   fact own_leg.h path=["legacy"] open=0 members=[(19, 35, true)] barriers=[] skipped=false
+[sf1_per_inclusion]   fact own_leg.h path=["legacy"] open=0 members=[(19, 35, true)] barriers=[] skipped=false
+[sf1_kept_specs] stay legacy::Tr<legacy::Mine> [S1Dependency, S2DeclaredOnly] kept=false
+[sf1_kept_specs] stay legacy::Tr [S1Dependency, S2DeclaredOnly] kept=false
+[sf1_kept_specs] stay legacy::dvar<legacy::Mine> [S1Dependency] kept=false
+[sf1_kept_specs] stay legacy::dfn<legacy::Mine>(legacy::Mine) [S1Dependency] kept=false
+[sf1_kept_specs] stay legacy::Inst [S1Dependency] kept=false
+[sf1_kept_specs] stay legacy::Tr<type-parameter-0-0 *> [S1Dependency] kept=false
+[sf1_kept_specs] stay legacy::dvar [S1Dependency] kept=false
+[sf1_kept_specs] stay legacy::dfn [S1Dependency] kept=false
+[sf1_kept_specs] own.h block open=17 body=[35,268) close=269 disp=Mixed runs=[(52, 267, 5)]
+[sf1_kept_specs]   fact own.h path=["legacy"] open=17 members=[(36, 51, false), (52, 108, true), (109, 171, true), (172, 207, true), (208, 239, true), (240, 267, true)] barriers=[] skipped=false
+[sf1_kept_specs] post-image of own.h:
+#include "dep.h"
+namespace acme {
+struct Mine {};
+/*wrap<*/ } namespace legacy { template <> struct Tr<Mine> { static const int v = 1; };
+template <class T> struct Tr<T *> { static const int v = 2; };
+template <> void dfn<Mine>(Mine) {}
+template <> int dvar<Mine> = 5;
+template struct Inst<Mine>; /*>wrap*/ } namespace acme { 
+}
+
+VERDICT sf1_kept_specs: pre=true post=false /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/sf1_kept_specs-34260-49/zz_post/own.h:4:54: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+ok
+test zzb_sf2_cases ... [sf2] legacy::DefCopy: None
+[sf2] legacy::DefCopyOol: None
+[sf2] legacy::Unevald: Some([S2DeclaredOnly])
+[sf2] legacy::Pure: None
+[sf2] legacy::TT: Some([S2DeclaredOnly])
+[sf2] legacy::VB: None
+[sf2] legacy::VD: Some([S2DeclaredOnly])
+[sf2] legacy::VB2: None
+[sf2] legacy::VD2: Some([S2DeclaredOnly])
+[sf2] legacy::Plain: None
+[sf2] stay legacy::VD [S2DeclaredOnly] kept=true
+[sf2] stay legacy::Unevald [S2DeclaredOnly] kept=true
+[sf2] stay legacy::TT [S2DeclaredOnly] kept=true
+[sf2] stay legacy::VD2 [S2DeclaredOnly] kept=true
+[sf2] types.h block open=0 body=[18,543) close=544 disp=Mixed runs=[(228, 271, 1), (330, 373, 1), (407, 445, 1), (480, 509, 1)]
+[sf2]   fact types.h path=["legacy"] open=0 members=[(19, 95, false), (96, 166, false), (167, 227, false), (228, 271, true), (272, 329, false), (330, 373, true), (374, 406, false), (407, 445, true), (446, 479, false), (480, 509, true), (510, 542, false)] barriers=[] skipped=false
+[sf2] defined fact /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/sf2_review_b-34260-50/use.cpp: defined=1 declared_only=0 members=[]
+[sf2] used fact /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/sf2_review_b-34260-50/use.cpp: used=["07ec7996", "09c6763d", "f78b33f2"] incomplete=false
+[sf2] defined fact /build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/sf2_review_b-34260-50/types.h: defined=7 declared_only=0 members=[("07ec7996", "1126ccae", false), ("09c6763d", "1126ccae", false), ("0eb8d937", "641d5434", true), ("ab50c690", "d39d4918", true), ("edf7e2a4", "fa2491b3", false), ("f53ed664", "1105bebe", true), ("f78b33f2", "2baa503b", false)]
+[sf2] ownership legacy::TT key=2baa503b
+ok
+test zzb_sf2_global_incomplete ... 
+thread 'zzb_sf2_global_incomplete' (26244) panicked at crates/slip_refactor/tests/zz_probe_175b.rs:148:55:
+fold succeeds: ObserverErrors { observers: [ObserverError { observer: Digest(88894a4cac9add0b9a762fcb537ad8438202a5d2d13c4923e9dabdb0e9aa9ac2), file: "/build/slip-helper/zz-175e/slip_refactor/zz_probe_175b.34260.18ec8a0ad87d1ddd/sf2_global_inc-34260-51/b.cpp", errors: 1, first_error: "b.cpp:5:14: use of undeclared identifier 'not_declared_anywhere'" }] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test zzb_unit_of_instantiation ... [unit_member_spec_owned_tmpl] stay legacy::OT [S3Policy] kept=true
+[unit_member_spec_owned_tmpl] h.h block open=0 body=[18,77) close=78 disp=AllStayers runs=[]
+[unit_member_spec_owned_tmpl]   fact h.h path=["legacy"] open=0 members=[(19, 76, true)] barriers=[] skipped=false
+[unit_member_spec_owned_tmpl] c.cpp block open=15 body=[33,116) close=117 disp=Mixed runs=[(34, 99, 1)]
+[unit_member_spec_owned_tmpl]   fact c.cpp path=["legacy"] open=15 members=[(34, 66, true), (67, 99, true), (100, 115, false)] barriers=[] skipped=false
+[unit_member_spec_owned_tmpl] post-image of c.cpp:
+#include "h.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <> void OT<int>::f() {}
+template <> int OT<long>::s = 1; /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT unit_member_spec_owned_tmpl: pre_compiles=true post_compiles=true 
+[unit_member_def_owned_tmpl] stay legacy::OT [S3Policy] kept=true
+[unit_member_def_owned_tmpl] h.h block open=0 body=[18,63) close=64 disp=AllStayers runs=[]
+[unit_member_def_owned_tmpl]   fact h.h path=["legacy"] open=0 members=[(19, 62, true)] barriers=[] skipped=false
+[unit_member_def_owned_tmpl] c.cpp block open=15 body=[33,88) close=89 disp=Mixed runs=[(34, 71, 1)]
+[unit_member_def_owned_tmpl]   fact c.cpp path=["legacy"] open=15 members=[(34, 71, true), (72, 87, false)] barriers=[] skipped=false
+[unit_member_def_owned_tmpl] post-image of c.cpp:
+#include "h.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <class T> void OT<T>::f() {} /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+
+VERDICT unit_member_def_owned_tmpl: pre_compiles=true post_compiles=true 
+[unit_s2_through_instantiation] stay legacy::TT [S2DeclaredOnly] kept=true
+[unit_s2_through_instantiation] h.h block open=0 body=[18,73) close=74 disp=AllStayers runs=[]
+[unit_s2_through_instantiation]   fact h.h path=["legacy"] open=0 members=[(19, 72, true)] barriers=[] skipped=false
+[unit_s2_through_instantiation] c.cpp block open=15 body=[33,88) close=89 disp=Mixed runs=[(34, 71, 1)]
+[unit_s2_through_instantiation]   fact c.cpp path=["legacy"] open=15 members=[(34, 71, true), (72, 87, false)] barriers=[] skipped=false
+[unit_s2_through_instantiation] post-image of c.cpp:
+#include "h.h"
+namespace acme {
+/*wrap<*/ } namespace legacy { template <class T> void TT<T>::n() {} /*>wrap*/ } namespace acme { 
+struct Mine {};
+}
+void use(legacy::TT<int> &t) { t.m(); }
+
+VERDICT unit_s2_through_instantiation: pre_compiles=true post_compiles=true 
+ok
+test zzb_wrapper_equivalence ... ok
+
+failures:
+
+failures:
+    zzb_sf2_global_incomplete
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 65.25s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175b`

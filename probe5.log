@@ -1,0 +1,87 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 7.56s
+     Running tests/zz_probe_175e.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175e-3ed3284a3e8323a9)
+
+running 2 tests
+test zze_q1_one_text_nested_ns_both_pinned ... RAW zze_nested_both_pinned:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@29: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["legacy::Y@51..71", "legacy::Z@91..103"] barriers=[(19, 28, Directive), (28, 44, SkippedGroup), (44, 50, Directive), (72, 81, Directive), (81, 84, SkippedGroup), (84, 90, Directive)]
+members x.h@0 path=["legacy"] inc=false skipped=false ["legacy::Z@91..103"] barriers=[(19, 28, Directive), (84, 90, Directive)]
+members x.h@29 path=["legacy", "v2"] inc=false skipped=false ["legacy::v2::Y@51..71"] barriers=[(44, 50, Directive), (72, 81, Directive)]
+stay legacy::Y [S3Policy]
+stay legacy::v2::Y [S3Policy]
+block x.h@0 Mixed runs=[(51, 71)] refusals=[]
+block x.h@29 Mixed runs=[(51, 71)] refusals=[]
+
+render zze_nested_both_pinned: 1 round(s), refusals per round [[]]
+
+thread 'zze_q1_one_text_nested_ns_both_pinned' (2467) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:503:9:
+zze_nested_both_pinned: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.2437.18ec8a05caf62d6e/zze_nested_both_pinned-2437-1/zz_post/a.cpp:1:
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.2437.18ec8a05caf62d6e/zze_nested_both_pinned-2437-1/zz_post/x.h:6:3: error: extraneous closing brace ('}')
+    6 | } } namespace legacy { namespace v2 { 
+      |   ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.2437.18ec8a05caf62d6e/zze_nested_both_pinned-2437-1/zz_post/a.cpp:2:7: error: no type named 'Y' in namespace 'legacy'; did you mean 'legacy::legacy::Y'?
+    2 | int f(legacy::Y &y) { return y.v; }
+      |       ^~~~~~~~~
+      |       legacy::legacy::Y
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.2437.18ec8a05caf62d6e/zze_nested_both_pinned-2437-1/zz_post/x.h:9:8: note: 'legacy::legacy::Y' declared here
+    9 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.2437.18ec8a05caf62d6e/zze_nested_both_pinned-2437-1/zz_post/a.cpp:3:12: error: expected '}'
+    3 | acme::Z gz;
+      |            ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.2437.18ec8a05caf62d6e/zze_nested_both_pinned-2437-1/zz_post/x.h:10:20: note: to match this '{'
+   10 | } } namespace acme { namespace v2 { 
+      |                    ^
+3 errors generated.
+
+--- x.h
+namespace acme {
+#ifdef V2
+namespace v2 {
+#endif
+
+} } namespace legacy { namespace v2 { 
+
+} namespace legacy { 
+struct Y { int v; };
+} } namespace acme { namespace v2 { 
+
+} namespace acme { 
+
+#ifdef V2
+}
+#endif
+struct Z {};
+}
+
+--- a.cpp
+#include "x.h"
+int f(legacy::Y &y) { return y.v; }
+acme::Z gz;
+
+--- b.cpp
+#include "x.h"
+int g(legacy::v2::Y &y) { return y.v; }
+
+stay legacy::Y [S3Policy]
+stay legacy::v2::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(51, 71)]
+x.h@29 Mixed runs=[(51, 71)]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test zze_q4_fr3_members_bytes ... PROBE zze_q4: FR3 bytes -> Err(Error { kind: Truncated, offset: 52, what: "uv" })
+ok
+
+failures:
+
+failures:
+    zze_q1_one_text_nested_ns_both_pinned
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.40s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175e`

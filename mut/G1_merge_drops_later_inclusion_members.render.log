@@ -1,0 +1,129 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 9.89s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-6207e2801cec3049)
+
+running 13 tests
+test render_mf1_twice_included_macro_header ... FAILED
+test render_mf1_wb2_s1_member_either_order ... FAILED
+test render_mf1_wb1_file_scope_and_nested_views ... ok
+test render_mf1_variants ... FAILED
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mf3_outside_opening ... ok
+test render_mf2_views_outside_from ... ok
+test render_wb4_variants ... ok
+
+failures:
+
+---- render_mf1_twice_included_macro_header stdout ----
+render mf1_twice_macro: 1 round(s), refusals per round [[]]
+
+thread 'render_mf1_twice_included_macro_header' (80434) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mf1_twice_macro: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175e/slip_refactor/relocate_render.80420.18ec89e038f9ab68/mf1_twice_macro-80420-4/zz_post/m.cpp:6:27: error: use of undeclared identifier 'acme'
+    6 | void u() { legacy::sfn(); acme::Y y; (void)y; }
+      |                           ^
+1 error generated.
+
+--- x.h
+namespace legacy {
+DECL
+}
+
+--- m.cpp
+#define DECL void sfn();
+#include "x.h"
+#undef DECL
+#define DECL struct Y {};
+#include "x.h"
+void u() { legacy::sfn(); acme::Y y; (void)y; }
+
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- render_mf1_wb2_s1_member_either_order stdout ----
+render wb2_d_first: 1 round(s), refusals per round [[]]
+
+thread 'render_mf1_wb2_s1_member_either_order' (80437) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+wb2_d_first: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175e/slip_refactor/relocate_render.80420.18ec89e038f9ab68/wb2_d_first-80420-0/zz_post/m.cpp:8:1: error: use of undeclared identifier 'acme'
+    8 | acme::Y gy;
+      | ^
+1 error generated.
+
+--- dep/d.h
+namespace legacy {
+struct D;
+}
+
+--- x.h
+namespace legacy {
+DECL
+}
+
+--- m.cpp
+#include "d.h"
+#define DECL struct D { int v; };
+#include "x.h"
+#undef DECL
+#define DECL struct Y {};
+#include "x.h"
+int f(legacy::D &d) { return d.v; }
+acme::Y gy;
+
+stay legacy::D [S1Dependency]
+round 1: []
+x.h@0 AllStayers runs=[]
+
+
+---- render_mf1_variants stdout ----
+render mf1_three_0: 1 round(s), refusals per round [[]]
+
+thread 'render_mf1_variants' (80435) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mf1_three_0: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175e/slip_refactor/relocate_render.80420.18ec89e038f9ab68/mf1_three_0-80420-7/zz_post/m.cpp:10:27: error: use of undeclared identifier 'acme'
+   10 | void u() { legacy::sfn(); acme::Y y; (void)y; acme::E ev{}; (void)ev; }
+      |                           ^
+/build/slip-helper/zz-175e/slip_refactor/relocate_render.80420.18ec89e038f9ab68/mf1_three_0-80420-7/zz_post/m.cpp:10:47: error: use of undeclared identifier 'acme'
+   10 | void u() { legacy::sfn(); acme::Y y; (void)y; acme::E ev{}; (void)ev; }
+      |                                               ^
+2 errors generated.
+
+--- x.h
+namespace legacy {
+DECL
+}
+
+--- m.cpp
+#define DECL void sfn();
+#include "x.h"
+#undef DECL
+#define DECL struct Y {};
+#include "x.h"
+#undef DECL
+#define DECL enum E { e0 };
+#include "x.h"
+#undef DECL
+void u() { legacy::sfn(); acme::Y y; (void)y; acme::E ev{}; (void)ev; }
+
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+
+
+
+failures:
+    render_mf1_twice_included_macro_header
+    render_mf1_variants
+    render_mf1_wb2_s1_member_either_order
+
+test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_render`

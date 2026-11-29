@@ -1,0 +1,35 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 4.98s
+     Running tests/zz_probe_175e.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175e-3ed3284a3e8323a9)
+
+running 15 tests
+test zze_q1_symlink_pragma_once ... ok
+test zze_q1_symlink_view ... ok
+test zze_q1_dotdot_alias_view ... ok
+test zze_begin_end_macro_root ... ok
+test zze_q1_macro_include_other_view ... ok
+test zze_q1_empty_inclusion_stayer_either_order ... ok
+test zze_q3_friend_in_outside_specialisation ... FAILED
+test zze_q1_symlinked_include_dir_two_tus ... ok
+test zze_raw_dumps ... ok
+test zze_q1_one_text_guard_valid_inputs ... ok
+test zze_q2_friend_class_chain ... ok
+test zze_q1_one_text_nested_ns_two_tus ... ok
+test zze_q1_three_contexts_six_orders ... ok
+test zze_q3_outside_shapes ... ok
+test zze_q2_tie_order_independent ... ok
+
+failures:
+
+---- zze_q3_friend_in_outside_specialisation stdout ----
+
+thread 'zze_q3_friend_in_outside_specialisation' (10140) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:444:33:
+zze_out_spec_friend_s2: fold: fold: unit_unknown: owned stay-set unit legacy::fp(legacy::P<int>) (9961b9c4a6a44be2078d2605803d9396263df34c48dfb06597921c0e8c67fa2e) is not in any members fact
+
+
+failures:
+    zze_q3_friend_in_outside_specialisation
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.77s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175e`

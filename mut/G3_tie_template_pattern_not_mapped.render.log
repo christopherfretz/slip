@@ -1,0 +1,21 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 8.44s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-6207e2801cec3049)
+
+running 13 tests
+test render_mf1_twice_included_macro_header ... ok
+test render_mf1_wb1_file_scope_and_nested_views ... ok
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_mf1_wb2_s1_member_either_order ... ok
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mf3_outside_opening ... ok
+test render_mf2_views_outside_from ... ok
+test render_mf1_variants ... ok
+test render_wb4_variants ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.99s
+

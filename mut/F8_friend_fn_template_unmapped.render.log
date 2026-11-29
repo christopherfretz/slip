@@ -1,0 +1,49 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 9.11s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-6207e2801cec3049)
+
+running 13 tests
+test render_mf1_twice_included_macro_header ... ok
+test render_mf1_wb1_file_scope_and_nested_views ... ok
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_mf1_wb2_s1_member_either_order ... ok
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mf3_outside_opening ... ok
+test render_mf2_views_outside_from ... ok
+test render_mf1_variants ... ok
+test render_wb4_variants ... FAILED
+
+failures:
+
+---- render_wb4_variants stdout ----
+render wb4_class_template: 1 round(s), refusals per round [[]]
+render wb4_two_classes: 1 round(s), refusals per round [[]]
+render wb4_other_tu_pin_class: 1 round(s), refusals per round [[]]
+render wb4_other_tu_free: 1 round(s), refusals per round [[]]
+render wb4_friend_class_pin_bar: 1 round(s), refusals per round [[]]
+render wb4_friend_class_pin_mine: 1 round(s), refusals per round [[]]
+render wb4_friend_class_alone: 1 round(s), refusals per round [[]]
+render wb4_friend_fn_template: 1 round(s), refusals per round [[]]
+
+thread 'render_wb4_variants' (4200) panicked at crates/slip_refactor/tests/relocate_render.rs:1105:5:
+assertion `left == right` failed: stay legacy::ft [S2DeclaredOnly]
+stay legacy::Mine [S7Primary]
+round 1: []
+h.h@0 Mixed runs=[(19, 81)]
+
+  left: [S7Primary]
+ right: [S2DeclaredOnly]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    render_wb4_variants
+
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_render`

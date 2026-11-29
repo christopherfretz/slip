@@ -1,0 +1,460 @@
+    Finished `test` profile [unoptimized] target(s) in 0.67s
+     Running tests/zz_probe_175e.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175e-3ed3284a3e8323a9)
+
+running 16 tests
+test zze_begin_end_macro_root ... render zze_begin_owned: 2 round(s), refusals per round [[MacroBody], []]
+PROBE zze_begin_owned:
+stay legacy::Y [S6Pin]
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: MacroBody, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@16 AllStayers runs=[]
+
+render zze_begin_dep: 2 round(s), refusals per round [[MacroBody], []]
+PROBE zze_begin_dep:
+stay legacy::Y [S6Pin]
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: MacroBody, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@16 AllStayers runs=[]
+
+ok
+test zze_q1_dotdot_alias_view ... render zze_dotdot_view: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_dotdot_view:
+view m.cpp@92: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@92 AllMovers runs=[]
+
+ok
+test zze_q1_empty_inclusion_other_view ... PROBE zze_emptyfs_other_mover:
+view m.cpp@102: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+m.cpp@102 AllMovers refusals=[]
+x.h@0 AllMovers refusals=[(IncludeSplit, 0)]
+
+
+thread 'zze_q1_empty_inclusion_other_view' (93071) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:454:21:
+zze_emptyfs_other_mover: refusal without pins in x.h
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test zze_q1_empty_inclusion_stayer_either_order ... render zze_empty_first: 1 round(s), refusals per round [[]]
+PROBE zze_empty_first:
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@81 AllMovers runs=[]
+
+render zze_empty_second: 1 round(s), refusals per round [[]]
+PROBE zze_empty_second:
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@81 AllMovers runs=[]
+
+ok
+test zze_q1_macro_include_other_view ... render zze_macro_inc_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_macro_inc_one_tu:
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@99 AllMovers runs=[]
+
+render zze_macro_inc_dep_macro: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_macro_inc_dep_macro:
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@96 AllMovers runs=[]
+
+ok
+test zze_q1_once_guard_other_namespace ... render zze_once_fs_then_other: 1 round(s), refusals per round [[]]
+PROBE zze_once_fs_then_other: OK
+round 1: []
+x.h@13 AllMovers runs=[]
+m.cpp@64 AllMovers runs=[]
+
+render zze_once_other_then_fs: 1 round(s), refusals per round [[]]
+PROBE zze_once_other_then_fs: OK
+round 1: []
+m.cpp@71 AllMovers runs=[]
+
+render zze_once_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_once_two_tus: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@13 AllStayers runs=[]
+b.cpp@29 AllMovers runs=[]
+
+render zze_guard_out_fs_then_other: 1 round(s), refusals per round [[]]
+PROBE zze_guard_out_fs_then_other: OK
+round 1: []
+x.h@24 AllMovers runs=[]
+m.cpp@64 AllMovers runs=[]
+
+render zze_guard_out_other_then_fs: 1 round(s), refusals per round [[]]
+PROBE zze_guard_out_other_then_fs: OK
+round 1: []
+m.cpp@71 AllMovers runs=[]
+
+render zze_guard_out_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_guard_out_two_tus: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@24 AllStayers runs=[]
+b.cpp@29 AllMovers runs=[]
+
+
+thread 'zze_q1_once_guard_other_namespace' (93342) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:454:21:
+zze_guard_in_fs_then_other: refusal without pins in x.h
+
+thread 'zze_q1_once_guard_other_namespace' (93342) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:454:21:
+zze_guard_in_other_then_fs: refusal without pins in x.h
+
+thread 'zze_q1_once_guard_other_namespace' (93342) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:454:21:
+zze_guard_in_two_tus: refusal without pins in x.h
+
+thread 'zze_q1_once_guard_other_namespace' (93342) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:676:5:
+[
+    "zze_guard_in_fs_then_other",
+    "zze_guard_in_other_then_fs",
+    "zze_guard_in_two_tus",
+]
+FAILED
+test zze_q1_one_text_guard_valid_inputs ... render zze_two_declarators: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_two_declarators:
+stay legacy::a [S3Policy]
+stay legacy::b [S6Pin]
+round 1: [Seen { file: "h.h", kind: IncludeSplit, pins: [Digest(aea09b387088fa717ba60f5858d7e7f419a49c6cabe184c168709c09d08b1d92)] }]
+round 2: []
+h.h@0 Mixed runs=[(19, 28)]
+
+render zze_struct_and_var: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_struct_and_var:
+stay legacy::S [S3Policy]
+stay legacy::s [S6Pin]
+round 1: [Seen { file: "h.h", kind: IncludeSplit, pins: [Digest(ed4ecb913d2d4acba33e1b573f113d72ff2f9d96a56afb79984208d55961e02f)] }]
+round 2: []
+h.h@0 Mixed runs=[(19, 41)]
+
+render zze_typedef_struct: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_typedef_struct:
+stay legacy::T0 [S6Pin]
+stay legacy::T1 [S3Policy]
+round 1: [Seen { file: "h.h", kind: IncludeSplit, pins: [Digest(2421958aa745afe7c1b6cd73c6919e9a97020e41b7050b57d7f464cbfe4e4161)] }]
+round 2: []
+h.h@0 Mixed runs=[(19, 51)]
+
+ok
+test zze_q1_one_text_nested_ns_macro_escape ... PROBE zze_nested_macro_ns views:
+view m.cpp@241: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@19: {([[108, 101, 103, 97, 99, 121], [105, 110, 110, 101, 114]], false)}
+
+render zze_nested_macro_ns: 1 round(s), refusals per round [[]]
+
+thread 'zze_q1_one_text_nested_ns_macro_escape' (94526) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:503:9:
+zze_nested_macro_ns: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:11:7: error: no member named 'inner' in namespace 'legacy'; did you mean 'acme::inner'?
+   11 | int g(legacy::inner::Y &y) { return y.v; }
+      |       ^~~~~~~~~~~~~
+      |       acme::inner
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/x.h:2:1: note: 'acme::inner' declared here
+    2 | NS_OPEN
+      | ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:7:27: note: expanded from macro 'NS_OPEN'
+    7 | #define NS_OPEN namespace inner {
+      |                           ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:11:15: error: expected unqualified-id
+   11 | int g(legacy::inner::Y &y) { return y.v; }
+      |               ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:11:7: error: expected parameter declarator
+   11 | int g(legacy::inner::Y &y) { return y.v; }
+      |       ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:11:15: error: expected ')'
+   11 | int g(legacy::inner::Y &y) { return y.v; }
+      |               ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:11:6: note: to match this '('
+   11 | int g(legacy::inner::Y &y) { return y.v; }
+      |      ^
+/build/slip-helper/zz-175e/slip_refactor/zz_probe_175e.92906.18ec89873d53d318/zze_nested_macro_ns-92906-22/zz_post/m.cpp:11:37: error: use of undeclared identifier 'y'
+   11 | int g(legacy::inner::Y &y) { return y.v; }
+      |                                     ^
+5 errors generated.
+
+--- dep/d.h
+namespace legacy {
+struct Y;
+}
+
+--- x.h
+namespace acme {
+NS_OPEN
+
+} namespace legacy { 
+struct Y { int v; };
+} namespace acme { 
+
+NS_CLOSE
+}
+
+--- m.cpp
+#include "d.h"
+#define NS_OPEN
+#define NS_CLOSE
+#include "x.h"
+#undef NS_OPEN
+#undef NS_CLOSE
+#define NS_OPEN namespace inner {
+#define NS_CLOSE }
+#include "x.h"
+int f(legacy::Y &y) { return y.v; }
+int g(legacy::inner::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::Y [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(27, 47)]
+x.h@19 AllMovers runs=[]
+m.cpp@241 AllMovers runs=[]
+
+FAILED
+test zze_q1_symlink_pragma_once ... render zze_symlink_once: 1 round(s), refusals per round [[]]
+PROBE zze_symlink_once:
+view m.cpp@44: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@13: {([[108, 101, 103, 97, 99, 121]], false)}
+
+round 1: []
+x.h@13 AllMovers runs=[]
+m.cpp@44 AllMovers runs=[]
+
+ok
+test zze_q1_symlink_view ... render zze_symlink_view: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_symlink_view:
+view m.cpp@85: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@85 AllMovers runs=[]
+
+ok
+test zze_q1_symlinked_include_dir_two_tus ... render zze_incdir_view: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_incdir_view:
+view a.cpp@29: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+a.cpp@29 AllMovers runs=[]
+
+ok
+test zze_q1_three_contexts_six_orders ... render zze_three_0: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_three_0: OK
+render zze_three_1: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_three_1: OK
+render zze_three_2: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_three_2: OK
+render zze_three_3: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_three_3: OK
+render zze_three_4: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_three_4: OK
+render zze_three_5: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_three_5: OK
+ok
+test zze_q2_friend_class_chain ... render zze_chain_pin_a: 1 round(s), refusals per round [[]]
+PROBE zze_chain_pin_a: stays A..E,Other = [true, true, true, true, true, false]
+stay legacy::E [S7Primary]
+stay legacy::B [S7Primary]
+stay legacy::C [S7Primary]
+stay legacy::D [S7Primary]
+stay legacy::A [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 151)]
+
+render zze_chain_pin_e: 1 round(s), refusals per round [[]]
+PROBE zze_chain_pin_e: stays A..E,Other = [true, true, true, true, true, false]
+stay legacy::E [S3Policy]
+stay legacy::B [S7Primary]
+stay legacy::C [S7Primary]
+stay legacy::D [S7Primary]
+stay legacy::A [S7Primary]
+round 1: []
+h.h@0 Mixed runs=[(19, 151)]
+
+render zze_chain_none: 1 round(s), refusals per round [[]]
+PROBE zze_chain_none: stays A..E,Other = [false, false, false, false, false, false]
+round 1: []
+h.h@0 AllMovers runs=[]
+
+ok
+test zze_q2_tie_order_independent ... render zze_tie_ab: 1 round(s), refusals per round [[]]
+render zze_tie_ab: 1 round(s), refusals per round [[]]
+render zze_tie_ab: 1 round(s), refusals per round [[]]
+render zze_tie_ba: 1 round(s), refusals per round [[]]
+render zze_tie_ba: 1 round(s), refusals per round [[]]
+render zze_tie_ba: 1 round(s), refusals per round [[]]
+PROBE zze_tie_order: [
+    (
+        "stay legacy::Bar\n",
+        true,
+        true,
+        false,
+        [
+            S7Primary,
+        ],
+        [
+            S3Policy,
+        ],
+    ),
+    (
+        "stay legacy::Mine\n",
+        true,
+        true,
+        false,
+        [
+            S3Policy,
+        ],
+        [
+            S7Primary,
+        ],
+    ),
+    (
+        "",
+        false,
+        false,
+        false,
+        [],
+        [],
+    ),
+    (
+        "stay legacy::Bar\n",
+        true,
+        true,
+        false,
+        [
+            S7Primary,
+        ],
+        [
+            S3Policy,
+        ],
+    ),
+    (
+        "stay legacy::Mine\n",
+        true,
+        true,
+        false,
+        [
+            S3Policy,
+        ],
+        [
+            S7Primary,
+        ],
+    ),
+    (
+        "",
+        false,
+        false,
+        false,
+        [],
+        [],
+    ),
+]
+ok
+test zze_q3_friend_in_outside_specialisation ... render zze_out_spec_friend_s2: 1 round(s), refusals per round [[]]
+PROBE zze_out_spec_friend_s2:
+stay legacy::fp(legacy::P<int>) [S7Primary]
+stay legacy::P<int> [S2DeclaredOnly]
+stay legacy::P [S7Primary]
+round 1: []
+h.h@0 Mixed runs=[(19, 50)]
+
+render zze_out_spec_friend_stay: 1 round(s), refusals per round [[]]
+PROBE zze_out_spec_friend_stay:
+stay legacy::fp(legacy::P<int>) [S7Primary]
+stay legacy::P<int> [S2DeclaredOnly]
+stay legacy::P [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 50)]
+
+ok
+test zze_q3_outside_shapes ... render zze_out_local_class_stay: 1 round(s), refusals per round [[]]
+PROBE zze_out_local_class_stay: OK
+stay legacy::C [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 41)]
+
+render zze_out_local_class_move: 1 round(s), refusals per round [[]]
+PROBE zze_out_local_class_move: OK
+round 1: []
+h.h@0 AllMovers runs=[]
+
+render zze_out_lambda_var_stay: 1 round(s), refusals per round [[]]
+PROBE zze_out_lambda_var_stay: OK
+stay legacy::v [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 32)]
+
+render zze_out_lambda_var_move: 1 round(s), refusals per round [[]]
+PROBE zze_out_lambda_var_move: OK
+round 1: []
+h.h@0 AllMovers runs=[]
+
+render zze_in_block_local_entities_mixed: 1 round(s), refusals per round [[]]
+PROBE zze_in_block_local_entities_mixed: OK
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+h.h@0 Mixed runs=[(139, 150)]
+
+render zze_unnamed_in_legacy_mixed: 1 round(s), refusals per round [[]]
+PROBE zze_unnamed_in_legacy_mixed: OK
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+h.h@0 Mixed runs=[(80, 91)]
+h.h@19 AllMovers runs=[]
+
+render zze_out_extern_cpp: 1 round(s), refusals per round [[]]
+PROBE zze_out_extern_cpp: OK
+stay legacy::C [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 41)]
+
+render zze_out_fn_template_local: 1 round(s), refusals per round [[]]
+PROBE zze_out_fn_template_local: OK
+stay legacy::tf [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 48)]
+
+render zze_out_dep_class_member_def: 1 round(s), refusals per round [[]]
+PROBE zze_out_dep_class_member_def: OK
+stay legacy::R [S1Dependency]
+round 1: []
+c.cpp@77 AllMovers runs=[]
+
+ok
+
+failures:
+
+failures:
+    zze_q1_empty_inclusion_other_view
+    zze_q1_once_guard_other_namespace
+    zze_q1_one_text_nested_ns_macro_escape
+
+test result: FAILED. 13 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.82s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175e`

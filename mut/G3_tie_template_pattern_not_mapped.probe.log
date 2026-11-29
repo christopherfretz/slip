@@ -1,0 +1,23 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 6.09s
+     Running tests/zz_probe_175e.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175e-3ed3284a3e8323a9)
+
+running 15 tests
+test zze_q1_symlink_pragma_once ... ok
+test zze_q1_symlink_view ... ok
+test zze_q1_dotdot_alias_view ... ok
+test zze_begin_end_macro_root ... ok
+test zze_q1_macro_include_other_view ... ok
+test zze_q1_empty_inclusion_stayer_either_order ... ok
+test zze_q1_one_text_guard_valid_inputs ... ok
+test zze_q1_symlinked_include_dir_two_tus ... ok
+test zze_raw_dumps ... ok
+test zze_q3_friend_in_outside_specialisation ... ok
+test zze_q2_friend_class_chain ... ok
+test zze_q1_one_text_nested_ns_two_tus ... ok
+test zze_q1_three_contexts_six_orders ... ok
+test zze_q3_outside_shapes ... ok
+test zze_q2_tie_order_independent ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.25s
+

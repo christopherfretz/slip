@@ -1,0 +1,162 @@
+{
+ "F2_views_outside_from_dropped": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "if !under_from && !enclosing_namespace_in_other_file(ast, sm, d) {",
+    "if !under_from {"
+   ]
+  ]
+ },
+ "F3_friend_tie_dropped": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "    let mut out = FriendTies::default();\n",
+    "    let mut out = FriendTies::default();\n    if true {\n        return out;\n    }\n"
+   ]
+  ]
+ },
+ "F5_one_text_guard_dropped": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "                        if stayer_spans.contains(&sp)",
+    "                        if false && stayer_spans.contains(&sp)"
+   ]
+  ]
+ },
+ "F6_s7_reason_echoed": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "if !stay_set.contains_key(&dep) {",
+    "if !stay_set.get(&dep).is_some_and(|rs| rs.contains(&StayReason::S7Primary)) {"
+   ]
+  ]
+ },
+ "F7_blocks_never_under_from_kept": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    ".filter(|(_, a)| a.views.iter().any(|(p, _)| p.starts_with(&options.rule.from)))",
+    ".filter(|(_, a)| a.views.iter().any(|(p, _)| p.starts_with(&options.rule.from)) || true)"
+   ]
+  ]
+ },
+ "F8_friend_fn_template_unmapped": {
+  "file": "crates/slip_refactor/src/relocate/defined.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {\n",
+    "fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {\n    if true {\n        return None;\n    }\n"
+   ]
+  ]
+ },
+ "D4_hidden_friend_all_to_any": {
+  "file": "crates/slip_refactor/src/relocate/defined.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "ast.redecls_of(e).all(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)",
+    "ast.redecls_of(e).any(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)"
+   ]
+  ]
+ },
+ "G1_merge_drops_later_inclusion_members": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "std::mem::take(&mut op.members).into_iter().chain(st.members_set).collect();",
+    "std::mem::take(&mut op.members).into_iter().collect();"
+   ]
+  ]
+ },
+ "G2_merge_drops_skipped_group": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "op.has_skipped_group |= has_skipped_group;",
+    "let _ = has_skipped_group;"
+   ]
+  ]
+ },
+ "G3_tie_template_pattern_not_mapped": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "let target = ast.described_template(d).unwrap_or(d);",
+    "let target = d;"
+   ]
+  ]
+ },
+ "G4_outside_only_explicit_inst": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "DeclKind::TranslationUnit => return true,",
+    "DeclKind::TranslationUnit => return false,"
+   ]
+  ]
+ },
+ "G5_outside_tie_extension_dropped": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "for keys_here in outside_by_file.values_mut() {",
+    "for keys_here in outside_by_file.values_mut().take(0) {"
+   ]
+  ]
+ },
+ "G6_block_needs_every_view_under_from": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    ".filter(|(_, a)| a.views.iter().any(|(p, _)| p.starts_with(&options.rule.from)))",
+    ".filter(|(_, a)| a.views.iter().all(|(p, _)| p.starts_with(&options.rule.from)))"
+   ]
+  ]
+ },
+ "G7_tie_functions_only": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "render,refactor,reduce,probe",
+  "edits": [
+   [
+    "let target = ast.described_template(d).unwrap_or(d);\n",
+    "let target = ast.described_template(d).unwrap_or(d);\n        if ast.decls.record(target).is_some() || ast.decls.get(target).kind() == DeclKind::ClassTemplate {\n            continue;\n        }\n"
+   ]
+  ]
+ },
+ "D7_3b_macro_ei_contained": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "            let already_covered = if is_explicit_inst && is_macro {",
+    "            let already_covered = if false && is_explicit_inst && is_macro {"
+   ]
+  ]
+ },
+ "D8_include_climb_one_level": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "        cur = inc_exp;\n    }\n    out\n}",
+    "        cur = inc_exp;\n        break;\n    }\n    out\n}"
+   ]
+  ]
+ }
+}
