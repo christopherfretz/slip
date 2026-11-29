@@ -526,3 +526,155 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
     })
     .unwrap();
 }
+
+const INSTANTIATED_VARIANTS_HDR: &str = r"
+#define HIDDEN_FRIEND(C, fn_name) friend int fn_name(C) { return 1; }
+namespace ns {
+template <class T> struct S;
+void both_before(S<int>);
+template <class T>
+struct S {
+    friend void hf(S) {}
+    friend void both_before(S);
+    friend void both_after(S);
+};
+template <>
+struct S<char> {
+    friend int explicit_spec_friend(S<char>) { return 3; }
+};
+template <class T>
+struct MacroTmpl {
+    HIDDEN_FRIEND(MacroTmpl, macro_hf)
+};
+template <class T>
+struct Outer {
+    struct Inner {
+        friend int nested_hf(Inner) { return 2; }
+    };
+};
+template <class T> struct Partial {};
+template <class T>
+struct Partial<T*> {
+    friend int partial_hf(Partial<T*>) { return 4; }
+};
+inline namespace v1 {
+template <class T>
+struct InlineTmpl {
+    friend int inline_hf(InlineTmpl) { return 5; }
+};
+}
+namespace {
+template <class T>
+struct UnnTmpl {
+    friend int unnamed_hf(UnnTmpl) { return 6; }
+};
+}
+}
+";
+
+const INSTANTIATED_VARIANTS_MAIN: &str = r#"
+#include "h.h"
+namespace ns {
+S<int> si;
+S<double> sd;
+S<char> sc;
+void both_after(S<double>);
+MacroTmpl<int> mi;
+MacroTmpl<double> md;
+Outer<int>::Inner oi;
+Outer<double>::Inner od;
+Partial<int*> pi;
+Partial<double*> pd;
+v1::InlineTmpl<int> vi;
+v1::InlineTmpl<double> vd;
+UnnTmpl<int> ui;
+UnnTmpl<double> ud;
+int use() {
+    hf(si);
+    hf(sd);
+    both_before(si);
+    both_after(sd);
+    int r = explicit_spec_friend(sc);
+    r += macro_hf(mi) + macro_hf(md);
+    r += nested_hf(oi) + nested_hf(od);
+    r += partial_hf(pi) + partial_hf(pd);
+    r += inline_hf(vi) + inline_hf(vd);
+    r += unnamed_hf(ui) + unnamed_hf(ud);
+    return r;
+}
+}
+"#;
+
+/// Adversarial variants of the instantiated hidden-friend finding across
+/// `#include`, macro expansion, nested class in template, partial vs explicit
+/// specialisation, unnamed/inline namespaces, and both declaration orders.
+#[test]
+fn wp172_instantiated_hidden_friend_variants() {
+    let files = [("h.h", INSTANTIATED_VARIANTS_HDR), ("main.cpp", INSTANTIATED_VARIANTS_MAIN)];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse(&snippet, |p| {
+        assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
+        let paths: Vec<Vec<u8>> =
+            p.sm.file_ids()
+                .map(|f| {
+                    p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
+                })
+                .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        common::on_walk_stack(|| {
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast, sm, subject_path: &path };
+            let out = slip_digest::digest(
+                &input,
+                &Options {
+                    rules: &RuleTable::empty(),
+                    read_only: ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: false,
+                    owned_lists: true,
+                },
+            );
+            let names: BTreeSet<String> = out
+                .owned_lists
+                .iter()
+                .flat_map(|l| l.spaces.iter())
+                .flat_map(|sp| sp.wide.iter().chain(sp.local.iter()))
+                .map(|e| e.name.clone())
+                .collect();
+            for forbidden in [
+                "hf(",
+                "macro_hf(",
+                "nested_hf(",
+                "partial_hf(",
+                "inline_hf(",
+                "unnamed_hf(",
+            ] {
+                assert!(
+                    !names.iter().any(|n| n.contains(forbidden)),
+                    "instantiated hidden friend matching `{forbidden}` leaked into owned_lists: {names:#?}"
+                );
+            }
+            for expected in [
+                "ns::explicit_spec_friend(ns::S<char>)",
+                "ns::both_before(ns::S<int>)",
+                "ns::both_after(ns::S<double>)",
+            ] {
+                assert!(
+                    names.contains(expected),
+                    "non-instantiated candidate `{expected}` missing from owned_lists: {names:#?}"
+                );
+            }
+        });
+    })
+    .unwrap();
+}
