@@ -3123,6 +3123,76 @@ fn mfh1_variant(
     eprintln!("variant {tag}: u and aa {}, linked", if su { "stay" } else { "move" });
 }
 
+/// SF-H1 (FR8): a namespace-scope anonymous union's members (`IndirectField`s) are units
+/// of the union, never their own, so the union moves or stays whole with them: static,
+/// in the header and in the main file, with a stayer before and after, used and unused,
+/// nested, and the GNU anonymous struct (in an anonymous union: at namespace scope it is
+/// ill-formed, "anonymous structs and classes must be class members", in Kiln as in
+/// clang), with a class's anonymous struct member. Once a hard error of the whole fold
+/// (`unit_unknown: owned moving unit legacy::au`).
+#[test]
+fn render_sfh1_anonymous_union_members() {
+    let pre = "int gint = 0;\nnamespace other { int oo = 1; }\n";
+    for (n, decl, member, uses) in [
+        ("union", "static union { int au; };\n", "legacy::au", ""),
+        (
+            "union_use",
+            "static union { int au; };\ninline int ua() { return au; }\n",
+            "legacy::au",
+            " + $(legacy::ua)() + $(legacy::au)",
+        ),
+        (
+            "nested",
+            "static union { union { int na; }; int nb; };\ninline int ua() { return na + nb; }\n",
+            "legacy::na",
+            " + $(legacy::ua)() + $(legacy::na) + $(legacy::nb)",
+        ),
+        (
+            "class_member",
+            "struct W { struct { int as; }; union { int bs; }; };\ninline int ua() { return W{}.as + W{}.bs; }\n",
+            "legacy::W",
+            " + $(legacy::ua)()",
+        ),
+        (
+            "gnu_struct",
+            "static union { struct { int as; int bs; }; int cs; };\ninline int ua() { return as + bs + cs; }\n",
+            "legacy::as",
+            " + $(legacy::ua)() + $(legacy::as)",
+        ),
+    ] {
+        for (wn, in_header) in [("header", true), ("main", false)] {
+            let body = format!("struct Y {{ int v; }};\n{decl}struct Z {{ int v; }};\n");
+            let x = if in_header {
+                format!("{pre}namespace legacy {{\n{body}}}\n")
+            } else {
+                format!("{pre}namespace legacy {{\nstruct Y;\n}}\n")
+            };
+            let own =
+                if in_header { String::new() } else { format!("namespace legacy {{\n{body}}}\n") };
+            let a = format!(
+                "#include \"x.h\"\n{own}int f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v{uses}; }}\n\
+                 int main() {{ return 0; }}\n{MINE7}"
+            );
+            for (pn, pol, y, z) in [
+                ("none", "", false, false),
+                ("stay_y", "stay legacy::Y\n", true, false),
+                ("stay_z", "stay legacy::Z\n", false, true),
+            ] {
+                let tag = format!("sfh1_{n}_{wn}_{pn}");
+                let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), pol);
+                let s = r.summary();
+                assert_eq!(r.stays("legacy::Y"), y, "{tag}: {s}");
+                assert_eq!(r.stays("legacy::Z"), z, "{tag}: {s}");
+                // The members are no units of their own: no stay entry, and the rewriter's
+                // marks follow the union's block (the post image compiles).
+                assert!(!r.stays(member), "{tag}: {s}");
+                assert!(!r.stays("legacy::Mine"), "{tag}: {s}");
+                link(&tag, &r, &["a.cpp"]);
+            }
+        }
+    }
+}
+
 /// MF-H1: the unit whose text writes the block declaration, for writers other than a
 /// namespace-scope function: a lambda initialising a namespace-scope variable and one in
 /// a default argument (the closure's owner: the variable, the function), a member function

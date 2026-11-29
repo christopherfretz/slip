@@ -610,6 +610,15 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
     if is_block_scope_namespace_member(ast, cur) {
         return cur;
     }
+    // SF-H1 (FR8): a member of an anonymous union or struct (an `IndirectField`, which a
+    // namespace-scope `static union { int au; };` puts in the namespace) is written by the
+    // anonymous record's text: its unit is that record's (the outermost one, for a nested
+    // anonymous union), never its own.
+    if ast.decls.get(cur).kind() == DeclKind::IndirectField
+        && let Some(field) = ast.lists.iter::<DeclId>(ast.indirect_field_chain(cur)).last()
+    {
+        cur = field;
+    }
     for _ in 0..256 {
         let Some(parent) = ast.decls.get(cur).ctx() else {
             return canonical_unit_entity(ast, keys, cur);

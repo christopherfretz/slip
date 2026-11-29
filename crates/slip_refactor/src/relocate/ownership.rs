@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use slip_digest::FixedAs;
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
@@ -104,7 +104,11 @@ pub(super) fn collect(
                 | DeclKind::StaticAssert
                 | DeclKind::UsingDirective
                 | DeclKind::LinkageSpec
-        ) || is_synthetic_or_invalid(ast, d)
+        ) || (is_synthetic_or_invalid(ast, d)
+            // SF-H1 (FR8): an anonymous union's member (`IndirectField`) is implicit, but
+            // is keyed and listed, and is no unit of its own (its unit is the union's).
+            && !(kind == DeclKind::IndirectField
+                && !ast.decls.get(d).has(DeclFlags::INVALID)))
         {
             continue;
         }
