@@ -8,8 +8,10 @@
 //! Under an empty rule table with `Options::owned_lists` enabled, every entity
 //! `e` whose key the walk memoised (`KeyRes::Key`) that:
 //!
-//! - is keyed directly under a namespace (`Walk::key_namespace`, shared with
-//!   WP-144's `existing`),
+//! - is keyed directly under a namespace as a candidate
+//!   (`Walk::candidate_namespace`, shared with WP-144's `existing_res`: excludes
+//!   entities whose declarations are all made by instantiation, such as
+//!   instantiated hidden friends),
 //! - is not itself a namespace, and
 //! - is owned (`Walk::owned(e)` under `Options::read_only`)
 //!
@@ -38,7 +40,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_model::Digest;
 use slip_model::digests::SCHEME;
 use slip_model::formats::clip_message;
-use slip_model::keys::{Key, KeyKind, Parent};
+use slip_model::keys::{Key, KeyKind, Name, Parent};
 use slip_model::owned_lists::{Entry, OwnedList, Space};
 
 use crate::keys::KeyRes;
@@ -139,13 +141,13 @@ fn collect_candidates(
                 (id, kind)
             }
             KeyRes::None(_) => {
-                if w.key_namespace(e).is_some() && w.owned(e) {
+                if w.candidate_namespace(e).is_some() && w.owned(e) {
                     unkeyed += 1;
                 }
                 continue;
             }
         };
-        let Some(ns) = w.key_namespace(e) else { continue };
+        let Some(ns) = w.candidate_namespace(e) else { continue };
         if !w.owned(e) {
             continue;
         }
@@ -299,9 +301,11 @@ fn resolve_ns_key(
         return None;
     }
     let rep = w.representative(ns);
-    let key = apart(w, |w| w.compute_key(rep).ok().map(|(k, _)| k))
-        .flatten()
-        .filter(|k| k.kind == KeyKind::Namespace && k.disc.is_none() && k.name.validate().is_ok());
+    let key = apart(w, |w| w.compute_key(rep).ok().map(|(k, _)| k)).flatten().filter(|k| {
+        k.kind == KeyKind::Namespace
+            && k.disc.is_none()
+            && matches!(k.name, Name::Identifier(_) | Name::Anonymous)
+    });
     cache.insert(ns, key.clone());
     key
 }
@@ -371,8 +375,10 @@ fn ensure_space(
 
 #[cfg(test)]
 mod tests {
+    use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_model::keys::RuleTable;
 
+    use crate::keys::KeyRes;
     use crate::walk::Walk;
     use crate::{Input, ReadOnly};
 
@@ -409,6 +415,55 @@ mod tests {
             assert!(!lists.is_empty());
             assert_eq!(w.bytes, 0, "owned_lists::lists must restore Walk::bytes");
             assert!(!w.owned_state.query, "owned_lists::lists must restore OwnedState::query");
+        });
+        got.unwrap();
+    }
+
+    /// An owned namespace member whose key could not be formed (`KeyRes::None`)
+    /// is counted in `owned_unkeyed` (WP-172 S3 / R7).
+    #[test]
+    fn counts_unkeyed_owned_member() {
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", "namespace ns { int x = 1; }\n")],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+        let got = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+            let paths: Vec<Vec<u8>> = p
+                .sm
+                .file_ids()
+                .map(|f| {
+                    p.path(f).map(|s: &str| format!("/case/{s}").into_bytes()).unwrap_or_default()
+                })
+                .collect();
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let rules = RuleTable::empty();
+            let mut w = Walk::new(&input, &rules);
+            w.read_only = ReadOnly::NO_FILE;
+            let var = p
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    p.ast.decls.get(d).kind() == DeclKind::Var && w.key_namespace(d).is_some()
+                })
+                .expect("owned namespace var");
+            let entity = w.entity(var);
+            w.keys.insert(entity, KeyRes::None(None));
+            let (lists, unkeyed) = super::lists(&mut w);
+            assert_eq!(
+                unkeyed, 1,
+                "owned namespace member with KeyRes::None must count as unkeyed"
+            );
+            assert_eq!(lists.len(), 1);
+            assert_eq!(lists[0].spaces.len(), 1);
+            assert!(lists[0].spaces[0].wide.is_empty());
+            assert!(lists[0].spaces[0].local.is_empty());
         });
         got.unwrap();
     }

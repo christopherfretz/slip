@@ -1533,7 +1533,7 @@ OwnedList := format: uv          1 (`OwnedList::FORMAT`)
              file:   bytes       canonical absolute subject path (non-empty)
              spaces: list<Space> strictly ascending by the id of `space` (non-empty)
 
-Space     := space:  Key         kind `namespace`, no discriminator; parent is `root` or a space of this list
+Space     := space:  Key         kind `namespace`, no discriminator, `identifier` or `anonymous` name; parent is `root` or a space of this list
              opened: bool        true iff an owned opening of this namespace lies in `file`
              wide:   list<Entry> program-wide owned candidates; strictly ascending by `key`
              local:  list<Entry> local owned candidates with a declaration in `file`; strictly ascending by `key`
@@ -1557,10 +1557,10 @@ trailing-byte check (`Malformed` at the named offset, JSON path as listed):
 | 1 | `file` non-empty: "an owned list with an empty file" | `file` field | `file` |
 | 2 | `file` is a canonical absolute path (starts with `/`, no empty/`./`/`..` component, no trailing `/` unless `/`): "owned list file is not a canonical absolute path" | `file` field | `file` |
 | 3 | `spaces` non-empty: "an owned list with no spaces" | `spaces` count | `spaces` |
-| 4 | each `space.space` has `kind == namespace`, `disc == None`, valid `name`, and `spaces` strictly ascending by `space.space.id()` | `spaces[i]` | `spaces[i]` |
-| 5 | each `space.space.parent` is `root` or `unit(p)` where `p` is another space of this list (not self) | `spaces[i].space.parent` | `spaces[i].space.parent` |
-| 6 | each space's `wide` strictly ascending by `key`, `(line == 0) == (column == 0)`, `name.len() <= 4096` | entry / field | `spaces[i].wide[j]` |
-| 7 | each space's `local` strictly ascending by `key`, `(line == 0) == (column == 0)`, `name.len() <= 4096` | entry / field | `spaces[i].local[j]` |
+| 4 | each `space.space` has `kind == namespace` ("space kind is not namespace"), `disc == None` ("space key has a discriminator"), `name` is `identifier` or `anonymous` ("space name is neither an identifier nor anonymous"), and `spaces` strictly ascending by `space.space.id()` ("spaces are not strictly ascending by key id") | `spaces[i]` | `spaces[i].space.{kind,disc,name}` / `spaces[i]` |
+| 5 | each `space.space.parent` is `root` or `unit(p)` where `p` is another space of this list (not self): "space parent is neither root nor a space of this list" | `spaces[i]` | `spaces[i].space.parent` |
+| 6 | each space's `wide` strictly ascending by `key` ("wide entries are not strictly ascending by key"), `(line == 0) == (column == 0)` ("line is 0 and column is not, or column is 0 and line is not"), `name.len() <= 4096` ("longer than 4096 bytes") | entry / field | `spaces[i].wide[j]{,.line,.name}` |
+| 7 | each space's `local` strictly ascending by `key` ("local entries are not strictly ascending by key"), `(line == 0) == (column == 0)` ("line is 0 and column is not, or column is 0 and line is not"), `name.len() <= 4096` ("longer than 4096 bytes") | entry / field | `spaces[i].local[j]{,.line,.name}` |
 
 **Counters**, emitted on every `ok` map shard that writes section 43
 (absent when section 43 is not written), deterministic per observer

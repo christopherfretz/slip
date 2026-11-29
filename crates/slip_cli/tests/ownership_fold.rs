@@ -127,6 +127,7 @@ impl Tree {
             observer: observer.clone(),
             transform: None,
             post: None,
+            files: None,
         }
     }
 

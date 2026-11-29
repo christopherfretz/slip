@@ -1,8 +1,8 @@
 //! Section 43 (`owned_lists`) of a map shard and the [`OwnedList`] blob
-//! format (`spec/model.md` §8, §8.11; work package WP-172 stage 1).
+//! format (`spec/model.md` §8, §8.12; work package WP-172 stage 1).
 //!
 //! Section 43 (WP-150 took section 35; WP-154 took sections 36 and 37;
-//! 38..=42 are left unassigned for parallel branches) holds `files: digest` (the content id of the encoded
+//! WP-187 took section 42; 38..=41 are left unassigned for parallel branches) holds `files: digest` (the content id of the encoded
 //! `Ownership` in version 3 form) and `lists: list<digest>` (the content ids
 //! of the observer's [`OwnedList`] blobs in strictly ascending order; empty
 //! `[]` is valid so absence never reads as "nothing owned here"). Phase must
@@ -24,7 +24,7 @@
 //! ```
 
 use crate::json::Value;
-use crate::keys::{Key, KeyKind, Parent};
+use crate::keys::{Key, KeyKind, Name, Parent};
 use crate::owned_lists::{Entry, OwnedList, OwnedLists, Space};
 use crate::transform::is_canonical;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -76,7 +76,7 @@ pub(super) fn violation(
     }
     let lists = &x.lists;
     if let Some(i) = (1..lists.len()).find(|&i| lists[i - 1] >= lists[i]) {
-        return Some((Loc::List(i), "owned list ids are not strictly ascending"));
+        return Some((Loc::List(i), "owned_lists blob ids are not strictly ascending"));
     }
     None
 }
@@ -137,6 +137,7 @@ enum ListLoc {
     File,
     SpacesEmpty,
     SpaceKind(usize),
+    SpaceDisc(usize),
     SpaceName(usize),
     Space(usize),
     SpaceParent(usize),
@@ -154,6 +155,7 @@ impl ListLoc {
             ListLoc::File => "file".to_owned(),
             ListLoc::SpacesEmpty => "spaces".to_owned(),
             ListLoc::SpaceKind(i) => format!("spaces[{i}].space.kind"),
+            ListLoc::SpaceDisc(i) => format!("spaces[{i}].space.disc"),
             ListLoc::SpaceName(i) => format!("spaces[{i}].space.name"),
             ListLoc::Space(i) => format!("spaces[{i}]"),
             ListLoc::SpaceParent(i) => format!("spaces[{i}].space.parent"),
@@ -191,6 +193,7 @@ impl ListOffsets {
             ListLoc::File => self.file,
             ListLoc::SpacesEmpty => self.spaces_list,
             ListLoc::SpaceKind(i)
+            | ListLoc::SpaceDisc(i)
             | ListLoc::SpaceName(i)
             | ListLoc::Space(i)
             | ListLoc::SpaceParent(i) => self.spaces[i].start,
@@ -208,31 +211,37 @@ impl ListOffsets {
 fn list_violation(list: &OwnedList) -> Option<(ListLoc, &'static str)> {
     // 1. `file` non-empty.
     if list.file.is_empty() {
-        return Some((ListLoc::File, "file is empty"));
+        return Some((ListLoc::File, "an owned list with an empty file"));
     }
     // 2. `file` canonical absolute path.
     if !is_canonical(&list.file) {
-        return Some((ListLoc::File, "not a canonical absolute path"));
+        return Some((ListLoc::File, "owned list file is not a canonical absolute path"));
     }
     // 3. `spaces` non-empty.
     if list.spaces.is_empty() {
-        return Some((ListLoc::SpacesEmpty, "an empty owned list"));
+        return Some((ListLoc::SpacesEmpty, "an owned list with no spaces"));
     }
-    // 4. Each space has kind `namespace` and a valid `Name`.
+    // 4. Each space has kind `namespace`, no discriminator, an identifier or
+    //    anonymous name, and `spaces` are strictly ascending by `space.id()`.
     for (i, sp) in list.spaces.iter().enumerate() {
         if sp.space.kind != KeyKind::Namespace {
             return Some((ListLoc::SpaceKind(i), "space kind is not namespace"));
         }
-        if let Err(what) = sp.space.name.validate() {
-            return Some((ListLoc::SpaceName(i), what));
+        if sp.space.disc.is_some() {
+            return Some((ListLoc::SpaceDisc(i), "space key has a discriminator"));
+        }
+        if !matches!(sp.space.name, Name::Identifier(_) | Name::Anonymous) {
+            return Some((
+                ListLoc::SpaceName(i),
+                "space name is neither an identifier nor anonymous",
+            ));
         }
     }
-    // 5. `spaces` strictly ascending by `space.id()`.
     let ids: Vec<Digest> = list.spaces.iter().map(|sp| sp.space.id()).collect();
     if let Some(i) = (1..ids.len()).find(|&i| ids[i - 1] >= ids[i]) {
         return Some((ListLoc::Space(i), "spaces are not strictly ascending by key id"));
     }
-    // 6. Each space's parent is `root` or a space of this list (never itself).
+    // 5. Each space's parent is `root` or a space of this list (never itself).
     for (i, sp) in list.spaces.iter().enumerate() {
         match sp.space.parent {
             Parent::Root => {}
@@ -245,7 +254,7 @@ fn list_violation(list: &OwnedList) -> Option<(ListLoc, &'static str)> {
             }
         }
     }
-    // 7. Each space's `wide` and `local` lists: strictly ascending by `key`,
+    // 6. Each space's `wide` list: strictly ascending by `key`,
     //    `line == 0` iff `column == 0`, `name` at most 4096 bytes.
     for (i, sp) in list.spaces.iter().enumerate() {
         if let Some(j) = (1..sp.wide.len()).find(|&j| sp.wide[j - 1].key >= sp.wide[j].key) {
@@ -257,6 +266,10 @@ fn list_violation(list: &OwnedList) -> Option<(ListLoc, &'static str)> {
         if let Some(j) = sp.wide.iter().position(|x| x.name.len() > MESSAGE_MAX) {
             return Some((ListLoc::WideName(i, j), LONG));
         }
+    }
+    // 7. Each space's `local` list: strictly ascending by `key`,
+    //    `line == 0` iff `column == 0`, `name` at most 4096 bytes.
+    for (i, sp) in list.spaces.iter().enumerate() {
         if let Some(j) = (1..sp.local.len()).find(|&j| sp.local[j - 1].key >= sp.local[j].key) {
             return Some((ListLoc::Local(i, j), "local entries are not strictly ascending by key"));
         }

@@ -1,5 +1,5 @@
 //! Section 43 (`owned_lists`) of a map shard, the content-addressed
-//! `OwnedList` blob format (`spec/model.md` §8, §8.10), and the standalone
+//! `OwnedList` blob format (`spec/model.md` §8, §8.12), and the standalone
 //! `Ownership` v3 blob codec (`spec/edits.md` §2.1, `spec/exec.md` §5.2;
 //! work package WP-172 stage 1).
 //!
@@ -229,7 +229,7 @@ fn raw_list(format: u64, list: &OwnedList) -> (Vec<u8>, RawListAt) {
 }
 
 // ---------------------------------------------------------------------------
-// Section 43 (spec/model.md §8, §8.10)
+// Section 43 (spec/model.md §8, §8.11)
 
 #[test]
 fn section_43_round_trip_and_golden() {
@@ -263,13 +263,16 @@ fn section_43_invariants() {
     let payload_off = payload_at(&bytes, 43);
     let err = Shard::from_bytes(&bytes).unwrap_err();
     assert_eq!((err.kind, err.offset), (ErrorKind::Malformed, payload_off), "{err}");
-    assert!(err.what.contains("phase is not map"), "{err}");
+    assert_eq!(err.what, "an owned_lists section in a shard whose phase is not map");
     let json_err = Shard::from_json(&shard.to_json()).unwrap_err();
     assert_eq!(
         json_err,
         JsonFormError { path: "sections.owned_lists".into(), message: err.what.into() }
     );
-    assert!(shard.validate().unwrap_err().contains("sections.owned_lists:"));
+    assert_eq!(
+        shard.validate().unwrap_err(),
+        "sections.owned_lists: an owned_lists section in a shard whose phase is not map"
+    );
 
     // 2. Status != ok (diagnosed, rejected, failed).
     for status in [Status::Diagnosed, Status::Rejected, Status::Failed] {
@@ -279,7 +282,7 @@ fn section_43_invariants() {
         let off = payload_at(&raw, 43);
         let wire_err = Shard::from_bytes(&raw).unwrap_err();
         assert_eq!((wire_err.kind, wire_err.offset), (ErrorKind::Malformed, off), "{wire_err}");
-        assert!(wire_err.what.contains("status is not ok"), "{wire_err}");
+        assert_eq!(wire_err.what, "an owned_lists section in a shard whose status is not ok");
         let jerr = Shard::from_json(&bad_shard.to_json()).unwrap_err();
         assert_eq!(
             jerr,
@@ -300,7 +303,7 @@ fn section_43_invariants() {
             (ErrorKind::Malformed, off + 32 + 1 + idx * 32),
             "{wire_err}"
         );
-        assert!(wire_err.what.contains("not strictly ascending"), "{wire_err}");
+        assert_eq!(wire_err.what, "owned_lists blob ids are not strictly ascending");
         let jerr = Shard::from_json(&bad_shard.to_json()).unwrap_err();
         assert_eq!(
             jerr,
@@ -317,11 +320,11 @@ fn section_43_invariants() {
     ordered.outcome =
         Outcome { status: Status::Diagnosed, errors: 1, warnings: 0, message: "e".into() };
     let wire_err = Shard::from_bytes(&raw_shard(&ordered)).unwrap_err();
-    assert!(wire_err.what.contains("phase is not map"), "{wire_err}");
+    assert_eq!(wire_err.what, "an owned_lists section in a shard whose phase is not map");
 }
 
 // ---------------------------------------------------------------------------
-// OwnedList blob format (spec/model.md §8.10)
+// OwnedList blob format (spec/model.md §8.11)
 
 #[test]
 fn owned_list_round_trip_and_goldens() {
@@ -369,37 +372,41 @@ fn owned_list_format_rule() {
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "checks every reader row of spec/model.md §8.12 verbatim")]
 #[test]
 fn owned_list_reader_rows() {
-    let check = |list: &OwnedList, expected_path: &str, expected_off: usize, substr: &str| {
+    let check = |list: &OwnedList, expected_path: &str, expected_off: usize, expected_msg: &str| {
         let (bytes, _) = raw_list(OwnedList::FORMAT, list);
         let e = decode(&bytes).expect_err("from_bytes accepted invalid list");
         assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, expected_off), "{e}");
-        assert!(e.what.contains(substr), "expected `{substr}` in `{}`", e.what);
+        assert_eq!(e.what, expected_msg);
         let j = OwnedList::from_json(&list.to_json()).expect_err("from_json accepted invalid list");
-        assert_eq!(j, JsonFormError { path: expected_path.to_owned(), message: e.what.to_owned() });
+        assert_eq!(
+            j,
+            JsonFormError { path: expected_path.to_owned(), message: expected_msg.to_owned() }
+        );
         let v_err = list.validate().expect_err("validate accepted invalid list");
-        assert!(v_err.contains(substr), "{v_err}");
+        assert_eq!(v_err, format!("{expected_path}: {expected_msg}"));
     };
 
     // Row 1: empty file.
     let mut bad = sample_list();
     bad.file.clear();
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-    check(&bad, "file", at.file, "file is empty");
+    check(&bad, "file", at.file, "an owned list with an empty file");
 
     // Row 2: non-canonical file paths.
     for path in [&b"rel/a.h"[..], b"/a/./b.h", b"/a/../b.h", b"/a//b.h", b"/a/", b"/a\0b"] {
         let mut bad = sample_list();
         bad.file = path.to_vec();
         let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-        check(&bad, "file", at.file, "not a canonical absolute path");
+        check(&bad, "file", at.file, "owned list file is not a canonical absolute path");
     }
 
     // Row 3: empty spaces.
     let bad = OwnedList { scheme: SCHEME, file: b"/s/a.h".to_vec(), spaces: Vec::new() };
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-    check(&bad, "spaces", at.spaces_list, "empty owned list");
+    check(&bad, "spaces", at.spaces_list, "an owned list with no spaces");
 
     // Row 4: space kind != namespace.
     let mut bad = sample_list();
@@ -407,19 +414,61 @@ fn owned_list_reader_rows() {
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);
     check(&bad, "spaces[1].space.kind", at.spaces[1].start, "space kind is not namespace");
 
-    // Row 5: spaces not strictly ascending by key id (swapped and duplicated).
+    // Row 4: space key has a discriminator (WP-172 M1).
+    let mut bad = sample_list();
+    bad.spaces[0].space.disc = Some(d(0x07));
+    let (_, at) = raw_list(OwnedList::FORMAT, &bad);
+    check(&bad, "spaces[0].space.disc", at.spaces[0].start, "space key has a discriminator");
+
+    // Row 4: space name is neither an identifier nor anonymous (WP-172 S1).
+    let bad_names = [
+        Name::Operator(1),
+        Name::Constructor,
+        Name::Destructor,
+        Name::Conversion(d(0x01)),
+        Name::LiteralOperator(b"u".to_vec()),
+        Name::DeductionGuide,
+        Name::Content,
+        Name::Local(0),
+        Name::UnnamedBy(Box::new(Name::Identifier(b"x".to_vec()))),
+        Name::UnnamedOrdinal(0),
+        Name::Property(0),
+        Name::Order,
+        Name::Parameter(0),
+    ];
+    for name in bad_names {
+        let bad = OwnedList {
+            scheme: SCHEME,
+            file: b"/s/a.h".to_vec(),
+            spaces: vec![Space {
+                space: ns_key(Parent::Root, name),
+                opened: true,
+                wide: Vec::new(),
+                local: Vec::new(),
+            }],
+        };
+        let (_, at) = raw_list(OwnedList::FORMAT, &bad);
+        check(
+            &bad,
+            "spaces[0].space.name",
+            at.spaces[0].start,
+            "space name is neither an identifier nor anonymous",
+        );
+    }
+
+    // Row 4: spaces not strictly ascending by key id (swapped and duplicated).
     let mut bad = sample_list();
     bad.spaces.swap(0, 1);
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-    check(&bad, "spaces[1]", at.spaces[1].start, "spaces are not strictly ascending");
+    check(&bad, "spaces[1]", at.spaces[1].start, "spaces are not strictly ascending by key id");
 
     let mut bad = sample_list();
     let dup = bad.spaces[0].clone();
     bad.spaces.insert(1, dup);
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-    check(&bad, "spaces[1]", at.spaces[1].start, "spaces are not strictly ascending");
+    check(&bad, "spaces[1]", at.spaces[1].start, "spaces are not strictly ascending by key id");
 
-    // Row 6: parent neither root nor a space of this list (missing Unit, CLinkage, Builtin).
+    // Row 5: parent neither root nor a space of this list (missing Unit, CLinkage, Builtin).
     let orphan = ns_key(Parent::Unit(d(0x99)), Name::Identifier(b"orphan".to_vec()));
     for parent in [Parent::Unit(d(0x99)), Parent::CLinkage, Parent::Builtin] {
         let sp = Space {
@@ -430,10 +479,15 @@ fn owned_list_reader_rows() {
         };
         let bad = OwnedList { scheme: SCHEME, file: b"/s/a.h".to_vec(), spaces: vec![sp] };
         let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-        check(&bad, "spaces[0].space.parent", at.spaces[0].start, "neither root nor a space");
+        check(
+            &bad,
+            "spaces[0].space.parent",
+            at.spaces[0].start,
+            "space parent is neither root nor a space of this list",
+        );
     }
 
-    // Row 7: wide entries not strictly ascending, line/col mismatch, name > 4096.
+    // Row 6: wide entries not strictly ascending, line/col mismatch, name > 4096.
     let acme = ns_key(Parent::Root, Name::Identifier(b"acme".to_vec()));
     let e = |k: u8, line: u64, column: u64, name: &str| Entry {
         key: d(k),
@@ -450,12 +504,22 @@ fn owned_list_reader_rows() {
     for wide in [vec![e(2, 1, 1, "b"), e(1, 2, 1, "a")], vec![e(1, 1, 1, "a"), e(1, 2, 1, "b")]] {
         let bad = single(wide, vec![]);
         let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-        check(&bad, "spaces[0].wide[1]", at.spaces[0].wide[1], "wide entries are not strictly");
+        check(
+            &bad,
+            "spaces[0].wide[1]",
+            at.spaces[0].wide[1],
+            "wide entries are not strictly ascending by key",
+        );
     }
     for (line, col) in [(0, 1), (1, 0)] {
         let bad = single(vec![e(1, line, col, "a")], vec![]);
         let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-        check(&bad, "spaces[0].wide[0].line", at.spaces[0].wide_line[0], "line is 0 and column");
+        check(
+            &bad,
+            "spaces[0].wide[0].line",
+            at.spaces[0].wide_line[0],
+            "line is 0 and column is not, or column is 0 and line is not",
+        );
     }
     let exact_wide = single(vec![e(1, 1, 1, &"a".repeat(MESSAGE_MAX))], vec![]);
     assert_eq!(decode(&encode(&exact_wide)).unwrap(), exact_wide);
@@ -463,16 +527,26 @@ fn owned_list_reader_rows() {
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);
     check(&bad, "spaces[0].wide[0].name", at.spaces[0].wide_name[0], "longer than 4096 bytes");
 
-    // Row 8: local entries not strictly ascending, line/col mismatch, name > 4096.
+    // Row 7: local entries not strictly ascending, line/col mismatch, name > 4096.
     for local in [vec![e(2, 1, 1, "b"), e(1, 2, 1, "a")], vec![e(1, 1, 1, "a"), e(1, 2, 1, "b")]] {
         let bad = single(vec![], local);
         let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-        check(&bad, "spaces[0].local[1]", at.spaces[0].local[1], "local entries are not strictly");
+        check(
+            &bad,
+            "spaces[0].local[1]",
+            at.spaces[0].local[1],
+            "local entries are not strictly ascending by key",
+        );
     }
     for (line, col) in [(0, 2), (2, 0)] {
         let bad = single(vec![], vec![e(1, line, col, "a")]);
         let (_, at) = raw_list(OwnedList::FORMAT, &bad);
-        check(&bad, "spaces[0].local[0].line", at.spaces[0].local_line[0], "line is 0 and column");
+        check(
+            &bad,
+            "spaces[0].local[0].line",
+            at.spaces[0].local_line[0],
+            "line is 0 and column is not, or column is 0 and line is not",
+        );
     }
     let bad = single(vec![], vec![e(1, 1, 1, &"b".repeat(MESSAGE_MAX + 1))]);
     let (_, at) = raw_list(OwnedList::FORMAT, &bad);

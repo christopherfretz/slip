@@ -238,9 +238,8 @@ fn wp172_parse_owned_inert_and_section_43() {
 
     let mut common_h_ids = BTreeSet::new();
 
-    // Section ids whose raw bytes must be byte-for-byte identical (WP-172 item 4):
-    // 3=inputs, 22=digests, 27=names, 28=negatives, 31=found.
-    let inert_sections: [u64; 5] = [3, 22, 27, 28, 31];
+    // Expected map shard section ids (3=inputs, 22=digests, 27=names, 28=negatives, 31=found).
+    let expected_map_sections: [u64; 5] = [3, 22, 27, 28, 31];
 
     for obs in &plan.observers {
         let b_plain = read_shard_bytes(&s_plain, &plan_id, obs);
@@ -258,6 +257,7 @@ fn wp172_parse_owned_inert_and_section_43() {
 
         if main.ends_with("broken.cpp") {
             assert_eq!(shard_owned.outcome.status, Status::Diagnosed);
+            assert_eq!(shard_owned.outcome, shard_plain.outcome);
             assert!(shard_owned.owned_lists.is_none());
             assert!(shard_owned.counters.iter().all(|c| !c.name.starts_with("map.owned.")));
             assert_eq!(b_plain, b_owned);
@@ -265,21 +265,38 @@ fn wp172_parse_owned_inert_and_section_43() {
         }
 
         assert_eq!(shard_owned.outcome.status, Status::Ok);
+        assert_eq!(
+            shard_owned.outcome, shard_plain.outcome,
+            "{main}: outcome differed with --owned"
+        );
 
-        // Inertness (item 4): raw section bytes for inputs/digests/names/negatives/found
-        // are byte-for-byte identical, and every non-`map.owned.*` counter is identical.
+        // Inertness (item 4, S4): `--owned` adds section 43 and NO other section;
+        // every section other than 43 (`owned_lists`) and 4 (`counters`) is
+        // byte-for-byte identical, and every non-`map.owned.*` counter is identical.
         let sec_plain = section_payloads(&b_plain);
         let sec_owned = section_payloads(&b_owned);
-        for sid in inert_sections {
+        assert!(!sec_plain.contains_key(&43), "{main}: plain shard must not have section 43");
+        assert!(sec_owned.contains_key(&43), "{main}: owned shard must have section 43");
+        let plain_ids: BTreeSet<u64> = sec_plain.keys().copied().collect();
+        let owned_ids_without_43: BTreeSet<u64> =
+            sec_owned.keys().copied().filter(|&id| id != 43).collect();
+        assert_eq!(
+            owned_ids_without_43, plain_ids,
+            "{main}: --owned added or dropped a section other than 43"
+        );
+        for sid in expected_map_sections {
             assert!(sec_plain.contains_key(&sid), "{main}: expected section {sid} present");
+        }
+        for (&sid, plain_bytes) in &sec_plain {
+            if sid == 4 {
+                continue;
+            }
             assert_eq!(
-                sec_plain.get(&sid),
-                sec_owned.get(&sid),
+                sec_owned.get(&sid).map(Vec::as_slice),
+                Some(plain_bytes.as_slice()),
                 "{main}: section {sid} differed with --owned"
             );
         }
-        assert!(!sec_plain.contains_key(&43));
-        assert!(sec_owned.contains_key(&43));
 
         let non_owned_plain: Vec<_> =
             shard_plain.counters.iter().filter(|c| !c.name.starts_with("map.owned.")).collect();

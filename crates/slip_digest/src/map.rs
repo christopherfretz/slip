@@ -73,7 +73,13 @@ pub fn map_unit_owned(
     (unit.errors() == 0).then(|| {
         with_input(unit, subject, |input| {
             let rules = RuleTable::empty();
-            let ro = ReadOnlyFiles::new(Some(ownership), input.sm, input.subject_path);
+            // Classify every buffer without touching `input.subject_path`: a
+            // buffer that is not an input and holds no declaration must not
+            // record `with_input`'s "a declaration lies in ..., which is not an
+            // input" error.
+            let classify_path =
+                |file: FileId| -> Vec<u8> { unit.real_path(file).map(subject).unwrap_or_default() };
+            let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
             let options = Options {
                 rules: &rules,
                 read_only: ReadOnly::files(&ro),

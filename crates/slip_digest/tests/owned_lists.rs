@@ -420,3 +420,109 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
     assert!(failures.is_empty(), "Probe P3 failures:\n{}", failures.join("\n"));
     assert!(checked_fixtures > 0 && checked_entries > 0);
 }
+
+/// WP-172 FR1 addendum: instantiated hidden friends (every declaration in the
+/// chain made by instantiation) are excluded from individual `existing`
+/// matching via the same shared `Walk::candidate_namespace` predicate as
+/// `owned_lists`, while whole-namespace listing (`listed(n)`) still covers
+/// them so whole-listed namespaces verify without mismatches.
+#[test]
+fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns() {
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &[(
+            "main.cpp",
+            "namespace acme {\n\
+             template <class T> struct S { friend void hf(S) {} };\n\
+             S<int> si;\n\
+             void use() { hf(si); }\n\
+             }\n",
+        )],
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
+        let paths: Vec<Vec<u8>> =
+            p.sm.file_ids()
+                .map(|f| {
+                    p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
+                })
+                .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        common::on_walk_stack(|| {
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast, sm, subject_path: &path };
+            let run =
+                |rules: &RuleTable, existing: &[Digest], rule_use: bool, owned_lists: bool| {
+                    slip_digest::digest(
+                        &input,
+                        &Options {
+                            rules,
+                            read_only: ReadOnly::NO_FILE,
+                            existing,
+                            existing_local: &[],
+                            detail: Detail::All,
+                            names: true,
+                            rule_use,
+                            owned_lists,
+                        },
+                    )
+                };
+            let pre = run(&RuleTable::empty(), &[], false, true);
+            let key_named = |want: &str| -> Digest {
+                pre.names
+                    .iter()
+                    .find(|(_, name)| name == want)
+                    .unwrap_or_else(|| panic!("missing `{want}` in {:?}", pre.names))
+                    .0
+            };
+            let (acme_id, s_id, hf_int_id) =
+                (key_named("acme"), key_named("acme::S"), key_named("acme::hf(acme::S<int>)"));
+
+            let listed_wide: BTreeSet<Digest> = pre
+                .owned_lists
+                .iter()
+                .flat_map(|l| l.spaces.iter())
+                .flat_map(|sp| sp.wide.iter())
+                .map(|e| e.key)
+                .collect();
+            assert!(listed_wide.contains(&s_id), "acme::S must be in owned_lists");
+            assert!(
+                !listed_wide.contains(&hf_int_id),
+                "instantiated hidden friend must NOT be in owned_lists"
+            );
+
+            let rules = RuleTable::new(vec![slip_model::keys::Rule {
+                parent: Parent::Root,
+                kind: slip_model::keys::KeyKind::Namespace,
+                name: Name::Identifier(b"acme".to_vec()),
+                disc: None,
+                to_parent: Parent::Root,
+                to_name: Name::Identifier(b"legacy".to_vec()),
+            }])
+            .unwrap();
+
+            // 1. Passing `hf_int_id` directly in `Declared.existing` MUST NOT match in `existing_res`.
+            let mut indiv = vec![s_id, hf_int_id];
+            indiv.sort();
+            let hf_idx = indiv.binary_search(&hf_int_id).unwrap() as u64;
+            let s_idx = indiv.binary_search(&s_id).unwrap() as u64;
+            let post_indiv = run(&rules, &indiv, true, false);
+            assert!(post_indiv.existing_use.existing.contains(&s_idx));
+            assert!(
+                !post_indiv.existing_use.existing.contains(&hf_idx),
+                "instantiated hidden friend must NOT match individual Declared.existing"
+            );
+
+            // 2. Whole-listing `acme` MUST still cover `hf(S<int>)`.
+            let post_whole = run(&rules, &[acme_id], true, false);
+            assert!(post_whole.names.iter().any(|(k, _)| *k == hf_int_id));
+            assert_eq!(post_whole.digests.tu, pre.digests.tu);
+        });
+    })
+    .unwrap();
+}

@@ -567,6 +567,8 @@ impl Walk<'_> {
         let (n_listed, n_cause) = self.listed_res(n);
         let (ans, cause) = if n_listed {
             (true, None)
+        } else if self.candidate_namespace(e).is_none() {
+            (false, n_cause)
         } else if let Some(kind) = self.key_kind_of(e) {
             if self.is_program_wide(e, kind) {
                 if self.existing.is_empty() {

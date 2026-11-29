@@ -973,19 +973,9 @@ pub(crate) fn run_relaxed<R>(
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
     let rebuilt =
         crate::rule_use::rebuilt(counting.as_ref(), &w.owned_state.cutters, w.subject_path);
-    let existing_use = if options.rule_use && !options.rules.is_empty() {
-        slip_model::ExistingUse {
-            existing: w.existing_state.used_existing.iter().map(|&i| i as u64).collect(),
-            local: w.existing_state.used_local.iter().map(|&i| i as u64).collect(),
-        }
-    } else {
-        slip_model::ExistingUse::default()
-    };
+    let existing_use = existing_use(&w, options);
     let (rule_use, kept) = crate::rule_use::finish(counting);
-    // Last: owned lists under the empty table (`owned_lists.rs`, inert).
-    let (owned_lists, owned_unkeyed) =
-        if options.owned_lists { crate::owned_lists::lists(&mut w) } else { (Vec::new(), 0) };
-    let output = Output {
+    let mut output = Output {
         digests,
         counters,
         causes,
@@ -1002,10 +992,26 @@ pub(crate) fn run_relaxed<R>(
         existing_use,
         relaxed,
         relax_missing,
-        owned_lists,
-        owned_unkeyed,
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
     };
+    // Structural inertness: `output` is already built before forming the owned
+    // lists, so nothing here can feed into any other field of `Output`.
+    if options.owned_lists {
+        (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
+    }
     f(&mut w, &written, output)
+}
+
+fn existing_use(w: &Walk<'_>, options: &Options<'_>) -> slip_model::ExistingUse {
+    if options.rule_use && !options.rules.is_empty() {
+        slip_model::ExistingUse {
+            existing: w.existing_state.used_existing.iter().map(|&i| i as u64).collect(),
+            local: w.existing_state.used_local.iter().map(|&i| i as u64).collect(),
+        }
+    } else {
+        slip_model::ExistingUse::default()
+    }
 }
 
 fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
