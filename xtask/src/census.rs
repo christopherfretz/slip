@@ -924,6 +924,7 @@ mod tests {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            relaxed: None,
         };
         Loaded {
             path: RunPath {
