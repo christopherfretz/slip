@@ -1,0 +1,346 @@
+//! Pure cross-observer ownership fold and report tests (`spec/verify.md` §9.6;
+//! work package WP-150 stage 3).
+//!
+//! Covers: T join alone, M join alone, both together, T/M alone (no conflict),
+//! `Fixed.name` never joined, M joined on `post` (not `key`), deduplication
+//! across many observers with exact least plan position and counts independent
+//! of order, truncation to `limit` with exact totals, unkeyable `made` and
+//! `fixed` failing closed, `preview_ownership` rejecting non-`ok` / foreign
+//! shards, `add_failed_at`, and goldens for the `ownership` JSON + text report
+//! section.
+
+mod common;
+
+use common::{Run, d, golden, key, rule};
+use slip_model::Status;
+use slip_model::json;
+use slip_model::keys::KeyKind;
+use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
+use slip_model::verdict::VerdictKind;
+use slip_verify::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind, fold_lists};
+use slip_verify::run::{RunVerdict, State};
+
+fn main_of(pos: u64) -> Vec<u8> {
+    format!("/src/u{pos}.cpp").into_bytes()
+}
+
+fn made_list(file: &[u8], entries: Vec<MadeEntry>) -> OwnershipList {
+    OwnershipList { file: file.to_vec(), through: Vec::new(), made: entries, fixed: Vec::new() }
+}
+
+fn fixed_list(file: &[u8], through: &[u8], entries: Vec<FixedEntry>) -> OwnershipList {
+    OwnershipList {
+        file: file.to_vec(),
+        through: through.to_vec(),
+        made: Vec::new(),
+        fixed: entries,
+    }
+}
+
+fn mk_made(k: u8, post: Option<u8>, rule: u64, line: u64) -> MadeEntry {
+    MadeEntry { key: key(k), post: post.map(key), rule, line, column: 5 }
+}
+
+fn mk_fixed(k: u8, as_: FixedAs, line: u64, name: &str) -> FixedEntry {
+    FixedEntry { key: key(k), as_, line, column: 10, name: name.to_owned() }
+}
+
+// §9.6: T join alone, M join alone, and one-sided entries (no conflict).
+#[test]
+fn s9_6_joins_alone_and_one_sided() {
+    // T alone (no made): no conflict.
+    let f_t = fixed_list(b"/src/dep/d.h", b"", vec![mk_fixed(1, FixedAs::T, 3, "old::hook(int)")]);
+    let res = fold_lists(&[(f_t.clone(), 0, 1)], 1, 64, &main_of);
+    assert_eq!(res.total_conflicts, 0);
+    assert_eq!(res.total_unkeyable, 0);
+
+    // M alone (no made): no conflict (normal case: dependency in target).
+    let f_m = fixed_list(b"/src/dep/e.h", b"", vec![mk_fixed(2, FixedAs::M, 4, "fresh::D")]);
+    let res = fold_lists(&[(f_m.clone(), 0, 1)], 1, 64, &main_of);
+    assert_eq!(res.total_conflicts, 0);
+    assert_eq!(res.total_unkeyable, 0);
+
+    // Made alone (no fixed): no conflict.
+    let m1 = made_list(b"/src/u1.cpp", vec![mk_made(1, Some(10), 0, 7)]);
+    let res = fold_lists(&[(m1.clone(), 1, 1)], 1, 64, &main_of);
+    assert_eq!(res.total_conflicts, 0);
+
+    // Split (T join): made.key == fixed_T.key.
+    let res = fold_lists(&[(f_t.clone(), 0, 1), (m1.clone(), 1, 1)], 2, 64, &main_of);
+    assert_eq!(res.total_conflicts, 1);
+    let c = &res.conflicts[0];
+    assert_eq!(c.kind, ConflictKind::Split);
+    assert_eq!(c.key, key(1));
+    assert_eq!(c.name, "old::hook(int)");
+    assert_eq!(c.made_file, b"/src/u1.cpp");
+    assert_eq!(c.made_line, 7);
+    assert_eq!(c.made_rule, 0);
+    assert_eq!((c.made_first, c.made_observers), (1, 1));
+    assert_eq!(c.made_first_main, b"/src/u1.cpp");
+    assert_eq!(c.fixed_file, b"/src/dep/d.h");
+    assert_eq!(c.fixed_line, 3);
+    assert_eq!((c.fixed_first, c.fixed_observers), (0, 1));
+    assert_eq!(c.fixed_first_main, b"/src/u0.cpp");
+
+    // Merge (M join): made.post == Some(fixed_M.key).
+    let m2 = made_list(b"/src/u2.cpp", vec![mk_made(20, Some(2), 1, 9)]);
+    let res = fold_lists(&[(f_m.clone(), 0, 1), (m2.clone(), 2, 1)], 2, 64, &main_of);
+    assert_eq!(res.total_conflicts, 1);
+    let c = &res.conflicts[0];
+    assert_eq!(c.kind, ConflictKind::Merge);
+    assert_eq!(c.key, key(2));
+    assert_eq!(c.name, "fresh::D");
+    assert_eq!(c.made_rule, 1);
+    assert_eq!(c.made_first, 2);
+    assert_eq!(c.fixed_first, 0);
+
+    // Both T and M together in one fold.
+    let res = fold_lists(&[(f_t, 0, 1), (f_m, 3, 1), (m1, 1, 1), (m2, 2, 1)], 4, 64, &main_of);
+    assert_eq!(res.total_conflicts, 2);
+    assert_eq!(res.conflicts[0].kind, ConflictKind::Split);
+    assert_eq!(res.conflicts[0].key, key(1));
+    assert_eq!(res.conflicts[1].kind, ConflictKind::Merge);
+    assert_eq!(res.conflicts[1].key, key(2));
+}
+
+// §9.6 (WP-146 ruling 2 F1): M joins on `post`, NEVER on `key`, and `Fixed.name`
+// is display-only (NEVER joined).
+#[test]
+fn s9_6_merge_uses_post_and_never_name() {
+    // Rename-as-you-move: made has key=key(5) (old::D), post=key(6) (fresh::D2);
+    // fixed M has key=key(5) (if M joined on key instead of post this would
+    // falsely conflict!).
+    let made = made_list(b"/src/u1.cpp", vec![mk_made(5, Some(6), 1, 1)]);
+    let fixed = fixed_list(b"/src/dep/e.h", b"", vec![mk_fixed(5, FixedAs::M, 1, "fresh::D")]);
+    let res = fold_lists(&[(made, 0, 1), (fixed, 1, 1)], 2, 64, &main_of);
+    assert_eq!(res.total_conflicts, 0, "M must join on post, not key");
+
+    // Same display name, different keys: no conflict.
+    let made = made_list(b"/src/u1.cpp", vec![mk_made(10, Some(11), 0, 1)]);
+    let fixed = fixed_list(b"/src/dep/d.h", b"", vec![mk_fixed(12, FixedAs::T, 1, "old::f")]);
+    let res = fold_lists(&[(made, 0, 1), (fixed, 1, 1)], 2, 64, &main_of);
+    assert_eq!(res.total_conflicts, 0);
+}
+
+// §9.6: the same conflict from many observers is counted once with exact least
+// plan position and observer counts, independent of list/observer order.
+#[test]
+fn s9_6_dedup_and_order_independence() {
+    let m_early = made_list(b"/src/a.h", vec![mk_made(7, Some(8), 0, 10)]);
+    let m_late = made_list(b"/src/b.h", vec![mk_made(7, Some(8), 0, 20)]);
+    let f_early = fixed_list(b"/src/dep/d1.h", b"", vec![mk_fixed(7, FixedAs::T, 3, "old::x")]);
+    let f_late = fixed_list(b"/src/dep/d2.h", b"", vec![mk_fixed(7, FixedAs::T, 9, "old::x")]);
+
+    let order_a = vec![
+        (m_late.clone(), 5, 3),
+        (f_late.clone(), 4, 2),
+        (m_early.clone(), 1, 4),
+        (f_early.clone(), 0, 5),
+    ];
+    let order_b = vec![(f_early, 0, 5), (m_early, 1, 4), (f_late, 4, 2), (m_late, 5, 3)];
+    let ra = fold_lists(&order_a, 14, 64, &main_of);
+    let rb = fold_lists(&order_b, 14, 64, &main_of);
+    assert_eq!(ra, rb, "fold output must not depend on input/arrival order");
+    assert_eq!(ra.total_conflicts, 1);
+    let c = &ra.conflicts[0];
+    assert_eq!(c.made_first, 1);
+    assert_eq!(c.made_first_main, b"/src/u1.cpp");
+    assert_eq!(c.made_file, b"/src/a.h");
+    assert_eq!(c.made_observers, 7);
+    assert_eq!(c.fixed_first, 0);
+    assert_eq!(c.fixed_first_main, b"/src/u0.cpp");
+    assert_eq!(c.fixed_file, b"/src/dep/d1.h");
+    assert_eq!(c.fixed_observers, 7);
+}
+
+// §9.6 (WP-150 item 9): unkeyable made (`post: None`) and unkeyable fixed
+// (`FixedAs::Unkeyable`) are reported, deduplicated, and forbid `verified`.
+#[test]
+fn s9_6_unkeyable_entries_and_truncation() {
+    let m = made_list(
+        b"/src/deep_own.h",
+        vec![mk_made(1, None, 0, 5), mk_made(2, None, 0, 6), mk_made(3, Some(4), 0, 7)],
+    );
+    let f = fixed_list(
+        b"/src/dep/deep_dep.h",
+        b"",
+        vec![
+            mk_fixed(1, FixedAs::T, 2, "old::deep::X"),
+            mk_fixed(9, FixedAs::Unkeyable, 8, "fresh::deep::Y"),
+        ],
+    );
+    // Limit = 1: total_unkeyable = 3 (two made + one fixed), listed = 1.
+    // Also key(1) STILL joins on T even though its post is None!
+    let res = fold_lists(&[(m, 2, 1), (f, 0, 2)], 3, 1, &main_of);
+    assert_eq!(res.total_conflicts, 1, "made with post=None still participates in T join");
+    assert_eq!(res.conflicts[0].kind, ConflictKind::Split);
+    assert_eq!(res.conflicts[0].key, key(1));
+    assert_eq!(res.total_unkeyable, 3);
+    assert_eq!(res.unkeyable.len(), 1);
+    assert_eq!(res.unkeyable[0].kind, UnkeyableKind::Made);
+    assert_eq!(res.unkeyable[0].key, key(1));
+    assert_eq!(res.issue_count(), 4);
+}
+
+// §9.6: `Report::preview_ownership` ignores non-ok / foreign shards, returns
+// `Some(false)` for `Unverifiable`, and `Some(true)` for `Verified`/`Mismatch`.
+// `Report::add_failed_at` records `Failed` without folding any sections.
+#[test]
+fn s9_6_preview_ownership_and_add_failed_at() {
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let report = run.report();
+
+    // Valid Verified and Mismatch -> Some(true).
+    let verified = run.verified(0xa0);
+    assert_eq!(
+        report.preview_ownership(&verified.observer, Some(&verified), common::MAP_OK),
+        Some(true)
+    );
+    let mismatch = run.mismatch(0xa1);
+    assert_eq!(
+        report.preview_ownership(&mismatch.observer, Some(&mismatch), common::MAP_OK),
+        Some(true)
+    );
+
+    // Valid Unverifiable -> Some(false) (check blobs, do not fold).
+    let unv = run.unverifiable(0xa2, "guard G2");
+    assert_eq!(report.preview_ownership(&unv.observer, Some(&unv), common::MAP_OK), Some(false));
+
+    // Not `ok` (Diagnosed / Rejected / Failed) -> None.
+    for status in [Status::Diagnosed, Status::Rejected, Status::Failed] {
+        let shard = run.unparsed(0xa3, status, "err");
+        assert_eq!(report.preview_ownership(&shard.observer, Some(&shard), common::MAP_OK), None);
+    }
+
+    // Foreign shard (wrong round / wrong observer / bad map) -> None.
+    let mut foreign = run.verified(0xa4);
+    foreign.round += 1;
+    assert_eq!(report.preview_ownership(&foreign.observer, Some(&foreign), common::MAP_OK), None);
+    assert_eq!(report.preview_ownership(&d(0xa5), Some(&verified), common::MAP_OK), None);
+    assert_eq!(
+        report.preview_ownership(
+            &verified.observer,
+            Some(&verified),
+            Some(common::map_of(Status::Failed))
+        ),
+        None
+    );
+
+    // `add_failed_at` marks observer Failed and forbids Verified.
+    let mut failed_report = run.report();
+    failed_report.add_failed_at(
+        0,
+        &d(0xa0),
+        b"/m/a0.cc",
+        "ownership list 1111 is missing".to_owned(),
+    );
+    assert_eq!(
+        failed_report.states()[State::ALL.iter().position(|&s| s == State::Failed).unwrap()],
+        1
+    );
+    assert_eq!(failed_report.verdict(), RunVerdict::Incomplete);
+    assert!(
+        failed_report.error_lines().contains("ownership list 1111 is missing"),
+        "{}",
+        failed_report.error_lines()
+    );
+}
+
+// §9.6: Golden for `slip.verify.v1` JSON + text report with `ownership` section
+// (split, merge with `through`, unkeyable made, unkeyable fixed), and verifying
+// that individual observer states stay `verified` while the run verdict is
+// `not_verified`.
+#[test]
+fn s9_6_ownership_report_golden() {
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut r = run.report();
+    let v = run.verdict(VerdictKind::Verified);
+    let s0 = run.ok(0xa0, v.clone(), &[], &[]);
+    let s1 = run.ok(0xa1, v, &[], &[]);
+    r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+    r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+
+    // Construct fold result with:
+    // 1. Split conflict on key(1): old::hook(int)
+    // 2. Merge conflict on key(2) with `through`: fresh::g(int)
+    // 3. Unkeyable made on key(3)
+    // 4. Unkeyable fixed on key(4)
+    let lists = vec![
+        (
+            fixed_list(
+                b"/src/dep/d.h",
+                b"",
+                vec![
+                    mk_fixed(1, FixedAs::T, 3, "old::hook(int)"),
+                    mk_fixed(4, FixedAs::Unkeyable, 12, "fresh::deep::Z"),
+                ],
+            ),
+            0,
+            1,
+        ),
+        (
+            fixed_list(
+                b"/src/own/own.h",
+                b"/src/dep/ro_inc.h",
+                vec![mk_fixed(2, FixedAs::M, 1, "fresh::g(int)")],
+            ),
+            0,
+            1,
+        ),
+        (
+            made_list(
+                b"/src/u1.cpp",
+                vec![
+                    mk_made(1, Some(10), 0, 5),
+                    mk_made(3, None, 0, 8),
+                    mk_made(20, Some(2), 0, 14),
+                ],
+            ),
+            1,
+            1,
+        ),
+    ];
+    let fold: OwnershipFoldResult = fold_lists(&lists, 2, 64, &main_of);
+    r.set_ownership(fold);
+
+    // Observers stay `verified`; run verdict is `not_verified`.
+    assert_eq!(r.states()[0], 2, "both observers remain verified");
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    assert_eq!(r.error_lines(), "", "no observer failed or mismatched");
+
+    golden("ownership", "report.json", &json::write_pretty(&r.to_json()).unwrap());
+    let text = format!("{}{}\n", r.to_text(), r.verdict_line());
+    golden("ownership", "report.txt", &text);
+
+    // Also verify unkeyable alone (0 conflicts, 1 unkeyable) forbids verified.
+    let mut r_unk = run.report();
+    r_unk.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+    let unk_only = fold_lists(
+        &[(made_list(b"/src/deep.cpp", vec![mk_made(9, None, 0, 1)]), 0, 1)],
+        1,
+        64,
+        &main_of,
+    );
+    assert_eq!(unk_only.total_conflicts, 0);
+    assert_eq!(unk_only.total_unkeyable, 1);
+    r_unk.set_ownership(unk_only);
+    assert_eq!(r_unk.verdict(), RunVerdict::NotVerified);
+
+    // And zero conflicts + zero unkeyable keeps Verified.
+    let mut r_ok = run.report();
+    r_ok.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+    r_ok.set_ownership(OwnershipFoldResult {
+        folded_observers: 1,
+        ..OwnershipFoldResult::default()
+    });
+    assert_eq!(r_ok.verdict(), RunVerdict::Verified);
+}
+
+// §9.6: `set_ownership` panics in a run without rules.
+#[test]
+#[should_panic(expected = "Report::set_ownership in a run without rules")]
+fn s9_6_set_ownership_without_rules_panics() {
+    let run = Run::new(vec![], None);
+    let mut r = run.report();
+    r.set_ownership(OwnershipFoldResult::default());
+}
