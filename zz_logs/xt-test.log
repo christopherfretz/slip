@@ -1,0 +1,1763 @@
+==> test
+    Finished `test` profile [unoptimized] target(s) in 0.76s
+test: running 81 binaries (N=4, ci_jobs=4, mem_cap=8, jobserver=fifo:/run/slip/jobserver.fifo, runner=/build/slip-helper/zz-206c/probes/zz_listrunner.sh)
+Running crates/slip_apply/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_apply-4a44d286affa9450)
+compose::tests::post_max_enforced_incrementally_before_allocating_past_limit: test
+fs::tests::create_compares_the_reopened_handle: test
+fs::tests::create_lstats_the_name_before_the_reopen: test
+fs::tests::create_without_a_swap: test
+patch::tests::myers_memory_is_bounded: test
+
+5 tests, 0 benchmarks
+Running crates/slip_apply/tests/compose.rs (/build/slip-helper/target-rev-206c/debug/deps/compose-be352873c3af1cc1)
+s7_1_buried_edits_are_invalid: test
+s7_1_chain_of_copies_a_thousand_deep: test
+s7_1_copy_from_another_file: test
+s7_1_cycle_through_nesting_is_invalid: test
+s7_1_cycles_are_invalid: test
+s7_1_doubling_chain_is_too_large_without_being_built: test
+s7_1_exchange: test
+s7_1_identifier_pieces_and_obligations: test
+s7_1_invariants_are_checked: test
+s7_1_model_agrees_with_build: test
+s7_1_obligation_after_a_copy_of_unknown_length: test
+s7_1_one_edit_carried_to_three_places: test
+s7_1_text_of_a_range_with_edits_inside: test
+s7_1_too_large_bound_is_two_to_the_31: test
+s7_1_wrap: test
+
+15 tests, 0 benchmarks
+Running crates/slip_apply/tests/insertions.rs (/build/slip-helper/target-rev-206c/debug/deps/insertions-31e2a554894474dd)
+adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch: test
+adv_consecutive_leading_insertions_in_copy_matches_root: test
+adv_cross_file_copy_splice_indent_and_inner_copy: test
+adv_cross_file_dependent_with_insertions: test
+adv_line_splice_chains_macros_and_double_backslash: test
+adv_nested_copies_depth3_indent_splice_and_semicolon: test
+insert_after_at_edit_hi: test
+insert_after_backslash_newline_splice_stays_on_own_line: test
+insert_at_directive_refused: test
+insert_before_after_order: test
+insert_copy_chain_exceeding_post_max_rejected_before_build: test
+insert_copy_indent_matches_root: test
+insert_expansion_after_code_breaks_line: test
+insert_indent_own_line: test
+insert_keyed_identifier_obligation: test
+insert_patch_form: test
+insert_rank_order: test
+insert_spelled_obligation_ranges: test
+insert_travels_with_copy: test
+zz_inner_copy_of_unrelated_edit_suppresses_travel: test
+zzb_dependent_landings_copy_path: test
+zzb_dependent_landings_with_insertions: test
+zzb_dependent_piece_in_insertion_has_no_landing: test
+zzb_inner_copy_conjuncts: test
+
+24 tests, 0 benchmarks
+Running crates/slip_apply/tests/patch.rs (/build/slip-helper/target-rev-206c/debug/deps/patch-4e099eb35c36b594)
+s11_5_work_root: test
+s7_2_form_of_a_section: test
+s7_2_hunks_merge_when_context_touches: test
+s7_2_large_files: test
+s7_2_no_final_newline_and_crlf: test
+s7_2_nul_and_invalid_utf8: test
+s7_2_patch_applies_with_git_apply: test
+s7_2_patch_applies_with_patch_1: test
+s7_2_relative_to_and_names: test
+s7_2_stale_pre_image_and_bad_blob: test
+
+10 tests, 0 benchmarks
+Running crates/slip_apply/tests/splice.rs (/build/slip-helper/target-rev-206c/debug/deps/splice-f588bad988388bff)
+s7_1_a_set_that_changes_nothing: test
+s7_1_bytes_outside_the_edits_pass_through: test
+s7_1_splice_nothing_and_empty_input: test
+s7_1_splice_property_against_a_reference: test
+s7_1_splice_start_end_adjacent: test
+s7_1_stale_file: test
+s7_4_build_checks_the_set_id_and_state: test
+s7_4_files_is_a_map_in_tests: test
+s7_4_splice_refuses_what_is_not_ascending_and_disjoint: test
+
+9 tests, 0 benchmarks
+Running crates/slip_apply/tests/write.rs (/build/slip-helper/target-rev-206c/debug/deps/write-34a9f2060b39a94c)
+s11_5_folding_root: test
+s2_1_a_directory_that_cannot_be_listed: test
+s2_1_a_missing_path_is_left_to_the_checks_after: test
+s2_1_an_ownership_entry_not_spelled_on_disk: test
+s2_1_another_case_is_not_canonical: test
+s2_1_another_normalisation_on_a_volume_that_answers_inconsistently: test
+s2_1_disk_another_case: test
+s2_1_disk_another_normalisation: test
+s2_1_disk_entry_through_a_link: test
+s2_1_disk_readonly_entry_in_another_case: test
+s2_1_two_names_of_one_file_are_not_canonical: test
+s7_3_a_journal_read_as_absent: test
+s7_3_a_renumbered_inode_with_fine_times: test
+s7_3_a_torn_publish_leaves_an_interrupted_journal: test
+s7_3_blob_store_with_a_wrong_digest: test
+s7_3_crash_sweep_over_recover: test
+s7_3_crash_sweep_over_write: test
+s7_3_directories_synced_before_the_journal_is_removed: test
+s7_3_disk_create_does_not_follow_a_swapped_name: test
+s7_3_disk_interrupted_write_and_recover: test
+s7_3_disk_refusals: test
+s7_3_disk_save_in_place_before_the_rename: test
+s7_3_disk_staged_name_appears_before_the_create: test
+s7_3_disk_write: test
+s7_3_each_rename_is_preceded_by_a_recheck: test
+s7_3_file_changed_after_the_commit_is_reported_and_left: test
+s7_3_file_changed_before_the_journal: test
+s7_3_file_changed_between_the_checks: test
+s7_3_journal_record: test
+s7_3_ownership_is_validated: test
+s7_3_publish_is_exclusive: test
+s7_3_recover_creates_the_staged_name_exclusively: test
+s7_3_recover_keeps_a_save_made_before_its_rename: test
+s7_3_recover_refuses_a_journal_outside_its_ownership: test
+s7_3_recover_refuses_a_malformed_journal: test
+s7_3_recover_removes_an_interrupted_journal: test
+s7_3_recover_removes_nothing_under_a_reported_path: test
+s7_3_recover_reports_a_file_no_longer_regular: test
+s7_3_recover_reports_a_path_the_walk_finds_missing: test
+s7_3_refusals_touch_nothing: test
+s7_3_rollback_keeps_a_save_made_before_its_rename: test
+s7_3_rollback_with_a_reported_file_leaves_the_journal: test
+s7_3_staged_file_changed_before_the_commit: test
+s7_3_staged_file_linked_or_replaced: test
+s7_3_staged_name_taken_by_someone_else: test
+s7_3_staged_owner_or_group_differs: test
+s7_3_step_4_rechecks_the_file_itself: test
+s7_3_undo_of_a_refusal: test
+s7_3_write_refuses_bad_input: test
+s7_3_write_replaces_every_file: test
+
+50 tests, 0 benchmarks
+Running crates/slip_cdb/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_cdb-76d4eae112caf7da)
+0 tests, 0 benchmarks
+Running crates/slip_cdb/tests/check.rs (/build/slip-helper/target-rev-206c/debug/deps/check-c9ce49c8cc42cbc5)
+s6_accepts_every_flag: test
+s6_c_with_cxx_driver: test
+s6_extensions: test
+s6_input_count: test
+s6_is_cxx_driver: test
+s6_language_as_value_ignored: test
+s6_language_values: test
+s6_last_language_before_input: test
+s6_other_extensions_unsupported: test
+s6_other_language_values_unsupported: test
+
+10 tests, 0 benchmarks
+Running crates/slip_cdb/tests/database.rs (/build/slip-helper/target-rev-206c/debug/deps/database-6bfe0bb99aaceed4)
+s2_arguments_form: test
+s2_both_present_arguments_wins: test
+s2_both_present_arguments_wins_even_over_an_unsplittable_command: test
+s2_command_form_is_split_by_s3: test
+s2_database_error_not_json: test
+s2_database_error_not_utf8: test
+s2_database_error_top_level_not_an_array: test
+s2_defect_arguments_not_an_array: test
+s2_defect_command_not_a_string: test
+s2_defect_directory_missing: test
+s2_defect_directory_not_a_string: test
+s2_defect_directory_relative: test
+s2_defect_empty_arguments: test
+s2_defect_file_kept_when_directory_is_bad: test
+s2_defect_file_missing: test
+s2_defect_file_not_a_string: test
+s2_defect_malformed_arguments_not_rescued_by_command: test
+s2_defect_neither_arguments_nor_command: test
+s2_defect_non_string_argument: test
+s2_defect_not_an_object: test
+s2_defect_unsplittable_command: test
+s2_empty_array_is_no_entries: test
+s2_entries_numbered_in_order: test
+s2_other_keys_and_output_ignored: test
+
+24 tests, 0 benchmarks
+Running crates/slip_cdb/tests/normalise.rs (/build/slip-helper/target-rev-206c/debug/deps/normalise-0506da8b85da7bf7)
+s4_absolute_path: test
+s4_argv0_not_expanded: test
+s4_bare_at_is_not_a_response_file: test
+s4_cycle_is_too_deep: test
+s4_depth_limit: test
+s4_empty_file_contributes_nothing: test
+s4_error_malformed_quoting: test
+s4_error_not_utf8: test
+s4_error_unreadable: test
+s4_gnu_rules_apply_in_files: test
+s4_nested_relative_to_directory: test
+s4_replaced_by_words: test
+s4_runs_before_normalisation: test
+s5_argv0_kept_as_spelled: test
+s5_empty_arguments_malformed: test
+s5_idempotent_on_mixed_command: test
+s5_llvm_clang_sema_with_isystem_and_quoted_macro: test
+s5_llvm_libcxx_relative_input: test
+s5_llvm_ninja_response_file: test
+s5_llvm_support_c_with_ccache: test
+s5_llvm_support_cxx: test
+s5_llvm_tablegen_with_pch_and_xclang: test
+s5_result_directory_as_given: test
+s5_result_fields: test
+s5_step1_each_launcher_removed: test
+s5_step1_launcher_kept_when_nothing_follows: test
+s5_step1_launcher_name_exact: test
+s5_step1_launcher_only_at_front: test
+s5_step1_launchers_chain: test
+s5_step2_cl_unsupported: test
+s5_step2_other_compilers_supported: test
+s5_step3_kept_joined_takes_nothing: test
+s5_step3_kept_separate_each: test
+s5_step3_kept_separate_list_is_the_spec: test
+s5_step3_order_kept: test
+s5_step3_other_options_kept_as_one_argument: test
+s5_step3_removed_alone_each: test
+s5_step3_removed_alone_list_is_the_spec_row: test
+s5_step3_removed_joined: test
+s5_step3_removed_joined_takes_nothing: test
+s5_step3_removed_separate_each: test
+s5_step4_action_as_value_is_not_an_action: test
+s5_step4_each_action_not_a_compile: test
+s5_step4_near_actions_are_kept: test
+s5_step4_print_prefixes_not_a_compile: test
+s5_step4_verbose: test
+s5_step5_dash_is_an_input: test
+s5_step5_extension_compared_exactly: test
+s5_step5_file_does_not_match: test
+s5_step5_match_by_real_path: test
+s5_step5_match_through_symlink: test
+s5_step5_missing_file: test
+s5_step5_no_input_not_a_compile: test
+s5_step5_non_source_extension_before_existence: test
+s5_step5_non_source_extensions_not_a_compile: test
+s5_step5_several_inputs_malformed: test
+
+56 tests, 0 benchmarks
+Running crates/slip_cdb/tests/one_spelling.rs (/build/slip-helper/target-rev-206c/debug/deps/one_spelling-5b2147a6f2704335)
+s5_file_in_another_case_matches_the_input: test
+s5_main_file_has_the_spelling_on_disk: test
+s7_plan_names_each_file_once: test
+
+3 tests, 0 benchmarks
+Running crates/slip_cdb/tests/plan.rs (/build/slip-helper/target-rev-206c/debug/deps/plan-e6d801e45ed9c5aa)
+s7_accounting_invariant_with_every_reason: test
+s7_configurations_and_tool_recorded: test
+s7_database_not_an_array_is_database_error: test
+s7_database_not_json_is_database_error: test
+s7_database_that_cannot_be_read_is_database_error: test
+s7_duplicate_configuration_name_is_usage: test
+s7_empty_configuration_name_is_usage: test
+s7_empty_database_is_an_empty_plan: test
+s7_equal_commands_merge_within_and_across_configurations: test
+s7_golden_merged_plan: test
+s7_golden_mixed_plan: test
+s7_main_file_hashed_in_pieces: test
+s7_main_file_that_cannot_be_read_is_missing_file_for_every_origin: test
+s7_no_sources_is_usage: test
+s7_plan_order_and_cost_hint: test
+s7_same_file_different_flags_is_two_observers: test
+s7_same_plan_bytes_for_every_thread_count: test
+s7_ties_in_cost_are_ordered_by_id: test
+s7_usage_is_found_before_any_database_is_read: test
+
+19 tests, 0 benchmarks
+Running crates/slip_cdb/tests/split.rs (/build/slip-helper/target-rev-206c/debug/deps/split-8ab2db257d69b8b9)
+s3_backslash_outside_quotes: test
+s3_double_quotes: test
+s3_empty_quoted_word: test
+s3_error_no_words: test
+s3_error_offset_is_bytes: test
+s3_error_trailing_backslash: test
+s3_error_unclosed_quote: test
+s3_only_four_separators: test
+s3_parts_join: test
+s3_separators: test
+s3_single_quotes: test
+s4_gnu_backslash_in_double_quotes: test
+s4_gnu_empty_file_has_no_words: test
+s4_gnu_errors: test
+s4_gnu_other_rules_as_s3: test
+
+15 tests, 0 benchmarks
+Running crates/slip_exec/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_exec-1155a89cdebd133a)
+process::tests::kill_now_kills_without_waiting: test
+process::tests::shutdown_kills_and_reaps_live_children: test
+store::tests::a_close_removes_only_its_own_take: test
+store::tests::a_close_that_reads_its_lock_as_absent: test
+store::tests::a_crash_at_any_step_never_wedges_the_lock: test
+store::tests::a_failure_at_any_step_leaves_the_lock_takeable: test
+store::tests::a_lock_created_after_the_read_is_the_next_round: test
+store::tests::a_take_held_by_this_process_is_busy: test
+store::tests::an_earlier_process_names_are_not_made_again: test
+store::tests::busy_and_foreign_locks: test
+store::tests::lock_texts: test
+store::tests::locks_of_the_old_form: test
+store::tests::remove_entries_of_leaves_claims: test
+store::tests::the_lock_is_created_in_place: test
+store::tests::three_openers_never_two_hold_the_lock: test
+store::tests::tmp_names_carry_the_process_token: test
+store::tests::two_openers_never_both_hold_the_lock: test
+
+17 tests, 0 benchmarks
+Running crates/slip_exec/tests/admission.rs (/build/slip-helper/target-rev-206c/debug/deps/admission-3cc779a4b93bd88a)
+s6_admitted_when_it_fits: test
+s6_admitted_when_nothing_runs: test
+s6_backfill_smaller_job: test
+s6_budget_edge_cases: test
+s6_budget_smaller_of_cgroup_and_total_minus_reserve: test
+s6_budget_system_readings_parse: test
+s6_budget_zero_disables_admission_and_caps: test
+s6_cap_alone_fails: test
+s6_cap_and_pressure_same_round: test
+s6_cap_retry_alone_then_fail: test
+s6_cap_retry_only_once: test
+s6_caps_values: test
+s6_estimate_from_main_file_size: test
+s6_estimate_from_previous_peak: test
+s6_finished_retry_and_stopping: test
+s6_pressure_kills_newest_and_requeues_at_head: test
+s6_pressure_needs_two_running: test
+s6_pressure_newest_by_start_order: test
+s6_pressure_three_requeues_run_alone: test
+s6_reservation_is_larger_of_estimate_and_sample: test
+s6_skip_guard_blocks_after_64: test
+
+21 tests, 0 benchmarks
+Running crates/slip_exec/tests/jobserver.rs (/build/slip-helper/target-rev-206c/debug/deps/jobserver-b75600471a97960f)
+s3_abandoned_request_puts_a_late_byte_back: test
+s3_bounds_concurrency_by_pool_plus_implicit: test
+s3_default_fifo_and_pool_size: test
+s3_fallback_is_free: test
+s3_implicit_token_frees_a_waiter: test
+s3_jobs_limit: test
+s3_parses_makeflags: test
+s3_release_all_returns_each_byte_once: test
+s3_release_on_every_path: test
+s3_request_delivers_over_a_channel: test
+s3_request_with_a_dead_receiver_returns_its_token: test
+s3_status_and_refill: test
+s3_try_acquire_never_blocks: test
+
+13 tests, 0 benchmarks
+Running crates/slip_exec/tests/objects.rs (/build/slip-helper/target-rev-206c/debug/deps/objects-e613a41b928e4ec8)
+s10_4_blob_read_back: test
+s10_4_changed_blob_refused: test
+s10_4_objects_published_read_and_found: test
+s10_6_transform_run_record_path: test
+s10_6_transform_run_trailing_bytes: test
+s10_6_transform_run_truncated_after_started: test
+s10_6_transform_run_unknown_critical_section: test
+s2_1_object_of_another_kind_refused: test
+s2_2_object_validated_in_full: test
+s2_2_publish_repairs_what_is_not_the_content: test
+s2_2_unfinished_write_display: test
+s2_is_transform_round: test
+s2_latest_run_beside_a_transform_run_record: test
+s2_latest_run_of_round: test
+s2_next_round: test
+s2_transform_run_names_are_canonical: test
+s7_3_journal_of_any_kind_refuses: test
+s7_3_journal_refuses_exclusive_open: test
+s7_3_refused_open_leaves_stale_entries: test
+
+19 tests, 0 benchmarks
+Running crates/slip_exec/tests/pool.rs (/build/slip-helper/target-rev-206c/debug/deps/pool-e4a953b4ea71c562)
+probe: test
+s2_cleaning_crashed_violating_and_timed_out_workers: test
+s2_cleaning_worker_killed_at_its_cap: test
+s2_cleaning_worker_killed_for_pressure: test
+s2_run_record_carries_its_round: test
+s5_2_job_extra_reaches_the_worker: test
+s5_2_ready_protocol_and_silent_exit_are_crashes: test
+s5_2_run_with_refuses_what_the_task_refuses: test
+s5_2_worker_jobs_above_one: test
+s5_3_jobs_bound_implicit_token_and_tokens_returned: test
+s5_3_plan_order: test
+s5_3_tokens_returned_after_failures: test
+s5_4_every_row_retry_and_logs: test
+s6_address_space_cap_and_env_remove: test
+s6_budget_zero_never_kills: test
+s6_cap_alone_fails: test
+s6_cap_retry_alone: test
+s6_estimate_from_previous_run_record: test
+s6_pressure_requeues_newest: test
+s7_sigint_while_the_pool_runs: test
+s7_sigterm_while_the_pool_runs: test
+
+21 tests, 0 benchmarks
+Running crates/slip_exec/tests/process.rs (/build/slip-helper/target-rev-206c/debug/deps/process-0f719fb768c2a0ae)
+etxtbsy_spawn_retry_helper: test
+s4_address_space_cap_stops_a_hog: test
+s4_address_space_cap_wraps_transparently: test
+s4_child_leads_its_own_group: test
+s4_failed_spawn_is_an_error: test
+s4_kill_reaches_the_whole_group: test
+s4_kill_reasons_are_recorded: test
+s4_proc_sampler_reads_the_child: test
+s4_rss_cap_on_sampled_values: test
+s4_table_from_spawn_to_reap: test
+s4_timeout_kills_with_reason_time: test
+s4_without_sh_starts_directly: test
+s4_zero_cap_is_rejected: test
+
+13 tests, 0 benchmarks
+Running crates/slip_exec/tests/signals.rs (/build/slip-helper/target-rev-206c/debug/deps/signals-6ecb6a09c0c9ae84)
+probe: test
+s7_panicking_callback_still_exits: test
+s7_second_signal_exits_at_once: test
+s7_sigint_while_jobs_run: test
+s7_sigint_with_stderr_reader_gone: test
+s7_sigterm_between_spawns: test
+s7_sigterm_while_jobs_run: test
+s7_sigterm_with_stderr_reader_gone: test
+s7_stuck_cleanup_is_bounded: test
+
+9 tests, 0 benchmarks
+Running crates/slip_exec/tests/store.rs (/build/slip-helper/target-rev-206c/debug/deps/store-06a9c7e9c72ba801)
+lock_holder: test
+lock_racer: test
+s11_5_work_root: test
+s2_a_live_claim_is_busy: test
+s2_busy_while_a_live_process_holds_the_lock: test
+s2_busy_within_one_process: test
+s2_dead_lock_taken_over_and_stale_tmp_removed: test
+s2_declared_publish_read_and_refuse: test
+s2_drop_removes_lock_tmp_files_and_scratch: test
+s2_empty_or_partial_lock_taken_over: test
+s2_find_plan_by_prefix: test
+s2_journal_created_in_place: test
+s2_latest_run_any_round: test
+s2_layout_paths: test
+s2_lock_of_another_process_survives_drop: test
+s2_open_initialises_absent_directory: test
+s2_open_initialises_empty_directory: test
+s2_open_refuses_an_earlier_store_with_an_unfinished_write: test
+s2_open_refuses_other_version: test
+s2_open_refuses_unrecognised_directory: test
+s2_openers_racing_for_a_stale_lock: test
+s2_publish_is_atomic_and_replaces: test
+s2_publish_refuses_invalid_files: test
+s2_remove_entries_of_one_process: test
+s2_reopen_after_a_close_that_left_the_lock: test
+s2_root_is_absolute: test
+s2_shared_neither_locks_nor_cleans: test
+s2_two_spellings_of_one_store_in_one_process: test
+s2_unreadable_lock_is_an_error_not_a_takeover: test
+s7_cleanup_on_signal_removes_lock_and_scratch_and_closes: test
+
+30 tests, 0 benchmarks
+Running crates/slip_exec/tests/worker.rs (/build/slip-helper/target-rev-206c/debug/deps/worker-ea8633b234b29ef0)
+fixture_fake_worker_misbehaviours: test
+s5_2_cpu_from_proc_stat: test
+s5_2_fake_worker_diagnosed: test
+s5_2_fake_worker_end_of_input_before_a_job: test
+s5_2_fake_worker_exit: test
+s5_2_fake_worker_exit_status: test
+s5_2_fake_worker_fail_and_panic_answer_failed: test
+s5_2_fake_worker_max_jobs: test
+s5_2_fake_worker_ready_done_and_end_of_input: test
+s5_2_frames: test
+s5_2_messages_hand_written_bytes: test
+s5_2_messages_rejected: test
+s5_2_messages_round_trip: test
+s5_2_protocol_2_fields_hand_written_bytes: test
+s5_2_protocol_2_fields_round_trip: test
+s5_2_serve_failed_message_is_clipped: test
+s5_2_serve_in_process: test
+s5_2_serve_limits_and_bad_input: test
+s5_2_serve_panic_ends_the_worker: test
+s5_2_serve_rejects_a_shard_for_another_job: test
+s5_5_post_image_rejected: test
+s5_5_protocol_2_encodings_rejected: test
+
+22 tests, 0 benchmarks
+Running crates/slip_model/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_model-7cbbf94cfa49bb05)
+digest::tests::hex_round_trip_and_rejections: test
+digests::tests::a_sum_is_the_group_without_its_units: test
+digests::tests::digests_cover_what_the_spec_says: test
+formats::declared::tests::violation_refuses_existing_in_v2_and_v3: test
+formats::declared::tests::violation_refuses_tokens_before_v5: test
+formats::result::tests::needs_v3_and_encode_preserve_failed_rows_without_summaries: test
+keys::tests::key_kind_table_is_in_number_order: test
+keys::tests::refused_rules: test
+landings::tests::copy_chain_releases_cached_landings_at_last_use: test
+
+9 tests, 0 benchmarks
+Running crates/slip_model/tests/blake3.rs (/build/slip-helper/target-rev-206c/debug/deps/blake3-353744d34cb1b53f)
+model_3_empty_input: test
+model_3_fixture_is_complete: test
+model_3_incremental_equals_one_shot: test
+model_3_irregular_splits_and_repeated_finalize: test
+model_3_official_vectors_one_shot: test
+model_3_tagged_digest: test
+model_3_tagged_digest_rejects_nul_in_tag: test
+
+7 tests, 0 benchmarks
+Running crates/slip_model/tests/container.rs (/build/slip-helper/target-rev-206c/debug/deps/container-c71570216f6dc006)
+model_5_empty_container: test
+model_5_flipped_bit_never_succeeds: test
+model_5_layout_and_round_trip: test
+model_5_rule_1_duplicate_id: test
+model_5_rule_1_order: test
+model_5_rule_1_writer_rejects_duplicate: test
+model_5_rule_1_writer_rejects_non_ascending: test
+model_5_rule_2_critical_unknown: test
+model_5_rule_2_ignorable_unknown_skipped: test
+model_5_rule_3_payload_consumed_exactly: test
+model_5_rule_4_bytes_after_trailer: test
+model_5_rule_5_bad_magic: test
+model_5_rule_5_check_order: test
+model_5_rule_5_trailer: test
+model_5_rule_5_truncated_at_every_length: test
+model_5_rule_5_version: test
+model_5_rule_5_wrong_kind: test
+model_5_sealed_framing_errors: test
+model_5_writer_rejects_zero_id: test
+
+19 tests, 0 benchmarks
+Running crates/slip_model/tests/declared.rs (/build/slip-helper/target-rev-206c/debug/deps/declared-168c5fd15f1141f8)
+a_key_in_several_lists: test
+declared_v3_rejects_each_bad_rebuilt: test
+declared_v3_round_trip: test
+declared_v4_reader_order_and_paths: test
+declared_v4_reader_version_and_rules: test
+declared_v4_round_trip: test
+declared_v5_rejects_each_token_check: test
+declared_v5_tokens_round_trip_and_version_rule: test
+encodings_before_order: test
+every_key_kind_round_trips_in_a_container: test
+golden_declared_binary_and_json: test
+golden_declared_v4_binary_and_json: test
+golden_declared_v5_binary_and_json: test
+ignorable_section_kept_by_dump: test
+new_rejects_each_list_unsorted_or_duplicated: test
+none_is_empty_lists_and_no_files: test
+rejects_bad_names_in_a_file: test
+rejects_each_bad_ownership: test
+rejects_each_list_unsorted_or_duplicated: test
+rejects_files_absent_with_rules_and_present_without: test
+rejects_kept_unsorted_or_duplicated: test
+rejects_missing_section: test
+rejects_other_json_forms: test
+rejects_rules_unsorted: test
+rejects_two_rules_with_one_match: test
+rejects_unknown_section: test
+rejects_version_1_with_a_rule: test
+rejects_wrong_kind: test
+rejects_wrong_version: test
+rules_id_covers_files: test
+rules_id_v3: test
+rules_id_v4: test
+version_1_without_a_rule_is_read: test
+
+33 tests, 0 benchmarks
+Running crates/slip_model/tests/edits.rs (/build/slip-helper/target-rev-206c/debug/deps/edits-09d0e51cbf12a723)
+canonical_paths: test
+class_of_three_lists: test
+dependent_piece_round_trip_and_invariants: test
+edits_bytes_exact: test
+edits_changed: test
+edits_claim_pieces: test
+edits_claim_range: test
+edits_claim_reason: test
+edits_claim_rules_per_claim: test
+edits_claim_subjects_and_notes: test
+edits_claim_tiers: test
+edits_claim_votes: test
+edits_claims_ascending: test
+edits_failure_lists: test
+edits_failure_refusal_subject: test
+edits_files_ascending: test
+edits_groups: test
+edits_instances: test
+edits_json_members: test
+edits_links: test
+edits_order_of_rules: test
+edits_phase_and_status: test
+edits_reason_values: test
+edits_renamed: test
+edits_reports: test
+edits_round_trip: test
+edits_scheme: test
+edits_section_is_known: test
+edits_subjects: test
+edits_unlisted_values: test
+failure_json_paths: test
+golden_shard_with_edits: test
+identifier_piece_is_plain: test
+identifier_piece_round_trip_and_json: test
+identifier_piece_unlisted_tag_is_refused: test
+is_owned: test
+normalise_groups: test
+normalise_joins_agreeing_derivations: test
+normalise_keeps_derivations_that_differ: test
+normalise_other_lists: test
+piece_and_claim_order: test
+piece_json: test
+reason_outcome_only_round_trip_and_invariants: test
+s10_5_enumeration_names: test
+transform_bytes_exact: test
+transform_kind_rules: test
+transform_ownership_rules: test
+transform_rename_names: test
+transform_round_trip: test
+transform_structural: test
+transform_v3_bytes_and_round_trip: test
+transform_v3_rebuilt_rules: test
+transform_v3_without_rebuilt_is_refused: test
+transform_version_1_is_refused: test
+
+54 tests, 0 benchmarks
+Running crates/slip_model/tests/edits_properties.rs (/build/slip-helper/target-rev-206c/debug/deps/edits_properties-9fbd647425b956d7)
+corrupted_edits_sections: test
+corrupted_transform_requests: test
+normalise_properties: test
+normalise_ties_do_not_depend_on_order: test
+
+4 tests, 0 benchmarks
+Running crates/slip_model/tests/editset.rs (/build/slip-helper/target-rev-206c/debug/deps/editset-ef34563f15842695)
+basis_id_encoding: test
+bytes_exact: test
+dump_undump_content_id: test
+editset_v4_unresolved_reasons_round_trip_and_invariants: test
+geometry_cases: test
+goldens: test
+identifier_pieces_round_trip: test
+json_members: test
+overlay_find_and_obligations: test
+overlay_invariants: test
+overlay_order_of_checks: test
+result_failed_spelling_against_why: test
+result_invariants: test
+result_order_of_checks: test
+result_residue_range_line_column: test
+result_state_against_verdict: test
+result_tally_adds_up: test
+result_v3_tokens_and_residue_reasons_round_trip_and_invariants: test
+result_version_1_is_refused: test
+round_trips: test
+set_counters: test
+set_edit_fields: test
+set_edit_geometry: test
+set_file_index_and_edits_of: test
+set_files: test
+set_first_and_notes: test
+set_groups: test
+set_in_force: test
+set_instances: test
+set_named_files: test
+set_order: test
+set_order_of_rows: test
+set_pieces: test
+set_places: test
+set_refusal_fields: test
+set_refusal_reason: test
+set_refused_lists: test
+set_rules: test
+set_scheme: test
+set_state: test
+set_subjects: test
+set_version_1_is_refused: test
+transform_run_names_of_a_record: test
+unlisted_values: test
+
+44 tests, 0 benchmarks
+Running crates/slip_model/tests/editset_properties.rs (/build/slip-helper/target-rev-206c/debug/deps/editset_properties-f7635745b647fe9e)
+corrupted_goldens: test
+corrupted_wp154_declared_and_shard_goldens: test
+crossing_checks_agree_with_every_pair: test
+generated_values: test
+geometry_is_consistent: test
+huge_counts: test
+
+6 tests, 0 benchmarks
+Running crates/slip_model/tests/formats.rs (/build/slip-helper/target-rev-206c/debug/deps/formats-e2cb790252e31bf5)
+golden_plan: test
+golden_run_record: test
+golden_shard: test
+invariant_configuration_names_unique: test
+invariant_counter_names: test
+invariant_counters_sorted: test
+invariant_env_sorted: test
+invariant_excluded_configuration_in_range: test
+invariant_excluded_sorted: test
+invariant_failed_shard_has_no_counters: test
+invariant_failed_shard_has_no_inputs: test
+invariant_inputs_sorted_by_path: test
+invariant_message_at_most_4096_bytes: test
+invariant_message_empty_for_ok: test
+invariant_no_pair_twice: test
+invariant_observer_has_an_origin: test
+invariant_observer_id_matches_command: test
+invariant_observer_ids_unique: test
+invariant_origin_configuration_in_range: test
+invariant_origins_sorted: test
+invariant_plan_order_cost: test
+invariant_plan_order_tie_break: test
+json_kind_and_version: test
+json_member_order: test
+json_missing_member: test
+json_non_canonical_forms_rejected: test
+json_scalar_forms: test
+json_unknown_member: test
+json_wrong_type: test
+kind_and_version: test
+model_8_clip_message_cuts_at_a_character_boundary: test
+observer_id_fixed_and_sensitive: test
+observer_record_round_trip: test
+opt_tag_must_be_0_or_1: test
+phase_round_trip: test
+plan_bytes_exact: test
+plan_round_trips: test
+required_sections: test
+run_cut_short_before_round: test
+run_record_bytes_exact: test
+run_record_round_trips: test
+s7_s9_enumeration_names_and_all: test
+shard_bytes_exact: test
+shard_round_trips: test
+trailing_bytes_in_a_section: test
+unknown_critical_sections: test
+unknown_ignorable_section: test
+unlisted_enumeration_values: test
+
+48 tests, 0 benchmarks
+Running crates/slip_model/tests/found.rs (/build/slip-helper/target-rev-206c/debug/deps/found-71cb5dddc8bc87cb)
+found_bytes_and_round_trip: test
+found_empty_and_absent: test
+found_encoding_rules: test
+found_f10_one_class_each: test
+found_f1_phase_map: test
+found_f2_with_inputs: test
+found_f3_absolute: test
+found_f4_ascending: test
+found_f5_input: test
+found_f6_two_or_more: test
+found_f7_classes_ascending: test
+found_f8_member_is_an_input: test
+found_f9_members_ascending: test
+
+13 tests, 0 benchmarks
+Running crates/slip_model/tests/insertions.rs (/build/slip-helper/target-rev-206c/debug/deps/insertions-966664af6a393a1b)
+editset_insertions_round_trip_and_omission: test
+editset_section_2_s3_reader_guards: test
+editset_section_2_wire_and_field_guards: test
+editset_v4_unresolved_reasons_with_section_2_insertions_round_trip: test
+shard_insertions_reader_guards_per_field: test
+shard_insertions_round_trip_and_normalise: test
+shard_section_38_wire_guards: test
+
+7 tests, 0 benchmarks
+Running crates/slip_model/tests/json.rs (/build/slip-helper/target-rev-206c/debug/deps/json-d95161c86bdff134)
+error_line_and_column: test
+number_classification_at_the_boundaries: test
+number_non_finite_is_rejected: test
+reader_byte_order_mark: test
+reader_empty_input: test
+reader_strings_and_escapes: test
+reader_surrogate_pairs: test
+reject_anything_after_the_top_level_value: test
+reject_bad_escapes: test
+reject_bare_control_characters_in_strings: test
+reject_comments: test
+reject_duplicate_keys: test
+reject_invalid_utf8: test
+reject_leading_zeros: test
+reject_nesting_deeper_than_128: test
+reject_other_number_forms: test
+reject_other_syntax: test
+reject_single_quotes: test
+reject_trailing_commas: test
+reject_unpaired_surrogate_escapes: test
+round_trip_deterministic: test
+round_trip_table: test
+value_model_accessors: test
+value_model_every_kind: test
+value_model_object_order_preserved_on_read_and_write: test
+writer_compact_exactly: test
+writer_float_shortest_round_trip: test
+writer_int_in_decimal: test
+writer_int_out_of_range_is_an_error: test
+writer_nesting_deeper_than_128_is_an_error: test
+writer_non_finite_float_is_an_error: test
+writer_pretty_exactly: test
+writer_string_escapes_exactly: test
+
+33 tests, 0 benchmarks
+Running crates/slip_model/tests/keys.rs (/build/slip-helper/target-rev-206c/debug/deps/keys-c44f780c3d825775)
+declared_and_read_tables_index_as_new: test
+every_key_kind_round_trips: test
+every_name_form_round_trips: test
+every_parent_round_trips: test
+golden_key_ids: test
+keys_differing_in_one_field_differ: test
+map_traced_agrees_with_map: test
+produces: test
+rejects_bad_disc_tag: test
+rejects_operator_zero: test
+rejects_parent_tag_above_3: test
+rejects_trailing_bytes: test
+rejects_truncated: test
+rejects_unknown_key_kind: test
+rejects_unknown_name: test
+rejects_unnamed_by_nested_too_deep: test
+rule_bytes: test
+rule_table_duplicate_refused: test
+rule_table_empty: test
+rule_table_match: test
+rule_table_no_match_disc: test
+rule_table_no_match_kind: test
+rule_table_no_match_name: test
+rule_table_no_match_parent: test
+rule_table_sorted_and_id_independent_of_order: test
+rule_table_swap: test
+tags: test
+
+27 tests, 0 benchmarks
+Running crates/slip_model/tests/landings.rs (/build/slip-helper/target-rev-206c/debug/deps/landings-964ca034b96e6f97)
+mixed_spelled_identifier_and_dependent_landings: test
+token_carried_by_copy_has_two_landings: test
+token_inside_outer_edit_lands_only_in_copy: test
+token_shifts_after_earlier_edit_of_different_length: test
+
+4 tests, 0 benchmarks
+Running crates/slip_model/tests/negatives.rs (/build/slip-helper/target-rev-206c/debug/deps/negatives-f3169ad561cf80bc)
+negatives_bytes_and_round_trip: test
+negatives_empty_and_absent: test
+negatives_encoding_rules: test
+negatives_n1_phase_map: test
+negatives_n2_with_inputs: test
+negatives_n3_absolute: test
+negatives_n4_ascending: test
+
+7 tests, 0 benchmarks
+Running crates/slip_model/tests/owned_lists.rs (/build/slip-helper/target-rev-206c/debug/deps/owned_lists-9f6158b9fff41f53)
+owned_list_corruption_and_truncation_sweep: test
+owned_list_format_rule: test
+owned_list_property_round_trip: test
+owned_list_reader_rows: test
+owned_list_round_trip_and_goldens: test
+owned_list_wire_errors: test
+ownership_v3_blob_round_trip_and_invariants: test
+section_43_invariants: test
+section_43_round_trip_and_golden: test
+
+9 tests, 0 benchmarks
+Running crates/slip_model/tests/ownership.rs (/build/slip-helper/target-rev-206c/debug/deps/ownership-81ad510c258699bb)
+corrupted_ownership_lists_and_section_35: test
+ownership_list_reader_rows: test
+ownership_list_round_trip_and_goldens: test
+ownership_list_version_rule: test
+ownership_list_wire_errors: test
+property_round_trip: test
+section_35_invariants: test
+section_35_round_trip_and_golden: test
+
+8 tests, 0 benchmarks
+Running crates/slip_model/tests/relaxed.rs (/build/slip-helper/target-rev-206c/debug/deps/relaxed-a3385fc7c94eaf18)
+rejects_bad_order_empty_diff_bad_changed_order_and_long_name: test
+rejects_wrong_phase_status_verdict_and_empty: test
+relaxed_hash_parts_are_length_prefixed: test
+round_trip_set_and_string_entries: test
+set_payload_digest_binds_sorted_refs_and_rejects_duplicates: test
+unassigned_section_ids_are_unknown: test
+
+6 tests, 0 benchmarks
+Running crates/slip_model/tests/sections.rs (/build/slip-helper/target-rev-206c/debug/deps/sections-8be6d97cbd0f35fe)
+digests_1_only_for_status_ok: test
+digests_2_scheme: test
+digests_3_groups_ascending: test
+digests_4_group_files: test
+digests_5a_count_at_least_1: test
+digests_5b_indeterminate_at_most_count: test
+digests_6_unit_flags: test
+digests_6_units_ascending: test
+digests_6_units_length_is_count: test
+digests_6d_indeterminate_is_the_number_flagged: test
+digests_6e_group_digest_recomputed: test
+digests_7_tu_recomputed: test
+digests_alt_round_trip_and_invariants: test
+digests_bytes_exact: test
+digests_round_trip: test
+existing_use_invariants: test
+existing_use_round_trip: test
+finding_kind_rank_and_number: test
+golden_shard_with_digests: test
+golden_shard_with_digests_alt: test
+golden_shard_with_verdict: test
+group_and_tu_digest_preimages: test
+json_members: test
+known_sections_of_m2: test
+m2_sections_phase_and_status: test
+m2_sections_round_trip: test
+names_1_with_digests_and_only_with_them: test
+names_2_status_ok: test
+names_3_units_ascending: test
+names_4_notes_only_beside_a_comparison: test
+names_5_notes_ascending: test
+names_6_note_key_in_units: test
+names_7_note_name_length: test
+names_rules_in_order: test
+rebuilt_use_invariants: test
+rebuilt_use_phase_and_status: test
+rebuilt_use_round_trip: test
+reserved_ids_still_unknown: test
+rule_use_invariants: test
+spellings_invariants: test
+surplus_section_round_trip_and_invariants: test
+truncated_sections_and_leftover_bytes: test
+unlisted_values_and_opt_tags: test
+verdict_1_where_it_may_be: test
+verdict_2_strings_at_most_4096_bytes: test
+verdict_3_kinds: test
+verdict_3_pre_shard: test
+verdict_4_findings_order_and_uniqueness: test
+verdict_4_findings_within_total: test
+verdict_4b_order_by_rank: test
+verdict_5_finding_fields: test
+verdict_6_used_ascending: test
+verdict_7_site_line_and_column: test
+verdict_bytes_exact: test
+verdict_round_trip: test
+wp006_golden_shard_unchanged: test
+
+56 tests, 0 benchmarks
+Running crates/slip_model/tests/token_use.rs (/build/slip-helper/target-rev-206c/debug/deps/token_use-a85f150427e1997b)
+token_use_rejects_every_violation: test
+token_use_round_trip_all_states_and_six_reasons: test
+
+2 tests, 0 benchmarks
+Running crates/slip_model/tests/watched_rows.rs (/build/slip-helper/target-rev-206c/debug/deps/watched_rows-70cff938e49754af)
+watched_rows_rejects_every_violation: test
+watched_rows_round_trip_and_from_records_merge: test
+
+2 tests, 0 benchmarks
+Running crates/slip_model/tests/wire.rs (/build/slip-helper/target-rev-206c/debug/deps/wire-92c36fd5cd5def9b)
+model_2_1_bad_bool: test
+model_2_1_invalid_utf8: test
+model_2_1_leftover_bytes_at_finish: test
+model_2_1_length_or_count_too_large: test
+model_2_1_offsets_with_base: test
+model_2_1_truncated_values: test
+model_2_1_uv_eleven_bytes: test
+model_2_1_uv_non_minimal: test
+model_2_1_uv_tenth_byte_above_one: test
+model_2_empty_bytes_and_str: test
+model_2_every_primitive_round_trips: test
+model_2_sv_boundaries: test
+model_2_uv_boundaries: test
+model_2_uv_every_length: test
+
+14 tests, 0 benchmarks
+Running crates/slip_reduce/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_reduce-f4492ad17e26be5c)
+geometry::tests::cyclic_agrees_with_a_closure: test
+geometry::tests::effect_agrees_with_a_fixpoint: test
+geometry::tests::least_crossing_agrees_with_every_pair: test
+geometry::tests::least_sharing_agrees_with_every_pair: test
+geometry::tests::parents_agree_with_every_pair: test
+runs::tests::the_levels_computed_are_the_levels_made: test
+
+6 tests, 0 benchmarks
+Running crates/slip_reduce/tests/groups.rs (/build/slip-helper/target-rev-206c/debug/deps/groups-b6fff362dac21e63)
+a_member_turned_keep_leaves_the_group: test
+geometry_rejects_groups: test
+indivisible: test
+indivisible_refused_site: test
+the_groups_list: test
+two_groups_joined_by_a_third: test
+whole_and_part_and_a_rejected_member: test
+
+7 tests, 0 benchmarks
+Running crates/slip_reduce/tests/insertions.rs (/build/slip-helper/target-rev-206c/debug/deps/insertions-7b80175d909c5c3c)
+adv_declared_dependent_with_insertions_cross_file_and_both_orders: test
+declared_refuses_dependent_piece_with_insertions: test
+insert_after_at_replace_hi_accepted: test
+insert_cyclic_sets: test
+insert_different_sides_at_one_offset_are_distinct_sites: test
+insert_divergent: test
+insert_in_readonly_file_refused: test
+insert_inside_keep_or_unresolved_contested: test
+insert_inside_replaced_but_carried_by_copy_is_accepted: test
+insert_inside_replaced_contested: test
+insert_keep_and_unresolved_at_site: test
+insert_mixed_groups: test
+insert_order_independence: test
+insert_refuse_wins_site: test
+insert_sites_counted_in_reduce_counters: test
+insert_unanimous: test
+
+16 tests, 0 benchmarks
+Running crates/slip_reduce/tests/memory.rs (/build/slip-helper/target-rev-206c/debug/deps/memory-bddb317e9508d7c7)
+one_site_ten_thousand_shards_fan_in_two: test
+one_site_ten_thousand_shards_resident: test
+rename_like_ten_thousand_shards: test
+rename_like_two_thousand_shards: test
+unparsed_observers_are_the_one_term_of_the_observers: test
+
+5 tests, 0 benchmarks
+Running crates/slip_reduce/tests/order.rs (/build/slip-helper/target-rev-206c/debug/deps/order-97e0fbe1d5f58d42)
+generated_sets_are_order_independent_valid_and_agree_with_the_model: test
+more_shards_refuse_no_less: test
+
+2 tests, 0 benchmarks
+Running crates/slip_reduce/tests/pieces.rs (/build/slip-helper/target-rev-206c/debug/deps/pieces-5dec85cd27f5940a)
+a_rejected_sites_kept_range_contests: test
+buried_alone: test
+buried_repeated: test
+buried_then_carried_by_one_more_shard: test
+copies_and_a_divergent_site: test
+crossing_a_divergent_site: test
+crossing_edits: test
+cyclic_one_edit: test
+cyclic_through_a_divergent_site: test
+cyclic_two_edits: test
+edit_crossing_a_copied_range: test
+edit_crossing_its_own_copy: test
+edit_within_equal_to_and_around_a_copied_range: test
+exchange_with_an_edit_inside: test
+identity_literal_against_spelled: test
+identity_of_a_copy_is_by_path: test
+identity_of_an_identifier_piece: test
+identity_spelled_with_another_key: test
+inside_a_divergent_site: test
+inside_an_overlap_rejected_site: test
+ranges_of_two_files_do_not_meet: test
+unresolved_at_a_live_site_contests: test
+wrap_with_an_edit_inside: test
+
+23 tests, 0 benchmarks
+Running crates/slip_reduce/tests/reduce.rs (/build/slip-helper/target-rev-206c/debug/deps/reduce-70203c846fd25a54)
+an_observer_counts_once_at_a_site: test
+at_most_eight_notes: test
+basis_is_of_the_bytes_read: test
+changed_in_force_shares_a_byte: test
+contested_at_the_site: test
+contested_by_another_range: test
+declared_changes: test
+declared_derives_tokens_from_dependent_pieces_and_ignores_instances: test
+declared_files_hold_the_rebuilt_list: test
+divergent: test
+each_flag_of_a_selected_subject: test
+failed_runs: test
+file_differs_in_a_copied_file: test
+file_differs_in_files: test
+file_differs_in_inputs: test
+file_differs_only_where_it_matters: test
+input_files_disagree_with_inputs: test
+input_identity_rule: test
+input_invalid_shard: test
+input_least_observer_index: test
+input_no_edits_section: test
+input_non_canonical_inputs_path: test
+input_non_canonical_path: test
+input_one_key_two_rules: test
+input_one_observer_twice: test
+input_open_fails: test
+input_other_scheme: test
+input_other_transform: test
+input_replace_not_owned: test
+input_shard_changed_between_passes: test
+input_unknown_subject: test
+input_wrong_observer_phase_round: test
+instances_joined_and_kept_at_edits_and_site_refusals: test
+kept_and_unresolved: test
+live_identical_claims: test
+live_with_unresolved: test
+macro_site_is_the_least: test
+mixed_follower: test
+mixed_set: test
+mixed_set_across_observers: test
+no_edit: test
+no_subject: test
+one_namespace_rule_is_accepted: test
+options_out_of_range: test
+replace_keep_and_unresolved_at_one_site: test
+reports_are_joined: test
+rule_conflict_both_ways: test
+selection_follows_a_chain_and_leaves_an_unlinked_candidate: test
+selection_through_a_diamond_and_a_follower: test
+shard_counters_are_summed: test
+site_refused: test
+site_refused_captured_at_instance: test
+site_refused_rebuilt: test
+site_refused_unsupported_role: test
+subjects_join_role_flags_and_display: test
+tiers_are_joined: test
+two_namespace_rules_of_one_target_refuse: test
+unparsed_observers_and_the_basis: test
+
+58 tests, 0 benchmarks
+Running crates/slip_reduce/tests/window.rs (/build/slip-helper/target-rev-206c/debug/deps/window-d8d26dd756f19109)
+a_failing_shard_inside_a_full_window: test
+a_huge_thread_count: test
+a_panic_of_the_second_pass_reaches_the_caller: test
+a_run_error_at_each_position: test
+a_run_panic_at_each_position_reaches_the_caller: test
+a_slow_first_run_holds_at_most_a_window: test
+a_slow_last_run: test
+an_error_of_the_earliest_run_wakes_the_window: test
+every_waiting_worker_is_woken_at_the_end: test
+several_threads_without_a_slow_run: test
+the_earliest_unfolded_run_always_proceeds: test
+the_window_is_reached_exactly: test
+two_slow_early_runs: test
+
+13 tests, 0 benchmarks
+Running crates/slip_spelling/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_spelling-4a4e8d2517800cb3)
+0 tests, 0 benchmarks
+Running crates/slip_spelling/tests/disk.rs (/build/slip-helper/target-rev-206c/debug/deps/disk-a36f4e3f2c74f7e6)
+folding_volume_gives_the_listed_spelling: test
+listed_volume_that_does_not_fold: test
+respelled_only_a_path_that_is_its_own_real_path: test
+trusted_case_sensitive_volume_lists_nothing: test
+what_disk_says_of_each_volume: test
+
+5 tests, 0 benchmarks
+Running crates/slip_spelling/tests/walk.rs (/build/slip-helper/target-rev-206c/debug/deps/walk-66dcceb7e087fa2b)
+a_case_only_rename_after_the_listing_is_a_stated_limit: test
+a_directory_that_cannot_be_listed: test
+a_hard_link_in_a_nearer_tier_wins: test
+a_letterless_component_lists_an_undecided_directory: test
+a_listed_name_the_lookup_misses_is_missing: test
+a_listing_that_failed_is_listed_again: test
+a_lookup_that_misses_is_missing_not_a_pass: test
+a_mount_that_reports_another_mounts_device: test
+a_name_made_since_the_listing: test
+a_new_file_in_a_big_listed_directory: test
+a_non_ascii_component_does_not_decide_the_state: test
+a_non_ascii_component_lists_a_not_folding_directory: test
+a_path_through_a_file_is_missing: test
+a_stored_ascii_name_reached_by_a_non_ascii_spelling: test
+a_tree_across_two_devices: test
+an_escaped_mount_point: test
+an_overlay_device_is_listed: test
+case_sensitive_consistent_volume_lists_nothing: test
+folding_volume_gives_the_listed_spelling: test
+hard_links_list_the_directory: test
+missing_and_not_a_path: test
+mounts_by_device: test
+one_listing_per_directory_whatever_the_spelling_asked: test
+per_directory_not_per_mount: test
+the_kelvin_sign: test
+two_directories_with_one_identity: test
+two_names_of_one_file_are_no_name: test
+
+27 tests, 0 benchmarks
+Running crates/slip_verify/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/slip_verify-d0b09948df4f2fc8)
+0 tests, 0 benchmarks
+Running crates/slip_verify/tests/agreement.rs (/build/slip-helper/target-rev-206c/debug/deps/agreement-11064caa343c495f)
+s10_4_fold_refusal_says_why: test
+s10_5_spelling_lines_at_most_100: test
+s5_3_guard_reasons: test
+s5_3_guards_duplicate_entries: test
+s5_3_guards_named_cases: test
+s5_3_guards_one_path_exhaustive: test
+s5_3_guards_two_paths_exhaustive: test
+s5_5_unchanged_is_decided_by_the_report: test
+s7_3_unchanged_at_a_position_twice: test
+s9_2_attack_list_two_observers: test
+s9_2_kept_via_of_another_kind_is_stale: test
+s9_2_namespace_rule_stale_by_either_count: test
+s9_2_no_rules_no_stale_no_unused: test
+s9_2_one_observer_stale_for_two_rules: test
+s9_2_rule_used_by_via_in_one_observer: test
+s9_2_two_observers_stale_for_one_rule: test
+s9_3_binding_must_be_the_runs: test
+s9_3_combine_exhaustive: test
+s9_3_failed_shard_needs_no_binding: test
+s9_3_refused_shard_says_why: test
+s9_3_rule_use_must_be_the_runs: test
+s9_3_rule_use_without_rules_even_empty: test
+s9_3_sections_of_another_runs_shard_are_not_read: test
+s9_3_spellings_present_exactly_with_obligations: test
+s9_3_stale_overrides_incomplete: test
+s9_3_stale_read_from_verified_and_mismatch_shards_only: test
+s9_3_tree_run_without_rules_needs_the_binding: test
+s9_3_unverifiable_rule_use_is_checked_not_folded: test
+s9_3_unverifiable_rule_use_still_checked: test
+s9_4_m1_run_report_unchanged: test
+s9_4_member_order: test
+s9_4_members_only_when_they_apply: test
+s9_4_s10_5_report_golden: test
+s9_4_stale_lines_at_most_100: test
+s9_5_overlay_after_add_panics: test
+s9_5_overlay_twice_panics: test
+s9_5_overlay_with_tree_image_panics: test
+s9_5_pre_round_after_add_panics: test
+s9_5_pre_round_defaults_to_zero: test
+wp143_surplus_folded_and_informational: test
+wp150_stage2_section_35_agreement: test
+
+41 tests, 0 benchmarks
+Running crates/slip_verify/tests/compare.rs (/build/slip-helper/target-rev-206c/debug/deps/compare-a19c9548d4a96836)
+a_note_beside_a_changed_of_the_same_key: test
+derived_changed_is_within_the_limit: test
+no_note_for_a_key_on_one_side: test
+notes_a_key_in_both_with_different_names: test
+notes_do_not_touch_the_verdict: test
+s2_exemptions_from_declared: test
+s2_exemptions_must_be_strictly_ascending: test
+s3_comparable_checks_group_order_and_tu: test
+s3_comparable_schemes: test
+s3_multiplicity_two_against_two: test
+s3_tu_group_is_compared_with_the_declared_ones: test
+s4_1_at_sums: test
+s4_1_at_sums_equal_tu_with_an_indeterminate_unit: test
+s4_1_at_sums_unsorted_and_duplicate_groups: test
+s4_1_indeterminate_on_either_side_is_never_exempt: test
+s4_1_one_indeterminate_finding_per_key: test
+s4_1_the_mark_is_part_of_no_sum: test
+s4_1_verified: test
+s4_2_added_and_its_exemption: test
+s4_2_changed_and_its_exemption: test
+s4_2_malformed_groups_are_rejected: test
+s4_2_one_copy_against_two_is_added: test
+s4_2_one_digest_against_two_others_is_changed_with_post_absent: test
+s4_2_removed_and_its_exemption: test
+s4_2_two_digests_against_one_is_removed_with_pre_the_difference: test
+s4_2_two_equal_copies_against_one_is_removed: test
+s4_2_two_units_of_one_key: test
+s4_2_unneeded_exemptions_are_not_used: test
+s4_2_used_holds_exactly_the_exemptions_that_prevented_a_finding: test
+s4_3_derived_both_different: test
+s4_3_derived_both_equal: test
+s4_3_derived_both_one_indeterminate: test
+s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted: test
+s4_3_derived_one_side_only_is_counted: test
+s4_3_emitted_one_sided_key_is_a_finding: test
+s4_3_emitted_with_indeterminate_exemptions_and_declared_units: test
+s4_3_operand_unit_on_one_side_only: test
+s4_3_the_mark_is_read_on_the_difference_only: test
+s4_4_declared_on_one_side_derived_on_the_other_is_changed: test
+s4_4_is_read_on_the_differences_of_v: test
+s4_4_only_changed_prevents_it: test
+s4_4_step_1_comes_first: test
+s4_4_with_a_multiplicity: test
+s4_4_with_the_derived_unit_indeterminate: test
+s4_4_with_the_key_under_a_collision: test
+s4_declared_and_derived_of_one_key_are_compared_separately: test
+s4_declared_unit_moved_between_groups: test
+s4_equal_images_have_no_finding: test
+s6_file_of_a_finding: test
+s6_file_of_an_indeterminate_key: test
+s6_file_skips_a_group_that_does_not_differ: test
+s6_file_with_a_moved_unit_beside_a_real_difference: test
+s6_order_by_rank_is_a_permutation: test
+s6_order_of_findings: test
+s6_unverifiable: test
+s6_verdict_limit: test
+s6_verdict_verified: test
+wp143_at_sums_empty_g_returns_equal: test
+wp143_indeterminate_group_never_uses_alt_sum: test
+wp143_many_groups_and_alternates: test
+wp143_mutations_9_10_12: test
+wp143_s4_1_equal_sums_alt_sum_and_mixed_group: test
+wp143_step1a_order_independent: test
+wp143_tu_alt_rejected_when_non_alt_group_differs: test
+
+64 tests, 0 benchmarks
+Running crates/slip_verify/tests/conclude.rs (/build/slip-helper/target-rev-206c/debug/deps/conclude-d279cd831d25a030)
+s7_3_add_at_refuses_a_caller_defect: test
+s7_3_report_independent_of_call_order: test
+s8_4_a_scan_that_did_not_run_is_incomplete: test
+s8_5_accepted_set_needs_a_report_over_its_overlay: test
+s8_5_conclude_copies_the_report: test
+s8_5_each_residue_category: test
+s8_5_each_row_alone_and_in_pairs: test
+s8_5_permits_exhaustive: test
+s8_5_permits_refuses_a_refused_set: test
+s8_5_permits_refuses_inconsistent_results: test
+s8_5_property_no_write_from_a_bad_run: test
+s8_5_report_of_another_run_is_none: test
+s8_5_state_exhaustive: test
+s8_5_tally_counts_observers_and_error_reports_only: test
+s8_5_unchanged_counts: test
+s9_2_namespace_rule_stale_permits_nothing: test
+wp174_insertion_refusal_reaches_conclude_and_permits: test
+
+17 tests, 0 benchmarks
+Running crates/slip_verify/tests/groups.rs (/build/slip-helper/target-rev-206c/debug/deps/groups-407be96177c880b7)
+s4_1_restriction_to_g_exact_with_alternates: test
+s4_1_through_groups_equals_over_all_units: test
+s4_4_through_groups: test
+
+3 tests, 0 benchmarks
+Running crates/slip_verify/tests/ownership.rs (/build/slip-helper/target-rev-206c/debug/deps/ownership-5ec7c1aab6ec6ef0)
+s9_6_dedup_and_order_independence: test
+s9_6_joins_alone_and_one_sided: test
+s9_6_merge_uses_post_and_never_name: test
+s9_6_ownership_report_golden: test
+s9_6_preview_ownership_and_add_failed_at: test
+s9_6_set_ownership_without_rules_panics: test
+s9_6_unkeyable_entries_and_truncation: test
+
+7 tests, 0 benchmarks
+Running crates/slip_verify/tests/rebuilt.rs (/build/slip-helper/target-rev-206c/debug/deps/rebuilt-8e03e66a8973bc6b)
+an_index_out_of_range_makes_the_run_incomplete: test
+declares_counts_are_the_greatest_over_observers: test
+hints_printed_for_mismatch_or_stale_observers_only: test
+no_list_and_no_hint_no_member: test
+relied_over_every_ok_shard_whatever_its_verdict: test
+the_caps: test
+
+6 tests, 0 benchmarks
+Running crates/slip_verify/tests/relaxed.rs (/build/slip-helper/target-rev-206c/debug/deps/relaxed-b2747b7677b16a92)
+fold_checks_changed_set_sites_against_used_namespace_rule: test
+fold_refuses_strings_without_namespace_rule_or_overlay_spans: test
+step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted: test
+step_2r_hider_and_created_refusal: test
+step_2r_kills_m14_duplicate_find_relaxed: test
+step_2r_kills_m6_class_mismatch: test
+step_2r_kills_m7_marks_mismatch_and_empty: test
+step_2r_kills_m8_namespace_rule_not_used: test
+step_2r_no_site_diff_and_keep_refusal: test
+step_2r_populates_and_clips_accepted_name: test
+step_2r_refuses_keyless_differing_element: test
+step_2r_refuses_set_site_payload_mismatch: test
+step_2r_rejects_multiplicity_two: test
+zz_step_2r_with_alternate_for_key: test
+
+14 tests, 0 benchmarks
+Running crates/slip_verify/tests/run.rs (/build/slip-helper/target-rev-206c/debug/deps/run-e203a683e1b7c2ff)
+s4_4_compared_shard_without_names_is_failed: test
+s7_1_a_foreign_shard_says_why: test
+s7_1_derived_only_findings: test
+s7_1_error_lines_are_cut_at_100: test
+s7_1_exemptions: test
+s7_1_golden_json_and_text: test
+s7_1_groups_across_observers_and_their_order: test
+s7_1_indeterminate_only_from_the_counters: test
+s7_1_names_changed_absent_without_a_note: test
+s7_1_names_changed_beside_findings: test
+s7_1_names_changed_counted_once_over_observers: test
+s7_1_names_changed_cut_at_100: test
+s7_1_not_verified: test
+s7_1_refused_by_the_state_table_says_why: test
+s7_1_strict_names_after_add_panics: test
+s7_1_strict_names_makes_notes_findings: test
+s7_1_text_escapes_paths_and_strings: test
+s7_1_text_identity_and_cut: test
+s7_3_state_names: test
+s7_a_shard_of_another_observer_or_round_is_failed: test
+s7_a_verdict_under_other_rules_is_failed: test
+s7_report_properties: test
+s7_run_verdict: test
+s7_run_verdict_properties: test
+s7_state_failed: test
+s7_state_of_a_shard_that_cannot_be_believed_is_failed: test
+s7_state_of_an_ok_shard_is_its_verdict: test
+s7_state_of_an_unparsed_shard_depends_on_the_map_shard: test
+s9_3_verdict_of_another_map_shard_is_failed: test
+wp136_unmarked_invalid_pre_image_and_unchanged: test
+wp136_unmarked_invalid_reported_in_text_and_json: test
+wp144_existing_matched_not_reported_unused: test
+wp144_existing_mixed_observers_none_unused: test
+wp144_existing_unused_reported_in_text_and_json_verified: test
+wp144_existing_unverifiable_checked_not_folded_and_oob_fails: test
+wp144_existing_use_out_of_range_fails_shard: test
+
+36 tests, 0 benchmarks
+Running crates/slip_verify/tests/spelling.rs (/build/slip-helper/target-rev-206c/debug/deps/spelling-091b6032c818b723)
+s10_3_deterministic_and_order_free: test
+s10_3_fails_in_some_observer: test
+s10_3_first_in_plan_order_whatever_the_call_order: test
+s10_3_holds_in_one_passes_with_not_seen: test
+s10_3_unseen: test
+s10_3_verdict_needs_every_obligation_passed: test
+s10_3_which_shards_are_folded: test
+s10_4_fold_refusal_through_report_add: test
+s10_4_inputs_order_and_duplicates: test
+s10_4_refusal_reasons: test
+s10_4_refusals_leave_the_fold_unchanged: test
+s10_6_empty_overlay: test
+s10_6_total_over_an_invalid_overlay: test
+
+13 tests, 0 benchmarks
+Running xtask/src/bin/fake-slip.rs (/build/slip-helper/target-rev-206c/debug/deps/fake_slip-2197d23a8ca1b257)
+0 tests, 0 benchmarks
+Running xtask/src/main.rs (/build/slip-helper/target-rev-206c/debug/deps/xtask-bb0cfdd9a5e02c7b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Running xtask/src/lib.rs (/build/slip-helper/target-rev-206c/debug/deps/xtask-0c210e2133a0f727)
+
+running 18 tests
+test api_table::tests::numbers_compare_as_numbers ... ok
+test corpus::build_tree::tests::counts_database_entries ... ok
+test census::tests::inputs_current_rejects_missing_inputs_even_when_negatives_present ... ok
+test corpus::build_tree::tests::outputs_of_a_target ... ok
+test api_table::tests::blocks_are_found ... ok
+test corpus::rename::tests::df_output ... ok
+test corpus::rename::tests::target_names ... ok
+test api_table::tests::rows_are_filtered_and_ordered ... ok
+test corpus::rename::tests::judge_accept_rejects_abnormal_exits ... ok
+test lint::api_tests::tests::the_spec_line_is_read_from_the_header_block_only ... ok
+test lint::api_tests::tests::headings_give_their_numbers ... ok
+test lint::crates::tests::dependency_tables ... ok
+test lint::crates::tests::globs ... ok
+test lint::manifest::tests::reads_tables_entries_and_arrays ... ok
+test lint::rust_tokens::tests::lines ... ok
+test lint::rust_tokens::tests::skips_comments_and_literals ... ok
+test corpus::rename::tests::judge_accept_prefers_crashed_side_diagnostic ... ok
+test api_table::tests::the_landed_tables_are_current ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+Running xtask/tests/census.rs (/build/slip-helper/target-rev-206c/debug/deps/census-f4357daf04891936)
+s9_5_clean_and_reuse_rule: test
+s9_5_is_clean_guards_and_counter_edge_cases: test
+s9_5_reuse_invalidation_rules: test
+s9_5_reuse_kiln_pin_invalidation: test
+s9_5_reuse_negative_inputs_and_missing_sections: test
+s9_5_reuse_rejects_foreign_newer_run: test
+s9_5_selection_default_store_and_omitted_count: test
+s9_5_stand_in_counters_non_ok_selection_and_exit_codes: test
+s9_5_store_deletion_guard: test
+s9_5_summarize_causes_and_non_ok: test
+s9_5_unparsed_and_no_digests_end_to_end: test
+s9_5_unparsed_clean_and_not_ok_statuses: test
+s9_5_usage_errors: test
+
+13 tests, 0 benchmarks
+Running xtask/tests/ci.rs (/build/slip-helper/target-rev-206c/debug/deps/ci-d74a763a2120d91a)
+s2_binary_runs_cargo_steps: test
+s2_clang_lint_step: test
+s2_failure_stops_the_gate: test
+s2_full_gate_order: test
+s2_keep_going: test
+s2_lint_step_fails_on_violations: test
+s2_missing_cargo_fails_the_step: test
+s2_parse_selects_steps_in_gate_order: test
+s2_transform_step_with_a_test: test
+s2_transform_step_without_tests: test
+s2_usage_errors: test
+wp090_the_gate_never_blesses: test
+wp206_doc_tests_are_run_and_failure_fails_step: test
+wp206_m12_runner_env_and_config_wrap_binaries: test
+wp206_m13_pair_test_vars_stripped_from_test_binaries: test
+wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file: test
+wp206_malformed_json_metadata_and_mismatch_fail_closed: test
+wp206_mf1_ci_jobs_env_respected_and_invalid_fails: test
+wp206_mfa_step_env_and_sfb_required_features_note: test
+wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent: test
+wp206_zero_binaries_fails_step: test
+
+21 tests, 0 benchmarks
+Running xtask/tests/corpus.rs (/build/slip-helper/target-rev-206c/debug/deps/corpus-c2d67d318f78e471)
+corpus_root_and_layout: test
+fetch_and_configure_a_local_project: test
+fetch_of_a_missing_tag: test
+generated_check: test
+lock: test
+missing_tool_message: test
+parses_a_row_and_its_kiln_pin: test
+path_command_and_usage: test
+rejects_malformed_rows: test
+stamps_make_steps_idempotent: test
+the_committed_llvm_row: test
+
+11 tests, 0 benchmarks
+Running xtask/tests/corpus_rename.rs (/build/slip-helper/target-rev-206c/debug/deps/corpus_rename-256d8addcd485ffc)
+copy_and_compare: test
+s6_5_accept: test
+s6_5_accept_crash_is_not_rejection: test
+s6_5_accept_refuses_a_plan_under_another_id: test
+s6_5_accept_removes_accept_tmp: test
+s6_5_back_checks_database: test
+s6_5_census_gate: test
+s6_5_counters_compared: test
+s6_5_coverage_excluded: test
+s6_5_coverage_expected_parsed_or_changed: test
+s6_5_coverage_lists_at_most_ten: test
+s6_5_coverage_ok: test
+s6_5_coverage_store_failure_paths: test
+s6_5_coverage_unexpected_not_ok: test
+s6_5_determinism_fails: test
+s6_5_exact_differences: test
+s6_5_expect_refused: test
+s6_5_failing_check_keeps_the_copy: test
+s6_5_not_plain_at_macro: test
+s6_5_preflight_database_before_census: test
+s6_5_preflight_database_edge_cases: test
+s6_5_preflight_database_entries: test
+s6_5_rename_verifies: test
+s6_5_result_file: test
+s6_5_usage: test
+s6_5_verified_without_a_patch: test
+
+26 tests, 0 benchmarks
+Running xtask/tests/demo.rs (/build/slip-helper/target-rev-206c/debug/deps/demo-34a57bd64b08ac15)
+an_edit_through_a_link_is_an_error: test
+blocked_needs_the_indeterminate_flag: test
+clean_is_never_printed_as_verified: test
+missing_fails_the_demo: test
+not_parsed_is_error: test
+s10_1_demo_toml: test
+s10_1_edit_errors: test
+s10_1_edit_forms: test
+s10_1_expect: test
+s10_1_plan_edit_errors: test
+s10_3_different: test
+s10_3_failed: test
+s10_3_found: test
+s10_3_missed_when_verified: test
+s10_3_ok: test
+s10_3_partial_table: test
+s10_3_partly_no_place: test
+s10_3_verified: test
+s10_5_indeterminate_units: test
+s10_usage_and_errors: test
+s11_3_build_tree: test
+s11_3_read_back_finds_a_difference: test
+s11_3_written_names_never_linked: test
+wrong_place_fails_the_demo: test
+
+24 tests, 0 benchmarks
+Running xtask/tests/fscheck.rs (/build/slip-helper/target-rev-206c/debug/deps/fscheck-07593a9589c522ee)
+s11_2_a_wrong_read_fails_a_relied_row: test
+s11_2_create_new_xproc: test
+s11_2_no_directory: test
+s11_2_parse: test
+s11_2_rows_run: test
+s11_5_inode_stable: test
+
+6 tests, 0 benchmarks
+Running xtask/tests/invariants.rs (/build/slip-helper/target-rev-206c/debug/deps/invariants-80b72f2766f62585)
+s9_1_command_errors: test
+s9_1_command_fails: test
+s9_1_command_holds: test
+s9_1_different: test
+s9_1_equal: test
+s9_1_failed: test
+s9_1_fifty_lines: test
+s9_1_last_entry: test
+s9_1_missing_observer: test
+s9_1_render: test
+s9_1_store_shard_not_the_runs: test
+s9_2_command: test
+s9_2_command_fails: test
+s9_2_each_state: test
+s9_2_no_map_ok: test
+s9_2_not_map_ok: test
+s9_2_render: test
+s9_2_report_encodings: test
+s9_2_report_errors: test
+s9_2_verified: test
+s9_find_slip: test
+s9_not_configured: test
+s9_remove_tree: test
+s9_run_and_line: test
+s9_slip_exits_3: test
+s9_usage: test
+
+26 tests, 0 benchmarks
+Running xtask/tests/jobserver.rs (/build/slip-helper/target-rev-206c/debug/deps/jobserver-5b28dd2497e5bbdb)
+bad_n: test
+fifo_default_is_resolved_not_opened: test
+fifo_precedence: test
+missing_path_and_regular_file: test
+n_precedence: test
+refill_of_a_full_pool_adds_nothing: test
+refill_of_a_pool_above_n_leaves_it: test
+refill_takes_n_from_slip_jobs_then_8: test
+refill_tops_up_a_short_pool: test
+status_counts_and_leaves_the_tokens: test
+status_of_an_empty_pool: test
+through_the_executable: test
+usage_errors: test
+
+13 tests, 0 benchmarks
+Running xtask/tests/lint.rs (/build/slip-helper/target-rev-206c/debug/deps/lint-4ac890873a4d1b7b)
+s3_binary_reports_and_exits_1: test
+s3_dependencies: test
+s3_dependencies_without_kiln_lock: test
+s3_doc_links: test
+s3_fixture_passes_every_lint: test
+s3_forbid_unsafe: test
+s3_kiln_boundary_dependents: test
+s3_kiln_boundary_kiln_crates: test
+s3_kiln_boundary_kiln_modules: test
+s3_kiln_boundary_only_members: test
+s3_landed: test
+s3_local_paths: test
+s3_local_paths_are_not_prefixes_inside_paths: test
+s3_reads_tracked_files_in_a_checkout: test
+s3_real_path: test
+s3_spec_index: test
+s3_spec_index_missing_table: test
+s3_spec_shape: test
+s3_swallowed_result: test
+s3_violations_follow_the_table_order: test
+s3_wp: test
+wp090_api_tests: test
+
+22 tests, 0 benchmarks
+Running xtask/tests/perf.rs (/build/slip-helper/target-rev-206c/debug/deps/perf-57fb902d062d07eb)
+check_counter_differences: test
+check_different_pin: test
+check_rejects_malformed_baselines: test
+check_through_run: test
+check_tools_and_measured_are_informational: test
+counters_every_row: test
+counters_missing_shard: test
+counters_overflow_and_collision: test
+measured_leaves_out_incomplete_and_unknown: test
+measured_over_job_counts: test
+parse_run_path_good: test
+parse_run_path_malformed: test
+percentile_nearest_rank: test
+record_disagreeing_with_its_path: test
+record_golden: test
+record_observer_not_in_plan: test
+record_refuses_partial_coverage: test
+record_then_check_is_ok: test
+seconds_rounding: test
+shard_of_another_observer_or_invalid: test
+summarize_cancelled: test
+summarize_edges: test
+summarize_full: test
+summarize_two_records_through_the_executable: test
+unknown_corpus_and_unreadable_record_exit_1: test
+usage_errors_exit_2: test
+
+26 tests, 0 benchmarks
+Running xtask/tests/test_runner.rs (/build/slip-helper/target-rev-206c/debug/deps/test_runner-6cf456102ad39eef)
+wp206_artifact_parser_picks_exact_test_executables: test
+wp206_concurrency_formula_and_variants: test
+wp206_failing_binary_fails_step_and_runs_remaining: test
+wp206_file_output_no_pipe_stall_large_output_and_heartbeat: test
+wp206_metadata_cross_check_rejects_missing_duplicate_and_extra: test
+wp206_mf1_fifo_16_and_0_tokens_respect_n: test
+wp206_mfa_target_triple_does_not_leak_ambient_env: test
+wp206_parser_and_metadata_fail_closed: test
+wp206_real_workspace_metadata_expected_targets_both_steps: test
+wp206_runner_decodes_signal_exits_above_128: test
+wp206_runner_resolution_config_and_errors: test
+wp206_runner_wrapper_wraps_test_binaries: test
+wp206_scheduler_respects_max_concurrency_and_jobserver_tokens: test
+wp206_sfa_stale_scratch_sweep_removes_dead_keeps_live: test
+wp206_sfb_required_features_skips_disabled_and_names_them: test
+wp206_sfe_scratch_empty_after_pass_and_fail: test
+wp206_sfe_verify_results_match_expected_all_four_cases: test
+wp206_signal_cleanup_returns_tokens_and_kills_children: test
+wp206_signal_killed_binary_fails_step_and_names_signal: test
+wp206_signal_probe_entry: test
+wp206_spawn_failures_fail_and_are_named: test
+wp206_verdict_is_order_independent_and_times_file_works: test
+
+22 tests, 0 benchmarks
+Running xtask/tests/transform.rs (/build/slip-helper/target-rev-206c/debug/deps/transform-5dcde8d0fcbfc1e7)
+s11_5_work_base: test
+s11_5_work_directories_under_slip_test_root: test
+s6_2_migrate_area_why_and_policy: test
+s6_2_parse_defaults: test
+s6_2_parse_every_directive: test
+s6_2_parse_malformed: test
+s6_2_post_errors: test
+s6_2_require_case_insensitive: test
+s6_2_symlink_directive: test
+s6_3_a_run_that_writes_nothing: test
+s6_3_bless: test
+s6_3_directives_reach_the_command_lines: test
+s6_3_discovery: test
+s6_3_each_difference_fails: test
+s6_3_missing_command_xfail: test
+s6_3_normalisation: test
+s6_3_output_structure: test
+s6_3_passing_test_and_its_command_lines: test
+s6_3_permission_table: test
+s6_3_the_command: test
+s6_3_the_records_are_of_the_tree: test
+s6_3_the_store_is_the_output: test
+s6_3_usage: test
+s6_3_usage_and_input: test
+s6_3_work_directory: test
+s6_3_write_without_permission: test
+s6_3_writes_outside_the_tree: test
+s6_4_back: test
+s6_4_clang: test
+s6_4_clang_lint: test
+s6_4_clang_tmp_isolated_and_crash_reported: test
+s6_4_determinism: test
+s6_4_find_clang: test
+s6_4_mutation_failures: test
+s6_4_mutation_passes: test
+s6_4_mutation_runs_for_verified_results_only: test
+s6_4_mutation_sample: test
+s6_4_mutation_shapes: test
+s6_4_mutation_single_edit: test
+s6_4_verify: test
+s6_killed: test
+s6_timeout: test
+s6_timeout_without_a_kill_program: test
+s6_xfail: test
+wp177_fr1_migrate_expect_bless_no_clang_and_stderr: test
+wp178_fr2_variant_both_orders: test
+wp178_fr2_variant_include_header_readonly_and_missing: test
+wp178_fr2_variant_macro_expansion: test
+wp178_fr2_variant_nesting_multifile_and_dirs: test
+wp178_fr2_variant_template_instantiation: test
+wp178_fr2_variant_unnamed_and_inline_namespace: test
+
+51 tests, 0 benchmarks
+Running xtask/tests/wp.rs (/build/slip-helper/target-rev-206c/debug/deps/wp-dfd8c65d4ed7aebb)
+s4_binary: test
+s4_malformed_file_is_an_error: test
+s4_ready: test
+s4_table_ordered_by_id: test
+
+4 tests, 0 benchmarks
+    Finished `test` profile [unoptimized] target(s) in 0.48s
+   Doc-tests slip_apply
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_cdb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_exec
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_reduce
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_spelling
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_verify
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests xtask
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+test: ok (14.9s; 81 binaries, longest xtask 1.1s)
+ci: ok
+XTEXIT 0

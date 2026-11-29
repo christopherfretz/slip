@@ -1,0 +1,12 @@
+== test: head 81 binaries, main 80
+  only main: []
+  only head: ['xtask|test|test_runner']
+  slip_exec|test|process: tests 12->13 ignored 0->0 rc 0->0; dropped []; added 1 e.g. ['etxtbsy_spawn_retry_helper']
+  xtask|test|ci: tests 12->21 ignored 0->0 rc 0->0; dropped []; added 9 e.g. ['wp206_doc_tests_are_run_and_failure_fails_step', 'wp206_m12_runner_env_and_config_wrap_binaries', 'wp206_m13_pair_test_vars_stripped_from_test_binaries', 'wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file']
+  totals main 1431 head 1463
+== kiln: head 87 binaries, main 87
+  only main: []
+  only head: []
+  slip_kiln|test|ranges: tests 36->52 ignored 1->1 rc 0->0; dropped ['s5_4_test4_property_over_digest_pair_tests']; added 17 e.g. ['s5_4_test4_property_over_digest_pair_tests_shard_00', 's5_4_test4_property_over_digest_pair_tests_shard_01', 's5_4_test4_property_over_digest_pair_tests_shard_02', 's5_4_test4_property_over_digest_pair_tests_shard_03']
+  slip_script|test|isolation: tests 1->17 ignored 0->0 rc 0->0; dropped ['s2_4_rule3_s2_7_runs_are_isolated_and_deterministic']; added 17 e.g. ['s2_4_rule3_s2_7_isolation_shards_cover_all_groups', 's2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_00', 's2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_01', 's2_4_rule3_s2_7_runs_are_isolated_and_deterministic_shard_02']
+  totals main 2494 head 2526

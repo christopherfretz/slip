@@ -1,0 +1,36 @@
+[S1-SIGTERM-midrun] xtask signal SIGTERM after 0.04s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 15: killed 4 child process(es), returned 0 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S2-SIGINT-midrun] xtask signal SIGINT after 0.02s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 2: killed 4 child process(es), returned 3 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S6-SIGHUP-midrun] xtask signal SIGHUP after 0.04s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 1: killed 4 child process(es), returned 1 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S6b-SIGQUIT-midrun] xtask signal SIGQUIT after 0.04s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 3: killed 4 child process(es), returned 2 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S3-SIGHUP-while-waiting-for-token] xtask signal SIGHUP after 0.01s; tokens 1/1; survivors []; scratch left []
+    ['slip: signal 1: killed 2 child process(es), returned 1 jobserver token(s)'] (started=2, tokens held at signal=1)
+[S8-SIGHUP-children-trap-TERM-INT-HUP] xtask signal SIGHUP after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 1: killed 4 child process(es), returned 3 jobserver token(s)'] (started=4, tokens held at signal=3)
+[S8b-SIGQUIT-children-trap-TERM-INT-HUP-QUIT] xtask signal SIGQUIT after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 3: killed 4 child process(es), returned 3 jobserver token(s)'] (started=4, tokens held at signal=3)
+[C-SIGHUP-capped-run-N2] xtask signal SIGHUP after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 1: killed 2 child process(es), returned 1 jobserver token(s)'] (started=2, tokens held at signal=1)
+[C-SIGQUIT-capped-run-N2] xtask signal SIGQUIT after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 3: killed 2 child process(es), returned 1 jobserver token(s)'] (started=2, tokens held at signal=1)
+[NA-SIGTERM-during-build] xtask signal SIGTERM after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 15: killed 1 child process(es), returned 0 jobserver token(s)'] 
+[NA-SIGTERM-during-metadata] xtask signal SIGTERM after 0.00s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 15: killed 1 child process(es), returned 0 jobserver token(s)'] 
+[NA-SIGTERM-during-doc] xtask signal SIGTERM after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 15: killed 1 child process(es), returned 0 jobserver token(s)'] 
+[NA-SIGHUP-during-build] xtask signal SIGHUP after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 1: killed 1 child process(es), returned 0 jobserver token(s)'] 
+[NA-SIGHUP-during-metadata] xtask signal SIGHUP after 0.01s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 1: killed 1 child process(es), returned 0 jobserver token(s)'] 
+[NA-SIGHUP-during-doc] xtask signal SIGHUP after 0.00s; tokens 4/4; survivors []; scratch left []
+    ['slip: signal 1: killed 1 child process(es), returned 0 jobserver token(s)'] 
+[SW-sweep] rc 0 left: ['xtask-ci-out-0055051-0', 'xtask-ci-out-55051-9', 'xtask-ci-out-55052-3'] dead 55051 live 55052
+[SK] after SIGKILL: tokens 1 /4; testroot ['xtask-ci-out-55168-0'] ; survivors 8
+[SK] second run rc 0 testroot after []
+[PG] fake cargo build pid 55679 alive after SIGKILL to the group: True
+SIGDONE
+EXIT 0

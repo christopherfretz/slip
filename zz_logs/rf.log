@@ -1,0 +1,63 @@
+[RF1 rf off, not built] rc=0 ran=['fake_default.always']
+    test: note: skipped 1 test target with disabled required-features: fake_default::gpu_only (requires gpu)
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.5s; 1 binary, longest always 0.0s)
+[RF2 rf on by default, built] rc=0 ran=['fake_default.always', 'fake_default.gpu_only']
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.5s; 2 binaries, longest always 0.0s)
+[RF3 rf on by default, NOT built] rc=1 ran=[]
+    error: missing 1 test target(s) declared in cargo metadata: gpu_only (/build/slip-helper/zz-206c/fake/RF3/crates/fake_default/tests/gpu_only.rs)
+    test: FAILED
+[RF4 rf off but built (unification)] rc=1 ran=[]
+    error: unexpected test target `gpu_only` (/build/slip-helper/zz-206c/fake/RF4/crates/fake_default/tests/gpu_only.rs) not in selected cargo metadata targets
+    test: FAILED
+[RF5 rf dep/feat form, built] rc=1 ran=[]
+    error: unexpected test target `dep_only` (/build/slip-helper/zz-206c/fake/RF5/crates/fake_default/tests/dep_only.rs) not in selected cargo metadata targets
+    test: FAILED
+[RF6 transitive default->a->b, built] rc=0 ran=['fake_default.always', 'fake_default.needs_b']
+    test: running 2 binaries (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.4s; 2 binaries, longest always 0.0s)
+[RF7 no features key, rf set, not built] rc=0 ran=['fake_default.always']
+    test: note: skipped 1 test target with disabled required-features: fake_default::gpu_only (requires gpu)
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.5s; 1 binary, longest always 0.0s)
+[RF8 rf off, not built, it is the only target] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.5s; 1 binary, longest always 0.0s)
+[RF9 the only test target is skipped] rc=1 ran=[]
+    error: cargo metadata reported 0 targets with `test: true` for this step
+    test: FAILED
+[N {}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.5s; 1 binary, longest always 0.0s)
+[N {'SLIP_TEST_RSS_CAP_KB': '6291456'}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.5s; 1 binary, longest always 0.0s)
+[N {'SLIP_TEST_RSS_CAP_KB': '0'}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.4s; 1 binary, longest always 0.0s)
+[N {'SLIP_TEST_RSS_CAP_KB': '1'}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=8, jobserver=none, runner=none)
+    test: ok (0.3s; 1 binary, longest always 0.0s)
+[N {'SLIP_CI_EST_RSS_KB': '6291456'}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=2, ci_jobs=4, mem_cap=2, jobserver=none, runner=none)
+    test: ok (0.6s; 1 binary, longest always 0.0s)
+[N {'SLIP_CI_EST_RSS_KB': '0', 'SLIP_CI_JOBS': '9'}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=9, ci_jobs=9, mem_cap=unbounded, jobserver=none, runner=none)
+    test: ok (0.6s; 1 binary, longest always 0.0s)
+[N {'SLIP_CI_EST_RSS_KB': 'nope'}] rc=1 ran=['fake_default.always']
+    error: invalid SLIP_CI_EST_RSS_KB `nope`: expected non-negative integer (KiB)
+    test: FAILED
+[N {'SLIP_TEST_RSS_CAP_KB': 'nope'}] rc=1 ran=['fake_default.always']
+    error: invalid SLIP_TEST_RSS_CAP_KB `nope`: expected non-negative integer (KiB)
+    test: FAILED
+[N {'SLIP_CI_EST_RSS_KB': ' 4194304 '}] rc=0 ran=['fake_default.always']
+    test: running 1 binary (N=4, ci_jobs=4, mem_cap=4, jobserver=none, runner=none)
+    test: ok (0.5s; 1 binary, longest always 0.0s)
+[N {'SLIP_CI_EST_RSS_KB': '-1'}] rc=1 ran=['fake_default.always']
+    error: invalid SLIP_CI_EST_RSS_KB `-1`: expected non-negative integer (KiB)
+    test: FAILED
+[N {'SLIP_CI_EST_RSS_KB': '99999999999999999999'}] rc=1 ran=['fake_default.always']
+    error: invalid SLIP_CI_EST_RSS_KB `99999999999999999999`: expected non-negative integer (KiB)
+    test: FAILED
+RFDONE
