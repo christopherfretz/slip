@@ -10,12 +10,13 @@
 use slip_digest::{
     Candidate, CandidateKind, Detail, Input, MarkedPart, Options, Output, ReadOnly, Relax,
     RelaxMissing, RelaxTables, SetElem, SetSiteData, SiteDecision, SiteKind, StringSiteData,
-    digest, digest_relaxed, encode_marked_content,
+    digest, digest_relaxed, encode_marked_content, encode_sel,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse, parse_with_tables};
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 use slip_model::relaxed::{frame_digest, relaxed_digest};
+use slip_model::wire::Encoder;
 
 fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
     Options {
@@ -190,6 +191,8 @@ fn unresolved_lookup_and_oper_lookups_splice_matches_across_set_change() {
     assert_ne!(u_pre.digest, u_post.digest, "strict digests must differ");
     assert_eq!(u_pre.relaxed, u_post.relaxed, "relaxed digests must match");
     assert_eq!(u_pre.frame, u_post.frame, "frame digests must match");
+    assert!(u_pre.name.contains("pat"), "RelaxedUnit::name must be populated: {:?}", u_pre.name);
+    assert_eq!(u_pre.name, u_post.name);
     assert_eq!(u_pre.sites.len(), 2, "UnresolvedLookup + oper_lookups");
     assert_eq!(u_post.sites.len(), 2);
     assert_eq!(u_pre.sites[0].kind, SiteKind::Set);
@@ -265,7 +268,6 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
     let rules = RuleTable::empty();
     let opts = default_opts(&rules, Detail::All);
     let elem_ty = Digest([0x42; 32]);
-    let marked = encode_marked_content(0, &elem_ty, &[MarkedPart::Marked(b"claim-1")]);
 
     // Use a real PpRecord from Kiln so string tables are genuinely present.
     let run_one = |src: &str| {
@@ -299,7 +301,6 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
         let mut p_opts = slip_kiln::ParseOptions::default();
         p_opts.written = true;
         p_opts.pp_record = true;
-        let marked_ref = &marked;
         let (_, out) =
             slip_kiln::parse_observer_with(&obs, slip_model::Phase::Verify, 0, p_opts, |unit| {
                 let tables = RelaxTables::from_unit(unit);
@@ -308,7 +309,9 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
                 let pred = |c: &Candidate<'_>| {
                     if c.kind == CandidateKind::StringLiteral && c.decayed {
                         SiteDecision::String(StringSiteData {
-                            marked_content: marked_ref.clone(),
+                            kind_tag: 0,
+                            elem_type_digest: elem_ty,
+                            parts: vec![MarkedPart::Marked(b"claim-1".to_vec())],
                             marks: vec![1],
                         })
                     } else {
@@ -425,6 +428,10 @@ fn site_byte_is_present_at_every_candidate_and_prevents_ambiguity() {
     );
 }
 
+fn counter_val(out: &Output, name: &str) -> u64 {
+    out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+}
+
 /// Kills mutation: "A step-4 input absent and not failing closed."
 /// Tests EVERY SINGLE ONE of the 4 recording inputs individually absent:
 /// `written_refs`, `pattern_nodes`, `spec_rows`, and `pp_record`.
@@ -442,16 +449,22 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
     let rules = RuleTable::empty();
     let opts = default_opts(&rules, Detail::All);
     let elem_ty = Digest([0x11; 32]);
-    let marked = encode_marked_content(0, &elem_ty, &[MarkedPart::Marked(b"c")]);
     let admit_everything = |c: &Candidate<'_>| {
         if c.kind.is_set() {
             SiteDecision::Set(SetSiteData::default())
         } else {
-            SiteDecision::String(StringSiteData { marked_content: marked.clone(), marks: vec![1] })
+            SiteDecision::String(StringSiteData {
+                kind_tag: 0,
+                elem_type_digest: elem_ty,
+                parts: vec![MarkedPart::Marked(b"c".to_vec())],
+                marks: vec![1],
+            })
         }
     };
 
-    // 1) written_refs absent -> no set site, named cause `relax/no-written-refs`, no_tables > 0.
+    // 1) written_refs, pattern_nodes, spec_rows individually absent -> no set site,
+    //    named cause in `out.relax_missing`, `digest.relax.no_tables > 0`, AND
+    //    the specific `digest.relax.no_tables.<cause>` counter > 0 (SF4)!
     let cases = [
         (
             RelaxTables {
@@ -462,6 +475,7 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
             },
             RelaxMissing::WrittenRefs,
             "relax/no-written-refs",
+            "digest.relax.no_tables.written_refs",
         ),
         (
             RelaxTables {
@@ -472,6 +486,7 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
             },
             RelaxMissing::PatternNodes,
             "relax/no-pattern-nodes",
+            "digest.relax.no_tables.pattern_nodes",
         ),
         (
             RelaxTables {
@@ -482,47 +497,38 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
             },
             RelaxMissing::SpecRows,
             "relax/no-spec-rows",
+            "digest.relax.no_tables.spec_rows",
         ),
     ];
 
-    for (tables, want_missing, want_name) in cases {
+    for (tables, want_missing, want_name, want_counter) in cases {
         assert_eq!(want_missing.name(), want_name);
+        assert_eq!(want_missing.counter_name(), want_counter);
         let out = with_snippet_parsed(src, true, |input, _| {
             digest_relaxed(input, &opts, &[], Relax::with_predicate(tables, &admit_everything))
         });
-        assert!(
-            out.relaxed.is_empty(),
-            "absent {want_name} must admit NO site (got {:?})",
-            out.relaxed
-        );
-        assert!(
-            out.relax_missing.contains(&want_missing),
-            "expected {want_missing:?} in {:?}",
-            out.relax_missing
-        );
-        let no_tables =
-            out.counters.iter().find(|c| c.name == "digest.relax.no_tables").map_or(0, |c| c.value);
-        assert!(no_tables > 0, "absent {want_name} must increment digest.relax.no_tables");
+        assert!(out.relaxed.is_empty(), "absent {want_name} must admit NO site");
+        assert!(out.relax_missing.contains(&want_missing), "missing {want_missing:?}");
+        assert!(counter_val(&out, "digest.relax.no_tables") > 0);
+        assert!(counter_val(&out, want_counter) > 0, "must surface {want_counter}");
     }
 
     // 4) pp_record absent while all set tables present -> string candidate
-    //    MUST NOT become a string site, named cause `relax/no-pp-record`!
+    //    MUST NOT become a string site, named cause `relax/no-pp-record` AND
+    //    `digest.relax.no_tables.pp_record > 0`!
     let out_no_pp = with_snippet_parsed(src, true, |input, _| {
         digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &admit_everything))
     });
     assert!(out_no_pp.relax_missing.contains(&RelaxMissing::PpRecord));
     assert_eq!(RelaxMissing::PpRecord.name(), "relax/no-pp-record");
+    assert_eq!(RelaxMissing::PpRecord.counter_name(), "digest.relax.no_tables.pp_record");
     for u in &out_no_pp.relaxed {
         for s in &u.sites {
             assert_ne!(s.kind, SiteKind::String, "absent pp_record must admit NO string site");
         }
     }
-    let no_tables = out_no_pp
-        .counters
-        .iter()
-        .find(|c| c.name == "digest.relax.no_tables")
-        .map_or(0, |c| c.value);
-    assert!(no_tables > 0, "absent pp_record must increment digest.relax.no_tables");
+    assert!(counter_val(&out_no_pp, "digest.relax.no_tables") > 0);
+    assert!(counter_val(&out_no_pp, "digest.relax.no_tables.pp_record") > 0);
 
     // 5) Snippet parsed with written_refs OFF -> RelaxTables reports written_ok == false.
     let files = [("main.cpp", src)];
@@ -555,4 +561,423 @@ fn detail_none_returns_no_relaxed_unit() {
         digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &admit))
     });
     assert!(out.relaxed.is_empty(), "Detail::None must return no RelaxedUnit");
+}
+
+// ---------------------------------------------------------------------------
+// MF3 (WP-187 FR1): one-to-one encoding below the top level (M2, M3, M4, M5)
+
+/// Kills **M2** (`own_spelling.rs:375`, the `0` byte before a non-site
+/// `Found`/`Oper` in `list'`, where a one-element strict set's count byte `1`
+/// equals the site byte `1`).
+#[test]
+fn m2_list_prime_zero_byte_before_non_site_fact() {
+    // A template signature with TWO `Fact::Found` entries in `list'`:
+    //   f(x) has a 1-element strict set (`void f(int);`) -> strict payload starts with count byte `1`!
+    //   g(x) has a 1-element set (`void g(int);`) and is admitted as a set site (byte `1`).
+    // Under M2 (dropping `lp.u8(0)` before non-site `f`), `list'` writes
+    // `[2, FACT_FOUND(1), 1, <ref(f)>, FACT_FOUND(1), 1]`, omitting the `0` byte
+    // whose absence collides with site byte `1`.
+    let src = r"
+        int f(int);
+        int g(int);
+        template <class T>
+        void h(T x, decltype(f(x))* a, decltype(g(x))* b);
+    ";
+    let rules = RuleTable::empty();
+    let opts = default_opts(&rules, Detail::All);
+    let (u, strict_stream, f_payload, g_payload) = with_snippet_parsed(src, true, |input, _| {
+        let seen = std::cell::Cell::new(0usize);
+        let f_bytes = std::cell::RefCell::new(Vec::new());
+        let g_bytes = std::cell::RefCell::new(Vec::new());
+        let pred = |c: &Candidate<'_>| {
+            if c.kind == CandidateKind::FactFound {
+                let n = seen.get();
+                seen.set(n + 1);
+                if n == 0 {
+                    *f_bytes.borrow_mut() = c.strict_payload.to_vec();
+                    return SiteDecision::NotSite;
+                }
+                *g_bytes.borrow_mut() = c.strict_payload.to_vec();
+                return SiteDecision::Set(SetSiteData::default());
+            }
+            SiteDecision::NotSite
+        };
+        let out = digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &pred));
+        assert_eq!(out.relaxed.len(), 1);
+        let u = out.relaxed[0].clone();
+        let traced = slip_digest::trace::trace(input, &opts, &[u.key]);
+        let trace = traced
+            .traces
+            .into_iter()
+            .find(|t| t.key == u.key && t.digest == u.digest)
+            .expect("trace unit");
+        (u, trace.stream, f_bytes.into_inner(), g_bytes.into_inner())
+    });
+
+    // Confirm `f`'s strict payload starts with count byte `1` (same byte as site byte `1`).
+    assert_eq!(f_payload.first().copied(), Some(1), "1-element set must start with count byte 1");
+
+    // Reconstruct the exact strict list tail `[count(2), FACT_FOUND, f_payload, FACT_FOUND, g_payload]`
+    // so we can slice off `stream'` cleanly.
+    let mut strict_list = Encoder::new();
+    strict_list.count(2).uv(1);
+    for &b in &f_payload {
+        strict_list.u8(b);
+    }
+    strict_list.uv(1);
+    for &b in &g_payload {
+        strict_list.u8(b);
+    }
+    let strict_list_bytes = strict_list.into_bytes();
+    assert!(
+        strict_stream.ends_with(&strict_list_bytes),
+        "strict stream must end with the unit's fact list"
+    );
+    let stream_prime = &strict_stream[..strict_stream.len() - strict_list_bytes.len()];
+
+    // Spec-correct `list'`: has byte `0` before non-site `f`, byte `1` at site `g`.
+    let mut good_lp = Encoder::new();
+    good_lp.count(2).uv(1).u8(0);
+    for &b in &f_payload {
+        good_lp.u8(b);
+    }
+    good_lp.uv(1).u8(1);
+    let sel = encode_sel(&[Vec::new()]);
+    assert_eq!(
+        u.relaxed,
+        relaxed_digest(stream_prime, good_lp.as_bytes(), &sel),
+        "relaxed digest must match spec list' with 0 byte before non-site Fact::Found"
+    );
+
+    // M2-mutated `list'`: drops byte `0` before non-site `f`.
+    let mut m2_lp = Encoder::new();
+    m2_lp.count(2).uv(1);
+    for &b in &f_payload {
+        m2_lp.u8(b);
+    }
+    m2_lp.uv(1).u8(1);
+    assert_ne!(
+        u.relaxed,
+        relaxed_digest(stream_prime, m2_lp.as_bytes(), &sel),
+        "dropping the 0 site byte before non-site Fact::Found (M2) must not match"
+    );
+}
+
+/// Kills **M3** (`own_spelling.rs:416` and `:425`, the undue-list `count(0)` for
+/// non-site `Fact::Found` and `Fact::Oper`).
+///
+/// Compares two inputs that have the exact same non-site empty `Found`/`Oper`
+/// fact alongside a site fact: one where the strict list is `!due` (undue list)
+/// and one where it is `due`, plus verifies against the M3-mutated encoding
+/// (missing `count(0)`).
+#[test]
+fn m3_undue_list_writes_count_zero_for_non_site_found_and_oper() {
+    let rules = RuleTable::empty();
+    let opts = default_opts(&rules, Detail::All);
+
+    // 1) Non-site `Fact::Found` (empty set) + site `Fact::Found` across `!due` vs `due`.
+    let undue_src = r"
+        template <class T>
+        void h(T x, decltype(f(x))* a, decltype(g(x))* b);
+    ";
+    let due_src = r"
+        int g(int);
+        template <class T>
+        void h(T x, decltype(f(x))* a, decltype(g(x))* b);
+    ";
+    let run_second_found = |src: &str| {
+        with_snippet_parsed(src, true, |input, _| {
+            let seen = std::cell::Cell::new(0usize);
+            let pred = |c: &Candidate<'_>| {
+                if c.kind == CandidateKind::FactFound {
+                    let n = seen.get();
+                    seen.set(n + 1);
+                    if n == 1 {
+                        return SiteDecision::Set(SetSiteData {
+                            sel_rows: vec![b"s".to_vec()],
+                            ..SetSiteData::default()
+                        });
+                    }
+                }
+                SiteDecision::NotSite
+            };
+            let out =
+                digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &pred));
+            assert_eq!(out.relaxed.len(), 1);
+            let u = out.relaxed[0].clone();
+            let traced = slip_digest::trace::trace(input, &opts, &[u.key]);
+            let trace = traced
+                .traces
+                .into_iter()
+                .find(|t| t.key == u.key && t.digest == u.digest)
+                .expect("trace");
+            (u, trace.stream)
+        })
+    };
+    let (u_undue, undue_stream) = run_second_found(undue_src);
+    let (u_due, _) = run_second_found(due_src);
+    assert_ne!(u_undue.digest, u_due.digest, "strict digests differ (!due vs due)");
+    // Under M3 (dropping `lp.count(0)` at own_spelling.rs:416), `u_undue` drops
+    // `count(0)` while `u_due` keeps `count(0)`, so these two diverge!
+    assert_eq!(
+        u_undue.relaxed, u_due.relaxed,
+        "undue list must write count(0) after byte 0 so !due and due match (kills M3)"
+    );
+    // Also verify directly against the M3-mutated `list'` bytes (without count(0)).
+    let mut m3_lp = Encoder::new();
+    m3_lp.count(2).uv(1).u8(0).uv(1).u8(1); // missing count(0) after first u8(0)
+    let sel = encode_sel(&[vec![b"s".to_vec()]]);
+    assert_ne!(
+        u_undue.relaxed,
+        relaxed_digest(&undue_stream, m3_lp.as_bytes(), &sel),
+        "undue list must not equal M3 encoding without count(0)"
+    );
+
+    // 2) Same check for `Fact::Oper` (`own_spelling.rs:425`): non-site empty `Oper` + site `Found`.
+    let undue_op = r"
+        template <class T>
+        auto h(T x) -> decltype((x + x), g(x));
+    ";
+    let due_op = r"
+        void g(int);
+        template <class T>
+        auto h(T x) -> decltype((x + x), g(x));
+    ";
+    let run_op_and_found = |src: &str| {
+        with_snippet_parsed(src, true, |input, _| {
+            let pred = |c: &Candidate<'_>| {
+                if c.kind == CandidateKind::FactFound {
+                    SiteDecision::Set(SetSiteData {
+                        sel_rows: vec![b"op".to_vec()],
+                        ..SetSiteData::default()
+                    })
+                } else {
+                    SiteDecision::NotSite
+                }
+            };
+            let out =
+                digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &pred));
+            assert_eq!(out.relaxed.len(), 1);
+            out.relaxed[0].clone()
+        })
+    };
+    let op_undue = run_op_and_found(undue_op);
+    let op_due = run_op_and_found(due_op);
+    assert_ne!(op_undue.digest, op_due.digest);
+    assert_eq!(
+        op_undue.relaxed, op_due.relaxed,
+        "undue Fact::Oper must write count(0) after byte 0 (kills M3 on Fact::Oper)"
+    );
+}
+
+/// Kills **M4** (`relax.rs:207`, the unmarked-stretch length prefix in
+/// `encode_marked_content`): two inputs that produce byte-identical encodings
+/// when the unmarked-stretch length prefix is dropped MUST yield distinct
+/// `relaxed` digests through `digest_relaxed` (and `encode_marked_content`).
+#[test]
+fn m4_marked_content_unmarked_stretch_is_length_prefixed() {
+    let elem_ty = Digest([0x55; 32]);
+    // Without the length prefix on `Unmarked`:
+    //   A: count(2), 0, b"a\x00b", 0, b"c"  -> [..., 2, 0, 'a', 0, 'b', 0, 'c']
+    //   B: count(2), 0, b"a",     0, b"b\x00c" -> [..., 2, 0, 'a', 0, 'b', 0, 'c']
+    // Exact byte collision under M4!
+    let parts_a =
+        vec![MarkedPart::Unmarked(b"a\x00b".to_vec()), MarkedPart::Unmarked(b"c".to_vec())];
+    let parts_b =
+        vec![MarkedPart::Unmarked(b"a".to_vec()), MarkedPart::Unmarked(b"b\x00c".to_vec())];
+    assert_ne!(
+        encode_marked_content(0, &elem_ty, &parts_a),
+        encode_marked_content(0, &elem_ty, &parts_b),
+        "Unmarked stretches must be length-prefixed (kills M4)"
+    );
+
+    // Same for `Marked` runs (`relax.rs:210`):
+    let m_a = vec![MarkedPart::Marked(b"a\x01b".to_vec()), MarkedPart::Marked(b"c".to_vec())];
+    let m_b = vec![MarkedPart::Marked(b"a".to_vec()), MarkedPart::Marked(b"b\x01c".to_vec())];
+    assert_ne!(
+        encode_marked_content(0, &elem_ty, &m_a),
+        encode_marked_content(0, &elem_ty, &m_b),
+        "Marked runs must be length-prefixed"
+    );
+
+    // Drive BOTH through `digest_relaxed` on a real C++ `StringLiteral` with a real PpRecord
+    // (also verifies SF2: `relax.rs` encodes `StringSiteData.parts` itself!).
+    let src = r#"
+        void sink(const char*);
+        void f() { sink("hello"); }
+    "#;
+    let rules = RuleTable::empty();
+    let opts = default_opts(&rules, Detail::All);
+    let root = std::env::var_os("SLIP_TEST_ROOT")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    let dir = root.join(format!("slip-wp187-m4-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let main_path = dir.join("main.cpp");
+    std::fs::write(&main_path, src).expect("write cpp");
+    let obs = slip_model::Observer {
+        id: Digest([4; 32]),
+        main: slip_model::FileRef {
+            path: main_path.to_str().unwrap().as_bytes().to_vec(),
+            size: src.len() as u64,
+            content: Digest([0; 32]),
+        },
+        command: slip_model::Command {
+            directory: dir.to_str().unwrap().as_bytes().to_vec(),
+            argv: vec![
+                b"clang++".to_vec(),
+                b"-std=c++20".to_vec(),
+                b"-c".to_vec(),
+                main_path.to_str().unwrap().as_bytes().to_vec(),
+            ],
+            env: Vec::new(),
+        },
+        language: slip_model::Language::Cxx,
+        cost_hint: src.len() as u64,
+        origins: vec![slip_model::Origin { configuration: 0, entry: 0 }],
+    };
+    let mut p_opts = slip_kiln::ParseOptions::default();
+    p_opts.written = true;
+    p_opts.pp_record = true;
+    let (_, res) =
+        slip_kiln::parse_observer_with(&obs, slip_model::Phase::Verify, 0, p_opts, |unit| {
+            let tables = RelaxTables::from_unit(unit);
+            slip_digest::map::with_input(unit, &|p| p.to_vec(), |input| {
+                let run_with = |parts: Vec<MarkedPart>| {
+                    let pred = |c: &Candidate<'_>| {
+                        if c.kind == CandidateKind::StringLiteral && c.decayed {
+                            SiteDecision::String(StringSiteData {
+                                kind_tag: 0,
+                                elem_type_digest: elem_ty,
+                                parts: parts.clone(),
+                                marks: vec![1],
+                            })
+                        } else {
+                            SiteDecision::NotSite
+                        }
+                    };
+                    digest_relaxed(input, &opts, &[], Relax::with_predicate(tables, &pred))
+                };
+                (run_with(parts_a.clone()), run_with(parts_b.clone()))
+            })
+            .expect("with_input")
+        })
+        .expect("parse");
+    let _ = std::fs::remove_file(&main_path);
+    let _ = std::fs::remove_dir(&dir);
+    let (out_a, out_b) = res.expect("walked");
+    assert_eq!(out_a.relaxed.len(), 1);
+    assert_eq!(out_b.relaxed.len(), 1);
+    assert_ne!(
+        out_a.relaxed[0].relaxed, out_b.relaxed[0].relaxed,
+        "different Unmarked stretch boundaries must give different relaxed digests (kills M4)"
+    );
+}
+
+/// Kills **M5** (`relax.rs:226`, the per-site row count in `encode_sel`):
+/// two 2-site runs with `(1, 2)` vs `(2, 1)` selection rows produce identical
+/// `sel` bytes if the per-site count is dropped, and MUST have distinct
+/// `relaxed` digests (with equal `frame`).
+#[test]
+fn m5_sel_encodes_per_site_row_count() {
+    let rows_a = vec![vec![b"r1".to_vec()], vec![b"r2".to_vec(), b"r3".to_vec()]];
+    let rows_b = vec![vec![b"r1".to_vec(), b"r2".to_vec()], vec![b"r3".to_vec()]];
+    assert_ne!(
+        encode_sel(&rows_a),
+        encode_sel(&rows_b),
+        "sel must prefix each site's row count (kills M5)"
+    );
+
+    // Drive BOTH through `digest_relaxed` on a real 2-site C++ template.
+    let src = r"
+        void f(int);
+        void g(int);
+        template <class T>
+        void pat(T x) {
+            f(x);
+            g(x);
+        }
+    ";
+    let rules = RuleTable::empty();
+    let opts = default_opts(&rules, Detail::All);
+    let run = |per_site: &[Vec<Vec<u8>>]| {
+        with_snippet_parsed(src, true, |input, _| {
+            let idx = std::cell::Cell::new(0usize);
+            let pred = |c: &Candidate<'_>| {
+                if c.kind == CandidateKind::UnresolvedLookup {
+                    let i = idx.get();
+                    idx.set(i + 1);
+                    return SiteDecision::Set(SetSiteData {
+                        sel_rows: per_site[i].clone(),
+                        ..SetSiteData::default()
+                    });
+                }
+                SiteDecision::NotSite
+            };
+            let out =
+                digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &pred));
+            assert_eq!(out.relaxed.len(), 1);
+            assert_eq!(out.relaxed[0].sites.len(), 2);
+            out.relaxed[0].clone()
+        })
+    };
+    let u_a = run(&rows_a);
+    let u_b = run(&rows_b);
+    assert_eq!(u_a.frame, u_b.frame, "frames are identical");
+    assert_ne!(
+        u_a.relaxed, u_b.relaxed,
+        "(1, 2) vs (2, 1) per-site selection rows must give different relaxed digests (kills M5)"
+    );
+}
+
+/// SF3: `RelaxTables::from_unit` reads real Kiln `Unit` parse flags for all
+/// combinations of `written` and `pp_record`.
+#[test]
+fn relax_tables_from_unit_checks_written_and_pp_record() {
+    let src = "template <class T> void pat(T x) { f(x); }\n";
+    let root = std::env::var_os("SLIP_TEST_ROOT")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    let dir = root.join(format!("slip-wp187-from-unit-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let main_path = dir.join("main.cpp");
+    std::fs::write(&main_path, src).expect("write cpp");
+    let obs = slip_model::Observer {
+        id: Digest([9; 32]),
+        main: slip_model::FileRef {
+            path: main_path.to_str().unwrap().as_bytes().to_vec(),
+            size: src.len() as u64,
+            content: Digest([0; 32]),
+        },
+        command: slip_model::Command {
+            directory: dir.to_str().unwrap().as_bytes().to_vec(),
+            argv: vec![
+                b"clang++".to_vec(),
+                b"-std=c++20".to_vec(),
+                b"-c".to_vec(),
+                main_path.to_str().unwrap().as_bytes().to_vec(),
+            ],
+            env: Vec::new(),
+        },
+        language: slip_model::Language::Cxx,
+        cost_hint: src.len() as u64,
+        origins: vec![slip_model::Origin { configuration: 0, entry: 0 }],
+    };
+
+    for (written, pp_record) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut p_opts = slip_kiln::ParseOptions::default();
+        p_opts.written = written;
+        p_opts.pp_record = pp_record;
+        let (_, flags) =
+            slip_kiln::parse_observer_with(&obs, slip_model::Phase::Verify, 0, p_opts, |unit| {
+                let t = RelaxTables::from_unit(unit);
+                (t.written_refs, t.pattern_nodes, t.spec_rows, t.has_string_tables())
+            })
+            .expect("parse");
+        let (wr, pn, sr, pp) = flags.expect("unit");
+        assert_eq!(wr, written, "written={written} pp_record={pp_record}");
+        assert_eq!(pn, written, "written={written} pp_record={pp_record}");
+        assert_eq!(sr, written, "written={written} pp_record={pp_record}");
+        assert_eq!(pp, pp_record, "written={written} pp_record={pp_record}");
+    }
+    let _ = std::fs::remove_file(&main_path);
+    let _ = std::fs::remove_dir(&dir);
 }

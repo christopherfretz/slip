@@ -1208,8 +1208,10 @@ equal, and every site passes, then the pair is an **accepted difference**
 recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
 finding is emitted). A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted with a used namespace rule in this
-observer and every differing element outside `created` having `scoped == 2` or
-(`scoped == 1` with `hider` true in the lacking image); or it is a string site
+observer, each side's `payload` matching `payload_digest(count ‖ sorted,
+unique elems.ref_bytes)`, and every differing element carrying a mapped key
+outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
+true in the lacking image); or it is a string site
 accepted with a namespace rule in the declaration, equal non-empty `marks`, and
 every claim holding in both parses of this observer. If every site passes yet
 no site's strict payloads differ, the strict digests could not have differed

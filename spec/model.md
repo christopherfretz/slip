@@ -619,8 +619,7 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 30 and
-38 to 41 are not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
+reader knows: a file with one is `UnknownSection`. Id 30 is not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154, and 42 by WP-187, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
@@ -1439,8 +1438,7 @@ differ); finally, every string in `strings` is referenced by some entry's
 
 ### 8.11 The `relaxed` section
 
-Section 42 of a verify shard (`relaxed`, WP-187; ids 38 to 41 are unassigned
-on this branch): present when `phase` is `verify`, `status` is `ok`, `verdict`
+Section 42 of a verify shard (`relaxed`, WP-187): present when `phase` is `verify`, `status` is `ok`, `verdict`
 is `verified` or `mismatch`, and step 2r (`verify.md` §4) accepted at least one
 pair. Absent otherwise.
 

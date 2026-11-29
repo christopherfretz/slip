@@ -288,27 +288,32 @@ pub fn verify_caching<S: BuildHasher>(
     Ok(post.finish(&mut shard, v))
 }
 
-/// Step 1 (§5.2): the post-image parsed and walked under the declared
-/// rules, with the read-only files decided from each buffer's real path
-/// (`Input::subject_path` maps the real path, never the path as the front
-/// end spells it; `spec/verify.md` §2.1), and the lookups for L1.
-///
-/// §9.1: the shard has `binding`, whatever the parse's outcome and the
-/// rule table (a `failed` one would be the coordinator's, which has none;
-/// WP-114 removed §9.3's exception for a tree image and no rule); under a
-/// rule table that is not empty the walk counts the rule use.
 /// Whether `declared` contains at least one namespace rule (`m4-trusted-base-gaps.md` §5.1).
 pub(crate) fn has_namespace_rule(declared: &Declared) -> bool {
     declared.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace)
 }
 
+/// Whether relaxed-pair recording and walking are active for `declared`:
+/// requires BOTH a relaxed site kind enabled in production
+/// ([`Relax::any_site_enabled`]) AND at least one namespace rule in `declared`.
+fn relaxed_active(declared: &Declared) -> bool {
+    Relax::any_site_enabled() && has_namespace_rule(declared)
+}
+
 /// Parse options for step 4 (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7;
 /// WP-187 deliverable 4): written references (with pattern nodes and specialisation
-/// rows) and the preprocessing record are enabled whenever `declared` has a
-/// namespace rule, and off otherwise.
+/// rows) and the preprocessing record are enabled whenever a relaxed site kind is
+/// on and `declared` has a namespace rule, and off otherwise.
 pub fn step4_parse_options(declared: &Declared) -> ParseOptions<'static> {
+    step4_parse_options_for(declared, Relax::any_site_enabled())
+}
+
+/// [`step4_parse_options`] with `sites_enabled` supplied explicitly (used by
+/// tests to verify the enabled path while no site kind is switched on in
+/// production).
+pub fn step4_parse_options_for(declared: &Declared, sites_enabled: bool) -> ParseOptions<'static> {
     let mut opts = ParseOptions::default();
-    if has_namespace_rule(declared) {
+    if sites_enabled && has_namespace_rule(declared) {
         opts.written = true;
         opts.pp_record = true;
     }
@@ -328,6 +333,15 @@ fn namespace_rule_used(declared: &Declared, uses: &[Use]) -> bool {
     })
 }
 
+/// Step 1 (§5.2): the post-image parsed and walked under the declared
+/// rules, with the read-only files decided from each buffer's real path
+/// (`Input::subject_path` maps the real path, never the path as the front
+/// end spells it; `spec/verify.md` §2.1), and the lookups for L1.
+///
+/// §9.1: the shard has `binding`, whatever the parse's outcome and the
+/// rule table (a `failed` one would be the coordinator's, which has none;
+/// WP-114 removed §9.3's exception for a tree image and no rule); under a
+/// rule table that is not empty the walk counts the rule use.
 fn post_walk(
     params: &Params,
     observer: &Observer,
@@ -338,8 +352,8 @@ fn post_walk(
     let kept = params.declared.kept();
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
-    let has_ns = has_namespace_rule(&params.declared);
-    if !has_ns {
+    let relax_on = relaxed_active(&params.declared);
+    if !relax_on {
         return params
             .image
             .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
@@ -504,7 +518,7 @@ fn overlay_walk<'o>(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let limit = params.image.loading_limit();
-    let has_ns = has_namespace_rule(&params.declared);
+    let relax_on = relaxed_active(&params.declared);
     let mut parses = 0usize;
     loop {
         parses += 1;
@@ -512,8 +526,8 @@ fn overlay_walk<'o>(
         let l = &loaded;
         let mut options = l.parse_options();
         options.lookups = true;
-        options.written |= has_ns;
-        options.pp_record |= has_ns;
+        options.written |= relax_on;
+        options.pp_record |= relax_on;
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -526,7 +540,7 @@ fn overlay_walk<'o>(
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (read, missing, None);
                 }
-                let tables = has_ns.then(|| RelaxTables::from_unit(unit));
+                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -738,8 +752,8 @@ fn pre_image(
         names: false,
         rule_use: false,
     };
-    let has_ns = has_namespace_rule(&params.declared);
-    let (pre_shard, parsed): (Shard, Option<PreParse>) = if has_ns {
+    let relax_on = relaxed_active(&params.declared);
+    let (pre_shard, parsed): (Shard, Option<PreParse>) = if relax_on {
         let parse_opts = step4_parse_options(&params.declared);
         let (shard, ran) = params.image.parse_unit(
             observer,

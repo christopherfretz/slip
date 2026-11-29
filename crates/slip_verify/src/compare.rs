@@ -16,6 +16,7 @@ use slip_model::digests::{
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
@@ -866,8 +867,9 @@ fn find_relaxed(
 
 /// Checks §3.3 condition 2 for elements present in `has` and absent in `lacks`
 /// (each list sorted by `ref_bytes` or searched). Every differing element must
-/// not be in `created`, and must have `scoped == 2` or (`scoped == 1` with
-/// `lacks_hider` true).
+/// carry a mapped key outside `created`, and must have `scoped == 2` or
+/// (`scoped == 1` with `lacks_hider` true). A keyless differing element (`None`)
+/// refuses.
 fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],
@@ -878,7 +880,10 @@ fn differing_elems_pass(
         if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
             continue;
         }
-        if e.key.is_some_and(|k| created.binary_search(&k).is_ok()) {
+        let Some(k) = e.key else {
+            return false;
+        };
+        if created.binary_search(&k).is_ok() {
             return false;
         }
         let ok = e.scoped == 2 || (e.scoped == 1 && lacks_hider);
@@ -887,6 +892,18 @@ fn differing_elems_pass(
         }
     }
     true
+}
+
+/// Clips `s` to at most `REASON_MAX` (4096) bytes at a UTF-8 character boundary.
+fn clip_name(s: &str) -> String {
+    if s.len() <= REASON_MAX {
+        return s.to_owned();
+    }
+    let mut end = REASON_MAX;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
 }
 
 /// Evaluates whether one pair of sites `(pre_s, post_s)` passes step 2r
@@ -911,6 +928,12 @@ fn site_passes(
                 return None;
             }
             if !cx.has_namespace_rule || !cx.namespace_rule_used {
+                return None;
+            }
+            // Bind each side's `elems` to its strict `payload` digest (SF1).
+            if set_payload_digest_checked(&pre_s.elems) != Some(pre_s.payload)
+                || set_payload_digest_checked(&post_s.elems) != Some(post_s.payload)
+            {
                 return None;
             }
             if !differing_elems_pass(
@@ -944,11 +967,13 @@ fn site_passes(
 
 /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
 /// with differing strict digests in `pk` and `qk`.
+#[allow(clippy::too_many_arguments)]
 fn try_step_2r(
     key: Digest,
     pk: &[Occ<'_>],
     qk: &[Occ<'_>],
     diffs: (&[Digest], &[Digest]),
+    alt_keys: &[Digest],
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
@@ -959,6 +984,10 @@ fn try_step_2r(
         return Ok(None);
     }
     if pk[0].class != qk[0].class {
+        return Ok(None);
+    }
+    // Neither image may have an alternate for `k` (`spec/verify.md` §4 step 2r).
+    if alt_keys.binary_search(&key).is_ok() {
         return Ok(None);
     }
     let class = pk[0].class;
@@ -998,6 +1027,8 @@ fn try_step_2r(
         return Err(CompareError::RelaxedNoSiteDiff { class, key, file });
     }
     let pattern = pattern_digest(class, &key, &post_u.frame, &set_payloads);
+    let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
+    let name = clip_name(raw_name);
     stats.accepted += 1;
     if !changed.is_empty() {
         stats.patterns += 1;
@@ -1013,12 +1044,26 @@ fn try_step_2r(
         changed,
         strings,
         file,
-        name: String::new(),
+        name,
     }))
+}
+
+/// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`),
+/// used by step 2r's "neither image has an alternate for k" check.
+fn alternate_keys(alternates: &[Alternate]) -> Vec<Digest> {
+    let mut keys: Vec<Digest> = Vec::with_capacity(alternates.len() * 2);
+    for alt in alternates {
+        keys.push(alt.written_key);
+        keys.push(alt.alt_key);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
 }
 
 /// [`compare_groups`] with both step 1a alternates (WP-143) and optional
 /// step 2r relaxed-pair comparison (`spec/verify.md` §4; WP-187).
+#[allow(clippy::too_many_lines, reason = "§4 steps 1, 2, 2r, 3, and 4 over D and V")]
 pub fn compare_groups_full(
     pre: &[&Group],
     post: &[&Group],
@@ -1029,6 +1074,7 @@ pub fn compare_groups_full(
     check_groups(pre, false)?;
     check_groups(post, true)?;
     let (before, after) = multisets(pre, post, alternates);
+    let alt_keys = alternate_keys(alternates);
     let mut findings = Vec::new();
     let mut used = Vec::new();
     let mut accepted = Vec::new();
@@ -1104,7 +1150,16 @@ pub fn compare_groups_full(
                 && !is_step4
                 && let Some(cx) = relaxed
             {
-                match try_step_2r(key, pk, qk, (&r, &a), cx, exemptions, &mut relaxed_stats) {
+                match try_step_2r(
+                    key,
+                    pk,
+                    qk,
+                    (&r, &a),
+                    &alt_keys,
+                    cx,
+                    exemptions,
+                    &mut relaxed_stats,
+                ) {
                     Ok(Some(acc)) => {
                         accepted.push(acc);
                         return;
@@ -1127,6 +1182,7 @@ pub fn compare_groups_full(
     let (only_pre, only_post) = compare_derived(
         &derived,
         &step4,
+        &alt_keys,
         exemptions,
         relaxed,
         &mut findings,
@@ -1152,9 +1208,11 @@ pub fn compare_groups_full(
 }
 
 /// §4 step 3 and step 2r over the derived multiset `V`.
+#[allow(clippy::too_many_arguments)]
 fn compare_derived(
     derived: &[(Digest, &[Occ<'_>], &[Occ<'_>])],
     step4: &[Digest],
+    alt_keys: &[Digest],
     exemptions: &Exemptions,
     relaxed: Option<&RelaxedContext<'_>>,
     findings: &mut Vec<Finding>,
@@ -1174,7 +1232,7 @@ fn compare_derived(
             (false, false) => {
                 if let Some(cx) = relaxed
                     && let Some(acc) =
-                        try_step_2r(key, pk, qk, (&r, &a), cx, exemptions, relaxed_stats)?
+                        try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
                 {
                     accepted.push(acc);
                     continue;

@@ -41,6 +41,23 @@ pub enum RelaxMissing {
 }
 
 impl RelaxMissing {
+    /// All four missing-input causes, in index order.
+    pub const ALL: [RelaxMissing; 4] = [
+        RelaxMissing::WrittenRefs,
+        RelaxMissing::PatternNodes,
+        RelaxMissing::SpecRows,
+        RelaxMissing::PpRecord,
+    ];
+
+    const fn index(self) -> usize {
+        match self {
+            RelaxMissing::WrittenRefs => 0,
+            RelaxMissing::PatternNodes => 1,
+            RelaxMissing::SpecRows => 2,
+            RelaxMissing::PpRecord => 3,
+        }
+    }
+
     /// Canonical cause name.
     pub const fn name(self) -> &'static str {
         match self {
@@ -48,6 +65,17 @@ impl RelaxMissing {
             RelaxMissing::PatternNodes => "relax/no-pattern-nodes",
             RelaxMissing::SpecRows => "relax/no-spec-rows",
             RelaxMissing::PpRecord => "relax/no-pp-record",
+        }
+    }
+
+    /// Shard counter name for candidates kept strict due to this absent input
+    /// (`spec/digest.md` §12).
+    pub const fn counter_name(self) -> &'static str {
+        match self {
+            RelaxMissing::WrittenRefs => "digest.relax.no_tables.written_refs",
+            RelaxMissing::PatternNodes => "digest.relax.no_tables.pattern_nodes",
+            RelaxMissing::SpecRows => "digest.relax.no_tables.spec_rows",
+            RelaxMissing::PpRecord => "digest.relax.no_tables.pp_record",
         }
     }
 }
@@ -69,13 +97,31 @@ pub struct RelaxTables<'a> {
 impl<'a> RelaxTables<'a> {
     /// Reads the recording-input status from a parsed Kiln [`slip_kiln::Unit`].
     pub fn from_unit(unit: &'a slip_kiln::Unit<'_>) -> RelaxTables<'a> {
-        let wr = &unit.ast().written_refs;
+        Self::from_written_refs(&unit.ast().written_refs, unit.pp_record())
+    }
+
+    /// Builds [`RelaxTables`] from Kiln's [`WrittenRefs`] and optional [`PpRecord`].
+    ///
+    /// In Kiln at the pinned revision, `entries` (written references),
+    /// `spec_nodes` (pattern nodes), and `specs` (per-specialisation rows) are
+    /// all gated by the single `WrittenRefs::is_on()` switch and share
+    /// `WrittenRefs::unrecorded()`; Kiln exposes no separate recording switch
+    /// for pattern nodes or specialisation rows (`has_pattern_nodes()` and
+    /// `spec_len()` report non-emptiness, which is legitimately false/0 for
+    /// units with no templates or no instantiations). All four fields remain
+    /// distinct on [`RelaxTables`] so each missing cause is checked and
+    /// surfaced independently through [`RelaxMissing`] and
+    /// `digest.relax.no_tables.<cause>`.
+    pub fn from_written_refs(
+        wr: &slip_kiln::kiln::ast::written_refs::WrittenRefs,
+        pp_record: Option<&'a PpRecord>,
+    ) -> RelaxTables<'a> {
         let written_ok = wr.is_on() && wr.unrecorded().is_empty();
         RelaxTables {
             written_refs: written_ok,
             pattern_nodes: written_ok,
             spec_rows: written_ok,
-            pp_record: unit.pp_record(),
+            pp_record,
         }
     }
 
@@ -183,12 +229,12 @@ pub struct SetSiteData {
 }
 
 /// One part of a string site's marked content (`m4-trusted-base-gaps.md` §4.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MarkedPart<'a> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkedPart {
     /// Unmarked stretch of tokens (`uv 0, uv len, bytes`).
-    Unmarked(&'a [u8]),
+    Unmarked(Vec<u8>),
     /// Marked run (`uv 1, uv len, payload`).
-    Marked(&'a [u8]),
+    Marked(Vec<u8>),
 }
 
 /// Encodes the marked content that follows byte `2` for a string site
@@ -197,12 +243,12 @@ pub enum MarkedPart<'a> {
 pub fn encode_marked_content(
     kind_tag: u64,
     elem_type_digest: &Digest,
-    parts: &[MarkedPart<'_>],
+    parts: &[MarkedPart],
 ) -> Vec<u8> {
     let mut e = Encoder::new();
     e.uv(kind_tag).digest(elem_type_digest).count(parts.len());
     for part in parts {
-        match *part {
+        match part {
             MarkedPart::Unmarked(b) => {
                 e.uv(0).bytes(b);
             }
@@ -232,10 +278,18 @@ pub fn encode_sel(per_site_rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
 }
 
 /// Per-string-site data returned by a site predicate.
+///
+/// The predicate supplies structured content; [`relax.rs`](self) encodes it
+/// through [`encode_marked_content`] when framing `stream'`, rather than
+/// trusting each predicate to frame its own bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringSiteData {
-    /// Bytes encoded by [`encode_marked_content`], written immediately after byte `2`.
-    pub marked_content: Vec<u8>,
+    /// String literal kind tag (`tag StringKind`).
+    pub kind_tag: u64,
+    /// Element type digest (no array bound).
+    pub elem_type_digest: Digest,
+    /// Unmarked stretches and marked runs, in order.
+    pub parts: Vec<MarkedPart>,
     /// Claim indices of the markers, in order.
     pub marks: Vec<u64>,
 }
@@ -278,6 +332,17 @@ impl std::fmt::Debug for Relax<'_> {
 }
 
 impl<'a> Relax<'a> {
+    /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
+    /// production `slip verify` (`docs/wp/WP-187.md`).
+    ///
+    /// `false` in WP-187 so production verify jobs do not pay for `written` /
+    /// `pp_record` parsing, `RelaxTables` construction, or `digest_relaxed`
+    /// while no site kind is enabled (and cannot emit spurious
+    /// `digest.relax.no_tables` counters).
+    pub const fn any_site_enabled() -> bool {
+        false
+    }
+
     /// Production configuration: checks recording tables, but no site kind is
     /// switched on (every candidate gets byte `0`).
     pub const fn production(tables: RelaxTables<'a>) -> Relax<'a> {
@@ -288,7 +353,8 @@ impl<'a> Relax<'a> {
     /// `predicate`. Still enforces recording-table fail-closed checks: if the
     /// required table for a candidate's kind is absent, the predicate is NOT
     /// allowed to admit a site (the candidate stays strict with byte `0` and
-    /// `digest.relax.no_tables` is incremented).
+    /// `digest.relax.no_tables` plus `digest.relax.no_tables.<cause>` are
+    /// incremented).
     #[doc(hidden)]
     pub fn with_predicate(tables: RelaxTables<'a>, predicate: SitePredicate<'a>) -> Relax<'a> {
         Relax { tables, predicate: Some(predicate) }
@@ -302,6 +368,7 @@ pub(crate) struct RelaxState<'a> {
     pub sites_strings: u64,
     pub sites_not_admitted: u64,
     pub no_tables: u64,
+    pub no_tables_by_cause: [u64; 4],
     pub missing: BTreeSet<RelaxMissing>,
 }
 
@@ -320,6 +387,7 @@ impl<'a> RelaxState<'a> {
             sites_strings: 0,
             sites_not_admitted: 0,
             no_tables: 0,
+            no_tables_by_cause: [0; 4],
             missing,
         }
     }
@@ -339,6 +407,12 @@ impl<'a> RelaxState<'a> {
                 out.push(slip_model::Counter { name: name.to_owned(), value });
             }
         }
+        for m in RelaxMissing::ALL {
+            let value = self.no_tables_by_cause[m.index()];
+            if value > 0 {
+                out.push(slip_model::Counter { name: m.counter_name().to_owned(), value });
+            }
+        }
     }
 }
 
@@ -347,7 +421,7 @@ impl<'a> RelaxState<'a> {
 enum EditKind {
     Strict,
     Set,
-    String(Vec<u8>),
+    String { kind_tag: u64, elem_type_digest: Digest, parts: Vec<MarkedPart> },
 }
 
 #[derive(Clone, Debug)]
@@ -421,13 +495,18 @@ impl UnitRelax {
         if !self.has_stream_site && !self.has_list_site {
             return None;
         }
-        debug_assert!(!self.sites.is_empty());
+        assert!(!self.sites.is_empty(), "relaxed unit marked with a site has no site records");
         let stream_end = self.stream_end.unwrap_or(strict_bytes.len());
+        assert!(
+            stream_end <= strict_bytes.len(),
+            "relaxed stream_end out of bounds: stream_end={stream_end} len={}",
+            strict_bytes.len()
+        );
         let strict = &strict_bytes[..stream_end];
         let mut stream_prime = Vec::with_capacity(strict.len() + self.edits.len());
         let mut cursor = 0usize;
         for edit in &self.edits {
-            debug_assert!(
+            assert!(
                 edit.start >= cursor && edit.end >= edit.start && edit.end <= stream_end,
                 "relaxed splice out of order: cursor={cursor} start={} end={} stream_end={stream_end}",
                 edit.start,
@@ -442,9 +521,10 @@ impl UnitRelax {
                 EditKind::Set => {
                     stream_prime.push(1);
                 }
-                EditKind::String(marked) => {
+                EditKind::String { kind_tag, elem_type_digest, parts } => {
                     stream_prime.push(2);
-                    stream_prime.extend_from_slice(marked);
+                    let marked = encode_marked_content(*kind_tag, elem_type_digest, parts);
+                    stream_prime.extend_from_slice(&marked);
                 }
             }
             cursor = edit.end;
@@ -515,6 +595,7 @@ impl Walk<'_> {
         if kind.is_set() && !state.config.tables.has_set_tables() {
             state.no_tables += 1;
             for m in state.config.tables.missing_for_sets() {
+                state.no_tables_by_cause[m.index()] += 1;
                 state.missing.insert(m);
             }
             return SiteDecision::NotSite;
@@ -522,6 +603,7 @@ impl Walk<'_> {
         if kind.is_string() && !state.config.tables.has_string_tables() {
             state.no_tables += 1;
             if let Some(m) = state.config.tables.missing_for_strings() {
+                state.no_tables_by_cause[m.index()] += 1;
                 state.missing.insert(m);
             }
             return SiteDecision::NotSite;
@@ -575,10 +657,10 @@ impl Walk<'_> {
         }
         let strict_payload = &s.as_bytes()[start..end];
         let decision = self.eval_candidate(kind, expr, false, strict_payload);
-        let payload = payload_digest(strict_payload);
-        let Some(ur) = &mut self.unit.relax else { return };
         match decision {
             SiteDecision::Set(data) => {
+                let payload = payload_digest(strict_payload);
+                let Some(ur) = &mut self.unit.relax else { return };
                 ur.has_stream_site = true;
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Set });
                 ur.sites.push(RelaxedSite {
@@ -593,6 +675,7 @@ impl Walk<'_> {
                 ur.set_sels.push(data.sel_rows);
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::String(_) => {
+                let Some(ur) = &mut self.unit.relax else { return };
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Strict });
             }
         }
@@ -615,15 +698,19 @@ impl Walk<'_> {
         let can_decay = decayed && self.by_value == 0;
         let decision =
             self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload);
-        let payload = payload_digest(strict_payload);
-        let Some(ur) = &mut self.unit.relax else { return };
         match decision {
             SiteDecision::String(data) => {
+                let payload = payload_digest(strict_payload);
+                let Some(ur) = &mut self.unit.relax else { return };
                 ur.has_stream_site = true;
                 ur.edits.push(StreamEdit {
                     start,
                     end,
-                    kind: EditKind::String(data.marked_content),
+                    kind: EditKind::String {
+                        kind_tag: data.kind_tag,
+                        elem_type_digest: data.elem_type_digest,
+                        parts: data.parts,
+                    },
                 });
                 ur.sites.push(RelaxedSite {
                     kind: SiteKind::String,
@@ -636,6 +723,7 @@ impl Walk<'_> {
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
+                let Some(ur) = &mut self.unit.relax else { return };
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Strict });
             }
         }
@@ -656,10 +744,10 @@ impl Walk<'_> {
             return false;
         }
         let decision = self.eval_candidate(kind, expr, false, strict_payload);
-        let payload = payload_digest(strict_payload);
-        let Some(ur) = &mut self.unit.relax else { return false };
         match decision {
             SiteDecision::Set(data) => {
+                let payload = payload_digest(strict_payload);
+                let Some(ur) = &mut self.unit.relax else { return false };
                 ur.sites.push(RelaxedSite {
                     kind: SiteKind::Set,
                     payload,
@@ -674,5 +762,81 @@ impl Walk<'_> {
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::String(_) => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_kiln::kiln::ast::written_refs::{Unrecorded, WrittenRefs};
+
+    fn dummy_site() -> RelaxedSite {
+        RelaxedSite {
+            kind: SiteKind::Set,
+            payload: Digest([0; 32]),
+            keep: false,
+            rows: 0,
+            hider: false,
+            elems: Vec::new(),
+            marks: Vec::new(),
+        }
+    }
+
+    /// Kills M12 (`unrecorded()` ignored in `RelaxTables::from_written_refs`).
+    #[test]
+    fn from_written_refs_fails_closed_when_unrecorded_non_empty() {
+        let mut wr = WrittenRefs::default();
+        assert!(!RelaxTables::from_written_refs(&wr, None).has_set_tables());
+
+        wr.set_on(true);
+        let on = RelaxTables::from_written_refs(&wr, None);
+        assert!(on.written_refs && on.pattern_nodes && on.spec_rows && on.has_set_tables());
+        assert!(!on.has_string_tables());
+
+        wr.note_unrecorded(Unrecorded::Prefix { files: 1 });
+        let partial = RelaxTables::from_written_refs(&wr, None);
+        assert!(!partial.written_refs, "unrecorded prefix must fail closed on written_refs");
+        assert!(!partial.pattern_nodes, "unrecorded prefix must fail closed on pattern_nodes");
+        assert!(!partial.spec_rows, "unrecorded prefix must fail closed on spec_rows");
+        assert!(!partial.has_set_tables());
+        assert_eq!(
+            partial.missing_for_sets(),
+            vec![RelaxMissing::WrittenRefs, RelaxMissing::PatternNodes, RelaxMissing::SpecRows]
+        );
+    }
+
+    /// Kills N1: `UnitRelax::finish` enforces edit order in release builds, not `debug_assert`.
+    #[test]
+    #[should_panic(expected = "relaxed splice out of order")]
+    fn finish_panics_on_overlapping_edits() {
+        let mut ur = UnitRelax::new(1);
+        ur.has_stream_site = true;
+        ur.sites.push(dummy_site());
+        ur.set_sels.push(Vec::new());
+        ur.edits.push(StreamEdit { start: 2, end: 5, kind: EditKind::Set });
+        ur.edits.push(StreamEdit { start: 4, end: 6, kind: EditKind::Strict });
+        let _ = ur.finish(b"0123456789");
+    }
+
+    #[test]
+    #[should_panic(expected = "relaxed splice out of order")]
+    fn finish_panics_on_inverted_edit() {
+        let mut ur = UnitRelax::new(1);
+        ur.has_stream_site = true;
+        ur.sites.push(dummy_site());
+        ur.set_sels.push(Vec::new());
+        ur.edits.push(StreamEdit { start: 5, end: 3, kind: EditKind::Set });
+        let _ = ur.finish(b"0123456789");
+    }
+
+    #[test]
+    #[should_panic(expected = "relaxed splice out of order")]
+    fn finish_panics_on_out_of_bounds_edit() {
+        let mut ur = UnitRelax::new(1);
+        ur.has_stream_site = true;
+        ur.sites.push(dummy_site());
+        ur.set_sels.push(Vec::new());
+        ur.edits.push(StreamEdit { start: 2, end: 20, kind: EditKind::Set });
+        let _ = ur.finish(b"0123456789");
     }
 }

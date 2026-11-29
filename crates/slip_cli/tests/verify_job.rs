@@ -4946,20 +4946,15 @@ fn wp136_pre_image_unmarked_invalid_reaches_report() {
     );
 }
 
-// WP-187: step-4 recording options follow the presence of a namespace rule,
-// and in production (all site predicates false) no relaxed section or
-// relaxed counters are emitted and verdicts stay identical.
+// WP-187 (and FR1 SF5): step-4 recording options are gated on both a relaxed
+// site kind being enabled (`Relax::any_site_enabled()`) and a namespace rule
+// being present in `Declared`. In production WP-187 (no site kind enabled),
+// `step4_parse_options` leaves `written` and `pp_record` off so zero recording
+// overhead is paid; when `sites_enabled == true`, a namespace rule enables both.
 #[test]
 fn wp187_step4_parse_options_and_production_invariance() {
     let empty = Declared::none();
-    let p_none = slip_cli::verify_job::step4_parse_options(&empty);
-    assert!(!p_none.written && !p_none.pp_record);
-
     let ns_decl = Declared::new(vec![rename_ns("fresh", "old")], vec![], vec![], vec![]).unwrap();
-    let p_ns = slip_cli::verify_job::step4_parse_options(&ns_decl);
-    assert!(p_ns.written && p_ns.pp_record);
-
-    // Non-namespace rule leaves recording off.
     let cls_rule = Rule {
         parent: Parent::Root,
         kind: KeyKind::Class,
@@ -4969,8 +4964,21 @@ fn wp187_step4_parse_options_and_production_invariance() {
         to_name: Name::Identifier(b"A".to_vec()),
     };
     let cls_decl = Declared::new(vec![cls_rule], vec![], vec![], vec![]).unwrap();
-    let p_cls = slip_cli::verify_job::step4_parse_options(&cls_decl);
-    assert!(!p_cls.written && !p_cls.pp_record);
+
+    // Production WP-187 (`Relax::any_site_enabled() == false`): all off (SF5).
+    assert!(!slip_digest::Relax::any_site_enabled());
+    for decl in [&empty, &ns_decl, &cls_decl] {
+        let p = slip_cli::verify_job::step4_parse_options(decl);
+        assert!(!p.written && !p.pp_record, "production with no site kind on leaves recording off");
+    }
+
+    // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.
+    let e_none = slip_cli::verify_job::step4_parse_options_for(&empty, true);
+    assert!(!e_none.written && !e_none.pp_record);
+    let e_ns = slip_cli::verify_job::step4_parse_options_for(&ns_decl, true);
+    assert!(e_ns.written && e_ns.pp_record);
+    let e_cls = slip_cli::verify_job::step4_parse_options_for(&cls_decl, true);
+    assert!(!e_cls.written && !e_cls.pp_record);
 
     // End-to-end verify job with a namespace rule and a genuine mismatch
     // (entering step 4): production Relax admits no sites, writes no

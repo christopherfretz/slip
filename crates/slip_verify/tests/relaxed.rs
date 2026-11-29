@@ -4,17 +4,20 @@
 
 use slip_model::agreement::{Binding, RuleUse, Use};
 use slip_model::declared::Declared;
-use slip_model::digests::{Digests, Group, GroupClass, SCHEME, Unit, group_digest, tu_digest};
+use slip_model::digests::{
+    Alternate, Digests, Group, GroupClass, SCHEME, Unit, group_digest, tu_digest,
+};
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
     Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, frame_digest,
-    pattern_digest, payload_digest, relaxed_digest,
+    pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{
-    CompareError, Exemptions, RelaxedContext, RelaxedStats, compare_groups_relaxed, verdict,
+    CompareError, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats, compare_groups_full,
+    compare_groups_relaxed, verdict,
 };
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State};
 
@@ -34,16 +37,10 @@ fn u(key: u8, dig: u8) -> Unit {
     Unit { key: d(key), digest: d(dig), flags: 0 }
 }
 
-fn set_site(
-    payload_bytes: &[u8],
-    keep: bool,
-    rows: u64,
-    hider: bool,
-    elems: Vec<SetElem>,
-) -> RelaxedSite {
+fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedSite {
     RelaxedSite {
         kind: SiteKind::Set,
-        payload: payload_digest(payload_bytes),
+        payload: set_payload_digest(&elems),
         keep,
         rows,
         hider,
@@ -78,6 +75,7 @@ fn relaxed_unit(
         relaxed: relaxed_digest(sp, b"", b"sel"),
         frame: frame_digest(sp, b""),
         sites,
+        name: format!("unit_{key}"),
     }
 }
 
@@ -99,7 +97,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             1,
             0x10,
             b"sp-set",
-            vec![set_site(b"pre-set", false, 3, false, vec![e_pre])],
+            vec![set_site(false, 3, false, vec![e_pre])],
         ),
         relaxed_unit(
             GroupClass::Derived,
@@ -115,7 +113,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             1,
             0x11,
             b"sp-set",
-            vec![set_site(b"post-set", false, 4, false, vec![e_post])],
+            vec![set_site(false, 4, false, vec![e_post])],
         ),
         relaxed_unit(
             GroupClass::Derived,
@@ -152,10 +150,12 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     assert_eq!(cmp.accepted[0].key, d(1));
     assert_eq!(cmp.accepted[0].changed, vec![ChangedSite { index: 0, rows: 4 }]);
     assert_eq!(cmp.accepted[0].strings, 0);
+    assert_eq!(cmp.accepted[0].name, "unit_1");
     assert_eq!(cmp.accepted[1].class, GroupClass::Derived);
     assert_eq!(cmp.accepted[1].key, d(2));
     assert!(cmp.accepted[1].changed.is_empty());
     assert_eq!(cmp.accepted[1].strings, 1);
+    assert_eq!(cmp.accepted[1].name, "unit_2");
 
     // `verdict` ignores `accepted`, producing `Verified`.
     let v = verdict(cmp, d(0xaa), d(0xbb), 10);
@@ -173,14 +173,14 @@ fn step_2r_rejects_multiplicity_two() {
         1,
         0x10,
         b"sp",
-        vec![set_site(b"pre", false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(b"post", false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_post.clone()])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -217,14 +217,14 @@ fn step_2r_rejects_multiplicity_two() {
         1,
         0x10,
         b"sp",
-        vec![set_site(b"pre", false, 1, false, vec![])],
+        vec![set_site(false, 1, false, vec![e_pre])],
     )];
     let ru_post_v = vec![relaxed_unit(
         GroupClass::Derived,
         1,
         0x11,
         b"sp",
-        vec![set_site(b"post", false, 1, false, vec![])],
+        vec![set_site(false, 1, false, vec![e_post])],
     )];
     let cx_v = RelaxedContext { pre: &ru_pre_v, post: &ru_post_v, ..cx };
     let cmp_v = compare_groups_relaxed(&[&pre_v], &[&post_v], &Exemptions::none(), Some(&cx_v))
@@ -249,14 +249,14 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         1,
         0x10,
         b"sp",
-        vec![set_site(b"same", false, 1, false, vec![])],
+        vec![set_site(false, 1, false, vec![])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(b"same", false, 1, false, vec![])],
+        vec![set_site(false, 1, false, vec![])],
     )];
     let cx = RelaxedContext {
         pre: &ru_pre,
@@ -270,19 +270,21 @@ fn step_2r_no_site_diff_and_keep_refusal() {
     assert!(matches!(err, CompareError::RelaxedNoSiteDiff { .. }), "{err:?}");
 
     // 2) `keep` site with differing payload -> refused.
+    let e_a = SetElem { ref_bytes: b"a".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_b = SetElem { ref_bytes: b"b".to_vec(), key: Some(d(0x52)), scoped: 2 };
     let ru_pre_k = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(b"a", true, 1, false, vec![])],
+        vec![set_site(true, 1, false, vec![e_a])],
     )];
     let ru_post_k = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(b"b", true, 1, false, vec![])],
+        vec![set_site(true, 1, false, vec![e_b])],
     )];
     let cmp_k = compare_groups_relaxed(
         &[&pre],
@@ -308,14 +310,14 @@ fn step_2r_hider_and_created_refusal() {
         1,
         0x10,
         b"sp",
-        vec![set_site(b"a", false, 1, true, vec![elem])], // hider on HAVING side
+        vec![set_site(false, 1, true, vec![elem])], // hider on HAVING side
     )];
     let ru_post_h = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(b"b", false, 1, false, vec![])], // NO hider on LACKING side
+        vec![set_site(false, 1, false, vec![])], // NO hider on LACKING side
     )];
     let cx = RelaxedContext {
         pre: &ru_pre_h,
@@ -334,7 +336,7 @@ fn step_2r_hider_and_created_refusal() {
         1,
         0x11,
         b"sp",
-        vec![set_site(b"b", false, 1, true, vec![])],
+        vec![set_site(false, 1, true, vec![])],
     )];
     let cmp_h2 = compare_groups_relaxed(
         &[&pre],
@@ -352,14 +354,14 @@ fn step_2r_hider_and_created_refusal() {
         1,
         0x10,
         b"sp",
-        vec![set_site(b"a", false, 1, false, vec![])],
+        vec![set_site(false, 1, false, vec![])],
     )];
     let ru_post_c = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(b"b", false, 1, false, vec![created_elem])],
+        vec![set_site(false, 1, false, vec![created_elem])],
     )];
     let ex_created = Exemptions::new(vec![], vec![d(0x77)], vec![]).unwrap();
     let cmp_c = compare_groups_relaxed(
@@ -371,6 +373,417 @@ fn step_2r_hider_and_created_refusal() {
     .unwrap();
     assert!(cmp_c.accepted.is_empty(), "created element must be refused");
     assert_eq!(cmp_c.relaxed_stats.refused, 1);
+}
+
+// ---------------------------------------------------------------------------
+// WP-187 Fix Round 1: MF1, MF2, SF1, SF7 (M6, M7, M8, M14), N4
+
+/// **MF1** (`spec/verify.md` §4 step 2r): step 2r refuses when either image
+/// has an alternate for key `k` (whether `written_key == k` or `alt_key == k`).
+#[test]
+fn zz_step_2r_with_alternate_for_key() {
+    let k = 0x22;
+    let pre = group(GroupClass::Tu, b"", vec![u(k, 0x10)]);
+    let post = group(GroupClass::Tu, b"", vec![u(k, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let ru_pre = vec![relaxed_unit(
+        GroupClass::Tu,
+        k,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    )];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Tu,
+        k,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post])],
+    )];
+    let holds = |_: u64| true;
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+
+    // Baseline without alternates: accepted!
+    let ok = compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(ok.accepted.len(), 1);
+    assert!(ok.findings.is_empty());
+
+    // Exact coordinator repro: alternate `(k, 0x11) -> (k, 0x99)` whose digest is not in Pg.
+    let alt_written = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(k),
+        written_digest: d(0x11),
+        alt_key: d(k),
+        alt_digest: d(0x99),
+    };
+    let cmp1 =
+        compare_groups_full(&[&pre], &[&post], &[alt_written], &Exemptions::none(), Some(&cx))
+            .unwrap();
+    assert!(cmp1.accepted.is_empty(), "alternate with written_key == k must refuse step 2r");
+    assert_eq!(cmp1.findings.len(), 1);
+    assert_eq!(cmp1.findings[0].kind, FindingKind::Changed);
+
+    // Also when only `alt_key == k` (`written_key != k`):
+    let alt_target = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(0x77),
+        written_digest: d(0x88),
+        alt_key: d(k),
+        alt_digest: d(0x99),
+    };
+    let cmp2 =
+        compare_groups_full(&[&pre], &[&post], &[alt_target], &Exemptions::none(), Some(&cx))
+            .unwrap();
+    assert!(cmp2.accepted.is_empty(), "alternate with alt_key == k must refuse step 2r");
+    assert_eq!(cmp2.findings.len(), 1);
+    assert_eq!(cmp2.findings[0].kind, FindingKind::Changed);
+}
+
+/// **MF2** (`compare.rs:881`): a keyless (`key: None`) differing element MUST
+/// refuse, never be treated as "not in created".
+#[test]
+fn step_2r_refuses_keyless_differing_element() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let keyless = SetElem { ref_bytes: b"local-ref".to_vec(), key: None, scoped: 2 };
+    let ru_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![])],
+    )];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![keyless])],
+    )];
+    let holds = |_: u64| true;
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+    let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    assert!(cmp.accepted.is_empty(), "differing element with key: None must refuse (MF2)");
+    assert_eq!(cmp.relaxed_stats.refused, 1);
+    assert_eq!(cmp.findings.len(), 1);
+}
+
+/// **SF1**: set site `elems` MUST match its `payload` digest
+/// (`payload_digest(count ‖ sorted elems.ref_bytes)`), and duplicate `ref_bytes`
+/// refuses.
+#[test]
+fn step_2r_refuses_set_site_payload_mismatch() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let holds = |_: u64| true;
+
+    // 1) Tampered pre payload (elems claims `[e_pre]`, payload hashes bogus bytes).
+    let mut bad_pre_site = set_site(false, 1, false, vec![e_pre.clone()]);
+    bad_pre_site.payload = payload_digest(b"tampered-pre");
+    let ru_pre = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![bad_pre_site])];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post.clone()])],
+    )];
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+    let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    assert!(cmp1.accepted.is_empty(), "tampered pre set payload must refuse (SF1)");
+    assert_eq!(cmp1.relaxed_stats.refused, 1);
+
+    // 2) Tampered post payload.
+    let ru_pre_ok = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    )];
+    let mut bad_post_site = set_site(false, 1, false, vec![e_post.clone()]);
+    bad_post_site.payload = payload_digest(b"tampered-post");
+    let ru_post_bad = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![bad_post_site])];
+    let cmp2 = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ru_pre_ok, post: &ru_post_bad, ..cx }),
+    )
+    .unwrap();
+    assert!(cmp2.accepted.is_empty(), "tampered post set payload must refuse (SF1)");
+    assert_eq!(cmp2.relaxed_stats.refused, 1);
+
+    // 3) Duplicate `ref_bytes` in post elems even if payload matches deduplicated hash.
+    let dup_post_site = RelaxedSite {
+        kind: SiteKind::Set,
+        payload: set_payload_digest(std::slice::from_ref(&e_post)),
+        keep: false,
+        rows: 1,
+        hider: false,
+        elems: vec![e_post.clone(), e_post],
+        marks: Vec::new(),
+    };
+    let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
+    let cmp3 = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ru_pre_ok, post: &ru_post_dup, ..cx }),
+    )
+    .unwrap();
+    assert!(cmp3.accepted.is_empty(), "duplicate ref_bytes in elems must refuse (SF1)");
+    assert_eq!(cmp3.relaxed_stats.refused, 1);
+}
+
+/// **SF7 / M6**: class check in `try_step_2r` (`pk[0].class != qk[0].class`).
+/// Both `Declared` and `Tu` land in `D`, so a unit whose class flips between
+/// `Declared` and `Tu` MUST NOT be accepted even if a `RelaxedUnit` matches.
+#[test]
+fn step_2r_kills_m6_class_mismatch() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Tu, b"", vec![u(1, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // Put `(Declared, 1, 0x11)` in `cx.post` so dropping `pk[0].class != qk[0].class`
+    // would match `find_relaxed(cx.post, pk[0].class, ...)` and wrongly accept!
+    let ru_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    )];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post])],
+    )];
+    let holds = |_: u64| true;
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+    let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    assert!(cmp.accepted.is_empty(), "class mismatch Declared vs Tu must refuse (kills M6)");
+    assert_eq!(cmp.findings.len(), 1);
+    assert_eq!(cmp.findings[0].kind, FindingKind::Changed);
+}
+
+/// **SF7 / M7**: marks equality (`pre_s.marks == post_s.marks`) and non-empty
+/// check on string sites.
+#[test]
+fn step_2r_kills_m7_marks_mismatch_and_empty() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let holds = |_: u64| true;
+
+    // Differing non-empty marks `[7]` vs `[8]`, both holding -> MUST refuse!
+    let ru_pre =
+        vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![string_site(b"a", vec![7])])];
+    let ru_post =
+        vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![string_site(b"b", vec![8])])];
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+    let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    assert!(cmp.accepted.is_empty(), "differing string marks must refuse (kills M7)");
+    assert_eq!(cmp.relaxed_stats.refused, 1);
+
+    // Empty marks on both sides -> MUST refuse!
+    let ru_pre_e =
+        vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![string_site(b"a", vec![])])];
+    let ru_post_e =
+        vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![string_site(b"b", vec![])])];
+    let cmp_e = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ru_pre_e, post: &ru_post_e, ..cx }),
+    )
+    .unwrap();
+    assert!(cmp_e.accepted.is_empty(), "empty string marks must refuse");
+    assert_eq!(cmp_e.relaxed_stats.refused, 1);
+}
+
+/// **SF7 / M8**: `namespace_rule_used` check on set sites.
+#[test]
+fn step_2r_kills_m8_namespace_rule_not_used() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let ru_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    )];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post])],
+    )];
+    let holds = |_: u64| true;
+
+    // `has_namespace_rule: true`, `namespace_rule_used: false` -> MUST refuse!
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: true,
+        namespace_rule_used: false,
+        claim_holds: &holds,
+    };
+    let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    assert!(cmp.accepted.is_empty(), "unused namespace rule must refuse set site (kills M8)");
+    assert_eq!(cmp.relaxed_stats.refused, 1);
+
+    // `has_namespace_rule: false`, `namespace_rule_used: true` -> MUST refuse!
+    let cmp2 = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { has_namespace_rule: false, namespace_rule_used: true, ..cx }),
+    )
+    .unwrap();
+    assert!(cmp2.accepted.is_empty(), "absent namespace rule must refuse set site");
+    assert_eq!(cmp2.relaxed_stats.refused, 1);
+}
+
+/// **SF7 / M14**: duplicate `RelaxedUnit` records matching `(class, key, digest)`
+/// in `find_relaxed` MUST fail closed (refuse, never silently pick first).
+#[test]
+fn step_2r_kills_m14_duplicate_find_relaxed() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let u_pre = relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    );
+    let u_post = relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post])],
+    );
+    let holds = |_: u64| true;
+
+    // Duplicate in `pre`:
+    let dup_pre = vec![u_pre.clone(), u_pre.clone()];
+    let one_post = vec![u_post.clone()];
+    let cx1 = RelaxedContext {
+        pre: &dup_pre,
+        post: &one_post,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+    let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx1)).unwrap();
+    assert!(cmp1.accepted.is_empty(), "duplicate RelaxedUnit in pre must fail closed (kills M14)");
+    assert_eq!(cmp1.findings.len(), 1);
+
+    // Duplicate in `post`:
+    let one_pre = vec![u_pre];
+    let dup_post = vec![u_post.clone(), u_post];
+    let cx2 = RelaxedContext { pre: &one_pre, post: &dup_post, ..cx1 };
+    let cmp2 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx2)).unwrap();
+    assert!(cmp2.accepted.is_empty(), "duplicate RelaxedUnit in post must fail closed (kills M14)");
+    assert_eq!(cmp2.findings.len(), 1);
+}
+
+/// **N4**: `Accepted::name` is populated from `pre_u.name` (falling back to
+/// `post_u.name`) and clipped to `REASON_MAX` (4096) bytes on a UTF-8 boundary.
+#[test]
+fn step_2r_populates_and_clips_accepted_name() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let holds = |_: u64| true;
+
+    // 1) Empty pre name falls back to post name.
+    let mut u_pre = relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
+    );
+    u_pre.name.clear();
+    let mut u_post = relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post.clone()])],
+    );
+    u_post.name = "ns::pat<T>(T)".to_owned();
+    let pre_v = vec![u_pre.clone()];
+    let post_v = vec![u_post.clone()];
+    let cx = RelaxedContext {
+        pre: &pre_v,
+        post: &post_v,
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+    let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(cmp1.accepted[0].name, "ns::pat<T>(T)");
+
+    // 2) Overlong multi-byte UTF-8 name is clipped to <= REASON_MAX on a char boundary.
+    let mut long_pre = u_pre;
+    long_pre.name = "é".repeat(REASON_MAX); // 2 bytes each -> 8192 bytes
+    let long_pre_v = vec![long_pre];
+    let cmp2 = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &long_pre_v, post: &post_v, ..cx }),
+    )
+    .unwrap();
+    assert!(cmp2.accepted[0].name.len() <= REASON_MAX);
+    assert_eq!(cmp2.accepted[0].name.len(), REASON_MAX);
 }
 
 // ---------------------------------------------------------------------------

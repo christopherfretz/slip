@@ -85,6 +85,9 @@ pub struct RelaxedUnit {
     pub frame: Digest,
     /// Sites in the order of `stream'`, then `list'`.
     pub sites: Vec<RelaxedSite>,
+    /// Display name of the unit (`spec/verify.md` §6.1), copied into
+    /// [`Accepted::name`] (clipped to 4096 bytes) when step 2r accepts the pair.
+    pub name: String,
 }
 
 /// One set site whose strict payload differed in an accepted relaxed pair
@@ -143,6 +146,43 @@ pub fn frame_digest(stream_prime: &[u8], list_prime: &[u8]) -> Digest {
 /// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).
 pub fn payload_digest(strict_payload: &[u8]) -> Digest {
     tagged_digest(RELAXED_PAYLOAD_TAG, strict_payload)
+}
+
+/// Recomputes a set site's [`payload_digest`] from its elements:
+/// `payload_digest(count ‖ sorted, deduplicated elems.ref_bytes)`, matching
+/// `slip_digest`'s `write_refs_sorted` encoding (`spec/digest.md` §8.1;
+/// `spec/verify.md` §4 step 2r).
+///
+/// Returns `None` if `elems` contains duplicate `ref_bytes`.
+pub fn set_payload_digest_checked(elems: &[SetElem]) -> Option<Digest> {
+    let mut refs: Vec<&[u8]> = elems.iter().map(|e| e.ref_bytes.as_slice()).collect();
+    refs.sort_unstable();
+    if refs.windows(2).any(|w| w[0] == w[1]) {
+        return None;
+    }
+    let mut e = Encoder::new();
+    e.count(refs.len());
+    for r in refs {
+        for &b in r {
+            e.u8(b);
+        }
+    }
+    Some(payload_digest(e.as_bytes()))
+}
+
+/// Convenience wrapper over [`set_payload_digest_checked`] for deduplicated sets.
+pub fn set_payload_digest(elems: &[SetElem]) -> Digest {
+    let mut refs: Vec<&[u8]> = elems.iter().map(|e| e.ref_bytes.as_slice()).collect();
+    refs.sort_unstable();
+    refs.dedup();
+    let mut e = Encoder::new();
+    e.count(refs.len());
+    for r in refs {
+        for &b in r {
+            e.u8(b);
+        }
+    }
+    payload_digest(e.as_bytes())
 }
 
 /// `H("slip.relaxed.pattern.v1", class, key, frame, count, (pre, post)*)`

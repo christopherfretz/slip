@@ -1,7 +1,7 @@
 //! Section 42 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
 //! WP-187): binary and JSON round-trips, reader guards, exact file offsets and
-//! JSON paths, and confirmation that unassigned section IDs 38..=41 are still
-//! refused as `UnknownSection`.
+//! JSON paths, and confirmation that unassigned section IDs are refused as
+//! `UnknownSection`.
 
 use slip_model::agreement::Binding;
 use slip_model::container::{Reader, Writer};
@@ -333,14 +333,16 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
 }
 
 #[test]
-fn unassigned_section_ids_38_to_41_are_unknown() {
-    // Take a valid shard's sections and append an unassigned id in 38..=41.
+fn unassigned_section_ids_are_unknown() {
+    // Take a valid shard's sections and append clearly unassigned critical section ids
+    // (id 30 is permanently unassigned; id 63 is the top critical id (< 64) and unassigned).
+    // Do not pin ids 38..=41 so parallel packages can assign them without conflict.
     let base = verify_shard(Some(ok_verdict(VerdictKind::Verified)), None);
     let bin = base.to_bytes();
     let reader = Reader::open(&bin, Shard::KIND, Shard::VERSION).unwrap();
     let existing: Vec<(u64, Vec<u8>)> =
-        (1u64..=37).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
-    for id in 38u64..=41 {
+        (1u64..=42).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
+    for id in [30u64, 63u64] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for (sid, payload) in &existing {
             w.section(*sid, payload);
@@ -350,4 +352,24 @@ fn unassigned_section_ids_38_to_41_are_unknown() {
         let err = Shard::from_bytes(&bad).expect_err("unassigned section must fail");
         assert_eq!(err.kind, ErrorKind::UnknownSection, "section id {id}: {err:?}");
     }
+}
+
+#[test]
+fn set_payload_digest_binds_sorted_refs_and_rejects_duplicates() {
+    use slip_model::relaxed::{SetElem, set_payload_digest, set_payload_digest_checked};
+    let a = SetElem { ref_bytes: b"\x01aaa".to_vec(), key: Some(d(1)), scoped: 2 };
+    let b = SetElem { ref_bytes: b"\x01bbb".to_vec(), key: Some(d(2)), scoped: 2 };
+    // Order-independent and equal to payload_digest(count(2) || a || b).
+    let mut enc = Encoder::new();
+    enc.count(2);
+    for &byte in b"\x01aaa\x01bbb" {
+        enc.u8(byte);
+    }
+    let want = payload_digest(enc.as_bytes());
+    assert_eq!(set_payload_digest(&[b.clone(), a.clone()]), want);
+    assert_eq!(set_payload_digest_checked(&[b.clone(), a.clone()]), Some(want));
+    // Empty set encodes count(0) == [0].
+    assert_eq!(set_payload_digest_checked(&[]), Some(payload_digest(&[0])));
+    // Duplicate ref_bytes is rejected by checked helper.
+    assert_eq!(set_payload_digest_checked(&[a.clone(), a]), None);
 }

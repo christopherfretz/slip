@@ -3,8 +3,6 @@
 //!
 //! Present only when `phase == Verify`, `status == Ok`, `verdict.kind` is
 //! `Verified` or `Mismatch`, and at least one pair was accepted by step 2r.
-//! Section IDs 36..=41 are unassigned on this branch (reserved for parallel
-//! in-flight branches).
 
 use crate::json::Value;
 use crate::relaxed::{Accepted, ChangedSite};

@@ -1036,28 +1036,42 @@ fn collect_relaxed(
     };
     state.counters(counters);
     counters.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut units: Vec<crate::relax::RelaxedUnit> = written
+    let selected: Vec<&Written> = written
         .iter()
-        .filter_map(|u| {
+        .filter(|u| {
             // Only determinate units with at least one site in groups this
             // walk gives detail for (`spec/digest.md` §8).
-            if u.cause.is_some() {
-                return None;
-            }
-            let draft = u.relaxed.as_ref()?;
-            let detailed = digests
-                .groups
-                .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
-                .ok()
-                .is_some_and(|i| digests.groups[i].units.is_some());
-            detailed.then(|| crate::relax::RelaxedUnit {
+            u.cause.is_none()
+                && u.relaxed.is_some()
+                && digests
+                    .groups
+                    .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
+                    .ok()
+                    .is_some_and(|i| digests.groups[i].units.is_some())
+        })
+        .collect();
+    let shown: Vec<(Digest, String)> = if selected.is_empty() {
+        Vec::new()
+    } else {
+        let owned: Vec<Written> = selected.iter().map(|&u| u.clone()).collect();
+        crate::names::names(w, &owned)
+    };
+    let mut units: Vec<crate::relax::RelaxedUnit> = selected
+        .into_iter()
+        .map(|u| {
+            let draft = u.relaxed.as_ref().expect("filtered to u.relaxed.is_some()");
+            let name = shown
+                .binary_search_by(|(k, _)| k.cmp(&u.key))
+                .map_or_else(|_| String::new(), |at| shown[at].1.clone());
+            crate::relax::RelaxedUnit {
                 class: u.class,
                 key: u.key,
                 digest: u.digest,
                 relaxed: draft.relaxed,
                 frame: draft.frame,
                 sites: draft.sites.clone(),
-            })
+                name,
+            }
         })
         .collect();
     units.sort_by_key(|u| (u.class, u.key, u.digest));

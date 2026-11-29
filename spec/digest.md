@@ -1494,11 +1494,25 @@ same candidates and of the exact same kinds, and equal `sel`:
      site byte `b` (`0` + strict `ref*sorted`, or `1` + zero payload bytes);
    - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`:
      followed by their exact self-delimiting strict payloads unchanged.
-8. **Nested streams excluded.** Any type digest, key, constant digest, profile
-   frame, candidate stream, or sorted sub-stream uses a distinct stream id (or
-   raises `in_key`, `type_nesting`, `spelling_off`, `profile`, `dropped`, or
-   `probe`), so it emits no site byte; the outer `stream'` sees only its
-   fixed-size digest or strict bytes.
+8. **Nested streams and grammar-determined states excluded.**
+   - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),
+     constant digest, candidate stream, sorted sub-stream, `dropped`, or `probe`
+     walk writes into a distinct `Stream` (different stream id from the unit's
+     own stream), so it emits no site byte; the outer `stream'` sees only its
+     fixed-size digest or strict bytes.
+   - **Same-stream states determined by grammar position.** `spelling_off`,
+     `profile` (`unit.expr.profile.is_some()`), and `numbering`
+     (`local::numbering_mode`) can suppress site bytes while writing into the
+     same stream. This is sound because each of these states is uniquely
+     determined by grammar position in the stream: `spelling_off` and `profile`
+     are entered and exited only at fixed, tagged profile-expression productions
+     (`expr_dep::profile_expr`), so the decoder knows from enclosing grammar
+     position alone that strict bytes with no site byte appear throughout that
+     sub-production; and `numbering` runs only during the `local::number_all`
+     pre-pass (before any kept unit stream is opened), never inside a kept unit
+     stream. Hence at every byte offset of `stream'` the decoder knows
+     deterministically whether a candidate carries a site byte or raw strict
+     bytes.
 9. **Conclusion and strict-equality corollary.** By structural induction over
    the prefix-free decode above, two determinate units with equal `stream'` and
    `list'` have identical trees, types, references, and values at every
@@ -2156,7 +2170,7 @@ comparison of unit sets (`verify.md`).
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
-| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables` | relaxed-pair walk counts (§8.1, WP-187): set sites admitted, string sites admitted, candidates refused by the site predicate, and candidates kept strict because a required recording input was absent; each present only when not 0 |
+| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187): set sites admitted, string sites admitted, candidates refused by the site predicate, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the
