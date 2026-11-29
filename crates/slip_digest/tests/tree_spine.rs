@@ -3484,3 +3484,215 @@ fn fr2_mf3_builder_nesting_is_bounded() {
         assert!(t.root.flags.indeterminate());
     });
 }
+
+// --- WP-185 fix round 3: digest-kinds §4.4 "Spellings" rule 13 in the tree ---
+
+/// The shapes of `differ/_/spelling-redecl-*` (rule 13, WP-122): side B
+/// defines `B`. Each is `(shape, entity name, source)`.
+const RULE13_SHAPES: &[(&str, &str, &str)] = &[
+    (
+        "noexcept",
+        "g",
+        "int f(int) noexcept(true);\n\
+         #ifdef B\nlong f(long) noexcept(false);\n#endif\n\
+         template<class T> void g(T t) noexcept(noexcept(f(t)));\n\
+         #ifndef B\nlong f(long) noexcept(false);\n#endif\n\
+         template<class T> void g(T t) noexcept(noexcept(f(t))) {}\n",
+    ),
+    (
+        "return",
+        "g",
+        "int f(int);\n\
+         #ifdef B\nlong f(long);\n#endif\n\
+         template<class T> auto g(T t) -> decltype(f(t));\n\
+         #ifndef B\nlong f(long);\n#endif\n\
+         template<class T> auto g(T t) -> decltype(f(t)) { return f(t); }\n",
+    ),
+    (
+        "requires",
+        "S",
+        "int f(int);\n\
+         #ifdef B\nchar f(long);\n#endif\n\
+         template<class T> requires (sizeof(f(T())) == 1) struct S;\n\
+         #ifndef B\nchar f(long);\n#endif\n\
+         template<class T> requires (sizeof(f(T())) == 1) struct S {};\n",
+    ),
+    (
+        "trailing-requires",
+        "g",
+        "char f(int);\n\
+         #ifdef B\nlong f(long);\n#endif\n\
+         template<class T> void g(T t) requires (sizeof(f(t)) == 1);\n\
+         #ifndef B\nlong f(long);\n#endif\n\
+         template<class T> void g(T t) requires (sizeof(f(t)) == 1) {}\n",
+    ),
+    (
+        "param-constraint",
+        "g",
+        "template<class T, class U> concept C = true;\n\
+         char f(int);\n\
+         #ifdef B\nlong f(long);\n#endif\n\
+         template<class U, C<decltype(f(U()))> T> void g(U, T);\n\
+         #ifndef B\nlong f(long);\n#endif\n\
+         template<class U, C<decltype(f(U()))> T> void g(U, T) {}\n",
+    ),
+    (
+        "param-spelling",
+        "g",
+        "template<int N> struct Bq {};\n\
+         int f(int);\n\
+         #ifdef B\nvoid f(long);\n#endif\n\
+         template<class T> void g(T t, Bq<sizeof(sizeof(f(t)))> *);\n\
+         template<class T> void g(T t, Bq<8> *) {}\n",
+    ),
+    (
+        "member-noexcept",
+        "m",
+        "int f(int) noexcept(true);\n\
+         #ifdef B\nlong f(long) noexcept(false);\n#endif\n\
+         template<class T> struct S { void m(T t) noexcept(noexcept(f(t))); };\n\
+         #ifndef B\nlong f(long) noexcept(false);\n#endif\n\
+         template<class T> void S<T>::m(T t) noexcept(noexcept(f(t))) {}\n",
+    ),
+    (
+        "empty-found",
+        "g",
+        "#ifdef B\nchar f(int);\n#endif\n\
+         template<class T> auto g(T t) -> decltype(f(t));\n\
+         #ifndef B\nchar f(int);\n#endif\n\
+         template<class T> auto g(T t) -> decltype(f(t)) { return f(t); }\n",
+    ),
+];
+
+/// The trees of entity `name` on side A (`src`) and side B (`B` defined).
+fn rule13_sides(src: &str, name: &str) -> (EntityTree, EntityTree) {
+    let b = format!("#define B\n{src}");
+    (tree_of_named_entity(src, name), tree_of_named_entity(&b, name))
+}
+
+/// The paths of the nodes of `a` whose shallow digest differs from `b`'s at
+/// the same position (the trees have the same shape where they are walked).
+fn differing_shallow_paths(a: &TreeNode, b: &TreeNode) -> Vec<Vec<u32>> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(&TreeNode, &TreeNode, Vec<u32>)> = vec![(a, b, Vec::new())];
+    while let Some((x, y, path)) = stack.pop() {
+        if x.t_digest == y.t_digest {
+            continue;
+        }
+        if x.shallow != y.shallow {
+            out.push(path.clone());
+        }
+        assert_eq!(x.children.len(), y.children.len(), "shape differs at {path:?}");
+        for (i, (cx, cy)) in x.children.iter().zip(&y.children).enumerate() {
+            let mut p = path.clone();
+            p.push(i as u32);
+            stack.push((cx, cy, p));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// FR3 M1 (rule 13, one test per `differ/_/spelling-redecl-*` shape): a
+/// forward or in-class declaration whose found sets differ from the
+/// definition's changes `t_root`, and the one node that differs is the
+/// declaration's signature node, the entity's root (the template's node
+/// for a template; the out-of-line definition for a member), never a
+/// child. Killed by removing the tree's `redecl_spellings` call.
+#[test]
+fn fr3_rule13_redeclaration_spellings_differ_at_the_signature_node() {
+    on_walk_stack(|| {
+        for &(shape, name, src) in RULE13_SHAPES {
+            let (ta, tb) = rule13_sides(src, name);
+            assert_eq!((ta.cause, tb.cause), (None, None), "{shape}");
+            assert_ne!(ta.t_root, tb.t_root, "{shape}: rule 13 must change t_root");
+            assert_eq!(
+                differing_shallow_paths(&ta.root, &tb.root),
+                vec![Vec::<u32>::new()],
+                "{shape}: only the signature node (the root) differs"
+            );
+        }
+    });
+}
+
+/// FR3 M1: a declaration node below the root carries its own `Redecl`
+/// fact. Two block-scope declarations of `h` in a function template are
+/// one entity's; on side A a block-scope `f(long)` between them makes the
+/// second's found set differ from the first's, on side B a redeclaration
+/// of `f(int)` keeps them equal. The first `h`'s own spellings are the
+/// same on both sides, so its node differs by the fact alone, and the
+/// function's root node does not. Killed by hashing the fact into the
+/// entity root, or by dropping the tree's `redecl_spellings` call.
+#[test]
+fn fr3_rule13_nested_declaration_carries_its_own_fact() {
+    on_walk_stack(|| {
+        let src = "int f(int);\n\
+                   template<class T> void outer(T t) {\n\
+                   void h(decltype(f(t)));\n\
+                   #ifdef B\nint f(int);\n#else\nlong f(long);\n#endif\n\
+                   void h(decltype(f(t)));\n}\n";
+        let (ta, tb) = rule13_sides(src, "outer");
+        assert_eq!((ta.cause, tb.cause), (None, None));
+        let paths = differing_shallow_paths(&ta.root, &tb.root);
+        assert!(!paths.contains(&Vec::new()), "the root is unchanged: {paths:?}");
+        // The first `h`'s declaration node: the deepest node whose extent
+        // begins at its `void` and covers its declarator.
+        let first_h = rel_range_of(src, &ta, "void h(decltype(f(t)))");
+        let mut found: Option<Vec<u32>> = None;
+        let mut stack: Vec<(&TreeNode, Vec<u32>)> = vec![(&ta.root, Vec::new())];
+        while let Some((n, p)) = stack.pop() {
+            if n.extent.is_some_and(|x| {
+                let r = x.range();
+                r.offset == first_h.offset && r.offset + r.len >= first_h.offset + first_h.len
+            }) && found.as_ref().is_none_or(|f| f.len() < p.len())
+            {
+                found = Some(p.clone());
+            }
+            for (i, c) in n.children.iter().enumerate() {
+                let mut q = p.clone();
+                q.push(i as u32);
+                stack.push((c, q));
+            }
+        }
+        let path = found.expect("the first `h` has a node");
+        assert!(node_at(&ta.root, &path).flags.written());
+        let path = slip_digest::tree::NodePath(path);
+        assert!(paths.contains(&path.0), "the first `h`'s node differs: {:?} in {paths:?}", path.0);
+        assert!(
+            !paths.iter().any(|p| p.len() > path.0.len() && p.starts_with(&path.0)),
+            "by its own shallow digest alone: {paths:?}"
+        );
+    });
+}
+
+/// FR3 M1: a forward declaration whose spellings agree with the
+/// definition's writes no entry: `t_root` equal
+/// (`equal/_/spelling-redecl-identical`).
+#[test]
+fn fr3_rule13_agreeing_redeclaration_keeps_t_root() {
+    on_walk_stack(|| {
+        let src = "int f(int);\nlong f(long);\n\
+                   #ifdef B\ntemplate<class T> auto g(T) -> decltype(f(T{}));\n#endif\n\
+                   template<class T> auto g(T t) -> decltype(f(T{})) { return f(t); }\n";
+        let (ta, tb) = rule13_sides(src, "g");
+        assert_eq!((ta.cause, tb.cause), (None, None));
+        assert_eq!(ta.t_root, tb.t_root);
+    });
+}
+
+/// FR3 mutant 3 (`templated_at` dropped from rule 13): a non-templated
+/// function's forward declaration naming an alias template whose aliased
+/// type holds a found set (a due `Alias` entry) is not templated code, so
+/// rule 13 writes nothing: `t_root` equal whichever way it is spelled.
+#[test]
+fn fr3_rule13_non_templated_redeclaration_writes_nothing() {
+    on_walk_stack(|| {
+        let src = "int f(int);\n\
+                   template<class T> using A = decltype(f(T()));\n\
+                   #ifdef B\nvoid g(A<int>);\n#else\nvoid g(int);\n#endif\n\
+                   void g(int) {}\n";
+        let (ta, tb) = rule13_sides(src, "g");
+        assert_eq!((ta.cause, tb.cause), (None, None));
+        assert_eq!(ta.t_root, tb.t_root);
+    });
+}

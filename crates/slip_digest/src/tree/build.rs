@@ -1139,6 +1139,19 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         }
         crate::own_spelling::explicit_specialisation(self.w, &mut s, d);
         crate::own_spelling::out_of_line_member(self.w, &mut s, d);
+        // Rule 13 (WP-122; WP-185 FR3): the non-defining redeclarations of a
+        // templated entity whose written spellings differ from `d`'s. The
+        // shared reader, called with the flat walk's `(d, e)` (`decl_node`):
+        // its guards read the same state here (`unit_level`: the builder
+        // writes no key or type digest around a node; numbering mode: off,
+        // locals are numbered before the tree is built; a template's
+        // pattern: returns, the template's node reads it; `templated_at`:
+        // the holder is the entity, as `units::write` sets it). Its causes
+        // are absorbed into `s`; its `Redecl` fact is held and pushed back
+        // just before this node's own `finish_shallow`, so that the eager
+        // children finished first (`ParamList`, `CtorInitList`) do not
+        // drain it: it is this declaration's node's, the signature's.
+        let held_redecl = crate::own_spelling::redecl_spellings_held(self.w, &mut s, d, e);
 
         // WA4: when entering a named local class or enumeration, push it onto
         // `local.scopes` (matching `local::local_type`) so `__func__`,
@@ -1190,6 +1203,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             crate::enclosing::write(self.w, &mut s, e);
         }
 
+        if let Some(f) = held_redecl {
+            crate::own_spelling::push_held(self.w, f);
+        }
         let shallow = self.finish_shallow(s);
         let child_count = children.len();
         tasks.push(BuildTask::FinishDecl {
