@@ -111,14 +111,6 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
     verify_caching(store, job, params, &mut HashSet::new())
 }
 
-/// `relax` with the observer's main file, when the front end entered one
-/// (WP-189 FR2 MF3): set sites written there may lose a non-moving member.
-fn in_main(relax: Relax<'_>, main: Option<slip_kiln::kiln::source::FileId>) -> Relax<'_> {
-    match main {
-        Some(m) => relax.with_main(m),
-        None => relax,
-    }
-}
 /// [`verify`], remembering the content ids of ownership list blobs already
 /// published to `store` in `published` so a worker skips redundant
 /// `Store::publish_blob` calls across observers (`spec/model.md` §8.9,
@@ -459,7 +451,7 @@ fn post_walk(
                             input,
                             &options,
                             kept,
-                            in_main(Relax::production(t), unit.main_file()),
+                            Relax::production(t).with_main(unit.main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
                     }
@@ -621,10 +613,8 @@ fn overlay_walk<'o>(
                             input,
                             &options,
                             kept,
-                            in_main(
-                                Relax::for_strings(t, RelaxSide::Post, &edits),
-                                unit.main_file(),
-                            ),
+                            Relax::for_strings(t, RelaxSide::Post, &edits)
+                                .with_main(unit.main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
                     };
@@ -867,17 +857,15 @@ fn pre_image(
                                     input,
                                     &pre_opts,
                                     &[],
-                                    in_main(Relax::for_pre(t, scope, edits), unit.main_file()),
+                                    Relax::for_pre(t, scope, edits).with_main(unit.main_file()),
                                 )
                             }
                             (Some(t), None) => digest_relaxed(
                                 input,
                                 &options,
                                 &[],
-                                in_main(
-                                    Relax::for_strings(t, RelaxSide::Pre, edits),
-                                    unit.main_file(),
-                                ),
+                                Relax::for_strings(t, RelaxSide::Pre, edits)
+                                    .with_main(unit.main_file()),
                             ),
                             (None, _) => digest(input, &options),
                         };

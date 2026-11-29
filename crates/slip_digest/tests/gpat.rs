@@ -242,7 +242,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 &input,
                 &opts,
                 &[],
-                Relax::production(tables).with_main(p.main_file),
+                Relax::production(tables).with_main(Some(p.main_file)),
             );
             (p.errors, Some(out), Some(base))
         })
@@ -334,7 +334,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 &input,
                 &opts,
                 &[],
-                Relax::for_pre(tables, scope, &[]).with_main(p.main_file),
+                Relax::for_pre(tables, scope, &[]).with_main(Some(p.main_file)),
             ),
             None => digest(&input, &opts),
         };
@@ -4447,7 +4447,7 @@ fn rung1_mf1_refusal_census() {
 
 // ===========================================================================
 // WP-189 fix round 2: MF1 (WA-H), MF2 (WA-S), SF-A, SF-B, N-a
-// (`/Volumes/AgentWork/slip-helper/.build/review-189/b/findings.md`)
+// (`.build/review-189/b/findings.md` in the coordinator's workspace)
 // ===========================================================================
 
 /// One image's files, `(name, text)`.

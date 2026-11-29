@@ -466,11 +466,12 @@ impl<'a> Relax<'a> {
 
 impl Relax<'_> {
     /// The same configuration with the observer's main file (WP-189 FR2 MF3,
-    /// `spec/verify.md` §4 step 2r): set sites written in `main` carry
-    /// `RelaxedSite::main`, so a lost non-moving member there may pass.
+    /// `spec/verify.md` §4 step 2r), when the front end entered one: set
+    /// sites written in `main` carry `RelaxedSite::main`, so a lost
+    /// non-moving member there may pass. `None` keeps every site strict.
     #[must_use]
-    pub const fn with_main(mut self, main: FileId) -> Self {
-        self.main_file = Some(main);
+    pub const fn with_main(mut self, main: Option<FileId>) -> Self {
+        self.main_file = main;
         self
     }
 }
