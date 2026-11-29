@@ -2060,7 +2060,16 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             && is_overloadable_expr(ast, unpeel_implicit(ast, callee_expr))
         {
             let expr_range = self.expr_span(e);
-            let op_range = self.token_span(n.loc());
+            // WP-191 fix round 2 N-2: a call rebuilt during substitution (a
+            // generic lambda's body in an instantiation) has its `loc` at
+            // `begin_loc(callee)` (Kiln §21.2); its operator token is the `(`
+            // after the callee.
+            let lparen = if self.current_spec.is_some() {
+                self.next_token_start(ast.end_loc(callee_expr)).unwrap_or(n.loc())
+            } else {
+                n.loc()
+            };
+            let op_range = self.token_span(lparen);
             self.push_out(OperatorExpr {
                 expr: Some(e),
                 spec: self.current_spec,

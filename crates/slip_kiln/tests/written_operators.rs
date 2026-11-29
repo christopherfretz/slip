@@ -4726,3 +4726,35 @@ template <class T> int ex(int x) { return gi<(T::v ^ 1)>(x); }
         assert_eq!(reported.len(), 1, "only that row is reported: {reported:#?}");
     });
 }
+
+/// WP-191 fix round 2 N-2: every `Dependent` entry's `op_range` is its
+/// operator token: a call rebuilt in an instantiated generic lambda (whose
+/// `loc` is `begin_loc(callee)`) gives the `(`, and a dependent member
+/// access gives its `->`, not the member name.
+#[test]
+fn wp191_fr2_n2_dependent_op_ranges() {
+    let src = r"
+namespace lib { struct A { bool operator==(const A&) const { return true; } }; }
+template <class T> bool f(T t) {
+  auto g = [](auto x) { return [](auto y) { return y == y; }(x); };
+  auto h = [](auto z) { return (z)(1); };
+  (void)h;
+  return g(t);
+}
+bool b = f(lib::A{});
+template <class P> int m(P p) { return p->size; }
+";
+    with_unit("wp191_fr2_n2_dependent_op_ranges", src, |u| {
+        let all = operator_exprs(u);
+        let deps: Vec<_> = all.iter().filter(|o| o.callee == OperatorCallee::Dependent).collect();
+        let p2_calls: Vec<_> =
+            deps.iter().filter(|o| o.spec.is_some() && o.kind == OperatorKind::Call).collect();
+        assert!(!p2_calls.is_empty(), "Phase 2 Dependent calls: {all:#?}");
+        for o in deps.iter().filter(|o| o.kind == OperatorKind::Call) {
+            assert_eq!(span_text(u, src, o.op_range), "(", "{o:#?}");
+        }
+        let arrows: Vec<_> = deps.iter().filter(|o| o.kind == OperatorKind::Arrow).collect();
+        assert_eq!(arrows.len(), 1, "{deps:#?}");
+        assert_eq!(span_text(u, src, arrows[0].op_range), "->");
+    });
+}
