@@ -3063,3 +3063,68 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// WP-197 STOP (09 §4 `kept`, `spec/verify.md` §9.2 per-inclusion paragraph):
+// an owned header entered only through a read-only file makes its entities
+// dependency entities **only by the per-inclusion rule**. `slip verify` counts
+// such an entity in `direct(r)` unless it is in `kept`, so 09 §4 puts it in
+// `kept` ("the S1 entities that some observer sees only through owned
+// declarations"). The ownership fact records `dependency: true` for it with no
+// mark of *why*, so the fold (and any writer reading the basis) cannot tell it
+// from a genuine dependency entity whose first read-only declaration is also
+// per-inclusion (`G` below: forward-declared in an owned header reached through
+// `dep.h`, defined in `dep.h` itself). Pending the fact that carries it.
+
+#[test]
+#[ignore = "WP-197 STOP: the basis does not carry `only_by_inclusion`"]
+fn zz_wp197_stop_kept_needs_only_by_inclusion() {
+    let fx = Fixture::build(
+        "wp197_stop_by_inclusion",
+        &[
+            (
+                "dep/dep.h",
+                "#include \"../own2.h\"\n#include \"../own3.h\"\nnamespace legacy { struct G { int y; }; }\n",
+            ),
+            ("own2.h", "namespace legacy { struct ByInc { int x; }; }\n"),
+            ("own3.h", "namespace legacy { struct G; }\n"),
+            ("a.cpp", "#include \"dep.h\"\nlegacy::ByInc bi;\nlegacy::G g;\n"),
+            ("c.cpp", "#include \"dep.h\"\nint c() { return legacy::ByInc{}.x; }\n"),
+        ],
+        &[("a.cpp", &[]), ("c.cpp", &[])],
+    );
+    let mut facts = String::new();
+    for (i, obs) in fx.extracted.iter().enumerate() {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(payload) = blob.row(FACT_KIND_OWNERSHIP) {
+                let fact = OwnershipFact::from_bytes(payload).unwrap();
+                for ent in fact.entities.iter().chain(fact.local.iter()) {
+                    let _ = writeln!(
+                        facts,
+                        "observer {i} file {} entity {} dependency {}",
+                        String::from_utf8_lossy(&blob.file),
+                        ent.name,
+                        ent.dependency
+                    );
+                }
+            }
+        }
+    }
+    eprintln!("{facts}");
+    let out = fx.fold_default();
+    let by_inc = fx.key_named("legacy::ByInc");
+    let g = fx.key_named("legacy::G");
+    eprintln!(
+        "ByInc stays {:?} kept {}; G stays {:?} kept {}",
+        out.stay_set.get(&by_inc),
+        out.stay_set.kept.binary_search(&by_inc).is_ok(),
+        out.stay_set.get(&g),
+        out.stay_set.kept.binary_search(&g).is_ok()
+    );
+    assert_eq!(out.stay_set.get(&by_inc), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(out.stay_set.get(&g), Some(&[StayReason::S1Dependency][..]));
+    // 09 §4: some observer sees ByInc only through owned declarations: kept.
+    assert!(out.stay_set.kept.binary_search(&by_inc).is_ok(), "ByInc must be kept");
+    // G is a dependency's in every observer (dep.h declares it by its own path): not kept.
+    assert!(out.stay_set.kept.binary_search(&g).is_err(), "G must not be kept");
+}
