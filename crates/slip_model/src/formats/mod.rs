@@ -48,13 +48,16 @@ mod overlay;
 mod ownership;
 mod plan;
 mod rebuilt_use;
+mod relaxed;
 mod result;
 mod run;
 mod shard;
 mod spellings;
+mod token_use;
 mod transform;
 mod transform_run;
 mod verdict;
+mod watched;
 
 use common::{JResult, Result, read_hex, read_record, read_str, read_uv};
 
@@ -375,11 +378,11 @@ macro_rules! format_impl {
 format_impl!(Plan, plan, b"PLAN", 1);
 format_impl!(Shard, shard, b"SHRD", 2);
 format_impl!(RunRecord, run, b"RUNR", 1);
-format_impl!(Declared, declared, b"DECL", 4);
+format_impl!(Declared, declared, b"DECL", 5);
 format_impl!(Transform, transform, b"TRFM", 3);
-format_impl!(EditSet, editset, b"EDTS", 3);
+format_impl!(EditSet, editset, b"EDTS", 4);
 format_impl!(Overlay, overlay, b"OVLY", 1);
-format_impl!(TransformResult, result, b"RSLT", 2);
+format_impl!(TransformResult, result, b"RSLT", 3);
 format_impl!(TransformRun, transform_run, b"RUNT", 1);
 
 /// The kinds [`dump`], [`undump`] and [`content_id`] know.

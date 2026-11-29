@@ -1,0 +1,4 @@
+observers: u0.cpp u1.cpp
+good: none moving legacy::g into acme merges onto dep/'s acme::g; pre-2 renames as it moves
+bad: ownership merge acme::g(int)
+good-2: verified

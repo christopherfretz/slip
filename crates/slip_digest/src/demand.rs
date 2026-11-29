@@ -182,7 +182,10 @@ fn write_part(
 ) -> Written {
     let saved = w.take_unit();
     let mut stream = Stream::new();
+    w.relax_begin(&stream);
     body(w, &mut stream);
+    w.relax_mark_stream_end(&stream);
+    let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
     w.unit = saved;
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
@@ -229,6 +232,7 @@ fn write_part(
         stays: false,
         denotes: None,
         emitted,
+        relaxed,
         alternates: Vec::new(),
     }
 }
@@ -1110,6 +1114,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        relaxed: None,
         alternates: Vec::new(),
     }
 }

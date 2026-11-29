@@ -1161,6 +1161,9 @@ impl Coordinator<'_> {
             surplus: None,
             existing_use: None,
             ownership: None,
+            token_use: None,
+            watched_rows: None,
+            relaxed: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,
