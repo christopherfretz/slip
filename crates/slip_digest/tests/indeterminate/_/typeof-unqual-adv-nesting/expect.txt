@@ -1,19 +1,31 @@
-indeterminate U
-indeterminate template <class> int deep_default_arm(type-parameter-0-0)
-indeterminate template <class> int deep_default_arm(type-parameter-0-0)::<operands>
-indeterminate deep_requires_nondep()
-indeterminate nest_td_atomic
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
+indeterminate AliasA
+indeterminate AsInt
+indeterminate AtomicInt
+indeterminate AtomicInt2
+indeterminate NestAlias
 indeterminate NestAlias::m
+indeterminate U
+indeterminate Wrap
+indeterminate Wrap<const _Atomic(int)>
+indeterminate Wrap<const _Atomic(int)>::<definition>
+indeterminate Wrap<const _Atomic(int)>::Wrap()
+indeterminate Wrap<const _Atomic(int)>::Wrap()::<exception_spec>
+indeterminate Wrap<const __attribute__((address_space(1))) int>
+indeterminate Wrap<const __attribute__((address_space(1))) int>::<definition>
+indeterminate Wrap<const __attribute__((address_space(1))) int>::Wrap()
+indeterminate Wrap<const __attribute__((address_space(1))) int>::Wrap()::<exception_spec>
+indeterminate deep_clean()
+indeterminate deep_requires_nondep()
+indeterminate nest_as_arr
 indeterminate nest_atomic_arr
 indeterminate nest_atomic_ptr
-indeterminate nest_as_arr
-indeterminate nest_wrap_atomic
+indeterminate nest_td_atomic
 indeterminate nest_wrap_as
-# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
-# hold `_Atomic` or an address space, and what is declared in it, is
-# refused; so is every specialisation of a unit holding a
-# `__typeof_unqual__` of one (`templ::unkept_args`).
-indeterminate Wrap<const _Atomic(int)>
-indeterminate Wrap<const _Atomic(int)>::Wrap()
-indeterminate Wrap<const __attribute__((address_space(1))) int>
-indeterminate Wrap<const __attribute__((address_space(1))) int>::Wrap()
+indeterminate nest_wrap_atomic
+indeterminate template <class> int deep_default_arm(type-parameter-0-0)
+indeterminate template <class> int deep_default_arm(type-parameter-0-0)::<operands>

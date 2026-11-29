@@ -1,9 +1,17 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
+indeterminate Box
+indeterminate Box::v
+indeterminate Box::v::<value>
+indeterminate Box<_Atomic(int)>
+indeterminate Box<_Atomic(int)>::<definition>
+indeterminate Box<_Atomic(int)>::v
+indeterminate Box<_Atomic(int)>::v::<definition>
+indeterminate Box<_Atomic(int)>::v::<value>
+indeterminate clean_box
+indeterminate template <class> void caller_g()
 indeterminate template <class> void g(_BitInt(8 + Box<typeof_unqual(_Atomic(int))>::v + sizeof(T)))
 indeterminate template <class> void g(_BitInt(8 + Box<typeof_unqual(_Atomic(int))>::v + sizeof(T)))::<operands>
-indeterminate template <class> void caller_g()
-# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
-# hold `_Atomic` or an address space, and what is declared in it, is
-# refused; so is every specialisation of a unit holding a
-# `__typeof_unqual__` of one (`templ::unkept_args`).
-indeterminate Box<_Atomic(int)>
-indeterminate Box<_Atomic(int)>::v

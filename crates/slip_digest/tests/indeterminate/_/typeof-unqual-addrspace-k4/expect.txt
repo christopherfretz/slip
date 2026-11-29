@@ -1,0 +1,5 @@
+indeterminate <order>
+indeterminate X
+indeterminate X::f()
+indeterminate X<false>
+indeterminate X<false>::f()

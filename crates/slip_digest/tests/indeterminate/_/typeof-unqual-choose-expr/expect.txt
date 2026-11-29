@@ -1,4 +1,10 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
 indeterminate U
-indeterminate template <class> decltype(__builtin_choose_expr(1, (U<T> *)0, 0)) g(type-parameter-0-0)
 indeterminate h()
 indeterminate h()::<operands>
+indeterminate template <class> decltype(__builtin_choose_expr(1, (T *)0, 0)) f(type-parameter-0-0)
+indeterminate template <class> decltype(__builtin_choose_expr(1, (U<T> *)0, 0)) g(type-parameter-0-0)

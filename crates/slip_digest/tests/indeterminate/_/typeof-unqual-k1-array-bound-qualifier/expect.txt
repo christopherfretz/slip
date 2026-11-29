@@ -1,9 +1,16 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
 indeterminate UQ
+indeterminate W
+indeterminate W::v
+indeterminate W::v::<value>
+indeterminate W<_Atomic(int)>
+indeterminate W<_Atomic(int)>::<definition>
+indeterminate W<_Atomic(int)>::v
+indeterminate W<_Atomic(int)>::v::<definition>
+indeterminate W<_Atomic(int)>::v::<value>
 indeterminate a
 indeterminate a::<operands>
-# WP-106 fix round 3 (MF2): a specialisation whose canonical arguments
-# hold `_Atomic` or an address space, and what is declared in it, is
-# refused; so is every specialisation of a unit holding a
-# `__typeof_unqual__` of one (`templ::unkept_args`).
-indeterminate W<_Atomic(int)>
-indeterminate W<_Atomic(int)>::v

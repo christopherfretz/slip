@@ -1,11 +1,26 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
 indeterminate P
 indeterminate P::<friend X<false>::f()>
 indeterminate P::<friend X<false>::f()>::<operands>
+indeterminate P::k
+indeterminate Pa
 indeterminate Pa<type-parameter-0-0 *>
 indeterminate U
+indeterminate X
+indeterminate X::f()
+indeterminate X::s
+indeterminate X::s::<operands>
 indeterminate X<false>
 indeterminate X<false>::f()
 indeterminate X<false>::f()::<operands>
+indeterminate Z
+indeterminate Z::s
+indeterminate Z::s::<operands>
 indeterminate Z<X<false>>
+indeterminate Z<X<false>>::<definition>
 indeterminate Z<X<false>>::s
 indeterminate Z<X<false>>::s::<operands>

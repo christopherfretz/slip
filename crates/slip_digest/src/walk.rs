@@ -323,9 +323,6 @@ pub(crate) struct Walk<'a> {
     /// scan does not prove harmless (`types::arena_holds_unqual_typeof`,
     /// WP-106 fix round 3, MF2), computed once.
     pub unqual_typeof: std::cell::OnceCell<bool>,
-    /// Whether a canonical argument list holds `_Atomic` or an address
-    /// space (`templ::args_hold_ext_quals`), by its raw id (MF2).
-    pub ext_quals: std::cell::RefCell<HashMap<u32, bool>>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -528,7 +525,6 @@ impl<'a> Walk<'a> {
             spelling_off: 0,
             sugar_memo: std::cell::RefCell::default(),
             unqual_typeof: std::cell::OnceCell::new(),
-            ext_quals: std::cell::RefCell::default(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -939,6 +935,34 @@ pub(crate) fn run_with<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
+/// The cause of every unit of a translation unit in which Kiln K1 may
+/// have folded a constant or a type the digest cannot see written
+/// (WP-106 fix round 4, MF; `spec/landed/digest/WP-106.md` "Fix round
+/// 4").
+pub(crate) const K1_TU: Cause = Cause::Unaccounted("TypeView/TypeOf.unqual-k1-tu");
+
+/// Fails the whole translation unit closed where K1 may have changed
+/// what Kiln read (WP-106 fix round 4, MF, the interim): when the type
+/// arena holds a `__typeof_unqual__` the lost-sugar scan does not prove
+/// harmless together with an `_Atomic` or address-space type
+/// ([`Walk::holds_unqual_typeof`]), every unit written, declarations or
+/// not (`<order>`, operand, resolved, default-argument and view units),
+/// is indeterminate. Kiln K1 reads `__typeof_unqual__(_Atomic int)` as
+/// `_Atomic int` (clang: `int`), and Kiln keeps only the folded value of
+/// a `_BitInt` width, a `vector_size` or `ext_vector_type` size or an
+/// `address_space` number (K8), so a K1 read in such a constant leaves no
+/// written form for the scan anywhere. The refusal does not depend on
+/// where the sugar is. It goes, with MF2 and the K1 arms of the scan,
+/// when the pin has Kiln WP-3735 (`5cc1184e4`).
+fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
+    if !w.holds_unqual_typeof() {
+        return;
+    }
+    for u in written.iter_mut() {
+        u.cause = Some(crate::units::merge(u.cause, K1_TU));
+    }
+}
+
 /// One thing a unit's stream holds (`Walk::hold_pending`).
 pub(crate) enum Hold {
     Body(slip_kiln::kiln::ast::StmtId),
@@ -1002,6 +1026,7 @@ pub(crate) fn run_relaxed<R>(
     written.extend(order_operands);
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);
+    refuse_k1_tu(&w, &mut written);
     let collisions = crate::units::mark_collisions(&mut written)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
     let collisions = collisions + crate::units::mark_part_collisions(&mut written);
