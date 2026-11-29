@@ -807,6 +807,7 @@ fn peak_rss_kib() -> Option<u64> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one cost scenario, built and checked in order")]
 fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
     let mut store: BTreeMap<Digest, Vec<u8>> = BTreeMap::new();
     let mut blob_ids: Vec<Digest> = Vec::with_capacity(COST_NUM_BLOBS);
@@ -3617,10 +3618,10 @@ fn fold_sff1_conflicting_bounds_split_at_root() {
 /// recorded unit still fails `unit_unknown` when a policy names it.
 #[test]
 fn fold_sfi2_member_follows_its_unit() {
-    let (k_u, k_u2, k_au, k_k) = (d(1), d(2), d(3), d(4));
+    let (k_union_a, k_union_b, k_member, k_other) = (d(1), d(2), d(3), d(4));
     let fold_with = |units: &[Digest], pins: Vec<Digest>, policy: &str| {
         let mut store = BTreeMap::new();
-        let mut au = owned(k_au, KeyKind::Variable, "legacy::au", false);
+        let mut au = owned(k_member, KeyKind::Variable, "legacy::au", false);
         au.is_unit = false;
         au.unit = units.first().copied();
         let mut blobs = vec![put_blob(
@@ -3630,21 +3631,21 @@ fn fold_sfi2_member_follows_its_unit() {
                 vec![
                     OwnershipFact {
                         entities: vec![
-                            owned(k_u, KeyKind::Class, "legacy::(anonymous union)", false),
-                            owned(k_u2, KeyKind::Class, "legacy::(anonymous union 2)", false),
+                            owned(k_union_a, KeyKind::Class, "legacy::(anonymous union)", false),
+                            owned(k_union_b, KeyKind::Class, "legacy::(anonymous union 2)", false),
                             au,
-                            owned(k_k, KeyKind::Class, "legacy::K", false),
+                            owned(k_other, KeyKind::Class, "legacy::K", false),
                         ],
                         local: Vec::new(),
                     }
                     .into_row(),
-                    members_row(&[k_u, k_u2, k_k]),
+                    members_row(&[k_union_a, k_union_b, k_other]),
                 ],
             ),
         )];
         if let Some(&second) = units.get(1) {
             // A second observer records `au` under another unit.
-            let mut au = owned(k_au, KeyKind::Variable, "legacy::au", false);
+            let mut au = owned(k_member, KeyKind::Variable, "legacy::au", false);
             au.is_unit = false;
             au.unit = Some(second);
             blobs.push(put_blob(
@@ -3671,25 +3672,37 @@ fn fold_sfi2_member_follows_its_unit() {
         fold(&shards, &store, &NoFiles, &mut opts)
     };
     // No policy, nothing pinned: all move, `au` with them (it is in no members fact).
-    let out = fold_with(&[k_u], Vec::new(), "").unwrap();
-    assert!(!out.stay_set.contains(&k_au) && !out.stay_set.contains(&k_u), "{:?}", out.stay_set);
+    let out = fold_with(&[k_union_a], Vec::new(), "").unwrap();
+    assert!(
+        !out.stay_set.contains(&k_member) && !out.stay_set.contains(&k_union_a),
+        "{:?}",
+        out.stay_set
+    );
     assert!(out.notes.is_empty(), "{:?}", out.notes);
     // The union pinned (S6): `au` stays with it (S7), in `kept` as well.
-    let out = fold_with(&[k_u], vec![k_u], "").unwrap();
+    let out = fold_with(&[k_union_a], vec![k_union_a], "").unwrap();
     let reasons: Vec<StayReason> = out
         .stay_set
         .entries
         .iter()
-        .find(|e| e.key == k_au)
+        .find(|e| e.key == k_member)
         .map(|e| e.reasons.clone())
         .unwrap_or_default();
     assert_eq!(reasons, vec![StayReason::S7Primary], "{:?}", out.stay_set);
-    assert!(out.stay_set.kept.contains(&k_au), "{:?}", out.stay_set);
-    assert!(!out.stay_set.contains(&k_k), "{:?}", out.stay_set);
+    assert!(out.stay_set.kept.contains(&k_member), "{:?}", out.stay_set);
+    assert!(!out.stay_set.contains(&k_other), "{:?}", out.stay_set);
     // `stay legacy::au` applies to the union, and says so.
-    let out = fold_with(&[k_u], Vec::new(), "stay legacy::au\n").unwrap();
-    assert!(out.stay_set.contains(&k_u) && out.stay_set.contains(&k_au), "{:?}", out.stay_set);
-    assert!(!out.stay_set.contains(&k_u2) && !out.stay_set.contains(&k_k), "{:?}", out.stay_set);
+    let out = fold_with(&[k_union_a], Vec::new(), "stay legacy::au\n").unwrap();
+    assert!(
+        out.stay_set.contains(&k_union_a) && out.stay_set.contains(&k_member),
+        "{:?}",
+        out.stay_set
+    );
+    assert!(
+        !out.stay_set.contains(&k_union_b) && !out.stay_set.contains(&k_other),
+        "{:?}",
+        out.stay_set
+    );
     assert_eq!(
         out.notes,
         vec![
@@ -3700,12 +3713,16 @@ fn fold_sfi2_member_follows_its_unit() {
     );
     // Two observers, two units: both follow a policy naming `au`; one of them pinned
     // alone splits the member's units, and the fold fails closed.
-    let out = fold_with(&[k_u, k_u2], Vec::new(), "stay legacy::au\n").unwrap();
-    assert!(out.stay_set.contains(&k_u) && out.stay_set.contains(&k_u2), "{:?}", out.stay_set);
-    let err = fold_with(&[k_u, k_u2], vec![k_u], "").unwrap_err();
-    assert_eq!(err, FoldError::FriendFirstDeclaration { dependent: k_au, primary: k_u2 });
+    let out = fold_with(&[k_union_a, k_union_b], Vec::new(), "stay legacy::au\n").unwrap();
+    assert!(
+        out.stay_set.contains(&k_union_a) && out.stay_set.contains(&k_union_b),
+        "{:?}",
+        out.stay_set
+    );
+    let err = fold_with(&[k_union_a, k_union_b], vec![k_union_a], "").unwrap_err();
+    assert_eq!(err, FoldError::FriendFirstDeclaration { dependent: k_member, primary: k_union_b });
     // No unit recorded (a blob written before the field): the policy names the member
     // itself, which no members fact records.
     let err = fold_with(&[], Vec::new(), "stay legacy::au\n").unwrap_err();
-    assert!(matches!(err, FoldError::UnitUnknown { key, .. } if key == k_au), "{err:?}");
+    assert!(matches!(err, FoldError::UnitUnknown { key, .. } if key == k_member), "{err:?}");
 }

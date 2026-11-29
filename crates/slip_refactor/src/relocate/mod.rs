@@ -120,7 +120,8 @@ pub fn extract_facts_from_digest(
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let mem_rows =
+        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 

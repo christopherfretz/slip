@@ -50,6 +50,7 @@ struct FilePpRecords {
 }
 
 /// Candidate namespace opening discovered in Pass 1 before querying bucketed PP records.
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one opening")]
 struct OpeningCandidate {
     decl: DeclId,
     file: FileId,
@@ -239,8 +240,8 @@ pub(super) fn collect(
             }
             macro_tokens += 1;
             let sp = sm.spelling_loc(l);
-            let owned = sp.is_valid()
-                && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
+            let owned =
+                sp.is_valid() && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
             owned_macro &= owned;
         }
         let owned_macro = owned_macro && macro_tokens > 0;
@@ -688,7 +689,8 @@ pub(super) fn collect(
         if st.elaborated.is_empty() {
             continue;
         }
-        let outer = merge_non_contained_spans(st.members_set.iter().map(|m| (m.lo, m.hi)).collect());
+        let outer =
+            merge_non_contained_spans(st.members_set.iter().map(|m| (m.lo, m.hi)).collect());
         let mut at: BTreeMap<(u64, u64), Vec<Digest>> = BTreeMap::new();
         for m in &st.members_set {
             at.entry((m.lo, m.hi)).or_default().push(m.key);
@@ -1529,10 +1531,7 @@ mod tests {
     use super::check_member_spans;
 
     fn set(spans: &[(u64, u64, u8)]) -> BTreeSet<MemberUnit> {
-        spans
-            .iter()
-            .map(|&(lo, hi, k)| MemberUnit { lo, hi, key: Digest([k; 32]) })
-            .collect()
+        spans.iter().map(|&(lo, hi, k)| MemberUnit { lo, hi, key: Digest([k; 32]) }).collect()
     }
 
     /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one

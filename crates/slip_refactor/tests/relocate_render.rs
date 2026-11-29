@@ -3374,7 +3374,8 @@ fn tie9(
 /// `zzi_tparm_vt`).
 #[test]
 fn render_mfi1_wi1_template_parameter_owners() {
-    let m = |call: &str| format!("#include \"x.h\"\nint main() {{ return {call} == 3 ? 0 : 1; }}\n");
+    let m =
+        |call: &str| format!("#include \"x.h\"\nint main() {{ return {call} == 3 ? 0 : 1; }}\n");
     let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
     let mains = ["d.cpp", "m.cpp"];
     for (tag, x, call, target, owner, d) in [
@@ -3529,8 +3530,10 @@ fn render_mfi1_alias_and_requires() {
         "",
     );
     assert!(
-        e.starts_with("extract: unit_unknown: legacy::h() under --from is declared at block scope, \
-                       and the unit whose text writes it has no unit key"),
+        e.starts_with(
+            "extract: unit_unknown: legacy::h() under --from is declared at block scope, \
+                       and the unit whose text writes it has no unit key"
+        ),
         "{e}"
     );
 }
@@ -3562,7 +3565,10 @@ fn render_sfi4_lambda_in_lambda_default_argument() {
 #[test]
 fn render_sfi3_block_first_bare_names() {
     let files = [
-        ("x.h", "namespace legacy {\nint g();\nnamespace inner { int g3(); }\nstruct K { int v; };\n}\n"),
+        (
+            "x.h",
+            "namespace legacy {\nint g();\nnamespace inner { int g3(); }\nstruct K { int v; };\n}\n",
+        ),
         (
             "g.cpp",
             "#include \"x.h\"\nnamespace legacy {\nint g() { extern int x; return sizeof(x); }\n\
@@ -3587,7 +3593,10 @@ fn render_sfi3_block_first_bare_names() {
     let r = run("sfi4_inner_moves", &files, &obs, "moves legacy::inner::x\n");
     let s = r.summary();
     let (lx, ix) = (key_at(&r, "x", &["legacy"]), key_at(&r, "x", &["legacy", "inner"]));
-    assert!(!r.out.stay_set.contains(&ix) && !r.stays("legacy::inner::g3"), "sfi4_inner_moves: {s}");
+    assert!(
+        !r.out.stay_set.contains(&ix) && !r.stays("legacy::inner::g3"),
+        "sfi4_inner_moves: {s}"
+    );
     assert!(r.out.stay_set.contains(&lx) && r.stays("legacy::g"), "sfi4_inner_moves: {s}");
     link("sfi4_inner_moves", &r, &["g.cpp", "m.cpp"]);
     for pol in ["stay x\n", "moves x\n"] {
@@ -3622,11 +3631,11 @@ fn key_at(r: &Done, name: &str, ns: &[&str]) -> Digest {
 /// (`unit_unknown: owned stay-set unit legacy::au`).
 #[test]
 fn render_sfi2_policy_names_a_member() {
-    let b = (
+    let bcpp = (
         "b.cpp",
         "#include \"x.h\"\nnamespace legacy {\nint s = 1;\n}\nint b() { return $(legacy::Z){}.v + $(legacy::s); }\n",
     );
-    let m = ("m.cpp", "int a();\nint b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n");
+    let mcpp = ("m.cpp", "int a();\nint b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n");
     let obs: [(&str, &[&str]); 3] = [("a.cpp", &[]), ("b.cpp", &[]), ("m.cpp", &[])];
     for (tag, union_, uses, members) in [
         (
@@ -3642,21 +3651,27 @@ fn render_sfi2_policy_names_a_member() {
             &["legacy::na", "legacy::nc"][..],
         ),
     ] {
-        let x = format!(
+        let xh = format!(
             "namespace legacy {{\nstruct Y {{ int v; }};\n{union_}\nstruct Z {{ int v; }};\n}}\n"
         );
-        let a = format!("#include \"x.h\"\nint a() {{ {uses} }}\n");
-        let files = [("x.h", x.as_str()), ("a.cpp", a.as_str()), b, m];
+        let acpp = format!("#include \"x.h\"\nint a() {{ {uses} }}\n");
+        let files = [("x.h", xh.as_str()), ("a.cpp", acpp.as_str()), bcpp, mcpp];
         let pol = format!("stay {}\n", members[0]);
         let r = run(tag, &files, &obs, &pol);
-        let s = r.summary();
+        let sum = r.summary();
         for mem in members {
-            assert!(r.stays(mem), "{tag}: {mem} moves: {s}");
+            assert!(r.stays(mem), "{tag}: {mem} moves: {sum}");
         }
-        assert!(!r.stays("legacy::Y") && !r.stays("legacy::Z") && !r.stays("legacy::s"), "{tag}: {s}");
+        assert!(
+            !r.stays("legacy::Y") && !r.stays("legacy::Z") && !r.stays("legacy::s"),
+            "{tag}: {sum}"
+        );
         let want = format!("policy: {}: `{}` is a member of unit ", pol.trim_end(), members[0]);
         assert!(
-            r.out.notes.iter().any(|n| n.starts_with(&want) && n.ends_with("; the policy applies to the unit")),
+            r.out
+                .notes
+                .iter()
+                .any(|n| n.starts_with(&want) && n.ends_with("; the policy applies to the unit")),
             "{tag}: {:?}",
             r.out.notes
         );
@@ -3814,7 +3829,14 @@ fn render_mfi2_lto_model() {
         "#include \"x.h\"\nint o();\nint main() { return $(legacy::CG){}.v() == 3 && o() == 0 ? 0 : 1; }\n",
     );
     let obs: [(&str, &[&str]); 3] = [("cg.cpp", &[]), ("o.cpp", &[]), ("m.cpp", &[])];
-    tie9("mfi2_lto", &[x, mh, cg, o, m], &obs, &["cg.cpp", "o.cpp", "m.cpp"], "legacy::M", "legacy::CG");
+    tie9(
+        "mfi2_lto",
+        &[x, mh, cg, o, m],
+        &obs,
+        &["cg.cpp", "o.cpp", "m.cpp"],
+        "legacy::M",
+        "legacy::CG",
+    );
 }
 
 /// SF-I1: the ties of a hidden friend's block declaration (`friend int f(C) { extern int
@@ -3845,28 +3867,35 @@ fn render_sfi1_hidden_friend_writer() {
 /// dependency defines.
 #[test]
 fn render_item8_declared_only_function_template() {
-    let x = "namespace legacy {\ntemplate <class T> int tf(T *);\nint tf(int);\n\
+    let xh = "namespace legacy {\ntemplate <class T> int tf(T *);\nint tf(int);\n\
              template <class T> int td(T) { return 1; }\ntemplate <class T> extern int vt;\n\
              struct K { int v; };\n}\n";
     let dep = "namespace legacy {\ntemplate <class T> int tf(T *) { return 3; }\ntemplate int tf<int>(int *);\n\
                template <class T> int vt = 0;\ntemplate int vt<int>;\n}\n";
-    let use_ = "#include \"x.h\"\nint u() { int i = 0; return legacy::tf(&i) + legacy::vt<int>; }\n";
-    let d = "#include \"x.h\"\nnamespace legacy {\nint tf(int) { return 0; }\n}\n";
+    let use_ =
+        "#include \"x.h\"\nint u() { int i = 0; return legacy::tf(&i) + legacy::vt<int>; }\n";
+    let dcpp = "#include \"x.h\"\nnamespace legacy {\nint tf(int) { return 0; }\n}\n";
     for (n, call) in [("used", "$(legacy::tf)(&i) + $(legacy::vt)<int> + "), ("unused", "u() + ")] {
         let m = format!(
             "#include \"x.h\"\nint u();\nint main() {{ int i = 0; return {call}$(legacy::tf|legacy::tf(int))(0) + \
              $(legacy::td)(0) + $(legacy::K){{}}.v == 4 ? 0 : 1; }}\n"
         );
-        let files = [("x.h", x), ("dep/impl.cpp", dep), ("dep/use.cpp", use_), ("d.cpp", d), ("m.cpp", &m)];
+        let files = [
+            ("x.h", xh),
+            ("dep/impl.cpp", dep),
+            ("dep/use.cpp", use_),
+            ("d.cpp", dcpp),
+            ("m.cpp", &m),
+        ];
         let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
         for (pn, pol) in [("none", ""), ("stay_k", "stay legacy::K\n")] {
             let tag = format!("item8_tf_{n}_{pn}");
             let r = run(&tag, &files, &obs, pol);
-            let s = r.summary();
-            assert_eq!(r.reasons("legacy::tf"), vec![StayReason::S2DeclaredOnly], "{tag}: {s}");
-            assert_eq!(r.reasons("legacy::vt"), vec![StayReason::S2DeclaredOnly], "{tag}: {s}");
-            assert!(!r.stays("legacy::tf(int)") && !r.stays("legacy::td"), "{tag}: {s}");
-            assert_eq!(r.stays("legacy::K"), pn == "stay_k", "{tag}: {s}");
+            let sum = r.summary();
+            assert_eq!(r.reasons("legacy::tf"), vec![StayReason::S2DeclaredOnly], "{tag}: {sum}");
+            assert_eq!(r.reasons("legacy::vt"), vec![StayReason::S2DeclaredOnly], "{tag}: {sum}");
+            assert!(!r.stays("legacy::tf(int)") && !r.stays("legacy::td"), "{tag}: {sum}");
+            assert_eq!(r.stays("legacy::K"), pn == "stay_k", "{tag}: {sum}");
             link(&tag, &r, &["dep/impl.cpp", "dep/use.cpp", "d.cpp", "m.cpp"]);
         }
     }

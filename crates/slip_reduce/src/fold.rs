@@ -979,11 +979,13 @@ fn fold_from_summary(
     }
     // The units check below takes such an entity through its units.
     let units_known = |k: &Digest| {
-        let info = entities.get(k).or_else(|| {
-            scoped_to_local.get(k).and_then(|lp| local_entities.get(lp))
-        });
+        let info = entities
+            .get(k)
+            .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)));
         info.is_some_and(|i| {
-            !i.ever_unit && !i.units.is_empty() && i.units.iter().all(|u| all_member_units.contains(u))
+            !i.ever_unit
+                && !i.units.is_empty()
+                && i.units.iter().all(|u| all_member_units.contains(u))
         })
     };
 

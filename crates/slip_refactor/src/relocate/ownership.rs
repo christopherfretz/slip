@@ -135,22 +135,19 @@ pub(super) fn collect(
             continue;
         };
         if needed_keys.contains(&id) {
-            if !meta.contains_key(&id) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = meta.entry(id) {
                 let ns = ns_cache
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
                 let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
-                meta.insert(
-                    id,
-                    EntityMeta {
-                        pre_key: id,
-                        kind: key_kind,
-                        namespace_path: ns,
-                        is_unit,
-                        unit: unit_of,
-                    },
-                );
+                slot.insert(EntityMeta {
+                    pre_key: id,
+                    kind: key_kind,
+                    namespace_path: ns,
+                    is_unit,
+                    unit: unit_of,
+                });
             }
         } else if !is_internal_unit && meta.len() < needed_keys.len() {
             under_from_decls.push((d, e, id, key_kind));

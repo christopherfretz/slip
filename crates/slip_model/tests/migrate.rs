@@ -159,6 +159,7 @@ stay legacy::KeepMe
 // FactBlob and built-in fact kinds 1..=5 + future extensibility (spec/migrate.md §2)
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one blob holding every fact kind, round-tripped")]
 fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     let own = OwnershipFact {
         entities: vec![

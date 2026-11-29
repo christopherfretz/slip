@@ -1084,6 +1084,10 @@ pub struct MemberBarrier {
 
 /// One namespace opening under `--from` observed in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one opening, each its own wire bit"
+)]
 pub struct NamespaceOpening {
     /// Full namespace path opened (e.g. `["legacy"]` or `["legacy", "detail"]`).
     pub namespace_path: Vec<Vec<u8>>,
