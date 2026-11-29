@@ -1,0 +1,4 @@
+acme::S
+acme::si
+acme::lf(int)
+acme::lg(int *)

@@ -1,0 +1,269 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 5.73s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172c/debug/deps/slip_verify-d0b09948df4f2fc8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agreement.rs (/build/slip-helper/target-rev-172c/debug/deps/agreement-11064caa343c495f)
+
+running 41 tests
+test s5_3_guards_named_cases ... ok
+test s5_3_guard_reasons ... ok
+test s5_3_guards_one_path_exhaustive ... ok
+test s10_4_fold_refusal_says_why ... ok
+test s5_5_unchanged_is_decided_by_the_report ... ok
+test s5_3_guards_duplicate_entries ... ok
+test s10_5_spelling_lines_at_most_100 ... ok
+test s7_3_unchanged_at_a_position_twice - should panic ... ok
+test s9_2_attack_list_two_observers ... ok
+test s9_2_kept_via_of_another_kind_is_stale ... ok
+test s5_3_guards_two_paths_exhaustive ... ok
+test s9_2_no_rules_no_stale_no_unused ... ok
+test s9_2_namespace_rule_stale_by_either_count ... ok
+test s9_2_one_observer_stale_for_two_rules ... ok
+test s9_2_rule_used_by_via_in_one_observer ... ok
+test s9_2_two_observers_stale_for_one_rule ... ok
+test s9_3_binding_must_be_the_runs ... ok
+test s9_3_combine_exhaustive ... ok
+test s9_3_failed_shard_needs_no_binding ... ok
+test s9_3_rule_use_must_be_the_runs ... ok
+test s9_3_refused_shard_says_why ... ok
+test s9_3_rule_use_without_rules_even_empty ... ok
+test s9_3_sections_of_another_runs_shard_are_not_read ... ok
+test s9_3_spellings_present_exactly_with_obligations ... ok
+test s9_3_stale_overrides_incomplete ... ok
+test s9_3_stale_read_from_verified_and_mismatch_shards_only ... ok
+test s9_3_tree_run_without_rules_needs_the_binding ... ok
+test s9_3_unverifiable_rule_use_is_checked_not_folded ... ok
+test s9_3_unverifiable_rule_use_still_checked ... ok
+test s9_4_m1_run_report_unchanged ... ok
+test s9_4_member_order ... ok
+test s9_4_members_only_when_they_apply ... ok
+test s9_5_overlay_after_add_panics - should panic ... ok
+test s9_4_s10_5_report_golden ... ok
+test s9_5_overlay_twice_panics - should panic ... ok
+test s9_5_overlay_with_tree_image_panics - should panic ... ok
+test s9_5_pre_round_after_add_panics - should panic ... ok
+test s9_5_pre_round_defaults_to_zero ... ok
+test wp143_surplus_folded_and_informational ... ok
+test s9_4_stale_lines_at_most_100 ... ok
+test wp150_stage2_section_35_agreement ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/compare.rs (/build/slip-helper/target-rev-172c/debug/deps/compare-a19c9548d4a96836)
+
+running 64 tests
+test s2_exemptions_must_be_strictly_ascending ... ok
+test notes_do_not_touch_the_verdict ... ok
+test a_note_beside_a_changed_of_the_same_key ... ok
+test no_note_for_a_key_on_one_side ... ok
+test notes_a_key_in_both_with_different_names ... ok
+test s3_comparable_checks_group_order_and_tu ... ok
+test s2_exemptions_from_declared ... ok
+test s3_comparable_schemes ... ok
+test s3_multiplicity_two_against_two ... ok
+test s3_tu_group_is_compared_with_the_declared_ones ... ok
+test s4_1_at_sums ... ok
+test s4_1_at_sums_equal_tu_with_an_indeterminate_unit ... ok
+test s4_1_at_sums_unsorted_and_duplicate_groups ... ok
+test s4_1_indeterminate_on_either_side_is_never_exempt ... ok
+test s4_1_one_indeterminate_finding_per_key ... ok
+test s4_1_the_mark_is_part_of_no_sum ... ok
+test s4_1_verified ... ok
+test s4_2_added_and_its_exemption ... ok
+test s4_2_changed_and_its_exemption ... ok
+test s4_2_malformed_groups_are_rejected ... ok
+test s4_2_one_copy_against_two_is_added ... ok
+test s4_2_one_digest_against_two_others_is_changed_with_post_absent ... ok
+test s4_2_removed_and_its_exemption ... ok
+test s4_2_two_digests_against_one_is_removed_with_pre_the_difference ... ok
+test s4_2_two_equal_copies_against_one_is_removed ... ok
+test s4_2_two_units_of_one_key ... ok
+test s4_2_unneeded_exemptions_are_not_used ... ok
+test s4_2_used_holds_exactly_the_exemptions_that_prevented_a_finding ... ok
+test s4_3_derived_both_different ... ok
+test s4_3_derived_both_equal ... ok
+test s4_3_derived_both_one_indeterminate ... ok
+test s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted ... ok
+test s4_3_derived_one_side_only_is_counted ... ok
+test s4_3_emitted_one_sided_key_is_a_finding ... ok
+test s4_3_emitted_with_indeterminate_exemptions_and_declared_units ... ok
+test s4_3_operand_unit_on_one_side_only ... ok
+test s4_4_declared_on_one_side_derived_on_the_other_is_changed ... ok
+test s4_4_is_read_on_the_differences_of_v ... ok
+test s4_3_the_mark_is_read_on_the_difference_only ... ok
+test s4_4_only_changed_prevents_it ... ok
+test s4_4_step_1_comes_first ... ok
+test s4_4_with_a_multiplicity ... ok
+test s4_4_with_the_derived_unit_indeterminate ... ok
+test s4_4_with_the_key_under_a_collision ... ok
+test s4_declared_and_derived_of_one_key_are_compared_separately ... ok
+test s4_declared_unit_moved_between_groups ... ok
+test s6_file_of_a_finding ... ok
+test s4_equal_images_have_no_finding ... ok
+test s6_file_of_an_indeterminate_key ... ok
+test s6_file_skips_a_group_that_does_not_differ ... ok
+test s6_file_with_a_moved_unit_beside_a_real_difference ... ok
+test s6_order_of_findings ... ok
+test s6_unverifiable ... ok
+test s6_verdict_limit ... ok
+test s6_verdict_verified ... ok
+test wp143_at_sums_empty_g_returns_equal ... ok
+test wp143_indeterminate_group_never_uses_alt_sum ... ok
+test wp143_mutations_9_10_12 ... ok
+test wp143_s4_1_equal_sums_alt_sum_and_mixed_group ... ok
+test wp143_step1a_order_independent ... ok
+test wp143_tu_alt_rejected_when_non_alt_group_differs ... ok
+test wp143_many_groups_and_alternates ... ok
+test derived_changed_is_within_the_limit ... ok
+test s6_order_by_rank_is_a_permutation ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+     Running tests/conclude.rs (/build/slip-helper/target-rev-172c/debug/deps/conclude-d279cd831d25a030)
+
+running 16 tests
+test s8_4_a_scan_that_did_not_run_is_incomplete ... ok
+test s7_3_add_at_refuses_a_caller_defect ... ok
+test s8_5_conclude_copies_the_report ... ok
+test s8_5_accepted_set_needs_a_report_over_its_overlay ... ok
+test s8_5_each_residue_category ... ok
+test s8_5_each_row_alone_and_in_pairs ... ok
+test s8_5_permits_refuses_a_refused_set ... ok
+test s7_3_report_independent_of_call_order ... ok
+test s8_5_permits_refuses_inconsistent_results ... ok
+test s8_5_report_of_another_run_is_none ... ok
+test s8_5_tally_counts_observers_and_error_reports_only ... ok
+test s8_5_unchanged_counts ... ok
+test s9_2_namespace_rule_stale_permits_nothing ... ok
+test s8_5_permits_exhaustive ... ok
+test s8_5_state_exhaustive ... ok
+test s8_5_property_no_write_from_a_bad_run ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.57s
+
+     Running tests/groups.rs (/build/slip-helper/target-rev-172c/debug/deps/groups-407be96177c880b7)
+
+running 3 tests
+test s4_4_through_groups ... ok
+test s4_1_restriction_to_g_exact_with_alternates ... ok
+test s4_1_through_groups_equals_over_all_units ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.28s
+
+     Running tests/ownership.rs (/build/slip-helper/target-rev-172c/debug/deps/ownership-5ec7c1aab6ec6ef0)
+
+running 7 tests
+test s9_6_dedup_and_order_independence ... ok
+test s9_6_joins_alone_and_one_sided ... ok
+test s9_6_set_ownership_without_rules_panics - should panic ... ok
+test s9_6_unkeyable_entries_and_truncation ... ok
+test s9_6_preview_ownership_and_add_failed_at ... ok
+test s9_6_merge_uses_post_and_never_name ... ok
+test s9_6_ownership_report_golden ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-172c/debug/deps/rebuilt-8e03e66a8973bc6b)
+
+running 6 tests
+test no_list_and_no_hint_no_member ... ok
+test declares_counts_are_the_greatest_over_observers ... ok
+test an_index_out_of_range_makes_the_run_incomplete ... ok
+test relied_over_every_ok_shard_whatever_its_verdict ... ok
+test hints_printed_for_mismatch_or_stale_observers_only ... ok
+test the_caps ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-172c/debug/deps/relaxed-b2747b7677b16a92)
+
+running 14 tests
+test fold_refuses_strings_without_namespace_rule_or_overlay_spans ... ok
+test step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted ... ok
+test fold_checks_changed_set_sites_against_used_namespace_rule ... ok
+test step_2r_kills_m6_class_mismatch ... ok
+test step_2r_kills_m14_duplicate_find_relaxed ... ok
+test step_2r_hider_and_created_refusal ... ok
+test step_2r_kills_m7_marks_mismatch_and_empty ... ok
+test step_2r_kills_m8_namespace_rule_not_used ... ok
+test step_2r_no_site_diff_and_keep_refusal ... ok
+test step_2r_populates_and_clips_accepted_name ... ok
+test step_2r_refuses_keyless_differing_element ... ok
+test step_2r_refuses_set_site_payload_mismatch ... ok
+test step_2r_rejects_multiplicity_two ... ok
+test zz_step_2r_with_alternate_for_key ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/run.rs (/build/slip-helper/target-rev-172c/debug/deps/run-e203a683e1b7c2ff)
+
+running 36 tests
+test s4_4_compared_shard_without_names_is_failed ... ok
+test s7_1_error_lines_are_cut_at_100 ... ok
+test s7_1_exemptions ... ok
+test s7_1_derived_only_findings ... ok
+test s7_1_a_foreign_shard_says_why ... ok
+test s7_1_indeterminate_only_from_the_counters ... ok
+test s7_1_groups_across_observers_and_their_order ... ok
+test s7_1_names_changed_absent_without_a_note ... ok
+test s7_1_names_changed_beside_findings ... ok
+test s7_1_names_changed_counted_once_over_observers ... ok
+test s7_1_names_changed_cut_at_100 ... ok
+test s7_1_golden_json_and_text ... ok
+test s7_1_not_verified ... ok
+test s7_1_refused_by_the_state_table_says_why ... ok
+test s7_1_strict_names_after_add_panics - should panic ... ok
+test s7_1_strict_names_makes_notes_findings ... ok
+test s7_1_text_escapes_paths_and_strings ... ok
+test s7_1_text_identity_and_cut ... ok
+test s7_3_state_names ... ok
+test s7_a_shard_of_another_observer_or_round_is_failed ... ok
+test s7_a_verdict_under_other_rules_is_failed ... ok
+test s7_run_verdict ... ok
+test s7_state_failed ... ok
+test s7_state_of_a_shard_that_cannot_be_believed_is_failed ... ok
+test s7_state_of_an_ok_shard_is_its_verdict ... ok
+test s7_state_of_an_unparsed_shard_depends_on_the_map_shard ... ok
+test s9_3_verdict_of_another_map_shard_is_failed ... ok
+test wp136_unmarked_invalid_pre_image_and_unchanged ... ok
+test wp144_existing_matched_not_reported_unused ... ok
+test s7_run_verdict_properties ... ok
+test wp136_unmarked_invalid_reported_in_text_and_json ... ok
+test wp144_existing_mixed_observers_none_unused ... ok
+test wp144_existing_unused_reported_in_text_and_json_verified ... ok
+test wp144_existing_unverifiable_checked_not_folded_and_oob_fails ... ok
+test wp144_existing_use_out_of_range_fails_shard ... ok
+test s7_report_properties ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/spelling.rs (/build/slip-helper/target-rev-172c/debug/deps/spelling-091b6032c818b723)
+
+running 13 tests
+test s10_3_verdict_needs_every_obligation_passed ... ok
+test s10_3_unseen ... ok
+test s10_3_first_in_plan_order_whatever_the_call_order ... ok
+test s10_3_deterministic_and_order_free ... ok
+test s10_3_fails_in_some_observer ... ok
+test s10_3_holds_in_one_passes_with_not_seen ... ok
+test s10_3_which_shards_are_folded ... ok
+test s10_4_fold_refusal_through_report_add ... ok
+test s10_4_inputs_order_and_duplicates ... ok
+test s10_4_refusal_reasons ... ok
+test s10_4_refusals_leave_the_fold_unchanged ... ok
+test s10_6_empty_overlay ... ok
+test s10_6_total_over_an_invalid_overlay ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests slip_verify
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

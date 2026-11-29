@@ -1,0 +1,5 @@
+acme::Tm
+acme::Outer
+acme::oi
+acme::hf(acme::Outer<int>::Inner, int)
+acme::hf(acme::Outer::Inner, decltype(gf(Tm<T>{})))

@@ -1,0 +1,416 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.19s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_c_: 27 of 765 directories
+rules: 27 run, 0 skipped, 24 failed
+
+thread 'rules' (78210) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+24 of 27 failed:
+rules/existing/zz_c_q1a_moved_args: [expect.txt, All] only in A: acme::S<legacy::Tag>::<friend acme::g(legacy::Tag, acme::S<legacy::Tag>)>
+only in A: acme::hf(acme::S<legacy::Tag>)::<definition>
+only in A: acme::g(legacy::Tag, acme::S<legacy::Tag>)
+differs: legacy::u() A=[(Declared, Digest(6483efb4438b59a8ff490513abf8863e894552d7e70f535d1beea5c496cc527e), 0, None)] B=[(Declared, Digest(925618fd80a88faaef45c0864dd526b8a99d63d50192449385a009bba5debc0e), 0, None)]
+only in A: acme::g(legacy::Tag, acme::S<legacy::Tag>)::<definition>
+differs: acme::S<legacy::Tag>::<definition> A=[(Derived, Digest(fa7974d75d1840d373007ce56b4a36d6a18ff914a4778400b02b21228ab27c60), 0, None)] B=[(Derived, Digest(24663148067b468703f9d9a42d7ab4da7903843c251d24a11a13a695fca79293), 0, None)]
+only in A: acme::hf(acme::S<legacy::Tag>)
+only in A: acme::S<legacy::Tag>::<friend acme::hf(acme::S<legacy::Tag>)>
+only in B: acme::S<acme::Tag>::<friend acme::g(acme::Tag, acme::S<acme::Tag>)>
+only in B: acme::hf(acme::S<acme::Tag>)::<definition>
+only in B: acme::g(acme::Tag, acme::S<acme::Tag>)
+only in B: acme::hf(acme::S<acme::Tag>)
+only in B: acme::g(acme::Tag, acme::S<acme::Tag>)::<definition>
+only in B: acme::S<acme::Tag>::<friend acme::hf(acme::S<acme::Tag>)>
+
+rules/existing/zz_c_q1b_existing_defines_moved_declares: [expect.txt, All] only in A: acme::f(acme::S<int>, legacy::R<int>)
+differs: legacy::f(acme::S<int>, legacy::R<int>) A=[(Derived, Digest(d0052692ceea83eca691bf69cff667a62ef54b95a5af905e498c7c79e76d378e), 0, None)] B=[(Derived, Digest(91c4108c2b9c45b4bbf232bb3a84e6bf1d869aced64a58253881bb42b008ec48), 0, None)]
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+differs: acme::S<int>::<definition> A=[(Derived, Digest(36cb9277f248fafc868d3365702efe7307dd63ae5b0797d00eddb7f6a78a10d2), 0, None)] B=[(Derived, Digest(f540f8ec833d5154b5bc86af50dd702bc7e9ec656375d6fa2aeec8a1fff8b3e2), 0, None)]
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+
+rules/existing/zz_c_q1c3_partial_spec_nested: [expect.txt, All] differs: acme::S<int *>::Tn<long>::<definition> A=[(Derived, Digest(b069391314cf46500cc491bdc011e9d71e58cdaad6c99200e372adaf0d44b57c), 0, None)] B=[(Derived, Digest(15d77321fd38029b738538f165cd7849bae6e08886cca71f3ce917d8f304ccb5), 0, None)]
+only in A: acme::pt(acme::S<int *>::Tn<long>)::<definition>
+differs: acme::S<int *>::In::<definition> A=[(Derived, Digest(ff78bf9082843fa3590c5bad7846c124c60ca2de049b02410072e44b7f61bb09), 0, None)] B=[(Derived, Digest(394eeb17f9e74d2e6e3a492272b04dc0f225355e1fb840dcca96ef20ac86903d), 0, None)]
+only in A: acme::S<int *>::In::<friend acme::pf(acme::S<int *>::In)>
+only in A: acme::pf(acme::S<int *>::In)
+only in A: acme::S<int *>::Tn<long>::<friend acme::pt(acme::S<int *>::Tn<long>)>
+differs: legacy::u() A=[(Declared, Digest(04e718dea7ba7378d518f41c75f93c853f76122432375b292536eb2c56c84a7b), 0, None)] B=[(Declared, Digest(4512812985f89419d0fd15ef0cd7acf26316ac6f17ded6a925f9f4996e4e0dff), 0, None)]
+only in A: acme::pt(acme::S<int *>::Tn<long>)
+only in A: acme::pf(acme::S<int *>::In)::<definition>
+only in B: acme::pf(acme::S<int *>::In)
+only in B: acme::pf(acme::S<int *>::In)::<definition>
+only in B: acme::S<int *>::In::<friend acme::pf(acme::S<int *>::In)>
+only in B: acme::pt(acme::S<int *>::Tn<long>)::<definition>
+only in B: acme::pt(acme::S<int *>::Tn<long>)
+only in B: acme::S<int *>::Tn<long>::<friend acme::pt(acme::S<int *>::Tn<long>)>
+
+rules/existing/zz_c_q1c_partial_spec: [expect.txt, All] only in A: acme::pf(acme::S<int *>)::<definition>
+differs: acme::S<int *>::<definition> A=[(Derived, Digest(e8538399f9a2c50e1fbecaae01ea5b3713574854d1a53d30ec832e93a3c708d4), 0, None)] B=[(Derived, Digest(35f1f902b582560bcf32f4a517185c38671d7b5e67d59e944c3cb58c8d5f1be9), 0, None)]
+only in A: acme::S<int *>::<friend acme::pf(acme::S<int *>)>
+differs: acme::S<legacy::W<int>>::<definition> A=[(Derived, Digest(bbb414acb5ceeea352c67bf0abaa8665f73208d39479276e6379a0ec7196a4e9), 0, None)] B=[(Derived, Digest(d01b2113f44a64fa29fd461d5bd0eb2980085cf1e0ecbff07f83c93046251cc4), 0, None)]
+only in A: acme::S<legacy::W<int>>::<friend acme::pw(acme::S<legacy::W<int>>)>
+differs: legacy::u() A=[(Declared, Digest(1c86f4e181426f8de94fd290a2cfb96774cf8a6f5c3f9c1b33aff1d1492d2f1a), 0, None)] B=[(Declared, Digest(7c64f78cba0452642d3430b69d878feec049b6afe6745838269931bb33bd8bb7), 0, None)]
+only in A: acme::pf(acme::S<int *>)
+only in A: acme::pw(acme::S<legacy::W<int>>)
+only in A: acme::pw(acme::S<legacy::W<int>>)::<definition>
+only in B: acme::S<int *>::<friend acme::pf(acme::S<int *>)>
+only in B: acme::pw(acme::S<acme::W<int>>)
+only in B: acme::S<acme::W<int>>::<friend acme::pw(acme::S<acme::W<int>>)>
+only in B: acme::pf(acme::S<int *>)::<definition>
+only in B: acme::pw(acme::S<acme::W<int>>)::<definition>
+only in B: acme::pf(acme::S<int *>)
+
+rules/existing/zz_c_q1d_member_template: [expect.txt, All] only in A: acme::C::N<int>::<friend acme::nf(acme::C::N<int>)>
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::<definition> A=[(Derived, Digest(e2d432ba102c06142a07e85d73d03d0785eaef3817436eb897f0a5414cf66343), 0, None)] B=[(Derived, Digest(3309b53d071fc3175415306dece5b066052b1ea079d5ebd6d5dc6f1372ab80e0), 0, None)]
+only in A: acme::C::N<legacy::Tag>::<friend acme::nf(acme::C::N<legacy::Tag>)>
+only in A: acme::nf(acme::C::N<legacy::Tag>)
+only in A: acme::nf(acme::C::N<legacy::Tag>)::<definition>
+only in A: acme::Outer<legacy::Tag>::In<legacy::Tag>::<friend acme::tf(acme::Outer<legacy::Tag>::In<legacy::Tag>)>
+only in A: acme::nf(acme::C::N<int>)
+differs: acme::C::N<legacy::Tag>::<definition> A=[(Derived, Digest(065c8274de358eb5c8e59d9d3fed2bfadea2724618e99adee5ea35b4439246e1), 0, None)] B=[(Derived, Digest(3015368017c7e4857357a1b1b0e4e4ec087f1d8e3a607746f588970da4742baa), 0, None)]
+only in A: acme::tf(acme::Outer<legacy::Tag>::In<legacy::Tag>)
+only in A: acme::tf(acme::Outer<legacy::Tag>::In<legacy::Tag>)::<definition>
+differs: legacy::u() A=[(Declared, Digest(59f13d462f0e50ceab32155bfdad6b19eb56362205fef1f7bb4e8cf3c51be6c4), 0, None)] B=[(Declared, Digest(0232b3f2f4392f48fb4dd36e37de0f982b4d64212f9abe2369e08bbaa1108084), 0, None)]
+only in A: acme::nf(acme::C::N<int>)::<definition>
+differs: acme::C::N<int>::<definition> A=[(Derived, Digest(f1f61d081c4b7b332219b74be576ac90dc6c50115f56defa1e418cb4736bed3b), 0, None)] B=[(Derived, Digest(539f4ea8a52c374f2729d2029a01703dea92294d86c90a9030b4da5566ac2286), 0, None)]
+only in B: acme::nf(acme::C::N<acme::Tag>)
+only in B: acme::nf(acme::C::N<int>)::<definition>
+only in B: acme::C::N<acme::Tag>::<friend acme::nf(acme::C::N<acme::Tag>)>
+only in B: acme::nf(acme::C::N<acme::Tag>)::<definition>
+only in B: acme::nf(acme::C::N<int>)
+only in B: acme::Outer<acme::Tag>::In<acme::Tag>::<friend acme::tf(acme::Outer<acme::Tag>::In<acme::Tag>)>
+only in B: acme::tf(acme::Outer<acme::Tag>::In<acme::Tag>)
+only in B: acme::tf(acme::Outer<acme::Tag>::In<acme::Tag>)::<definition>
+only in B: acme::C::N<int>::<friend acme::nf(acme::C::N<int>)>
+
+rules/existing/zz_c_q1e_nested_in_moved: [expect.txt, All] only in A: acme::hf(acme::Outer<legacy::Tag>::Inner)
+only in A: acme::Outer<legacy::Tag>::Inner::<friend acme::hf(acme::Outer<legacy::Tag>::Inner)>
+only in A: acme::hf(acme::Outer<legacy::Tag>::Inner)::<definition>
+only in A: acme::hg(acme::Outer<legacy::Tag>::Mid::In2, legacy::Tag)::<definition>
+differs: acme::Outer<legacy::Tag>::Mid::In2::<definition> A=[(Derived, Digest(650f746ba29370369a2bb456fbe7ad1bba22e0a675cfe3ba4d96cbcbcc901ac5), 0, None)] B=[(Derived, Digest(b90e861c69b00c9d64633b43924d25a93f0749ecf5968994a2605f79834d60e6), 0, None)]
+only in A: acme::hg(acme::Outer<legacy::Tag>::Mid::In2, legacy::Tag)
+differs: acme::Outer<legacy::Tag>::Inner::<definition> A=[(Derived, Digest(9390ca7c9a4f40b4a97facc8384760c7636e6bbc502f11d5d5aa4d970252c347), 0, None)] B=[(Derived, Digest(6c346cc22e65e9fbaa982754beabe926ce1179aff7a01adc2c2b3c957ca9f9b3), 0, None)]
+differs: legacy::u() A=[(Declared, Digest(449b23808440cff61d94627a1b1c4b1822d8df2f8a126f3eba9d53f43fb370e3), 0, None)] B=[(Declared, Digest(51e0e3d6f778858ca8b0c652b46c5af10995345f12157cb325bfdf99af09bd72), 0, None)]
+only in A: acme::Outer<legacy::Tag>::Mid::In2::<friend acme::hg(acme::Outer<legacy::Tag>::Mid::In2, legacy::Tag)>
+only in B: acme::hf(acme::Outer<acme::Tag>::Inner)
+only in B: acme::hg(acme::Outer<acme::Tag>::Mid::In2, acme::Tag)
+only in B: acme::hf(acme::Outer<acme::Tag>::Inner)::<definition>
+only in B: acme::hg(acme::Outer<acme::Tag>::Mid::In2, acme::Tag)::<definition>
+only in B: acme::Outer<acme::Tag>::Mid::In2::<friend acme::hg(acme::Outer<acme::Tag>::Mid::In2, acme::Tag)>
+only in B: acme::Outer<acme::Tag>::Inner::<friend acme::hf(acme::Outer<acme::Tag>::Inner)>
+
+rules/existing/zz_c_q1f_friend_fn_template: [expect.txt, All] only in A: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+differs: acme::S<int>::<definition> A=[(Derived, Digest(757f17b927f4ddf4bf42794ace040f48a0bbe049d3cc506c32563daff5440773), 0, None)] B=[(Derived, Digest(a6fb803b3887e9561bf1352c1969d5dbbbfcf68cfeedc66a86a2de7656dfafc0), 0, None)]
+only in A: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+only in A: acme::tf<legacy::Tag>(acme::S<int>, legacy::Tag)
+only in A: acme::tf<legacy::Tag>(acme::S<int>, legacy::Tag)::<definition>
+differs: legacy::u() A=[(Declared, Digest(cb81ca6a3e2efc4dd5065dc796f702827d6374121f01fdf15ce422343b332c25), 0, None)] B=[(Declared, Digest(c5a78f7fd62d95ee02b0e9ab2389cacc93c5cb33bc55e5409d1c911d67c9ba09), 0, None)]
+only in B: acme::tf<acme::Tag>(acme::S<int>, acme::Tag)::<definition>
+only in B: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+only in B: acme::tf<acme::Tag>(acme::S<int>, acme::Tag)
+only in B: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+
+rules/existing/zz_c_q1g_explicit_instantiation: [expect.txt, All] only in A: acme::hf(acme::S<long>)
+differs: acme::S<legacy::Tag> A=[(Declared, Digest(f82b4c901915c043604dd8560e9c4ba490709ee586c21d2299452a7641343d10), 0, None)] B=[(Declared, Digest(6686b97c037a141e7afb6c5437aa71fe20809d5a05443d7d5e3308796834dc45), 0, None)]
+differs: legacy::u() A=[(Declared, Digest(bc6574666ade88225393873b43e79d1923e6d2322fdc666c634c2f7927d86474), 0, None)] B=[(Declared, Digest(f41ded23987adc0197dcea024cabf1bb91620cdfe6ba1eb7ed908b0921522a30), 0, None)]
+only in A: acme::hf(acme::S<legacy::Tag>)
+only in A: acme::S<long>::<friend acme::hf(acme::S<long>)>
+differs: acme::S<long> A=[(Declared, Digest(d7dde4c5574e4b1113b0de091fe08e8378efdc00911b0ad3593f38d932204a78), 0, None)] B=[(Declared, Digest(613fc95da94823d2df513647edc7640dc86493cf3fc693a773766735a4df385a), 0, None)]
+only in A: acme::S<legacy::Tag>::<friend acme::hf(acme::S<legacy::Tag>)>
+only in B: acme::hf(acme::S<long>)
+only in B: acme::S<long>::<friend acme::hf(acme::S<long>)>
+only in B: acme::hf(acme::S<acme::Tag>)
+only in B: acme::S<acme::Tag>::<friend acme::hf(acme::S<acme::Tag>)>
+
+rules/existing/zz_c_q1h_alias: [expect.txt, All] differs: u() A=[(Declared, Digest(df94a5a293dff4c0e54da76de262a29204048d78e49cf86a64b3573f89ad8386), 0, None)] B=[(Declared, Digest(008e0034924f2f5608446c9c7f2b700f29a5ead7acffb797e00c741b5160692a), 0, None)]
+only in A: acme::hf(acme::S<long>)
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition> A=[(Derived, Digest(ad069fb4fd0f57be5d19d5f07009429a25eef5b2aca689e846830c2595ac33b4), 0, None)] B=[(Derived, Digest(a68286d3972a41475c6318b518f7094aba1806599e725f90bff703bc5640a02e), 0, None)]
+only in A: acme::hf(acme::S<long>)::<definition>
+differs: acme::S<long>::<definition> A=[(Derived, Digest(f89fec774e09bd61b1777e1be0804a008f8aac3347df738ba13fac4453ae1457), 0, None)] B=[(Derived, Digest(8fcb16f856a5d6b747df7754fc93aa11aac8b207ffeb89d06e77d13bed52ab00), 0, None)]
+only in A: acme::S<long>::<friend acme::hf(acme::S<long>)>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<long>)
+only in B: acme::S<long>::<friend acme::hf(acme::S<long>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<long>)::<definition>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/zz_c_q1i2_inline_listed_moved_in: [expect.txt, All] differs: u() A=[(Declared, Digest(edc8765d9da1258f04840f006912231452b833595b681150a116c929af38750a), 0, None)] B=[(Declared, Digest(61bafa54b5ceb674e4a7aab264557bd0cf9efcff11d89f2c9df904adfc8678ee), 0, None)]
+only in A: legacy::v1
+only in A: legacy::v1::S::friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)
+only in A: legacy
+only in A: legacy::v1::S
+only in A: legacy::v1::S<int>::S()::<exception_spec>
+only in A: legacy::v1::S<int>
+differs: <order> A=[(Tu, Digest(a17bf9393333fa06b8d24d4c487a2bc07d77fa84b3d5e751422eeea87937d360), 0, None)] B=[(Tu, Digest(804a57cf97227df89fd35537b09b9bd1b7199bff56d68cc18b2b2bf99d732dff), 0, None)]
+only in A: legacy::v1::si
+only in A: legacy::v1::S<int>::<definition>
+only in A: legacy::v1::hf(legacy::v1::S<int>)::<definition>
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)
+only in A: legacy::v1::S::<friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)>
+only in A: legacy::v1::hf(legacy::v1::S<int>)
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<definition>
+only in A: legacy::v1::S<int>::<friend legacy::v1::hf(legacy::v1::S<int>)>
+only in A: legacy::v1::S<int>::S()
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::S<int>
+only in B: acme::v1::si
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::S<int>::S()
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<definition>
+only in B: acme::v1::S
+only in B: acme::v1::S::<friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)>
+only in B: acme::v1::S::friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)
+only in B: acme::v1::S<int>::S()::<exception_spec>
+only in B: acme::v1::S<int>::<definition>
+
+rules/existing/zz_c_q1i3_inline_both: [expect.txt, All] differs: u() A=[(Declared, Digest(e1511b765826873d1e8e30ca110c022447bbc53d2327da31ac8967730a2a3232), 0, None)] B=[(Declared, Digest(875106bee28203d9f55f19adb1d2f98c7eb8def930d97e2f0262b69a258a70e2), 0, None)]
+only in A: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in A: acme::v1::hf(acme::v1::S<int>)::<definition>
+only in A: acme::v1::hf(acme::v1::S<int>)
+differs: acme::v1::S<int>::<definition> A=[(Derived, Digest(ab6961ccbeebae6b7eb50580cfd45252eed62aca7ac17c5fbebab5836ae8dc3a), 0, None)] B=[(Derived, Digest(abec4bf4dcf7e9b2a104c34341fcedc9c4eccebf237ce8465cc56094b65eafcc), 0, None)]
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+
+rules/existing/zz_c_q1j_dep_template_new_root: [expect-owned.txt, All] only in A: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in A: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in A: acme::D<int>::<definition>
+only in A: acme::D<int>::<friend acme::df(acme::D<int>)>
+differs: legacy::d A=[(Declared, Digest(be1e8da9ddc911298c5a10eda71fd605dd15e89da6a9c2fd5a78b61ac20cb080), 0, None)] B=[(Declared, Digest(3036ebadf546a3cd3e0485a1ef37e2d34c8662e2b9927e13c6e1f791ebd92e77), 0, None)]
+only in A: acme::D<int>::D(const acme::D<int> &)
+only in A: acme::df(acme::D<int>)
+only in A: acme::D<int>::D()::<exception_spec>
+only in A: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in A: acme::D<int>
+only in A: acme::df(acme::D<int>)::<definition>
+only in A: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in A: acme::D<int>::D()
+differs: legacy::u() A=[(Declared, Digest(43e35bacf373afea06f40b653f23d11326dc31adee2808f897919a3e6e9d313c), 0, None)] B=[(Declared, Digest(cef26cdc48808703cda98cc1537e7572f8258f3fcf587abe01e32854b09e1cd8), 0, None)]
+only in A: acme::D
+only in B: acme::D<int>::<friend acme::df(acme::D<int>)>
+only in B: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in B: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in B: acme::df(acme::D<int>)
+only in B: acme::D<int>::<definition>
+only in B: acme::D<int>
+only in B: acme::D<int>::D()::<exception_spec>
+only in B: acme::D<int>::D(const acme::D<int> &)
+only in B: acme::D<int>::D()
+only in B: acme::D
+only in B: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in B: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in B: acme::df(acme::D<int>)::<definition>
+
+rules/existing/zz_c_q1l2_block_extern_only: [expect.txt, All] differs: acme::S::f() A=[(Declared, Digest(c82be1db59c9b7def03214a8ed34656767ad93a80c8c42b7cc1d466de4841439), 0, None)] B=[(Declared, Digest(ba787b1f6361daa9fc25f3da5852cf7b7de7d0c2730969f877c2dee8dfec7743), 0, None)]
+differs: acme::S<int>::f()::<definition> A=[(Derived, Digest(f1fbce08e4177cfff6d6e7a36258e8468ce9a8ef3c1c2ef422d64d97acfdc3d5), 0, None)] B=[(Derived, Digest(ab23ba735aba4ec82bdd9e4972939d0da04d1c27f3b36388a705499afb26e9b9), 0, None)]
+differs: acme::S::f()::<operands> A=[(Derived, Digest(e989c30f3f6ed9903a5c343927d950cbaa288a4fcbdf32244486878fc81a2cdd), 4, None)] B=[(Derived, Digest(008983e75059f3365c2a8df7de497458060b3c16174c57d2f25a863440315ffa), 4, None)]
+
+rules/existing/zz_c_q1l_block_extern_in_template: [expect.txt, All] differs: acme::S::f() A=[(Declared, Digest(c82be1db59c9b7def03214a8ed34656767ad93a80c8c42b7cc1d466de4841439), 0, None)] B=[(Declared, Digest(ba787b1f6361daa9fc25f3da5852cf7b7de7d0c2730969f877c2dee8dfec7743), 0, None)]
+differs: acme::S::v A=[(Declared, Digest(dc50f979a39b94b9f1608282103eb2c40c09556f33ade5a2a58a522043f31e4f), 0, None)] B=[(Declared, Digest(6709f191943b3a9442da1d77c696c01b65c8fc81897819c2fddf4fa92c62941e), 0, None)]
+differs: acme::S::f()::<operands> A=[(Derived, Digest(e989c30f3f6ed9903a5c343927d950cbaa288a4fcbdf32244486878fc81a2cdd), 4, None)] B=[(Derived, Digest(008983e75059f3365c2a8df7de497458060b3c16174c57d2f25a863440315ffa), 4, None)]
+differs: acme::S::v::<operands> A=[(Derived, Digest(c6ddbe9292a3c2da2f75830eafdb3e3f1c45c8dc346be481248259b436ab861f), 4, None)] B=[(Derived, Digest(7e9f6de334b422aabc5e3ade7f8fe498752b43759c250e8a0bd3c3d0eac31e9c), 4, None)]
+
+rules/existing/zz_c_q1m_explicit_spec_member_template: [expect.txt, All] only in A: acme::S<legacy::Tag>::In<int>::<friend acme::hf(acme::S<legacy::Tag>::In<int>)>
+only in A: acme::hf(acme::S<legacy::Tag>::In<int>)
+differs: acme::S<legacy::Tag>::In<int>::<definition> A=[(Derived, Digest(b2423177991285119666444cf65823f70365bd149d1014345d024899009f83be), 0, None)] B=[(Derived, Digest(21278302210c207ef8228e480879681874689862114a44651115396c9650650c), 0, None)]
+differs: legacy::u() A=[(Declared, Digest(0aca79ade37201bf42f280424ad55af8a4002d57e110a6c79db2c2f602c5c2d9), 0, None)] B=[(Declared, Digest(1aaa1500a5a73d522b95b0313440445239f820ab1b5405691fb2a516caf85a23), 0, None)]
+only in A: acme::hf(acme::S<legacy::Tag>::In<int>)::<definition>
+only in B: acme::hf(acme::S<acme::Tag>::In<int>)::<definition>
+only in B: acme::hf(acme::S<acme::Tag>::In<int>)
+only in B: acme::S<acme::Tag>::In<int>::<friend acme::hf(acme::S<acme::Tag>::In<int>)>
+
+rules/existing/zz_c_q1n_moved_class_member_template: [expect.txt, All] differs: u() A=[(Declared, Digest(263b544c0cab6da4d422194225a36e0635f54a985d3c8bce578183c5e9132b6d), 0, None)] B=[(Declared, Digest(fc37deb3d31bd58b6ff48bc9c74a2165b9eb4dd67fbe2549c18978d3d8404f07), 0, None)]
+differs: acme::X<legacy::C::N<acme::E>>::<definition> A=[(Derived, Digest(e489a2e76b8bb77875d040fc7ef5240b3157356a05c72c5228f268ce9d3dce79), 0, None)] B=[(Derived, Digest(f77a62ba9aa033eeb235aca3821cb6426d17b55eeecb5e6bf8c9a083267df158), 0, None)]
+only in A: acme::xf(acme::X<legacy::C::N<acme::E>>)::<definition>
+only in A: acme::X<legacy::C::N<acme::E>>::<friend acme::xf(acme::X<legacy::C::N<acme::E>>)>
+only in A: acme::xf(acme::X<legacy::C::N<acme::E>>)
+only in B: acme::X<acme::C::N<acme::E>>::<friend acme::xf(acme::X<acme::C::N<acme::E>>)>
+only in B: acme::xf(acme::X<acme::C::N<acme::E>>)::<definition>
+only in B: acme::xf(acme::X<acme::C::N<acme::E>>)
+
+rules/existing/zz_c_q1o2_one_unlisted: [expect.txt, All] only in A: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in A: acme::S
+differs: acme::R A=[(Declared, Digest(5166e3b1e0bdc0d052192416ccc8ae83e766f4b4517b0f2691d0ab867a541872), 0, None)] B=[(Declared, Digest(e8033f8246d8803c763ea44cc667d24c83092e93c65abe24f5c43f18392b6bd1), 0, None)]
+only in A: acme::S<int>::S()::<exception_spec>
+only in A: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in A: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in A: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::<definition>
+only in A: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in A: acme::f(acme::S<int>, acme::R<int>)::<definition>
+differs: acme::R<int>::<definition> A=[(Derived, Digest(7bd757100fa28367cbae9fb36f6427c6bd61e1b237ac60f23b0bede20dad326a), 0, None)] B=[(Derived, Digest(035acedd17f23ed5fa75163857f5ccc1b79b8d0121f10eba72ede6c7562e7a2c), 0, None)]
+differs: acme::si A=[(Declared, Digest(85898d3060fb3bf2cab3465e00442bb2c3a490bb8aede477641155af87d61fdc), 0, None)] B=[(Declared, Digest(17fb4370d31d59c7abfa5c663f15a595e93a582eb65949c9dd9eb224ddf18569), 0, None)]
+only in A: acme::S<int>::S(const acme::S<int> &)
+only in A: acme::f(acme::S<int>, acme::R<int>)
+only in A: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy::u() A=[(Declared, Digest(1ac6b66fd3a471a5eca979731d283b87b6e1093558e7c606bd9a1bac6c65888a), 0, None)] B=[(Declared, Digest(aae17f19cd9ca86cdfdc9968bf82e65773d502a5448144b80caebf21a0fc9015), 0, None)]
+only in A: acme::S<int>
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::S()
+only in A: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)::<definition>
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::S()::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in B: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)
+only in B: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)
+only in B: acme::S<int>::S()
+only in B: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>::<definition>
+only in B: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::S
+
+rules/existing/zz_c_q1o_two_existing_templates: [expect.txt, All] only in A: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+differs: acme::S<int>::<definition> A=[(Derived, Digest(0152727a39c5fb09b07a6c4d2808a1ef2ac625981de5ad922b0ad0263027f21a), 0, None)] B=[(Derived, Digest(db24205737b5dc0d01cf90d28afba2b2198a6b9607dd8f9cfcdf85367d55c5e8), 0, None)]
+only in A: acme::f(acme::S<int>, acme::R<int>)::<definition>
+differs: acme::R<int>::<definition> A=[(Derived, Digest(7bd757100fa28367cbae9fb36f6427c6bd61e1b237ac60f23b0bede20dad326a), 0, None)] B=[(Derived, Digest(f15bcdb90a51b0c099b172a2844379302ea495c062f8568a3a665ee8d4268e79), 0, None)]
+only in A: acme::f(acme::S<int>, acme::R<int>)
+differs: legacy::u() A=[(Declared, Digest(1ac6b66fd3a471a5eca979731d283b87b6e1093558e7c606bd9a1bac6c65888a), 0, None)] B=[(Declared, Digest(e1eeb84591f705fbc7adb7169d7d6786135155af05e01f92d83919a8564ab2d8), 0, None)]
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::f(acme::S<int>, acme::R<int>)
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::f(acme::S<int>, acme::R<int>)::<definition>
+
+rules/existing/zz_c_q1p_moved_arg_template_also_befriends: [expect.txt, All] only in A: acme::S<legacy::Tag<int>>::<friend acme::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)>
+only in A: acme::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)
+differs: acme::S<legacy::Tag<int>>::<definition> A=[(Derived, Digest(6c166ae937848339699f3f4981c84972007d3b9bb43a270078894c8ea7551be6), 0, None)] B=[(Derived, Digest(6938ebb5ae311f3d6c48a9c717eb5c64e408fe1e53121f510f82cdfa6cf4b91c), 0, None)]
+differs: legacy::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>) A=[(Derived, Digest(c265970152d7777a428502fb2986f16191a23aa71fdc74efdaafe8704799b15e), 0, None)] B=[(Derived, Digest(a377d6c37db916eba174a47ea56b195c7bfafa6a23e09de04ba6373766bb2053), 0, None)]
+only in B: acme::S<acme::Tag<int>>::<friend acme::g(acme::Tag<int>, acme::S<acme::Tag<int>>)>
+
+rules/existing/zz_c_q2a_both_sites: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hg(acme::S<int>, int)>
+side B: indeterminate acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+side B: indeterminate acme::hf<int>(acme::S<int>, int)
+side B: indeterminate acme::hf<int>(acme::S<int>, int)::<definition>
+side B: indeterminate acme::hf<int>(acme::S<int>, int)::<operands>
+side B: indeterminate acme::hg(acme::S<int>, int)
+side B: indeterminate acme::hg(acme::S<int>, int)::<definition>
+side B: indeterminate acme::u()
+side B: indeterminate template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+side B: indeterminate template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hg(acme::S<int>, int)> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)> (unaccounted existing/probe)
+side B: indeterminate acme::hf<int>(acme::S<int>, int) (unaccounted existing/probe)
+side B: indeterminate acme::hf<int>(acme::S<int>, int)::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::hf<int>(acme::S<int>, int)::<operands> (unaccounted existing/probe)
+side B: indeterminate acme::hg(acme::S<int>, int) (unaccounted existing/probe)
+side B: indeterminate acme::hg(acme::S<int>, int)::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::u() (unaccounted existing/probe)
+side B: indeterminate template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0) (unaccounted existing/probe)
+side B: indeterminate template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands> (unaccounted existing/probe)
+only in A: acme::hg(acme::S<int>, int)::<definition>
+only in A: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>
+differs: acme::S A=[(Declared, Digest(e3f15cf45488c5cba18c9d91967298b70a9d9ee1f7f9bc5a4f557e75346ae459), 0, None)] B=[(Declared, Digest(224beaba2acaaea2ac813c555772256712c5ac6c2e5c635f51531c45f718edc9), 0, None)]
+only in A: acme::hf<int>(acme::S<int>, int)
+only in A: acme::hf<int>(acme::S<int>, int)::<definition>
+only in A: acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+differs: acme::Tm<int>::<definition> A=[(Derived, Digest(cba0902ebfd0d09f3eb40873adb65f60ebeb3e034d201916341bfb29b395da7a), 0, None)] B=[(Derived, Digest(81d20bcf1f23cb5649ff68ecaa85fdccee3ba590873f02017cad7f2c5e136c68), 0, None)]
+only in A: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+only in A: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+only in A: acme::hf<int>(acme::S<int>, int)::<operands>
+differs: acme::S<int>::<definition> A=[(Derived, Digest(265aa6c5712477e955e2dd005a1e4190be31e1165686c56aed20596e5ecce1b7), 0, None)] B=[(Derived, Digest(90e592ac659c125dc5edf38ab33d8ba2d0f332ee8a634b3f6672a4ca00a2fc16), 1, Some(Unaccounted("existing/probe")))]
+only in A: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+only in A: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>::<operands>
+differs: legacy::u() A=[(Declared, Digest(56a7907d45d3bf40607f0be5f2c9032674908a3a818ae13206e02dd12bb8d0d4), 0, None)] B=[(Declared, Digest(738b351d39e519ff6cf13bf1c721c45dbb42aa5e82eb7e59c8e196b5908cc7ba), 1, Some(Unaccounted("existing/probe")))]
+differs: acme::S::friend acme::hg(acme::S<type-parameter-0-0>, int)::<operands> A=[(Derived, Digest(4d3051b6fa3ee3d81505071c4e7fa30a7aae7b463613c7b4901d7671aac9bfc4), 4, None)] B=[(Derived, Digest(bc9bdfc4d4ae987a5f885bd99910340a3645402ef187322fa9573de1dca2c3be), 4, None)]
+only in A: acme::S<int>::<friend acme::hg(acme::S<int>, int)>
+only in A: acme::gf(acme::Tm<int>)
+only in A: acme::S::friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)
+only in A: acme::hg(acme::S<int>, int)
+only in B: acme::gf(acme::Tm<int>)
+only in B: acme::S::friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)
+only in B: acme::hf<int>(acme::S<int>, int)::<operands>
+only in B: acme::hg(acme::S<int>, int)::<definition>
+only in B: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+only in B: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+only in B: acme::hg(acme::S<int>, int)
+only in B: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>
+only in B: acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+only in B: acme::hf<int>(acme::S<int>, int)
+only in B: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>::<operands>
+only in B: acme::S<int>::<friend acme::hg(acme::S<int>, int)>
+only in B: acme::hf<int>(acme::S<int>, int)::<definition>
+only in B: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+
+rules/existing/zz_c_q2b_out_of_line_both_sites: [expect.txt, All] side B: indeterminate acme::Outer<int>::Inner::<definition>
+side B: indeterminate acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner, int)>
+side B: indeterminate acme::hf(acme::Outer<int>::Inner, int)
+side B: indeterminate acme::hf(acme::Outer<int>::Inner, int)::<definition>
+side B: indeterminate acme::hf(acme::Outer<int>::Inner, int)::<definition>::<operands>
+side B: indeterminate acme::u()
+side B: indeterminate acme::Outer<int>::Inner::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner, int)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::Outer<int>::Inner, int) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::Outer<int>::Inner, int)::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::Outer<int>::Inner, int)::<definition>::<operands> (unaccounted existing/probe)
+side B: indeterminate acme::u() (unaccounted existing/probe)
+differs: acme::Tm<int>::<definition> A=[(Derived, Digest(cba0902ebfd0d09f3eb40873adb65f60ebeb3e034d201916341bfb29b395da7a), 0, None)] B=[(Derived, Digest(81d20bcf1f23cb5649ff68ecaa85fdccee3ba590873f02017cad7f2c5e136c68), 0, None)]
+differs: acme::Outer<int>::Inner::<definition> A=[(Derived, Digest(62f9c21dfb36ec627488abe0fb091968409bc61179d337fa9f8c63a8cd49fa64), 0, None)] B=[(Derived, Digest(caa649f4e6e5a9f926e1c927ba82a10084e2224acd2311558562c135a600b6ec), 1, Some(Unaccounted("existing/probe")))]
+only in A: acme::hf(acme::Outer<int>::Inner, int)::<definition>
+only in A: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+only in A: acme::hf(acme::Outer<int>::Inner, int)
+differs: legacy::u() A=[(Declared, Digest(dcccd6cedc4c0beee6f3fc334b14625eb45ad63de4905f828ff3581db17f6179), 0, None)] B=[(Declared, Digest(4192cae598e6478c9874832106947cb44c6d2c9e4a116dbd469297b535bc5854), 1, Some(Unaccounted("existing/probe")))]
+only in A: acme::gf(acme::Tm<int>)
+only in A: acme::hf(acme::Outer<int>::Inner, int)::<definition>::<operands>
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner, int)>
+only in B: acme::hf(acme::Outer<int>::Inner, int)::<definition>
+only in B: acme::gf(acme::Tm<int>)
+only in B: acme::hf(acme::Outer<int>::Inner, int)
+only in B: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+only in B: acme::hf(acme::Outer<int>::Inner, int)::<definition>::<operands>
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner, int)>
+
+rules/existing/zz_c_q3a2_out_of_line_listed: [expect.txt, All] only in A: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+differs: acme::Outer<int>::Inner::<definition> A=[(Derived, Digest(64db871ad16207e845a18483f6803b6a5a54bad800120e8d394d58d0e8da718c), 0, None)] B=[(Derived, Digest(9567008fa04f1daf08315e8edf294f6391d2a72af22f0ba124f0abf8fed00931), 0, None)]
+differs: legacy::u() A=[(Declared, Digest(270de9d9c6ac4c4ee174f16a98eac48613f21a9c71b069c77c1dd333a3f685ab), 0, None)] B=[(Declared, Digest(22206160a24fd8f64ff229d2aeb7784ed98a6357cfcdff41cb5902df4c846dec), 0, None)]
+only in A: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+only in B: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in B: acme::hf(acme::Outer<int>::Inner)
+
+rules/existing/zz_c_q3a_out_of_line_unlisted: [expect.txt, All] differs: acme::Outer::Inner A=[(Declared, Digest(612d557922a8098281f9231be2a98a6cad810565ffbc45b28be5af5ac96e761e), 0, None)] B=[(Declared, Digest(6f6945a3012438cfa0f90b06ce8865f407742ddb841fccc916b02ceeee979973), 0, None)]
+only in A: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+differs: acme::Outer<int>::Inner::<definition> A=[(Derived, Digest(64db871ad16207e845a18483f6803b6a5a54bad800120e8d394d58d0e8da718c), 0, None)] B=[(Derived, Digest(9567008fa04f1daf08315e8edf294f6391d2a72af22f0ba124f0abf8fed00931), 0, None)]
+only in A: acme::hf(acme::Outer::Inner)
+only in A: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+differs: legacy::u() A=[(Declared, Digest(270de9d9c6ac4c4ee174f16a98eac48613f21a9c71b069c77c1dd333a3f685ab), 0, None)] B=[(Declared, Digest(22206160a24fd8f64ff229d2aeb7784ed98a6357cfcdff41cb5902df4c846dec), 0, None)]
+only in A: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::hf(acme::Outer::Inner)
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+only in B: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in B: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+
+rules/existing/zz_c_q3b_out_of_line_moved: [expect.txt, All] differs: legacy::Outer::Inner A=[(Declared, Digest(27e327f31852c45add2b127e868119c501fd9aab77f5edb3249486d2490bce6a), 0, None)] B=[(Declared, Digest(458692eba10613ea27b336b8ab780b313e240043d9ccc082c8fb7555fb812249), 0, None)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.96s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

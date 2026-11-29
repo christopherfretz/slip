@@ -1,0 +1,103 @@
+    Finished `test` profile [unoptimized] target(s) in 0.46s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_c_q3b: 1 of 765 directories
+=== rules/existing/zz_c_q3b_out_of_line_moved post All
+  digests Digests { scheme: 3, tu: Digest(341beb3870cf585bbf8cef215ac98f03a11a243bd68e10ded331eb725cdfe8d5), groups: [Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 7, indeterminate: 0, digest: Digest(df0b6469cb009b3e93218ba5b380e32dd358f2446593acd41164be6afc99a234), units: Some([Unit { key: Digest(03f88e18ec561346361df100739f10c839fa3d2118dda922c05d68396e3180fb), digest: Digest(17a308a5583e06315ea15e45472bafc6421d90c49e0a0b848a59a57ef9c8084f), flags: 0 }, Unit { key: Digest(46a0f3dcaac6a6921981c13dadd326d0bd95ea181ee9b3f04ca9f8fc82c5309b), digest: Digest(fa603790dfe6625219a958e18a0293602bf1bd4d42a62870d2f85593d921685a), flags: 0 }, Unit { key: Digest(48a433501fa12e3e18104ca70a50583b639ae759af1aec43e52ea602433e4977), digest: Digest(98321ee02d63fccc6694b3fd28c2744ce795135160b8ae68f33ad9b0612edfa5), flags: 0 }, Unit { key: Digest(4b3c6c53e9d6081071cc7f45a1a843068bcc044b29bbcbf066d5d1f76625a3e2), digest: Digest(c34fef39345d804fcb351c6b2b2cb4afb0bf9e1ea8c3bd0ff56d495f97eac9dc), flags: 0 }, Unit { key: Digest(73d8535d1f0575671fbd3e540452220fab584a3cd9c16678542502dfac9107b9), digest: Digest(2e56df05b642335a683ab8a8e24ccd187882a1b6e86f7a847c72e8dd8bb7fb9a), flags: 0 }, Unit { key: Digest(76f8b61d9badbdebed1d7eb3b4a40f9527d438b864ce2d589d764b8b809d7d28), digest: Digest(458692eba10613ea27b336b8ab780b313e240043d9ccc082c8fb7555fb812249), flags: 0 }, Unit { key: Digest(f1266f0cce45e993c6953317f543391b7372278cdcccf2a2d588afcd90187d86), digest: Digest(705f783006a841e41874dc3a64bf3015bb4ae93da2d250f529db739db7485df7), flags: 0 }]) }, Group { class: Derived, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 13, indeterminate: 0, digest: Digest(8d42d68e5976bcd0e1dad013101ba2ce982b870095db55f6205f3d2f5c247c42), units: Some([Unit { key: Digest(117d9520b90c34610b424431f86eb42d6e707d33c54ba71977d5014df76c3b92), digest: Digest(512d2414c2a477e972d645a489b16bd7eaacc1a95954bc85aa5cc5e0eed0d2bc), flags: 0 }, Unit { key: Digest(1acde238a97dbf39772cba18d49a8095b821bf1bd0df3b1ff5901c771060c25c), digest: Digest(98e06780dc222771a9393b4f4957c6ef9a614c26f903a6ce3b36fcab7f45d5bc), flags: 0 }, Unit { key: Digest(1db128073322be082301595797eae8d603d556d6c0513baf6e9e0cee78f5cd16), digest: Digest(065b9290401603bef01475f7af74a5b7ed8b036c69acda163c6ebc318e37f2b2), flags: 0 }, Unit { key: Digest(20eed06eb202f161a660bd06948ed2af1bc36f7c595bd32d0a1f89c54429a219), digest: Digest(20bd2206a35d9259c8d5e71b3f52498a773e4669946815fe1ef48266af1871c1), flags: 0 }, Unit { key: Digest(2efea44ed3b04d98a9fd9986e132d016a3b581946bde583120e1c519676ffa5a), digest: Digest(4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf), flags: 0 }, Unit { key: Digest(39c57b8be85d8e753efc5c1e2753c497231973a7fa7aab8d604c765edba5cb10), digest: Digest(a758b1cfcbad35615ac3f7003e428cf067625009766682898abda0413134ec67), flags: 4 }, Unit { key: Digest(890f8872108e6e21d656b45e8d3cd9ce015933fa6d67202715fbc71e073856ba), digest: Digest(f8662865e338813b01c91eed73c9a06ee668a1eb896c11c6cae33fffc38d9d34), flags: 0 }, Unit { key: Digest(be79ddcbd7c67a5c0aaf112b1ccb376ee733ff498b6033c26ee8b12d70fa8d93), digest: Digest(e58706668ece5a8a0902727fb68584f8753bfa80ba4431f048920e2ad50cd282), flags: 0 }, Unit { key: Digest(c399f9b0cf5d801a50a3fd30c290684e10272d206b47da7c6d0aa007d8387ea1), digest: Digest(4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf), flags: 0 }, Unit { key: Digest(c40175a2ab5426dba1f3679da193fb5cb0f736dc83cc0b4e678fa74b3f468f89), digest: Digest(e923c6720978e51cb53870312c4a807d5b4ce67e60b704dd708404023b41ffeb), flags: 0 }, Unit { key: Digest(da84cc5f3c1cff44488556223982662024fd9dae6adadf03029ad788a4b71a39), digest: Digest(0b2540b39d14788857c9c3f4bf49c957726f4cbce8520611008c300d75c8bbb7), flags: 0 }, Unit { key: Digest(f4abf0596434e705fa2aed378ba51a659843b0fbbd6df6d2cb5501141aa28b13), digest: Digest(49572889531cce4d0afe57c7eff5abc2171901887dfeecf4f09cb736ef0d15cc), flags: 0 }, Unit { key: Digest(fa3f8f62a857821e682b88f6257859895e2bcae73efa6d26f42c79da4f19e361), digest: Digest(084cc897ffc4e4ba6f872b5a6a3229be0884dc0f0ce2923f3d3f0e5de1408b18), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 0, digest: Digest(b23a093efa2e4c63ef698788b8909ecc1273581893f6ad4bd968214e6aeb3db9), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(bff718706208a762650c9ff3aa683bd67dc8d5db2d221979abd9dcdcf02d8cd3), flags: 0 }, Unit { key: Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 5297 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 3 }, Counter { name: "digest.indeterminate", value: 0 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.holder.cxx_record", value: 2 }, Counter { name: "digest.operands.names.role.nns", value: 1 }, Counter { name: "digest.operands.names.role.type", value: 1 }, Counter { name: "digest.operands.names.trigger.t2", value: 2 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.operands.site.9", value: 2 }, Counter { name: "digest.operands.units", value: 1 }, Counter { name: "digest.units", value: 23 }, Counter { name: "digest.units.derived", value: 13 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes []
+  names [(Digest(03f88e18ec561346361df100739f10c839fa3d2118dda922c05d68396e3180fb), "u()"), (Digest(117d9520b90c34610b424431f86eb42d6e707d33c54ba71977d5014df76c3b92), "acme::hf(acme::Outer<int>::Inner)::<definition>"), (Digest(1acde238a97dbf39772cba18d49a8095b821bf1bd0df3b1ff5901c771060c25c), "acme::Outer<int>::Inner::Inner()"), (Digest(1db128073322be082301595797eae8d603d556d6c0513baf6e9e0cee78f5cd16), "acme::Outer<int>::Inner::Inner(const acme::Outer<int>::Inner &)"), (Digest(20eed06eb202f161a660bd06948ed2af1bc36f7c595bd32d0a1f89c54429a219), "acme::Outer<int>"), (Digest(2efea44ed3b04d98a9fd9986e132d016a3b581946bde583120e1c519676ffa5a), "acme::Outer<int>::Inner::Inner(const acme::Outer<int>::Inner &)::<exception_spec>"), (Digest(39c57b8be85d8e753efc5c1e2753c497231973a7fa7aab8d604c765edba5cb10), "acme::Outer::Inner::<operands>"), (Digest(46a0f3dcaac6a6921981c13dadd326d0bd95ea181ee9b3f04ca9f8fc82c5309b), "acme::x()"), (Digest(48a433501fa12e3e18104ca70a50583b639ae759af1aec43e52ea602433e4977), "acme::hf(acme::Outer::Inner)"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "legacy (the moved part of acme)"), (Digest(4b3c6c53e9d6081071cc7f45a1a843068bcc044b29bbcbf066d5d1f76625a3e2), "acme::Outer"), (Digest(73d8535d1f0575671fbd3e540452220fab584a3cd9c16678542502dfac9107b9), "acme::oi"), (Digest(76f8b61d9badbdebed1d7eb3b4a40f9527d438b864ce2d589d764b8b809d7d28), "acme::Outer::Inner"), (Digest(890f8872108e6e21d656b45e8d3cd9ce015933fa6d67202715fbc71e073856ba), "acme::Outer<int>::Inner::Inner(const acme::Outer<int>::Inner &)::<definition>"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(be79ddcbd7c67a5c0aaf112b1ccb376ee733ff498b6033c26ee8b12d70fa8d93), "acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>"), (Digest(c399f9b0cf5d801a50a3fd30c290684e10272d206b47da7c6d0aa007d8387ea1), "acme::Outer<int>::Inner::Inner()::<exception_spec>"), (Digest(c40175a2ab5426dba1f3679da193fb5cb0f736dc83cc0b4e678fa74b3f468f89), "acme::Outer<int>::<definition>"), (Digest(da84cc5f3c1cff44488556223982662024fd9dae6adadf03029ad788a4b71a39), "acme::Outer<int>::Inner::<definition>"), (Digest(f1266f0cce45e993c6953317f543391b7372278cdcccf2a2d588afcd90187d86), "acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>"), (Digest(f4abf0596434e705fa2aed378ba51a659843b0fbbd6df6d2cb5501141aa28b13), "acme::hf(acme::Outer<int>::Inner)"), (Digest(fa3f8f62a857821e682b88f6257859895e2bcae73efa6d26f42c79da4f19e361), "acme::Outer<int>::Inner"), (Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8), "acme")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+  lists rules/existing/zz_c_q3b_out_of_line_moved All: made acme::hf(acme::Outer::Inner)
+  lists rules/existing/zz_c_q3b_out_of_line_moved All: made acme::Outer
+  lists rules/existing/zz_c_q3b_out_of_line_moved All: made acme::oi
+  lists rules/existing/zz_c_q3b_out_of_line_moved All: made acme::hf(acme::Outer<int>::Inner)
+  lists rules/existing/zz_c_q3b_out_of_line_moved All: fixed M acme::x()
+--- rules/existing/zz_c_q3b_out_of_line_moved: 1 rules, All
+  line 1: Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }
+  A Declared u() [3, 248, 142, 24] flags=0 None
+  A Derived legacy::hf(legacy::Outer<int>::Inner)::<definition> [17, 125, 149, 32] flags=0 None
+  A Derived legacy::Outer<int>::Inner::Inner() [26, 205, 226, 56] flags=0 None
+  A Derived legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &) [29, 177, 40, 7] flags=0 None
+  A Derived legacy::Outer<int> [32, 238, 208, 110] flags=0 None
+  A Derived legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<exception_spec> [46, 254, 164, 78] flags=0 None
+  A Derived legacy::Outer::Inner::<operands> [57, 197, 123, 139] flags=4 None
+  A Declared acme::x() [70, 160, 243, 220] flags=0 None
+  A Declared legacy::hf(legacy::Outer::Inner) [72, 164, 51, 80] flags=0 None
+  A Tu legacy [73, 66, 240, 94] flags=0 None
+  A Declared legacy::Outer [75, 60, 108, 83] flags=0 None
+  A Declared legacy::oi [115, 216, 83, 93] flags=0 None
+  A Declared legacy::Outer::Inner [118, 248, 182, 29] flags=0 None
+  A Derived legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<definition> [137, 15, 136, 114] flags=0 None
+  A Tu <order> [144, 229, 123, 231] flags=0 None
+  A Derived legacy::Outer<int>::Inner::<friend legacy::hf(legacy::Outer<int>::Inner)> [190, 121, 221, 203] flags=0 None
+  A Derived legacy::Outer<int>::Inner::Inner()::<exception_spec> [195, 153, 249, 176] flags=0 None
+  A Derived legacy::Outer<int>::<definition> [196, 1, 117, 162] flags=0 None
+  A Derived legacy::Outer<int>::Inner::<definition> [218, 132, 204, 95] flags=0 None
+  A Declared legacy::Outer::Inner::<friend legacy::hf(legacy::Outer::Inner)> [241, 38, 111, 12] flags=0 None
+  A Derived legacy::hf(legacy::Outer<int>::Inner) [244, 171, 240, 89] flags=0 None
+  A Derived legacy::Outer<int>::Inner [250, 63, 143, 98] flags=0 None
+  A Tu acme [252, 27, 41, 220] flags=0 None
+  B Declared u() [3, 248, 142, 24] flags=0 None
+  B Derived acme::hf(acme::Outer<int>::Inner)::<definition> [17, 125, 149, 32] flags=0 None
+  B Derived acme::Outer<int>::Inner::Inner() [26, 205, 226, 56] flags=0 None
+  B Derived acme::Outer<int>::Inner::Inner(const acme::Outer<int>::Inner &) [29, 177, 40, 7] flags=0 None
+  B Derived acme::Outer<int> [32, 238, 208, 110] flags=0 None
+  B Derived acme::Outer<int>::Inner::Inner(const acme::Outer<int>::Inner &)::<exception_spec> [46, 254, 164, 78] flags=0 None
+  B Derived acme::Outer::Inner::<operands> [57, 197, 123, 139] flags=4 None
+  B Declared acme::x() [70, 160, 243, 220] flags=0 None
+  B Declared acme::hf(acme::Outer::Inner) [72, 164, 51, 80] flags=0 None
+  B Tu legacy (the moved part of acme) [73, 66, 240, 94] flags=0 None
+  B Declared acme::Outer [75, 60, 108, 83] flags=0 None
+  B Declared acme::oi [115, 216, 83, 93] flags=0 None
+  B Declared acme::Outer::Inner [118, 248, 182, 29] flags=0 None
+  B Derived acme::Outer<int>::Inner::Inner(const acme::Outer<int>::Inner &)::<definition> [137, 15, 136, 114] flags=0 None
+  B Tu <order> [144, 229, 123, 231] flags=0 None
+  B Derived acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)> [190, 121, 221, 203] flags=0 None
+  B Derived acme::Outer<int>::Inner::Inner()::<exception_spec> [195, 153, 249, 176] flags=0 None
+  B Derived acme::Outer<int>::<definition> [196, 1, 117, 162] flags=0 None
+  B Derived acme::Outer<int>::Inner::<definition> [218, 132, 204, 95] flags=0 None
+  B Declared acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)> [241, 38, 111, 12] flags=0 None
+  B Derived acme::hf(acme::Outer<int>::Inner) [244, 171, 240, 89] flags=0 None
+  B Derived acme::Outer<int>::Inner [250, 63, 143, 98] flags=0 None
+  B Tu acme [252, 27, 41, 220] flags=0 None
+rules: 1 run, 0 skipped, 1 failed
+
+thread 'rules' (68011) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 1 failed:
+rules/existing/zz_c_q3b_out_of_line_moved: [expect.txt, All] differs: legacy::hf(legacy::Outer<int>::Inner)::<definition>
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)
+differs: legacy::Outer<int>
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<exception_spec>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy::hf(legacy::Outer::Inner)
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<definition>
+differs: legacy::Outer<int>::Inner::<friend legacy::hf(legacy::Outer<int>::Inner)>
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer::Inner::<friend legacy::hf(legacy::Outer::Inner)>
+differs: legacy::hf(legacy::Outer<int>::Inner)
+differs: legacy::Outer<int>::Inner
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

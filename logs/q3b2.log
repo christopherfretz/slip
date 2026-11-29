@@ -1,0 +1,26 @@
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.12s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_c_q3b: 1 of 765 directories
+rules: 1 run, 0 skipped, 1 failed
+
+thread 'rules' (69622) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 1 failed:
+rules/existing/zz_c_q3b_out_of_line_moved: [expect.txt, All] differs: legacy::Outer::Inner A=[(Declared, Digest(27e327f31852c45add2b127e868119c501fd9aab77f5edb3249486d2490bce6a), 0, None)] B=[(Declared, Digest(458692eba10613ea27b336b8ab780b313e240043d9ccc082c8fb7555fb812249), 0, None)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.24s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

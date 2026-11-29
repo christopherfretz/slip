@@ -1,0 +1,356 @@
+applied R2-first-decl-only
+ crates/slip_digest/src/owned.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 21.14s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... FAILED
+
+failures:
+
+---- probe_p3_existing_fixtures_pre_image_keys_match stdout ----
+Probe P3: checked 128 fixtures, 211 pre-image existing.txt entries, 1 failures
+
+thread 'probe_p3_existing_fixtures_pre_image_keys_match' (49051) panicked at crates/slip_digest/tests/owned_lists.rs:438:5:
+Probe P3 failures:
+rules/existing/zz_c_q1l4_block_extern_function_template: `acme::ef` names no pre-image record
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    probe_p3_existing_fixtures_pre_image_keys_match
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.75s
+
+error: test failed, to rerun pass `-p slip_digest --test owned_lists`
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 22 tests
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test rules_txt_forms ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp146_joins ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 772 run, 5 skipped, 17 failed
+
+thread 'rules' (53816) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+17 of 772 failed:
+rules/existing/zz_c_q1b_existing_defines_moved_declares: [expect.txt, All] only in A: acme::f(acme::S<int>, legacy::R<int>)
+differs: legacy::R<int>::<friend legacy::f(acme::S<int>, legacy::R<int>)>
+differs: legacy::f(acme::S<int>, legacy::R<int>)
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+differs: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: legacy
+differs: acme::S<int>::<definition>
+differs: legacy::R::<friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: acme::S::friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R::friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R<int>::R()
+differs: legacy::R<int>::R()::<exception_spec>
+differs: legacy::R<int>
+differs: legacy::ri
+differs: legacy::R<int>::<definition>
+differs: legacy::R
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+
+rules/existing/zz_c_q1i2_inline_listed_moved_in: [expect.txt, All] differs: u()
+only in A: legacy::v1
+only in A: legacy::v1::S::friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)
+only in A: legacy
+only in A: legacy::v1::S
+only in A: legacy::v1::S<int>::S()::<exception_spec>
+only in A: legacy::v1::S<int>
+differs: <order>
+only in A: legacy::v1::si
+only in A: legacy::v1::S<int>::<definition>
+only in A: legacy::v1::hf(legacy::v1::S<int>)::<definition>
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)
+only in A: legacy::v1::S::<friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)>
+only in A: legacy::v1::hf(legacy::v1::S<int>)
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<definition>
+only in A: legacy::v1::S<int>::<friend legacy::v1::hf(legacy::v1::S<int>)>
+only in A: legacy::v1::S<int>::S()
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::S<int>
+only in B: acme::v1::si
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::S<int>::S()
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<definition>
+only in B: acme::v1::S
+only in B: acme::v1::S::<friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)>
+only in B: acme::v1::S::friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)
+only in B: acme::v1::S<int>::S()::<exception_spec>
+only in B: acme::v1::S<int>::<definition>
+
+rules/existing/zz_c_q1j_dep_template_new_root: [expect-owned.txt, All] only in A: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in A: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in A: acme::D<int>::<definition>
+only in A: acme::D<int>::<friend acme::df(acme::D<int>)>
+differs: legacy::d
+only in A: acme::D<int>::D(const acme::D<int> &)
+differs: legacy
+only in A: acme::df(acme::D<int>)
+only in A: acme::D<int>::D()::<exception_spec>
+only in A: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in A: acme::D<int>
+only in A: acme::df(acme::D<int>)::<definition>
+only in A: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in A: acme::D<int>::D()
+differs: legacy::u()
+only in A: acme::D
+only in B: acme::D<int>::<friend acme::df(acme::D<int>)>
+only in B: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in B: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in B: acme::df(acme::D<int>)
+only in B: acme::D<int>::<definition>
+only in B: acme::D<int>
+only in B: acme::D<int>::D()::<exception_spec>
+only in B: acme::D<int>::D(const acme::D<int> &)
+only in B: acme::D<int>::D()
+only in B: acme::D
+only in B: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in B: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in B: acme::df(acme::D<int>)::<definition>
+
+rules/existing/zz_c_q1l2_block_extern_only: [expect.txt, All] differs: acme::S::f()
+differs: legacy
+differs: acme::S<int>::f()::<definition>
+differs: acme::S::f()::<operands>
+differs: legacy::u()
+
+rules/existing/zz_c_q1l4_block_extern_function_template: [expect.txt, All] existing.txt: `acme::ef` names no record of the pre-image
+
+rules/existing/zz_c_q1l_block_extern_in_template: [expect.txt, All] differs: acme::S::f()
+differs: legacy
+differs: acme::S::v
+differs: acme::S::f()::<operands>
+differs: legacy::u()
+differs: acme::S::v::<operands>
+
+rules/existing/zz_c_q1o2_one_unlisted: [expect.txt, All] only in A: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in A: acme::S
+differs: acme::R
+only in A: acme::S<int>::S()::<exception_spec>
+only in A: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in A: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy
+only in A: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::<definition>
+only in A: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in A: acme::f(acme::S<int>, acme::R<int>)::<definition>
+differs: acme::R<int>::<definition>
+differs: acme::si
+only in A: acme::S<int>::S(const acme::S<int> &)
+only in A: acme::f(acme::S<int>, acme::R<int>)
+only in A: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy::u()
+only in A: acme::S<int>
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::S()
+only in A: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::S()::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)
+only in B: acme::f(acme::S<int>, acme::R<int>)
+only in B: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)::<definition>
+only in B: acme::S<int>::S()
+only in B: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>::<definition>
+only in B: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>
+only in B: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::S
+
+rules/existing/zz_c_q1p_moved_arg_template_also_befriends: [expect.txt, All] differs: legacy::Tag::<friend legacy::g(legacy::Tag<type-parameter-0-0>, acme::S<legacy::Tag<type-parameter-0-0>>)>
+differs: legacy::Tag<int>::Tag()
+differs: legacy::Tag<int>::Tag()::<exception_spec>
+differs: legacy::Tag::friend legacy::g(legacy::Tag<type-parameter-0-0>, acme::S<legacy::Tag<type-parameter-0-0>>)
+differs: legacy::Tag
+differs: legacy
+differs: acme::S<legacy::Tag<int>>::S()::<exception_spec>
+only in A: acme::S<legacy::Tag<int>>::<friend acme::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)>
+only in A: acme::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)
+differs: legacy::Tag<int>::<definition>
+differs: legacy::ti
+differs: legacy::st
+differs: acme::S<legacy::Tag<int>>::<definition>
+differs: legacy::Tag<int>
+differs: acme::S<legacy::Tag<int>>
+differs: legacy::Tag<int>::<friend legacy::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)>
+differs: legacy::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)
+differs: acme::S<legacy::Tag<int>>::S()
+only in B: acme::S<acme::Tag<int>>::<friend acme::g(acme::Tag<int>, acme::S<acme::Tag<int>>)>
+
+rules/existing/zz_c_q3a_out_of_line_unlisted: [expect.txt, All] differs: acme::Outer::Inner
+differs: legacy
+only in A: acme::hf(acme::Outer::Inner)
+only in A: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+differs: legacy::u()
+differs: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::hf(acme::Outer::Inner)
+only in B: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+
+rules/existing/zz_c_q3b_out_of_line_moved: [expect.txt, All] differs: legacy::hf(legacy::Outer<int>::Inner)::<definition>
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)
+differs: legacy::Outer<int>
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<exception_spec>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy::hf(legacy::Outer::Inner)
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<definition>
+differs: legacy::Outer<int>::Inner::<friend legacy::hf(legacy::Outer<int>::Inner)>
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer::Inner::<friend legacy::hf(legacy::Outer::Inner)>
+differs: legacy::hf(legacy::Outer<int>::Inner)
+differs: legacy::Outer<int>::Inner
+
+rules/existing/zz_c_q3d_out_of_line_no_friend_moved: [expect.txt, All] differs: legacy::Outer::Inner::v
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy
+differs: legacy::Outer
+differs: legacy::Outer<int>::Inner::v
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer<int>::Inner
+
+rules/existing/zz_c_q3f_out_of_line_decl_friend_moved: [expect.txt, All] differs: legacy::Outer<int>::Inner::<friend legacy::g(int)>
+differs: legacy::Outer::Inner::<friend legacy::g(int)>
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::g(int)
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer<int>::Inner
+
+rules/existing/zz_c_q3g_out_of_line_nontemplate_moved: [expect.txt, All] differs: legacy::Outer
+differs: legacy::Outer::Inner::Inner()::<exception_spec>
+differs: legacy
+differs: legacy::Outer::f()
+differs: legacy::oi
+differs: legacy::Outer::Inner::v
+differs: legacy::Outer::Inner::Inner()
+differs: legacy::Outer::Inner
+
+rules/existing/zz_c_q3h_out_of_line_template_member_fn_moved: [expect.txt, All] differs: legacy::Outer::f()::<operands>
+differs: legacy::Outer<int>::Outer()
+differs: legacy::Outer<int>
+differs: legacy::Outer<int>::f()
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer<int>::s
+differs: legacy::Outer<int>::f()::<definition>
+differs: legacy::Outer::s
+differs: legacy::Outer::f()
+differs: legacy::Outer::s::<operands>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Outer()::<exception_spec>
+
+rules/existing/zz_c_q3i_out_of_line_member_template_moved: [expect.txt, All] differs: legacy::Outer<int>::In<long>::In()
+differs: legacy::Outer<int>::In<long>::v
+differs: legacy::Outer<int>
+differs: legacy
+differs: legacy::Outer
+differs: legacy::Outer<int>::In<long>
+differs: legacy::Outer<int>::In
+differs: legacy::oi
+differs: legacy::Outer::In::v
+differs: legacy::Outer::In::<operands>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::In<long>::<definition>
+differs: legacy::Outer<int>::In<long>::In()::<exception_spec>
+differs: legacy::Outer::In
+
+rules/existing/zz_c_q3m_min_out_of_line_member: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_c_q3o_min_out_of_line_member_other_ns_existing: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.19s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 2 targets failed:
+    `-p slip_digest --test owned_lists`
+    `-p slip_digest --test rules`
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 20.98s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 364 filtered out; finished in 0.03s
+

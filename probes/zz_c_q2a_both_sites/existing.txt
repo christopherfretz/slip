@@ -1,0 +1,5 @@
+acme::Tm
+acme::S
+acme::si
+acme::hg(acme::S<int>, int)
+template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)

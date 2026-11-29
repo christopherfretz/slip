@@ -1,0 +1,1031 @@
+applied S1-undo
+ crates/slip_digest/src/owned.rs | 18 ++----------------
+ 1 file changed, 2 insertions(+), 16 deletions(-)
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+warning: method `instantiating_class` is never used
+   --> crates/slip_digest/src/keys.rs:826:19
+    |
+182 | impl Walk<'_> {
+    | ------------- method in this implementation
+...
+826 |     pub(crate) fn instantiating_class(&self, d: DeclId) -> Option<DeclId> {
+    |                   ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 12.79s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... FAILED
+
+failures:
+
+---- probe_p3_existing_fixtures_pre_image_keys_match stdout ----
+Probe P3: checked 128 fixtures, 211 pre-image existing.txt entries, 1 failures
+
+thread 'probe_p3_existing_fixtures_pre_image_keys_match' (95333) panicked at crates/slip_digest/tests/owned_lists.rs:438:5:
+Probe P3 failures:
+rules/existing/zz_c_q1l4_block_extern_function_template: `acme::ef` names no pre-image record
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    probe_p3_existing_fixtures_pre_image_keys_match
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+
+error: test failed, to rerun pass `-p slip_digest --test owned_lists`
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 22 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 772 run, 5 skipped, 46 failed
+
+thread 'rules' (98041) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+46 of 772 failed:
+rules/existing/friend-template-of-existing-template: [expect.txt, All] differs: u()
+only in A: acme::tf<int>(acme::S<int>, int)
+only in A: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+differs: legacy
+only in A: acme::tf<int>(acme::S<int>, int)::<definition>
+differs: acme::S<int>::<definition>
+only in A: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+differs: legacy::g()
+only in B: acme::tf<int>(acme::S<int>, int)
+only in B: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+only in B: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+only in B: acme::tf<int>(acme::S<int>, int)::<definition>
+
+rules/existing/guard-explicit-specialisation-friend-listed: [expect.txt, All] differs: u()
+differs: acme::S<legacy::Tag>::S()
+differs: acme::S<legacy::Tag>::<friend acme::hf2(acme::S<legacy::Tag>)>
+differs: acme::S<legacy::Tag>
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+differs: acme::S<legacy::Tag>::S(const acme::S<legacy::Tag> &)
+differs: acme::S<legacy::Tag>::S()::<exception_spec>
+differs: legacy::Tag
+differs: legacy::g()
+differs: legacy::st
+differs: acme::S<legacy::Tag>::S(const acme::S<legacy::Tag> &)::<definition>
+differs: acme::S<legacy::Tag>::S(const acme::S<legacy::Tag> &)::<exception_spec>
+differs: acme::hf2(acme::S<legacy::Tag>)
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/guard-explicit-specialisation-friend-unlisted: [expect.txt, All] expected but not seen: []
+seen but not expected: ["derived-changed acme::S<int>::<definition>", "derived-added acme::S<int>::<friend acme::hf(acme::S<int>)>", "derived-added acme::hf(acme::S<int>)", "derived-added acme::hf(acme::S<int>)::<definition>", "derived-removed acme::S<int>::<friend acme::hf(acme::S<int>)>", "derived-removed acme::hf(acme::S<int>)", "derived-removed acme::hf(acme::S<int>)::<definition>"]
+
+rules/existing/guard-moved-template-beside-same-name: [expect.txt, All] differs: u()
+differs: legacy::S::friend legacy::operator==(legacy::S<type-parameter-0-0>, legacy::S<type-parameter-0-0>)
+differs: legacy::hf(legacy::S<int>)
+differs: legacy::S<int>::<friend legacy::operator==(legacy::S<int>, legacy::S<int>)>
+differs: legacy::operator==(legacy::S<int>, legacy::S<int>)::<definition>
+differs: legacy::S<int>::S()::<exception_spec>
+differs: legacy::operator==(legacy::S<int>, legacy::S<int>)
+differs: legacy::S<int>::S(const legacy::S<int> &)::<definition>
+differs: acme::v::S<int>::<definition>
+differs: legacy
+only in A: acme::v::operator==(acme::v::S<int>, acme::v::S<int>)
+differs: legacy::S<int>::S(const legacy::S<int> &)::<exception_spec>
+differs: legacy::S<int>::S(const legacy::S<int> &)
+only in A: acme::v::operator==(acme::v::S<int>, acme::v::S<int>)::<definition>
+differs: legacy::S<int>::S()
+only in A: acme::v::hf(acme::v::S<int>)::<definition>
+differs: legacy::hf(legacy::S<int>)::<definition>
+differs: legacy::S<int>::<definition>
+differs: legacy::S<int>
+differs: legacy::S<int>::<friend legacy::hf(legacy::S<int>)>
+only in A: acme::v::S<int>::<friend acme::v::hf(acme::v::S<int>)>
+only in A: acme::v::hf(acme::v::S<int>)
+differs: legacy::S::friend legacy::hf(legacy::S<type-parameter-0-0>)
+differs: legacy::S::<friend legacy::hf(legacy::S<type-parameter-0-0>)>
+differs: legacy::si
+differs: legacy::S::<friend legacy::operator==(legacy::S<type-parameter-0-0>, legacy::S<type-parameter-0-0>)>
+differs: legacy::S
+only in A: acme::v::S<int>::<friend acme::v::operator==(acme::v::S<int>, acme::v::S<int>)>
+only in B: acme::v::hf(acme::v::S<int>)
+only in B: acme::v::hf(acme::v::S<int>)::<definition>
+only in B: acme::v::operator==(acme::v::S<int>, acme::v::S<int>)::<definition>
+only in B: legacy::v (the moved part of acme::v)
+only in B: acme::v::operator==(acme::v::S<int>, acme::v::S<int>)
+only in B: acme::v::S<int>::<friend acme::v::operator==(acme::v::S<int>, acme::v::S<int>)>
+only in B: acme::v::S<int>::<friend acme::v::hf(acme::v::S<int>)>
+
+rules/existing/guard-moved-template-in-existing-class: [expect.txt, All] differs: legacy::M<long>::<friend legacy::mf(legacy::M<long>)>
+differs: u()
+only in A: acme::ef(acme::E<legacy::M<long>>)
+differs: legacy::M<long>::<definition>
+differs: acme::E<legacy::M<long>>
+differs: legacy::M
+differs: acme::E<legacy::M<long>>::E(const acme::E<legacy::M<long>> &)::<exception_spec>
+only in A: acme::E<legacy::M<long>>::<friend acme::ef(acme::E<legacy::M<long>>)>
+differs: acme::E<legacy::M<long>>::E()::<exception_spec>
+differs: legacy
+differs: legacy::M::<friend legacy::mf(legacy::M<type-parameter-0-0>)>
+differs: legacy::M::friend legacy::mf(legacy::M<type-parameter-0-0>)
+differs: legacy::M<int>::M(const legacy::M<int> &)::<exception_spec>
+differs: legacy::mf(legacy::M<int>)::<definition>
+differs: acme::E<legacy::M<long>>::E(const acme::E<legacy::M<long>> &)::<definition>
+only in A: acme::ef(acme::E<legacy::M<long>>)::<definition>
+differs: legacy::mf(legacy::M<int>)
+differs: legacy::M<int>::<friend legacy::mf(legacy::M<int>)>
+differs: legacy::mf(legacy::M<long>)
+differs: acme::E<legacy::M<long>>::E(const acme::E<legacy::M<long>> &)
+differs: legacy::M<int>::<definition>
+differs: legacy::M<long>
+differs: acme::E<legacy::M<long>>::<definition>
+differs: legacy::M<int>
+differs: legacy::M<int>::M(const legacy::M<int> &)::<definition>
+differs: legacy::M<int>::M(const legacy::M<int> &)
+differs: acme::E<legacy::M<long>>::E()
+only in B: acme::ef(acme::E<acme::M<long>>)::<definition>
+only in B: acme::ef(acme::E<acme::M<long>>)
+only in B: acme::E<acme::M<long>>::<friend acme::ef(acme::E<acme::M<long>>)>
+
+rules/existing/hidden-friend-of-existing-template: [expect.txt, All] differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/hidden-friend-of-existing-template-include: [expect.txt, All] differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/hidden-friend-of-existing-template-inline-namespace: [expect.txt, All] differs: u()
+only in A: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in A: acme::v1::S<int>::<friend acme::v1::operator==(acme::v1::S<int>, acme::v1::S<int>)>
+differs: legacy
+only in A: acme::v1::operator==(acme::v1::S<int>, acme::v1::S<int>)
+only in A: acme::v1::operator==(acme::v1::S<int>, acme::v1::S<int>)::<definition>
+only in A: acme::v1::hf(acme::v1::S<int>)::<definition>
+only in A: acme::v1::hf(acme::v1::S<int>)
+differs: legacy::g()
+differs: acme::v1::S<int>::<definition>
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::operator==(acme::v1::S<int>, acme::v1::S<int>)
+only in B: legacy::v1 (the moved part of acme::v1)
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::S<int>::<friend acme::v1::operator==(acme::v1::S<int>, acme::v1::S<int>)>
+only in B: acme::v1::operator==(acme::v1::S<int>, acme::v1::S<int>)::<definition>
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+
+rules/existing/hidden-friend-of-existing-template-instances-listed: [expect.txt, All] differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/hidden-friend-of-existing-template-macro: [expect.txt, All] differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/hidden-friend-of-existing-template-nested-classes: [expect.txt, All] differs: u()
+only in A: acme::C::N<int>::<friend acme::nf(acme::C::N<int>)>
+differs: acme::Outer<int>::In<long>::<definition>
+only in A: acme::Outer<int>::Mid::Inner::<friend acme::hf(acme::Outer<int>::Mid::Inner)>
+differs: legacy
+only in A: acme::hf(acme::Outer<int>::Mid::Inner)::<definition>
+only in A: acme::nf(acme::C::N<int>)
+differs: acme::Outer<int>::Mid::Inner::<definition>
+differs: legacy::g()
+only in A: acme::Outer<int>::In<long>::<friend acme::tf(acme::Outer<int>::In<long>)>
+only in A: acme::hf(acme::Outer<int>::Mid::Inner)
+only in A: acme::tf(acme::Outer<int>::In<long>)::<definition>
+only in A: acme::tf(acme::Outer<int>::In<long>)
+only in A: acme::nf(acme::C::N<int>)::<definition>
+differs: acme::C::N<int>::<definition>
+only in B: acme::Outer<int>::Mid::Inner::<friend acme::hf(acme::Outer<int>::Mid::Inner)>
+only in B: acme::hf(acme::Outer<int>::Mid::Inner)::<definition>
+only in B: acme::nf(acme::C::N<int>)::<definition>
+only in B: acme::hf(acme::Outer<int>::Mid::Inner)
+only in B: acme::Outer<int>::In<long>::<friend acme::tf(acme::Outer<int>::In<long>)>
+only in B: acme::nf(acme::C::N<int>)
+only in B: acme::tf(acme::Outer<int>::In<long>)::<definition>
+only in B: acme::C::N<int>::<friend acme::nf(acme::C::N<int>)>
+only in B: acme::tf(acme::Outer<int>::In<long>)
+
+rules/existing/hidden-friend-of-existing-template-nested-namespaces: [expect.txt, All] differs: u()
+only in A: acme::d1::d2::hf(acme::d1::d2::S<int>)
+differs: legacy
+only in A: acme::d1::d2::operator==(acme::d1::d2::S<int>, acme::d1::d2::S<int>)::<definition>
+differs: legacy::g()
+only in A: acme::d1::d2::hf(acme::d1::d2::S<int>)::<definition>
+only in A: acme::d1::d2::S<int>::<friend acme::d1::d2::operator==(acme::d1::d2::S<int>, acme::d1::d2::S<int>)>
+only in A: acme::d1::d2::operator==(acme::d1::d2::S<int>, acme::d1::d2::S<int>)
+differs: acme::d1::d2::S<int>::<definition>
+only in A: acme::d1::d2::S<int>::<friend acme::d1::d2::hf(acme::d1::d2::S<int>)>
+only in B: acme::d1::d2::hf(acme::d1::d2::S<int>)::<definition>
+only in B: acme::d1::d2::operator==(acme::d1::d2::S<int>, acme::d1::d2::S<int>)
+only in B: acme::d1::d2::hf(acme::d1::d2::S<int>)
+only in B: acme::d1::d2::S<int>::<friend acme::d1::d2::operator==(acme::d1::d2::S<int>, acme::d1::d2::S<int>)>
+only in B: legacy::d1 (the moved part of acme::d1)
+only in B: acme::d1::d2::operator==(acme::d1::d2::S<int>, acme::d1::d2::S<int>)::<definition>
+only in B: acme::d1::d2::S<int>::<friend acme::d1::d2::hf(acme::d1::d2::S<int>)>
+only in B: legacy::d1::d2 (the moved part of acme::d1::d2)
+
+rules/existing/hidden-friend-of-existing-template-order: [expect.txt, All] differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/hidden-friend-of-existing-template-unnamed-namespace: [expect.txt, All] differs: u()
+only in A: acme::(anonymous namespace)::operator==(acme::(anonymous namespace)::S<int>, acme::(anonymous namespace)::S<int>)
+only in A: acme::(anonymous namespace)::S<int>::<friend acme::(anonymous namespace)::operator==(acme::(anonymous namespace)::S<int>, acme::(anonymous namespace)::S<int>)>
+differs: legacy
+only in A: acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>)::<definition>
+differs: acme::(anonymous namespace)::S<int>::<definition>
+differs: legacy::g()
+only in A: acme::(anonymous namespace)::S<int>::<friend acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>)>
+only in A: acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>)
+only in A: acme::(anonymous namespace)::operator==(acme::(anonymous namespace)::S<int>, acme::(anonymous namespace)::S<int>)::<definition>
+only in B: acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>)::<definition>
+only in B: acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>)
+only in B: acme::(anonymous namespace)::S<int>::<friend acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>)>
+only in B: legacy::(anonymous namespace) (the moved part of acme::(anonymous namespace))
+only in B: acme::(anonymous namespace)::S<int>::<friend acme::(anonymous namespace)::operator==(acme::(anonymous namespace)::S<int>, acme::(anonymous namespace)::S<int>)>
+only in B: acme::(anonymous namespace)::operator==(acme::(anonymous namespace)::S<int>, acme::(anonymous namespace)::S<int>)
+only in B: acme::(anonymous namespace)::operator==(acme::(anonymous namespace)::S<int>, acme::(anonymous namespace)::S<int>)::<definition>
+
+rules/existing/zz_c_q1a_moved_args: [expect.txt, All] differs: acme::S<legacy::Tag>::S()
+only in A: acme::S<legacy::Tag>::<friend acme::g(legacy::Tag, acme::S<legacy::Tag>)>
+differs: acme::S<legacy::Tag>
+differs: legacy
+differs: acme::S<legacy::Tag>::S(const acme::S<legacy::Tag> &)
+only in A: acme::hf(acme::S<legacy::Tag>)::<definition>
+differs: acme::S<legacy::Tag>::S()::<exception_spec>
+differs: legacy::Tag
+differs: legacy::st
+only in A: acme::g(legacy::Tag, acme::S<legacy::Tag>)
+differs: legacy::u()
+only in A: acme::g(legacy::Tag, acme::S<legacy::Tag>)::<definition>
+differs: acme::S<legacy::Tag>::<definition>
+only in A: acme::hf(acme::S<legacy::Tag>)
+differs: acme::S<legacy::Tag>::S(const acme::S<legacy::Tag> &)::<definition>
+differs: acme::S<legacy::Tag>::S(const acme::S<legacy::Tag> &)::<exception_spec>
+only in A: acme::S<legacy::Tag>::<friend acme::hf(acme::S<legacy::Tag>)>
+only in B: acme::S<acme::Tag>::<friend acme::g(acme::Tag, acme::S<acme::Tag>)>
+only in B: acme::hf(acme::S<acme::Tag>)::<definition>
+only in B: acme::g(acme::Tag, acme::S<acme::Tag>)
+only in B: acme::hf(acme::S<acme::Tag>)
+only in B: acme::g(acme::Tag, acme::S<acme::Tag>)::<definition>
+only in B: acme::S<acme::Tag>::<friend acme::hf(acme::S<acme::Tag>)>
+
+rules/existing/zz_c_q1b_existing_defines_moved_declares: [expect.txt, All] only in A: acme::f(acme::S<int>, legacy::R<int>)
+differs: legacy::R<int>::<friend legacy::f(acme::S<int>, legacy::R<int>)>
+differs: legacy::f(acme::S<int>, legacy::R<int>)
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+differs: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: legacy
+differs: acme::S<int>::<definition>
+differs: legacy::R::<friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: acme::S::friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R::friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R<int>::R()
+differs: legacy::R<int>::R()::<exception_spec>
+differs: legacy::R<int>
+differs: legacy::ri
+differs: legacy::R<int>::<definition>
+differs: legacy::R
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+
+rules/existing/zz_c_q1c3_partial_spec_nested: [expect.txt, All] differs: acme::S<int *>::Tn<long>::<definition>
+only in A: acme::pt(acme::S<int *>::Tn<long>)::<definition>
+differs: acme::S<int *>::In::<definition>
+differs: legacy
+only in A: acme::S<int *>::In::<friend acme::pf(acme::S<int *>::In)>
+only in A: acme::pf(acme::S<int *>::In)
+only in A: acme::S<int *>::Tn<long>::<friend acme::pt(acme::S<int *>::Tn<long>)>
+differs: legacy::u()
+only in A: acme::pt(acme::S<int *>::Tn<long>)
+only in A: acme::pf(acme::S<int *>::In)::<definition>
+only in B: acme::pf(acme::S<int *>::In)
+only in B: acme::pf(acme::S<int *>::In)::<definition>
+only in B: acme::S<int *>::In::<friend acme::pf(acme::S<int *>::In)>
+only in B: acme::pt(acme::S<int *>::Tn<long>)::<definition>
+only in B: acme::pt(acme::S<int *>::Tn<long>)
+only in B: acme::S<int *>::Tn<long>::<friend acme::pt(acme::S<int *>::Tn<long>)>
+
+rules/existing/zz_c_q1c_partial_spec: [expect.txt, All] only in A: acme::pf(acme::S<int *>)::<definition>
+differs: acme::S<int *>::<definition>
+differs: acme::S<legacy::W<int>>
+differs: legacy
+differs: acme::S<legacy::W<type-parameter-0-0>>::<friend acme::pw(acme::S<legacy::W<type-parameter-0-0>>)>
+only in A: acme::S<int *>::<friend acme::pf(acme::S<int *>)>
+differs: acme::S<legacy::W<int>>::<definition>
+differs: acme::S<legacy::W<int>>::S()
+differs: legacy::sw
+differs: legacy::W<int>::<definition>
+differs: acme::S<legacy::W<type-parameter-0-0>>::friend acme::pw(acme::S<legacy::W<type-parameter-0-0>>)
+only in A: acme::S<legacy::W<int>>::<friend acme::pw(acme::S<legacy::W<int>>)>
+differs: legacy::W<int>
+differs: legacy::u()
+only in A: acme::pf(acme::S<int *>)
+differs: acme::S<legacy::W<int>>::S(const acme::S<legacy::W<int>> &)::<exception_spec>
+only in A: acme::pw(acme::S<legacy::W<int>>)
+differs: acme::S<legacy::W<type-parameter-0-0>>
+differs: acme::S<legacy::W<int>>::S(const acme::S<legacy::W<int>> &)
+differs: legacy::W
+differs: acme::S<legacy::W<int>>::S(const acme::S<legacy::W<int>> &)::<definition>
+only in A: acme::pw(acme::S<legacy::W<int>>)::<definition>
+differs: acme::S<legacy::W<int>>::S()::<exception_spec>
+only in B: acme::S<int *>::<friend acme::pf(acme::S<int *>)>
+only in B: acme::pw(acme::S<acme::W<int>>)
+only in B: acme::S<acme::W<int>>::<friend acme::pw(acme::S<acme::W<int>>)>
+only in B: acme::pf(acme::S<int *>)::<definition>
+only in B: acme::pw(acme::S<acme::W<int>>)::<definition>
+only in B: acme::pf(acme::S<int *>)
+
+rules/existing/zz_c_q1d_member_template: [expect.txt, All] differs: acme::C::N<legacy::Tag>::N(const acme::C::N<legacy::Tag> &)::<definition>
+only in A: acme::C::N<int>::<friend acme::nf(acme::C::N<int>)>
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::In()
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::<definition>
+only in A: acme::C::N<legacy::Tag>::<friend acme::nf(acme::C::N<legacy::Tag>)>
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::In(const acme::Outer<legacy::Tag>::In<legacy::Tag> &)::<definition>
+only in A: acme::nf(acme::C::N<legacy::Tag>)
+differs: acme::Outer<legacy::Tag>::<definition>
+differs: acme::C::N<legacy::Tag>::N()
+only in A: acme::nf(acme::C::N<legacy::Tag>)::<definition>
+differs: legacy
+differs: acme::C::N<legacy::Tag>::N()::<exception_spec>
+only in A: acme::Outer<legacy::Tag>::In<legacy::Tag>::<friend acme::tf(acme::Outer<legacy::Tag>::In<legacy::Tag>)>
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::In(const acme::Outer<legacy::Tag>::In<legacy::Tag> &)
+only in A: acme::nf(acme::C::N<int>)
+differs: legacy::ct
+differs: acme::Outer<legacy::Tag>
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>
+differs: legacy::Tag
+differs: acme::C::N<legacy::Tag>::<definition>
+differs: acme::C::N<legacy::Tag>
+only in A: acme::tf(acme::Outer<legacy::Tag>::In<legacy::Tag>)
+differs: acme::C::N<legacy::Tag>::N(const acme::C::N<legacy::Tag> &)::<exception_spec>
+differs: acme::C::N<legacy::Tag>::N(const acme::C::N<legacy::Tag> &)
+only in A: acme::tf(acme::Outer<legacy::Tag>::In<legacy::Tag>)::<definition>
+differs: legacy::u()
+only in A: acme::nf(acme::C::N<int>)::<definition>
+differs: acme::Outer<legacy::Tag>::In
+differs: acme::C::N<int>::<definition>
+differs: legacy::ol
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::In(const acme::Outer<legacy::Tag>::In<legacy::Tag> &)::<exception_spec>
+differs: acme::Outer<legacy::Tag>::In<legacy::Tag>::In()::<exception_spec>
+only in B: acme::nf(acme::C::N<acme::Tag>)
+only in B: acme::nf(acme::C::N<int>)::<definition>
+only in B: acme::C::N<acme::Tag>::<friend acme::nf(acme::C::N<acme::Tag>)>
+only in B: acme::nf(acme::C::N<acme::Tag>)::<definition>
+only in B: acme::nf(acme::C::N<int>)
+only in B: acme::Outer<acme::Tag>::In<acme::Tag>::<friend acme::tf(acme::Outer<acme::Tag>::In<acme::Tag>)>
+only in B: acme::tf(acme::Outer<acme::Tag>::In<acme::Tag>)
+only in B: acme::tf(acme::Outer<acme::Tag>::In<acme::Tag>)::<definition>
+only in B: acme::C::N<int>::<friend acme::nf(acme::C::N<int>)>
+
+rules/existing/zz_c_q1e_nested_in_moved: [expect.txt, All] differs: acme::Outer<legacy::Tag>::Mid::In2::In2(const acme::Outer<legacy::Tag>::Mid::In2 &)::<exception_spec>
+differs: acme::Outer<legacy::Tag>::<definition>
+only in A: acme::hf(acme::Outer<legacy::Tag>::Inner)
+differs: acme::Outer<legacy::Tag>::Mid
+differs: acme::Outer<legacy::Tag>::Mid::In2::In2(const acme::Outer<legacy::Tag>::Mid::In2 &)::<definition>
+differs: acme::Outer<legacy::Tag>::Mid::In2::In2()
+only in A: acme::Outer<legacy::Tag>::Inner::<friend acme::hf(acme::Outer<legacy::Tag>::Inner)>
+differs: legacy
+differs: acme::Outer<legacy::Tag>::Mid::<definition>
+only in A: acme::hf(acme::Outer<legacy::Tag>::Inner)::<definition>
+only in A: acme::hg(acme::Outer<legacy::Tag>::Mid::In2, legacy::Tag)::<definition>
+differs: legacy::oi
+differs: acme::Outer<legacy::Tag>
+differs: acme::Outer<legacy::Tag>::Inner::Inner(const acme::Outer<legacy::Tag>::Inner &)
+differs: legacy::Tag
+differs: acme::Outer<legacy::Tag>::Mid::In2::In2(const acme::Outer<legacy::Tag>::Mid::In2 &)
+differs: acme::Outer<legacy::Tag>::Inner::Inner(const acme::Outer<legacy::Tag>::Inner &)::<exception_spec>
+differs: acme::Outer<legacy::Tag>::Mid::In2::<definition>
+only in A: acme::hg(acme::Outer<legacy::Tag>::Mid::In2, legacy::Tag)
+differs: acme::Outer<legacy::Tag>::Inner::<definition>
+differs: acme::Outer<legacy::Tag>::Inner::Inner(const acme::Outer<legacy::Tag>::Inner &)::<definition>
+differs: legacy::u()
+differs: acme::Outer<legacy::Tag>::Mid::In2
+differs: acme::Outer<legacy::Tag>::Inner
+differs: acme::Outer<legacy::Tag>::Inner::Inner()
+only in A: acme::Outer<legacy::Tag>::Mid::In2::<friend acme::hg(acme::Outer<legacy::Tag>::Mid::In2, legacy::Tag)>
+differs: legacy::om
+differs: acme::Outer<legacy::Tag>::Inner::Inner()::<exception_spec>
+differs: acme::Outer<legacy::Tag>::Mid::In2::In2()::<exception_spec>
+only in B: acme::hf(acme::Outer<acme::Tag>::Inner)
+only in B: acme::hg(acme::Outer<acme::Tag>::Mid::In2, acme::Tag)
+only in B: acme::hf(acme::Outer<acme::Tag>::Inner)::<definition>
+only in B: acme::hg(acme::Outer<acme::Tag>::Mid::In2, acme::Tag)::<definition>
+only in B: acme::Outer<acme::Tag>::Mid::In2::<friend acme::hg(acme::Outer<acme::Tag>::Mid::In2, acme::Tag)>
+only in B: acme::Outer<acme::Tag>::Inner::<friend acme::hf(acme::Outer<acme::Tag>::Inner)>
+
+rules/existing/zz_c_q1f_friend_fn_template: [expect.txt, All] differs: legacy::M<acme::S<int>>
+differs: legacy::M::friend template <class> int legacy::mf(legacy::M<type-parameter-0-0>, type-parameter-1-0)
+differs: legacy::M
+differs: legacy::M<acme::S<int>>::<friend template <class> int legacy::mf(legacy::M<acme::S<int>>, type-parameter-0-0)>
+differs: legacy::M<acme::S<int>>::M()
+only in A: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+differs: template <class> int legacy::mf(legacy::M<acme::S<int>>, type-parameter-0-0)
+differs: legacy::M<acme::S<int>>::<definition>
+differs: legacy::mf<acme::S<int>>(legacy::M<acme::S<int>>, acme::S<int>)
+differs: legacy
+differs: legacy::M<acme::S<int>>::M(const legacy::M<acme::S<int>> &)::<exception_spec>
+differs: acme::S<int>::<definition>
+only in A: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+differs: legacy::Tag
+only in A: acme::tf<legacy::Tag>(acme::S<int>, legacy::Tag)
+differs: legacy::M<acme::S<int>>::M(const legacy::M<acme::S<int>> &)
+only in A: acme::tf<legacy::Tag>(acme::S<int>, legacy::Tag)::<definition>
+differs: legacy::M<acme::S<int>>::M(const legacy::M<acme::S<int>> &)::<definition>
+differs: legacy::M::<friend template <class> int legacy::mf(legacy::M<type-parameter-0-0>, type-parameter-1-0)>
+differs: legacy::u()
+differs: legacy::mm
+differs: legacy::mf<acme::S<int>>(legacy::M<acme::S<int>>, acme::S<int>)::<definition>
+differs: legacy::M<acme::S<int>>::M()::<exception_spec>
+only in B: acme::tf<acme::Tag>(acme::S<int>, acme::Tag)::<definition>
+only in B: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+only in B: acme::tf<acme::Tag>(acme::S<int>, acme::Tag)
+only in B: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+
+rules/existing/zz_c_q1g_explicit_instantiation: [expect.txt, All] only in A: acme::hf(acme::S<long>)
+differs: acme::S<legacy::Tag>::S()
+differs: legacy::M<int>::M()
+differs: legacy::M
+differs: acme::S<legacy::Tag>
+differs: legacy
+differs: legacy::M::<friend legacy::mf(legacy::M<type-parameter-0-0>)>
+differs: legacy::M::friend legacy::mf(legacy::M<type-parameter-0-0>)
+differs: legacy::M<int>::M()::<exception_spec>
+differs: acme::S<legacy::Tag>::S()::<exception_spec>
+differs: legacy::Tag
+differs: legacy::mf(legacy::M<int>)
+differs: legacy::M<int>::<friend legacy::mf(legacy::M<int>)>
+differs: legacy::u()
+differs: legacy::M<int>
+only in A: acme::hf(acme::S<legacy::Tag>)
+only in A: acme::S<long>::<friend acme::hf(acme::S<long>)>
+differs: acme::S<long>
+only in A: acme::S<legacy::Tag>::<friend acme::hf(acme::S<legacy::Tag>)>
+only in B: acme::hf(acme::S<long>)
+only in B: acme::S<long>::<friend acme::hf(acme::S<long>)>
+only in B: acme::hf(acme::S<acme::Tag>)
+only in B: acme::S<acme::Tag>::<friend acme::hf(acme::S<acme::Tag>)>
+
+rules/existing/zz_c_q1h_alias: [expect.txt, All] differs: u()
+only in A: acme::hf(acme::S<long>)
+differs: legacy::M<int>::M()
+differs: legacy::M
+differs: legacy
+differs: legacy::M::<friend legacy::mf(legacy::M<type-parameter-0-0>)>
+differs: legacy::M::friend legacy::mf(legacy::M<type-parameter-0-0>)
+only in A: acme::hf(acme::S<int>)::<definition>
+differs: legacy::b::<operands>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: legacy::M<int>::M(const legacy::M<int> &)::<exception_spec>
+differs: acme::S<int>::<definition>
+differs: legacy::M<int>::M()::<exception_spec>
+differs: legacy::mf(legacy::M<int>)::<definition>
+only in A: acme::hf(acme::S<long>)::<definition>
+differs: legacy::LA
+differs: legacy::mf(legacy::M<int>)
+differs: legacy::M<int>::<friend legacy::mf(legacy::M<int>)>
+differs: legacy::a
+differs: legacy::a::<operands>
+differs: legacy::b
+differs: acme::S<long>::<definition>
+differs: legacy::M<int>::<definition>
+differs: legacy::M<int>
+differs: legacy::M<int>::M(const legacy::M<int> &)::<definition>
+differs: legacy::M<int>::M(const legacy::M<int> &)
+only in A: acme::S<long>::<friend acme::hf(acme::S<long>)>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<long>)
+only in B: acme::S<long>::<friend acme::hf(acme::S<long>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<long>)::<definition>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/zz_c_q1i2_inline_listed_moved_in: [expect.txt, All] differs: u()
+only in A: legacy::v1
+only in A: legacy::v1::S::friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)
+only in A: legacy
+only in A: legacy::v1::S
+only in A: legacy::v1::S<int>::S()::<exception_spec>
+only in A: legacy::v1::S<int>
+differs: <order>
+only in A: legacy::v1::si
+only in A: legacy::v1::S<int>::<definition>
+only in A: legacy::v1::hf(legacy::v1::S<int>)::<definition>
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)
+only in A: legacy::v1::S::<friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)>
+only in A: legacy::v1::hf(legacy::v1::S<int>)
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<definition>
+only in A: legacy::v1::S<int>::<friend legacy::v1::hf(legacy::v1::S<int>)>
+only in A: legacy::v1::S<int>::S()
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::S<int>
+only in B: acme::v1::si
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::S<int>::S()
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<definition>
+only in B: acme::v1::S
+only in B: acme::v1::S::<friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)>
+only in B: acme::v1::S::friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)
+only in B: acme::v1::S<int>::S()::<exception_spec>
+only in B: acme::v1::S<int>::<definition>
+
+rules/existing/zz_c_q1i3_inline_both: [expect.txt, All] differs: u()
+only in A: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+differs: legacy::v1
+differs: legacy
+differs: legacy::v1::M::<friend legacy::v1::mf(legacy::v1::M<type-parameter-0-0>, acme::v1::S<type-parameter-0-0>)>
+differs: legacy::v1::mf(legacy::v1::M<int>, acme::v1::S<int>)::<definition>
+differs: legacy::v1::M<int>::<friend legacy::v1::mf(legacy::v1::M<int>, acme::v1::S<int>)>
+differs: legacy::v1::M<int>::M()::<exception_spec>
+only in A: acme::v1::hf(acme::v1::S<int>)::<definition>
+differs: legacy::v1::M::friend legacy::v1::mf(legacy::v1::M<type-parameter-0-0>, acme::v1::S<type-parameter-0-0>)
+only in A: acme::v1::hf(acme::v1::S<int>)
+differs: legacy::v1::M<int>::M(const legacy::v1::M<int> &)::<definition>
+differs: legacy::v1::M<int>::M(const legacy::v1::M<int> &)
+differs: legacy::v1::M<int>::M(const legacy::v1::M<int> &)::<exception_spec>
+differs: legacy::v1::mf(legacy::v1::M<int>, acme::v1::S<int>)
+differs: legacy::v1::M<int>
+differs: legacy::v1::mi
+differs: legacy::v1::M<int>::M()
+differs: acme::v1::S<int>::<definition>
+differs: legacy::v1::M<int>::<definition>
+differs: legacy::v1::M
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+
+rules/existing/zz_c_q1j_dep_template_new_root: [expect-owned.txt, All] only in A: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in A: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in A: acme::D<int>::<definition>
+only in A: acme::D<int>::<friend acme::df(acme::D<int>)>
+differs: legacy::d
+only in A: acme::D<int>::D(const acme::D<int> &)
+differs: legacy
+only in A: acme::df(acme::D<int>)
+only in A: acme::D<int>::D()::<exception_spec>
+only in A: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in A: acme::D<int>
+only in A: acme::df(acme::D<int>)::<definition>
+only in A: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in A: acme::D<int>::D()
+differs: legacy::u()
+only in A: acme::D
+only in B: acme::D<int>::<friend acme::df(acme::D<int>)>
+only in B: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in B: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in B: acme::df(acme::D<int>)
+only in B: acme::D<int>::<definition>
+only in B: acme::D<int>
+only in B: acme::D<int>::D()::<exception_spec>
+only in B: acme::D<int>::D(const acme::D<int> &)
+only in B: acme::D<int>::D()
+only in B: acme::D
+only in B: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in B: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in B: acme::df(acme::D<int>)::<definition>
+
+rules/existing/zz_c_q1l2_block_extern_only: [expect.txt, All] differs: acme::S::f()
+differs: legacy
+differs: acme::S<int>::f()::<definition>
+differs: acme::S::f()::<operands>
+differs: legacy::u()
+
+rules/existing/zz_c_q1l4_block_extern_function_template: [expect.txt, All] existing.txt: `acme::ef` names no record of the pre-image
+
+rules/existing/zz_c_q1l_block_extern_in_template: [expect.txt, All] differs: acme::S::f()
+differs: legacy
+differs: acme::S::v
+differs: acme::S::f()::<operands>
+differs: legacy::u()
+differs: acme::S::v::<operands>
+
+rules/existing/zz_c_q1m_explicit_spec_member_template: [expect.txt, All] differs: acme::S<legacy::Tag>::In<int>::In(const acme::S<legacy::Tag>::In<int> &)
+differs: acme::S<legacy::Tag>::In<int>::In(const acme::S<legacy::Tag>::In<int> &)::<exception_spec>
+differs: acme::S<legacy::Tag>::In
+only in A: acme::S<legacy::Tag>::In<int>::<friend acme::hf(acme::S<legacy::Tag>::In<int>)>
+differs: acme::S<legacy::Tag>
+differs: legacy
+differs: acme::S<legacy::Tag>::In::friend acme::hf(acme::S<legacy::Tag>::In<type-parameter-0-0>)
+only in A: acme::hf(acme::S<legacy::Tag>::In<int>)
+differs: legacy::Tag
+differs: acme::S<legacy::Tag>::In<int>::In(const acme::S<legacy::Tag>::In<int> &)::<definition>
+differs: acme::S<legacy::Tag>::In<int>::In()::<exception_spec>
+differs: acme::S<legacy::Tag>::In<int>::<definition>
+differs: legacy::u()
+only in A: acme::hf(acme::S<legacy::Tag>::In<int>)::<definition>
+differs: acme::S<legacy::Tag>::In<int>
+differs: acme::S<legacy::Tag>::In::<friend acme::hf(acme::S<legacy::Tag>::In<type-parameter-0-0>)>
+differs: legacy::si
+differs: acme::S<legacy::Tag>::In<int>::In()
+only in B: acme::hf(acme::S<acme::Tag>::In<int>)::<definition>
+only in B: acme::hf(acme::S<acme::Tag>::In<int>)
+only in B: acme::S<acme::Tag>::In<int>::<friend acme::hf(acme::S<acme::Tag>::In<int>)>
+
+rules/existing/zz_c_q1n_moved_class_member_template: [expect.txt, All] differs: u()
+differs: legacy::C::N<acme::E>::N()::<exception_spec>
+differs: acme::X<legacy::C::N<acme::E>>
+differs: legacy::C
+differs: legacy::C::N<acme::E>::N(const legacy::C::N<acme::E> &)::<definition>
+differs: legacy
+differs: legacy::nf(legacy::C::N<acme::E>)::<definition>
+differs: acme::X<legacy::C::N<acme::E>>::<definition>
+differs: acme::X<legacy::C::N<acme::E>>::X(const acme::X<legacy::C::N<acme::E>> &)::<definition>
+differs: legacy::cn
+differs: acme::X<legacy::C::N<acme::E>>::X()
+differs: legacy::C::N::friend legacy::nf(legacy::C::N<type-parameter-0-0>)
+differs: legacy::C::N
+only in A: acme::xf(acme::X<legacy::C::N<acme::E>>)::<definition>
+differs: legacy::C::N<acme::E>::N(const legacy::C::N<acme::E> &)
+differs: legacy::nf(legacy::C::N<acme::E>)
+differs: legacy::C::N<acme::E>::<friend legacy::nf(legacy::C::N<acme::E>)>
+differs: acme::X<legacy::C::N<acme::E>>::X(const acme::X<legacy::C::N<acme::E>> &)::<exception_spec>
+differs: acme::X<legacy::C::N<acme::E>>::X(const acme::X<legacy::C::N<acme::E>> &)
+differs: legacy::C::N<acme::E>
+only in A: acme::X<legacy::C::N<acme::E>>::<friend acme::xf(acme::X<legacy::C::N<acme::E>>)>
+only in A: acme::xf(acme::X<legacy::C::N<acme::E>>)
+differs: legacy::C::N<acme::E>::N()
+differs: legacy::C::N<acme::E>::N(const legacy::C::N<acme::E> &)::<exception_spec>
+differs: legacy::C::N::<friend legacy::nf(legacy::C::N<type-parameter-0-0>)>
+differs: acme::X<legacy::C::N<acme::E>>::X()::<exception_spec>
+differs: legacy::xc
+differs: legacy::C::N<acme::E>::<definition>
+only in B: acme::X<acme::C::N<acme::E>>::<friend acme::xf(acme::X<acme::C::N<acme::E>>)>
+only in B: acme::xf(acme::X<acme::C::N<acme::E>>)::<definition>
+only in B: acme::xf(acme::X<acme::C::N<acme::E>>)
+
+rules/existing/zz_c_q1o2_one_unlisted: [expect.txt, All] only in A: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in A: acme::S
+differs: acme::R
+only in A: acme::S<int>::S()::<exception_spec>
+only in A: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in A: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy
+only in A: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::<definition>
+only in A: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in A: acme::f(acme::S<int>, acme::R<int>)::<definition>
+differs: acme::R<int>::<definition>
+differs: acme::si
+only in A: acme::S<int>::S(const acme::S<int> &)
+only in A: acme::f(acme::S<int>, acme::R<int>)
+only in A: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy::u()
+only in A: acme::S<int>
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::S()
+only in A: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)::<definition>
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::S()::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in B: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)
+only in B: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)
+only in B: acme::S<int>::S()
+only in B: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>::<definition>
+only in B: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::S
+
+rules/existing/zz_c_q1o_two_existing_templates: [expect.txt, All] differs: legacy
+only in A: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::f(acme::S<int>, acme::R<int>)::<definition>
+differs: acme::R<int>::<definition>
+only in A: acme::f(acme::S<int>, acme::R<int>)
+differs: legacy::u()
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::f(acme::S<int>, acme::R<int>)
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::f(acme::S<int>, acme::R<int>)::<definition>
+
+rules/existing/zz_c_q1p_moved_arg_template_also_befriends: [expect.txt, All] differs: legacy::Tag::<friend legacy::g(legacy::Tag<type-parameter-0-0>, acme::S<legacy::Tag<type-parameter-0-0>>)>
+differs: legacy::Tag<int>::Tag()
+differs: legacy::Tag<int>::Tag()::<exception_spec>
+differs: legacy::Tag::friend legacy::g(legacy::Tag<type-parameter-0-0>, acme::S<legacy::Tag<type-parameter-0-0>>)
+differs: legacy::Tag
+differs: legacy
+differs: acme::S<legacy::Tag<int>>::S()::<exception_spec>
+only in A: acme::S<legacy::Tag<int>>::<friend acme::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)>
+only in A: acme::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)
+differs: legacy::Tag<int>::<definition>
+differs: legacy::ti
+differs: legacy::st
+differs: acme::S<legacy::Tag<int>>::<definition>
+differs: legacy::Tag<int>
+differs: acme::S<legacy::Tag<int>>
+differs: legacy::Tag<int>::<friend legacy::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)>
+differs: legacy::g(legacy::Tag<int>, acme::S<legacy::Tag<int>>)
+differs: acme::S<legacy::Tag<int>>::S()
+only in B: acme::S<acme::Tag<int>>::<friend acme::g(acme::Tag<int>, acme::S<acme::Tag<int>>)>
+
+rules/existing/zz_c_q2a_both_sites: [expect.txt, All] only in A: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>
+differs: acme::S
+only in A: acme::hf<int>(acme::S<int>, int)
+only in A: acme::hf<int>(acme::S<int>, int)::<definition>
+only in A: acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+differs: acme::Tm<int>::<definition>
+only in A: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+differs: legacy
+only in A: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+only in A: acme::hf<int>(acme::S<int>, int)::<operands>
+differs: acme::S<int>::<definition>
+only in A: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+only in A: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>::<operands>
+differs: legacy::u()
+differs: acme::S::friend acme::hg(acme::S<type-parameter-0-0>, int)::<operands>
+only in A: acme::gf(acme::Tm<int>)
+only in A: acme::S::friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)
+only in B: acme::gf(acme::Tm<int>)
+only in B: acme::S::friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)
+only in B: acme::hf<int>(acme::S<int>, int)::<operands>
+only in B: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+only in B: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+only in B: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>
+only in B: acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+only in B: acme::hf<int>(acme::S<int>, int)
+only in B: acme::S::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<type-parameter-0-0>, type-parameter-1-0)>::<operands>
+only in B: acme::hf<int>(acme::S<int>, int)::<definition>
+only in B: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+
+rules/existing/zz_c_q2b_out_of_line_both_sites: [expect.txt, All] differs: acme::Tm<int>::<definition>
+differs: legacy
+only in A: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+differs: legacy::u()
+only in A: acme::gf(acme::Tm<int>)
+differs: acme::hf(acme::Outer<int>::Inner, int)::<definition>::<operands>
+only in B: acme::gf(acme::Tm<int>)
+only in B: acme::Tm<int>::<friend acme::gf(acme::Tm<int>)>
+
+rules/existing/zz_c_q3a2_out_of_line_listed: [expect.txt, All] only in A: acme::hf(acme::Outer<int>::Inner)::<definition>
+differs: legacy
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+differs: acme::Outer<int>::Inner::<definition>
+differs: legacy::u()
+only in A: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+only in B: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in B: acme::hf(acme::Outer<int>::Inner)
+
+rules/existing/zz_c_q3a_out_of_line_unlisted: [expect.txt, All] differs: acme::Outer::Inner
+only in A: acme::hf(acme::Outer<int>::Inner)::<definition>
+differs: legacy
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+differs: acme::Outer<int>::Inner::<definition>
+only in A: acme::hf(acme::Outer::Inner)
+only in A: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+differs: legacy::u()
+only in A: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::hf(acme::Outer::Inner)
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+only in B: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in B: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+
+rules/existing/zz_c_q3b_out_of_line_moved: [expect.txt, All] differs: legacy::hf(legacy::Outer<int>::Inner)::<definition>
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)
+differs: legacy::Outer<int>
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<exception_spec>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy::hf(legacy::Outer::Inner)
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::Outer<int>::Inner::Inner(const legacy::Outer<int>::Inner &)::<definition>
+differs: legacy::Outer<int>::Inner::<friend legacy::hf(legacy::Outer<int>::Inner)>
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer::Inner::<friend legacy::hf(legacy::Outer::Inner)>
+differs: legacy::hf(legacy::Outer<int>::Inner)
+differs: legacy::Outer<int>::Inner
+
+rules/existing/zz_c_q3d_out_of_line_no_friend_moved: [expect.txt, All] differs: legacy::Outer::Inner::v
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy
+differs: legacy::Outer
+differs: legacy::Outer<int>::Inner::v
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer<int>::Inner
+
+rules/existing/zz_c_q3f_out_of_line_decl_friend_moved: [expect.txt, All] differs: legacy::Outer<int>::Inner::<friend legacy::g(int)>
+differs: legacy::Outer::Inner::<friend legacy::g(int)>
+differs: legacy::Outer<int>::Inner::Inner()
+differs: legacy::Outer<int>
+differs: legacy::Outer::Inner::<operands>
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer::Inner
+differs: legacy::g(int)
+differs: legacy::Outer<int>::Inner::Inner()::<exception_spec>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Inner::<definition>
+differs: legacy::Outer<int>::Inner
+
+rules/existing/zz_c_q3g_out_of_line_nontemplate_moved: [expect.txt, All] differs: legacy::Outer
+differs: legacy::Outer::Inner::Inner()::<exception_spec>
+differs: legacy
+differs: legacy::Outer::f()
+differs: legacy::oi
+differs: legacy::Outer::Inner::v
+differs: legacy::Outer::Inner::Inner()
+differs: legacy::Outer::Inner
+
+rules/existing/zz_c_q3h_out_of_line_template_member_fn_moved: [expect.txt, All] differs: legacy::Outer::f()::<operands>
+differs: legacy::Outer<int>::Outer()
+differs: legacy::Outer<int>
+differs: legacy::Outer<int>::f()
+differs: legacy
+differs: legacy::Outer
+differs: legacy::oi
+differs: legacy::Outer<int>::s
+differs: legacy::Outer<int>::f()::<definition>
+differs: legacy::Outer::s
+differs: legacy::Outer::f()
+differs: legacy::Outer::s::<operands>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::Outer()::<exception_spec>
+
+rules/existing/zz_c_q3i_out_of_line_member_template_moved: [expect.txt, All] differs: legacy::Outer<int>::In<long>::In()
+differs: legacy::Outer<int>::In<long>::v
+differs: legacy::Outer<int>
+differs: legacy
+differs: legacy::Outer
+differs: legacy::Outer<int>::In<long>
+differs: legacy::Outer<int>::In
+differs: legacy::oi
+differs: legacy::Outer::In::v
+differs: legacy::Outer::In::<operands>
+differs: legacy::Outer<int>::<definition>
+differs: legacy::Outer<int>::In<long>::<definition>
+differs: legacy::Outer<int>::In<long>::In()::<exception_spec>
+differs: legacy::Outer::In
+
+rules/existing/zz_c_q3m_min_out_of_line_member: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_c_q3o_min_out_of_line_member_other_ns_existing: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.08s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 2 targets failed:
+    `-p slip_digest --test owned_lists`
+    `-p slip_digest --test rules`
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+warning: method `instantiating_class` is never used
+   --> crates/slip_digest/src/keys.rs:826:19
+    |
+182 | impl Walk<'_> {
+    | ------------- method in this implementation
+...
+826 |     pub(crate) fn instantiating_class(&self, d: DeclId) -> Option<DeclId> {
+    |                   ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 16.02s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 364 filtered out; finished in 0.04s
+

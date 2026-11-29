@@ -1,0 +1,184 @@
+    Finished `test` profile [unoptimized] target(s) in 1.26s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_c_: 22 of 760 directories
+rules: 22 run, 0 skipped, 8 failed
+
+thread 'rules' (31247) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+8 of 22 failed:
+rules/existing/zz_c_q1b_existing_defines_moved_declares: [expect.txt, All] only in A: acme::f(acme::S<int>, legacy::R<int>)
+differs: legacy::R<int>::<friend legacy::f(acme::S<int>, legacy::R<int>)>
+differs: legacy::f(acme::S<int>, legacy::R<int>)
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+differs: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: legacy
+differs: acme::S<int>::<definition>
+differs: legacy::R::<friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: acme::S::friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R::friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R<int>::R()
+differs: legacy::R<int>::R()::<exception_spec>
+differs: legacy::R<int>
+differs: legacy::ri
+differs: legacy::R<int>::<definition>
+differs: legacy::R
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+
+rules/existing/zz_c_q1i2_inline_listed_moved_in: [expect.txt, All] differs: u()
+only in A: legacy::v1
+only in A: legacy::v1::S::friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)
+only in A: legacy
+only in A: legacy::v1::S
+only in A: legacy::v1::S<int>::S()::<exception_spec>
+only in A: legacy::v1::S<int>
+differs: <order>
+only in A: legacy::v1::si
+only in A: legacy::v1::S<int>::<definition>
+only in A: legacy::v1::hf(legacy::v1::S<int>)::<definition>
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)
+only in A: legacy::v1::S::<friend legacy::v1::hf(legacy::v1::S<type-parameter-0-0>)>
+only in A: legacy::v1::hf(legacy::v1::S<int>)
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<definition>
+only in A: legacy::v1::S<int>::<friend legacy::v1::hf(legacy::v1::S<int>)>
+only in A: legacy::v1::S<int>::S()
+only in A: legacy::v1::S<int>::S(const legacy::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::S<int>::<friend acme::v1::hf(acme::v1::S<int>)>
+only in B: acme::v1::S<int>
+only in B: acme::v1::si
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<exception_spec>
+only in B: acme::v1::hf(acme::v1::S<int>)::<definition>
+only in B: acme::v1::hf(acme::v1::S<int>)
+only in B: acme::v1::S<int>::S()
+only in B: acme::v1::S<int>::S(const acme::v1::S<int> &)::<definition>
+only in B: acme::v1::S
+only in B: acme::v1::S::<friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)>
+only in B: acme::v1::S::friend acme::v1::hf(acme::v1::S<type-parameter-0-0>)
+only in B: acme::v1::S<int>::S()::<exception_spec>
+only in B: acme::v1::S<int>::<definition>
+
+rules/existing/zz_c_q1j_dep_template_new_root: [expect-owned.txt, All] only in A: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in A: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in A: acme::D<int>::<definition>
+only in A: acme::D<int>::<friend acme::df(acme::D<int>)>
+differs: legacy::d
+only in A: acme::D<int>::D(const acme::D<int> &)
+differs: legacy
+only in A: acme::df(acme::D<int>)
+only in A: acme::D<int>::D()::<exception_spec>
+only in A: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in A: acme::D<int>
+only in A: acme::df(acme::D<int>)::<definition>
+only in A: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in A: acme::D<int>::D()
+differs: legacy::u()
+only in A: acme::D
+only in B: acme::D<int>::<friend acme::df(acme::D<int>)>
+only in B: acme::D<int>::D(const acme::D<int> &)::<exception_spec>
+only in B: acme::D::<friend acme::df(acme::D<type-parameter-0-0>)>
+only in B: acme::df(acme::D<int>)
+only in B: acme::D<int>::<definition>
+only in B: acme::D<int>
+only in B: acme::D<int>::D()::<exception_spec>
+only in B: acme::D<int>::D(const acme::D<int> &)
+only in B: acme::D<int>::D()
+only in B: acme::D
+only in B: acme::D<int>::D(const acme::D<int> &)::<definition>
+only in B: acme::D::friend acme::df(acme::D<type-parameter-0-0>)
+only in B: acme::df(acme::D<int>)::<definition>
+
+rules/existing/zz_c_q1l2_block_extern_only: [expect.txt, All] differs: acme::S::f()
+differs: legacy
+differs: acme::S<int>::f()::<definition>
+differs: acme::S::f()::<operands>
+differs: legacy::u()
+
+rules/existing/zz_c_q1l_block_extern_in_template: [expect.txt, All] differs: acme::S::f()
+differs: legacy
+differs: acme::S::v
+differs: acme::S::f()::<operands>
+differs: legacy::u()
+differs: acme::S::v::<operands>
+
+rules/existing/zz_c_q1o2_one_unlisted: [expect.txt, All] only in A: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in A: acme::S
+differs: acme::R
+only in A: acme::S<int>::S()::<exception_spec>
+only in A: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in A: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy
+only in A: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::<definition>
+only in A: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in A: acme::f(acme::S<int>, acme::R<int>)::<definition>
+differs: acme::R<int>::<definition>
+differs: acme::si
+only in A: acme::S<int>::S(const acme::S<int> &)
+only in A: acme::f(acme::S<int>, acme::R<int>)
+only in A: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+differs: legacy::u()
+only in A: acme::S<int>
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in A: acme::S<int>::S()
+only in A: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)::<definition>
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::S()::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in B: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)
+only in B: acme::S::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::f(acme::S<int>, acme::R<int>)
+only in B: acme::S<int>::S()
+only in B: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>::<definition>
+only in B: acme::R::<friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)>
+only in B: acme::S<int>
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::R::friend acme::f(acme::S<type-parameter-0-0>, acme::R<type-parameter-0-0>)
+only in B: acme::S
+
+rules/existing/zz_c_q2a_both_sites: [expect.txt, All] only in A: acme::hg(acme::S<int>, int)::<definition>
+only in A: acme::hf<int>(acme::S<int>, int)
+only in A: acme::hf<int>(acme::S<int>, int)::<definition>
+only in A: acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+only in A: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+differs: legacy
+only in A: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+only in A: acme::hf<int>(acme::S<int>, int)::<operands>
+differs: acme::S<int>::<definition>
+differs: legacy::u()
+only in A: acme::S<int>::<friend acme::hg(acme::S<int>, int)>
+only in A: acme::hg(acme::S<int>, int)
+only in B: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)
+only in B: acme::hf<int>(acme::S<int>, int)::<definition>
+only in B: acme::hg(acme::S<int>, int)::<definition>
+only in B: acme::hf<int>(acme::S<int>, int)
+only in B: acme::S<int>::<friend template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)>
+only in B: acme::hg(acme::S<int>, int)
+only in B: acme::hf<int>(acme::S<int>, int)::<operands>
+only in B: acme::S<int>::<friend acme::hg(acme::S<int>, int)>
+only in B: template <class> decltype(gf(Tm<int>{}) , U{}) acme::hf(acme::S<int>, type-parameter-0-0)::<operands>
+
+rules/existing/zz_c_q2b_out_of_line_both_sites: [expect.txt, All] differs: acme::Outer::Inner
+differs: legacy
+differs: legacy::u()
+only in A: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner, decltype(gf(Tm<T>{})))>
+only in A: acme::hf(acme::Outer::Inner, decltype(gf(Tm<T>{})))
+only in B: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner, decltype(gf(Tm<T>{})))>
+only in B: acme::hf(acme::Outer::Inner, decltype(gf(Tm<T>{})))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 1.15s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

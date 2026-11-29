@@ -1,0 +1,88 @@
+applied R2-first-decl-only
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.73s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 22 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test rules ... FAILED
+test wp118_a7_one_key ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_list_entries ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_c_r: 2 of 779 directories
+rules: 2 run, 0 skipped, 2 failed
+
+thread 'rules' (78623) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 2 failed:
+rules/existing/zz_c_r2_moved_first: [expect.txt, All] differs: acme::f(acme::S<int>, legacy::R<int>)
+only in A: legacy::R<int>::<friend legacy::f(acme::S<int>, legacy::R<int>)>
+only in A: legacy::f(acme::S<int>, legacy::R<int>)
+differs: acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+differs: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: legacy
+differs: legacy::R::<friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: acme::S::friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R::friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R<int>::R()
+differs: legacy::R<int>::R()::<exception_spec>
+differs: legacy::R<int>
+differs: legacy::ri
+differs: legacy::R<int>::<definition>
+differs: legacy::R
+only in B: acme::R<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+
+rules/existing/zz_c_r3_used: [expect.txt, All] only in A: acme::f(acme::S<int>, legacy::R<int>)
+differs: legacy::R<int>::<friend legacy::f(acme::S<int>, legacy::R<int>)>
+differs: legacy::f(acme::S<int>, legacy::R<int>)
+only in A: acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+differs: acme::S::<friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: legacy
+differs: acme::S<int>::<definition>
+differs: legacy::R::<friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)>
+differs: acme::S::friend acme::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: legacy::R::friend legacy::f(acme::S<type-parameter-0-0>, legacy::R<type-parameter-0-0>)
+differs: acme::u()
+differs: legacy::R<int>::R()
+differs: legacy::R<int>::R()::<exception_spec>
+differs: legacy::R<int>
+differs: legacy::ri
+differs: legacy::R<int>::<definition>
+differs: legacy::R
+only in B: acme::S<int>::S(const acme::S<int> &)::<definition>
+only in B: acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+only in B: acme::S<int>::S(const acme::S<int> &)::<exception_spec>
+only in B: acme::R<int>::R(const acme::R<int> &)
+only in B: acme::R<int>::R(const acme::R<int> &)::<exception_spec>
+only in B: acme::S<int>::S(const acme::S<int> &)
+only in B: acme::R<int>::R(const acme::R<int> &)::<definition>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.69s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

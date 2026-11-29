@@ -1,0 +1,60 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.65s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_c_q3: 10 of 772 directories
+rules: 10 run, 0 skipped, 8 failed
+
+thread 'rules' (45350) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+8 of 10 failed:
+rules/existing/zz_c_q3a2_out_of_line_listed: [expect.txt, All] only in A: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+differs: acme::Outer<int>::Inner::<definition> A=[(Derived, Digest(64db871ad16207e845a18483f6803b6a5a54bad800120e8d394d58d0e8da718c), 0, None)] B=[(Derived, Digest(9567008fa04f1daf08315e8edf294f6391d2a72af22f0ba124f0abf8fed00931), 0, None)]
+differs: legacy::u() A=[(Declared, Digest(270de9d9c6ac4c4ee174f16a98eac48613f21a9c71b069c77c1dd333a3f685ab), 0, None)] B=[(Declared, Digest(22206160a24fd8f64ff229d2aeb7784ed98a6357cfcdff41cb5902df4c846dec), 0, None)]
+only in A: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+only in B: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in B: acme::hf(acme::Outer<int>::Inner)
+
+rules/existing/zz_c_q3a_out_of_line_unlisted: [expect.txt, All] differs: acme::Outer::Inner A=[(Declared, Digest(612d557922a8098281f9231be2a98a6cad810565ffbc45b28be5af5ac96e761e), 0, None)] B=[(Declared, Digest(6f6945a3012438cfa0f90b06ce8865f407742ddb841fccc916b02ceeee979973), 0, None)]
+only in A: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in A: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+differs: acme::Outer<int>::Inner::<definition> A=[(Derived, Digest(64db871ad16207e845a18483f6803b6a5a54bad800120e8d394d58d0e8da718c), 0, None)] B=[(Derived, Digest(9567008fa04f1daf08315e8edf294f6391d2a72af22f0ba124f0abf8fed00931), 0, None)]
+only in A: acme::hf(acme::Outer::Inner)
+only in A: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+differs: legacy::u() A=[(Declared, Digest(270de9d9c6ac4c4ee174f16a98eac48613f21a9c71b069c77c1dd333a3f685ab), 0, None)] B=[(Declared, Digest(22206160a24fd8f64ff229d2aeb7784ed98a6357cfcdff41cb5902df4c846dec), 0, None)]
+only in A: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::hf(acme::Outer::Inner)
+only in B: acme::Outer<int>::Inner::<friend acme::hf(acme::Outer<int>::Inner)>
+only in B: acme::hf(acme::Outer<int>::Inner)::<definition>
+only in B: acme::hf(acme::Outer<int>::Inner)
+only in B: acme::Outer::Inner::<friend acme::hf(acme::Outer::Inner)>
+
+rules/existing/zz_c_q3b_out_of_line_moved: [expect.txt, All] differs: legacy::Outer::Inner A=[(Declared, Digest(27e327f31852c45add2b127e868119c501fd9aab77f5edb3249486d2490bce6a), 0, None)] B=[(Declared, Digest(458692eba10613ea27b336b8ab780b313e240043d9ccc082c8fb7555fb812249), 0, None)]
+
+rules/existing/zz_c_q3d_out_of_line_no_friend_moved: [expect.txt, All] differs: legacy::Outer::Inner A=[(Declared, Digest(865903507b0baa5beb3668c4030eba4ccce856f9c98c4452b5adb11030222355), 0, None)] B=[(Declared, Digest(e0496642b34a1f715c827f6025b228df9f29db9694481176cd4736013c28a888), 0, None)]
+
+rules/existing/zz_c_q3f_out_of_line_decl_friend_moved: [expect.txt, All] differs: legacy::Outer::Inner A=[(Declared, Digest(7c7a27f80e7da0cd53cc365f9d90cfb165a3f31ef5ac896965801eba69fa3907), 0, None)] B=[(Declared, Digest(b0cd25b2324f885dac3b797f015f9b1824828dcef7e8c2c4db7724b3691413a8), 0, None)]
+
+rules/existing/zz_c_q3g_out_of_line_nontemplate_moved: [expect.txt, All] differs: legacy::Outer::f() A=[(Declared, Digest(ff57278f15313731aa66899ef4cb9d5aaa593c4b63cda2b256069e1801d2eff0), 0, None)] B=[(Declared, Digest(576146684957813bf037809c505e2ac8a6c32574f45a1609b950852396be5925), 0, None)]
+differs: legacy::Outer::Inner A=[(Declared, Digest(d59b33e490701da54570e685e533a35a29907edaaa4bb76b4865548669ea5121), 0, None)] B=[(Declared, Digest(b25f68458408a5f21e1e7a907a60dcf39af26c67b9bfcbd7c7551a617d5f08f4), 0, None)]
+
+rules/existing/zz_c_q3h_out_of_line_template_member_fn_moved: [expect.txt, All] differs: legacy::Outer::s A=[(Declared, Digest(3127a5a72610d4ef616d57a73f435f964651ec84b2290c7053c965cb0277f0e4), 0, None)] B=[(Declared, Digest(964a4b7723e08818431e2b04576d60e620b9f8311b23a70fae8a1dfefa8c1fbd), 0, None)]
+differs: legacy::Outer::f() A=[(Declared, Digest(ff57278f15313731aa66899ef4cb9d5aaa593c4b63cda2b256069e1801d2eff0), 0, None)] B=[(Declared, Digest(576146684957813bf037809c505e2ac8a6c32574f45a1609b950852396be5925), 0, None)]
+
+rules/existing/zz_c_q3i_out_of_line_member_template_moved: [expect.txt, All] differs: legacy::Outer::In A=[(Declared, Digest(75b375713819157361476c55ec4dac52cb2a076001d161ea62345d72de17c846), 0, None)] B=[(Declared, Digest(62abeffbe1a9a9852c57c9374bde754593924cf450c7f433cb4287b340ce2bb4), 0, None)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.32s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
