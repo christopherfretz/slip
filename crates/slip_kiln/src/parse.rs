@@ -33,6 +33,7 @@ use crate::lookups::{Driver, Lookups};
 /// `#[non_exhaustive]`: start from `ParseOptions::default()` and set the
 /// fields wanted.
 #[non_exhaustive]
+#[allow(clippy::struct_excessive_bools, reason = "independent Kiln front-end recording switches")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseOptions<'a> {
     /// Keep Kiln's preprocessing record (Kiln `FrontEndOptions::pp_record`,
@@ -44,6 +45,10 @@ pub struct ParseOptions<'a> {
     /// [`crate::written`]. How the front end is asked is
     /// [`written_words`]'s to say.
     pub written: bool,
+    /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
+    /// without its declaration-extent table (§19). Plain `slip parse` and
+    /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
+    pub written_refs: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -758,7 +763,7 @@ fn fe_options(
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
     fe.pp_record = options.pp_record;
-    fe.written_refs = options.written;
+    fe.written_refs = options.written || options.written_refs;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;

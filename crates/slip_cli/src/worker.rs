@@ -315,10 +315,14 @@ fn map_shard(
     parse.lookups = negatives;
     // Every digested parse records the written-reference table: the
     // digest's ledger of written names reads it (`spec/digest.md` §2.4,
-    // WP-156 fix round 3, L0).
-    parse.written = true;
+    // WP-156 fix round 3, L0). Plain `slip parse` never reads
+    // `decl_extents` (WP-210); transform map jobs enable full `written`
+    // (both tables) plus `pp_record`.
     if transform.is_some() {
+        parse.written = true;
         parse.pp_record = true;
+    } else {
+        parse.written_refs = true;
     }
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;

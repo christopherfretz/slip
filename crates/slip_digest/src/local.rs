@@ -139,10 +139,10 @@ struct Record {
 #[derive(Debug, Default)]
 pub(crate) struct LocalState {
     record: Record,
-    numberings: HashMap<DeclId, Numbering>,
+    numberings: crate::walk::FastMap<DeclId, Numbering>,
     /// Owners whose numbering is being computed (an owner whose stream
     /// source needs a key that needs its own numbering).
-    in_progress: HashSet<DeclId>,
+    in_progress: crate::walk::FastSet<DeclId>,
     /// What [`numbering`] answers when it cannot number: cut.
     empty: Numbering,
     /// How many owners were numbered (computed, not read from the memo).
@@ -154,15 +154,15 @@ pub(crate) struct LocalState {
     /// How many type digests are being written ([`LAMBDA_IN_TYPE`]).
     pub in_type: u32,
     /// The template of each template parameter, built on first use.
-    param_templates: Option<HashMap<DeclId, DeclId>>,
+    param_templates: Option<crate::walk::FastMap<DeclId, DeclId>>,
     /// How many keys were computed under [`SELF_KEY`]: a key, type or
     /// value computed while it grows is not memoised for other units.
     pub self_rooted: u64,
     /// The consteval block at each location, built with
     /// `param_templates`: `None` for a location two blocks share.
-    blocks: HashMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
+    blocks: crate::walk::FastMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
     /// [`unit_of`], memoised.
-    units: HashMap<DeclId, Option<DeclId>>,
+    units: crate::walk::FastMap<DeclId, Option<DeclId>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -180,9 +180,9 @@ pub(crate) struct UnitLocals {
     /// which has no holder: what `own_spelling::templated_at` asks of it.
     pub content: Option<DeclId>,
     /// The local types this stream declared: met again, `n` alone.
-    written: HashSet<DeclId>,
+    written: crate::walk::FastSet<DeclId>,
     /// Per owner, the number the next local type it declares must have.
-    next: HashMap<DeclId, u64>,
+    next: crate::walk::FastMap<DeclId, u64>,
     /// The named local types whose streams are being written in place,
     /// outermost first ([`write_scope_names`]).
     scopes: Vec<DeclId>,
@@ -412,8 +412,8 @@ pub(crate) fn param_templates(w: &mut Walk<'_>) {
         return;
     }
     let ast = w.ast;
-    let mut m = HashMap::new();
-    let mut blocks = HashMap::new();
+    let mut m = crate::walk::FastMap::default();
+    let mut blocks = crate::walk::FastMap::default();
     for d in ast.decls.ids() {
         if crate::units::in_failed_substitution(ast, d) {
             continue;
@@ -2045,7 +2045,7 @@ mod tests {
 
     /// Every written unit's key and digest, sorted.
     fn keys_and_digests(written: &[Written]) -> Vec<(Digest, Digest, Option<Cause>)> {
-        let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause)).collect();
+        let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause())).collect();
         v.sort();
         v
     }

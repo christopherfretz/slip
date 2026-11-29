@@ -1,7 +1,9 @@
 //! `Walk`, the context of one walk, and `run`, which drives it.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Arc;
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::RawId;
@@ -47,18 +49,23 @@ pub(crate) const NODE_LIMIT: u32 = 10_000;
 /// checks.
 pub const STACK_SIZE: usize = 64 << 20;
 
+/// Fast hash map / set keyed by AST ids and integer words (`NodeHasher`,
+/// WP-210): replaces `RandomState` `SipHash` on internal lookup-only memos.
+pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<NodeHasher>>;
+pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<NodeHasher>>;
+
 /// The state of the unit being written (`spec/digest.md` §4.3).
 #[derive(Debug, Default)]
 pub(crate) struct UnitState {
     /// Ordinals of the parameters, variables, bindings and labels met.
-    pub locals: HashMap<DeclId, u64>,
+    pub locals: FastMap<DeclId, u64>,
     pub next_local: u64,
     /// Bumped whenever a stream writes a reference to a local entity of
     /// this unit: a type digest that did is memoised for this unit only
     /// (§4.2).
     pub local_uses: u64,
     /// Type digests that hold a reference to a local entity of this unit.
-    pub types: HashMap<u64, TypeRef>,
+    pub types: FastMap<u64, TypeRef>,
     /// The expression walk's state.
     pub expr: ExprState,
     /// The left-out facts of the unit's own spellings, in walk order
@@ -96,7 +103,7 @@ pub(crate) struct UnitState {
 pub(crate) struct ExprState {
     /// The number of each opaque value's source, in the order the walk
     /// numbers it (digest-kinds §7, "Opaque values"), and the next number.
-    pub opaques: HashMap<slip_kiln::kiln::ast::ExprId, u64>,
+    pub opaques: FastMap<slip_kiln::kiln::ast::ExprId, u64>,
     pub next_opaque: u64,
     /// How many instantiation-dependent expressions enclose the node the
     /// expression walk is writing, itself included
@@ -235,33 +242,33 @@ pub(crate) struct Walk<'a> {
     /// References to namespaces under rules (`ns_refs.rs`, WP-141).
     pub ns_refs: crate::ns_refs::NsRefState,
     /// Type digests by the raw canonical `QualType`.
-    pub type_memo: HashMap<u32, TypeRef>,
+    pub type_memo: FastMap<u32, TypeRef>,
     /// Digests of function types written without their exception
     /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`.
-    pub type_memo_no_exc: HashMap<u32, TypeRef>,
+    pub type_memo_no_exc: FastMap<u32, TypeRef>,
     /// The typedefs carrying an alignment that layout reads through a
     /// sugared type (digest-kinds §4.2 rule 9), by raw `QualType`;
     /// `None` past the bound of the walk.
-    pub aligned_sugar: HashMap<u32, Option<Box<[DeclId]>>>,
+    pub aligned_sugar: FastMap<u32, Option<Box<[DeclId]>>>,
     /// Keys by entity (its first declaration).
-    pub keys: HashMap<DeclId, KeyRes>,
+    pub keys: FastMap<DeclId, KeyRes>,
     /// Entities whose key is being computed: a cycle is `Unaccounted`.
-    pub keys_in_progress: HashSet<DeclId>,
+    pub keys_in_progress: FastSet<DeclId>,
     /// The unit digests of content-keyed entities, needed by their keys.
-    pub content: HashMap<DeclId, Hashed>,
-    pub content_in_progress: HashSet<DeclId>,
+    pub content: FastMap<DeclId, Hashed>,
+    pub content_in_progress: FastSet<DeclId>,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
     /// by `ConstValueId` index (`value::const_digest`).
-    pub const_memo: HashMap<u32, Hashed>,
+    pub const_memo: FastMap<u32, Hashed>,
     /// The scopes whose unnamed types and fields have been numbered
     /// (`spec/digest.md` §3.3), and each one's ordinal.
-    pub ordinal_scopes: HashSet<DeclId>,
-    pub ordinal_of: HashMap<DeclId, u64>,
+    pub ordinal_scopes: FastSet<DeclId>,
+    pub ordinal_of: FastMap<DeclId, u64>,
     /// Declarations of a kind with no key kind, with the entity around
     /// them (`None`: the top level) and their cause (`units::apply_taints`).
     pub taints: Vec<(Option<DeclId>, Cause)>,
     /// Entities queued as units.
-    pub queued: HashSet<DeclId>,
+    pub queued: FastSet<DeclId>,
     /// The worklist, in the order units are written.
     pub queue: Vec<(DeclId, UnitClass)>,
     pub unit: UnitState,
@@ -304,12 +311,12 @@ pub(crate) struct Walk<'a> {
     /// outermost `type_digest` call (their cause depends on the path that
     /// reached them, which within one call is the same), so a type met
     /// again at the limit is not walked again (WP-036, F4).
-    pub abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
+    pub abort_memo: FastMap<(u32, bool), (TypeRef, bool)>,
     /// `digest.bytes` (`spec/digest.md` §12).
     pub bytes: u64,
     /// Whether the own spelling of a typedef-name holds a left-out fact
     /// (`own_spelling.rs`), by its first declaration.
-    pub alias_due: HashMap<DeclId, bool>,
+    pub alias_due: FastMap<DeclId, bool>,
     /// How many profiles the unit writes straight into its stream are
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
@@ -326,7 +333,7 @@ pub(crate) struct Walk<'a> {
     /// What [`UnitState::emits`] held for each content-keyed entity's
     /// stream (`Walk::content_hash`, memoised), read when its unit is
     /// written.
-    pub content_emits: HashMap<DeclId, Vec<DeclId>>,
+    pub content_emits: FastMap<DeclId, Vec<DeclId>>,
     /// The local functions with `constructor`, `destructor` or `used` the
     /// mark placed: met by rule 1 in a unit's own stream, or reached by
     /// [`crate::emitted`]'s second way (`emitted::unplaced`).
@@ -338,13 +345,13 @@ pub(crate) struct Walk<'a> {
     /// arguments and default member initialisers (`Walk::hold_body`,
     /// `Walk::hold_expr`): what `demand::unheld` checks Kiln's
     /// instantiations against (WP-158).
-    pub held_bodies: HashSet<slip_kiln::kiln::ast::StmtId>,
-    pub held_exprs: HashSet<slip_kiln::kiln::ast::ExprId>,
+    pub held_bodies: FastSet<slip_kiln::kiln::ast::StmtId>,
+    pub held_exprs: FastSet<slip_kiln::kiln::ast::ExprId>,
     /// The local types a unit's stream met and could not number, so wrote
     /// as indeterminate without their members (`local::local_type`): what
     /// they enclose is in that unit, which is unequal to everything
     /// (`Walk::hold_type`, `demand::unheld`).
-    pub held_types: HashSet<DeclId>,
+    pub held_types: FastSet<DeclId>,
     /// What the unit being written would hold (`Walk::hold_begin`): put
     /// into the held sets only if the unit is kept (`Walk::hold_end`), so
     /// a stream written and dropped (a second walk, a mark, a trace)
@@ -375,10 +382,10 @@ pub(crate) struct Walk<'a> {
     /// What each default expression reaches (digest §9 "Defaults at a
     /// use"), by the default's `ExprId`: it does not depend on the use,
     /// so each default is walked once (`expr_misc::reach_default`).
-    pub default_reach: HashMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
+    pub default_reach: FastMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
     /// [`Walk::const_memo`] for the content digests computed with
     /// [`Walk::by_value`] above 0.
-    pub const_memo_by_value: HashMap<u32, Hashed>,
+    pub const_memo_by_value: FastMap<u32, Hashed>,
     /// How each rule was used (`rule_use.rs`): `None` unless asked for
     /// under a table that is not empty.
     pub rule_use: Option<crate::rule_use::Counting>,
@@ -390,7 +397,7 @@ pub(crate) struct Walk<'a> {
     /// `ConstValueId` index, for the content digests of
     /// [`Walk::const_memo`] (computed with [`Walk::by_value`] at 0); a
     /// constant with no entry has none (`value::const_names`).
-    pub const_names: HashMap<u32, Digest>,
+    pub const_names: FastMap<u32, Digest>,
     /// How many references to an entity the walk has written
     /// (`Walk::write_ref`, and a type digest that holds one,
     /// `TypeRef::refs`): an operand is written only if its walk moved it
@@ -406,17 +413,30 @@ pub(crate) struct Walk<'a> {
     pub part_operands: Vec<Written>,
     /// The operand unit of each content-keyed entity's stream
     /// (`Walk::content_hash`), read when its unit is written.
-    pub content_operands: HashMap<DeclId, Option<Hashed>>,
+    pub content_operands: FastMap<DeclId, Option<Hashed>>,
     /// The ledger of written names (`operands::ledger`, WP-156 fix round
     /// 3), built once.
     pub ledger: Option<crate::operands::ledger::Ledger>,
     /// `<order>`'s site-9 entries (`operands::order_names`): their count
     /// and stream, written by `operands::order`.
     pub order_names: Option<crate::operands::Names>,
+    /// Per-`TypeId` scan cache for `operands::scan` (WP-210): `0` = unknown,
+    /// `1` = clean (produces no `Op`, no `folded`, no `dependent` count),
+    /// `2` = dirty.
+    pub op_clean_types: Vec<u8>,
+    /// Set by `operands::scan` / `args` / `scan_nns` when `MAX_DEPTH` is hit
+    /// so a truncated scan is never cached as clean.
+    pub op_scan_limited: bool,
+    /// Interned subject paths per `FileId` (`Walk::cached_file_path`;
+    /// WP-210): avoids calling `subject_path` and cloning `Vec<u8>` on
+    /// every written unit.
+    file_cache: RefCell<FastMap<slip_kiln::kiln::source::FileId, Arc<[u8]>>>,
+    /// Scratch encoder reused across [`Walk::key_id`] calls (WP-210).
+    key_enc: Encoder,
     /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
     pub relax: Option<crate::relax::RelaxState<'a>>,
     /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
-    pub content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    pub content_relaxed: FastMap<DeclId, crate::relax::RelaxedDraft>,
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -435,7 +455,7 @@ pub(crate) struct TypeState {
     head_key_mode: u32,
     head_depth_base: Option<u32>,
     head_claims: bool,
-    abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
+    abort_memo: FastMap<(u32, bool), (TypeRef, bool)>,
 }
 
 /// Separate memos swapped into [`Walk`] during probe writing (WP-144
@@ -443,19 +463,19 @@ pub(crate) struct TypeState {
 /// `ns_table`-dependent entries from them.
 #[derive(Default)]
 pub(crate) struct ProbeMemos {
-    type_memo: HashMap<u32, TypeRef>,
-    type_memo_no_exc: HashMap<u32, TypeRef>,
-    keys: HashMap<DeclId, KeyRes>,
-    keys_in_progress: HashSet<DeclId>,
+    type_memo: FastMap<u32, TypeRef>,
+    type_memo_no_exc: FastMap<u32, TypeRef>,
+    keys: FastMap<DeclId, KeyRes>,
+    keys_in_progress: FastSet<DeclId>,
     views: HashMap<(DeclId, bool), KeyRes>,
-    content: HashMap<DeclId, Hashed>,
-    content_in_progress: HashSet<DeclId>,
-    content_emits: HashMap<DeclId, Vec<DeclId>>,
-    content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    content: FastMap<DeclId, Hashed>,
+    content_in_progress: FastSet<DeclId>,
+    content_emits: FastMap<DeclId, Vec<DeclId>>,
+    content_relaxed: FastMap<DeclId, crate::relax::RelaxedDraft>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
-    content_operands: HashMap<DeclId, Option<Hashed>>,
-    const_memo: HashMap<u32, Hashed>,
-    const_memo_by_value: HashMap<u32, Hashed>,
+    content_operands: FastMap<DeclId, Option<Hashed>>,
+    const_memo: FastMap<u32, Hashed>,
+    const_memo_by_value: FastMap<u32, Hashed>,
 }
 
 /// Saved walk state while an outermost probe call is active.
@@ -487,18 +507,18 @@ impl<'a> Walk<'a> {
             probe: 0,
             probe_memos: ProbeMemos::default(),
             ns_refs: crate::ns_refs::NsRefState::default(),
-            type_memo: HashMap::new(),
-            type_memo_no_exc: HashMap::new(),
-            aligned_sugar: HashMap::new(),
-            keys: HashMap::new(),
-            keys_in_progress: HashSet::new(),
-            content: HashMap::new(),
-            content_in_progress: HashSet::new(),
-            const_memo: HashMap::new(),
-            ordinal_scopes: HashSet::new(),
-            ordinal_of: HashMap::new(),
+            type_memo: FastMap::default(),
+            type_memo_no_exc: FastMap::default(),
+            aligned_sugar: FastMap::default(),
+            keys: FastMap::default(),
+            keys_in_progress: FastSet::default(),
+            content: FastMap::default(),
+            content_in_progress: FastSet::default(),
+            const_memo: FastMap::default(),
+            ordinal_scopes: FastSet::default(),
+            ordinal_of: FastMap::default(),
             taints: Vec::new(),
-            queued: HashSet::new(),
+            queued: FastSet::default(),
             queue: Vec::new(),
             unit: UnitState::default(),
             in_key: 0,
@@ -510,39 +530,65 @@ impl<'a> Walk<'a> {
             aborts: 0,
             left_out: 0,
             type_nesting: 0,
-            abort_memo: HashMap::new(),
+            abort_memo: FastMap::default(),
             bytes: 0,
-            alias_due: HashMap::new(),
+            alias_due: FastMap::default(),
             spelling_off: 0,
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
-            content_emits: HashMap::new(),
+            content_emits: FastMap::default(),
             emits_placed: HashSet::new(),
             hosts_hit: HashSet::new(),
-            held_bodies: HashSet::new(),
-            held_exprs: HashSet::new(),
-            held_types: HashSet::new(),
+            held_bodies: FastSet::default(),
+            held_exprs: FastSet::default(),
+            held_types: FastSet::default(),
             hold_pending: None,
             dropped: 0,
             name_values: None,
             by_value: 0,
             in_constant: 0,
-            default_reach: HashMap::new(),
-            const_memo_by_value: HashMap::new(),
+            default_reach: FastMap::default(),
+            const_memo_by_value: FastMap::default(),
             rule_use: None,
             names: None,
-            const_names: HashMap::new(),
+            const_names: FastMap::default(),
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             pending_operands: None,
             part_operands: Vec::new(),
-            content_operands: HashMap::new(),
+            content_operands: FastMap::default(),
             ledger: None,
             order_names: None,
+            op_clean_types: Vec::new(),
+            op_scan_limited: false,
+            file_cache: RefCell::new(FastMap::default()),
+            key_enc: Encoder::with_capacity(256),
             relax: None,
-            content_relaxed: HashMap::new(),
+            content_relaxed: FastMap::default(),
         }
+    }
+
+    /// Encodes `key` once into a reused scratch buffer, adds its byte length
+    /// to `self.bytes`, and returns its `KeyId` (`tagged_digest(KEY_TAG, &bytes)`).
+    /// Avoids encoding and allocating a `Vec<u8>` twice per unit (WP-210).
+    pub(crate) fn key_id(&mut self, key: &slip_model::keys::Key) -> Digest {
+        self.key_enc.clear();
+        key.encode(&mut self.key_enc);
+        let bytes = self.key_enc.as_bytes();
+        self.bytes += bytes.len() as u64;
+        tagged_digest(slip_model::keys::KEY_TAG, bytes)
+    }
+
+    /// Interned subject path for `file` (`Walk::file_cache`; WP-210).
+    pub(crate) fn cached_file_path(&self, file: slip_kiln::kiln::source::FileId) -> Arc<[u8]> {
+        let mut cache = self.file_cache.borrow_mut();
+        if let Some(p) = cache.get(&file) {
+            return Arc::clone(p);
+        }
+        let p: Arc<[u8]> = Arc::from((self.subject_path)(file));
+        cache.insert(file, Arc::clone(&p));
+        p
     }
 
     /// Where an entry of the names digest is written (digest §9 "The names
@@ -908,7 +954,7 @@ pub(crate) fn stack_probe() {
 
 /// The walk: units, then collisions, groups, counters, causes and names.
 pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
-    run_with(input, options, |_, _, o| o)
+    run_inner(input, options, &[], None, false, |_, _, o| o)
 }
 
 /// The walk, with its context and its written units still at hand.
@@ -917,7 +963,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept(input, options, &[], f)
+    run_inner(input, options, &[], None, true, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -933,14 +979,13 @@ pub(crate) enum Hold {
 
 /// [`run_with`], counting rule use with `Declared.kept` (`kept`,
 /// ascending; `spec/verify.md` §9.2).
-#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
 pub(crate) fn run_kept<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_relaxed(input, options, kept, None, f)
+    run_inner(input, options, kept, None, false, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -950,6 +995,18 @@ pub(crate) fn run_relaxed<R>(
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::relax::Relax<'_>>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_inner(input, options, kept, relax, false, f)
+}
+
+#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
+fn run_inner<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    keep_ledger: bool,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
     let mut w = Walk::new(input, options.rules);
@@ -975,13 +1032,21 @@ pub(crate) fn run_relaxed<R>(
     let mut order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
+    // Free the ledger and operand type-scan cache once `<order>`'s operand
+    // unit is finished, unless a caller (`trace.rs`) keeps `w` for replay
+    // (WP-210).
+    if !keep_ledger {
+        w.ledger = None;
+        w.op_clean_types = Vec::new();
+    }
     // What Kiln instantiated that no unit holds (`demand::unheld`,
     // WP-158): counted always, and `<order>` fails closed for it (WP-156
     // fix round 5, the coordinator's note), so a route by which an
     // instantiation has no unit is never a silent `equal` in production.
     let unheld = crate::demand::unheld(&w);
     if unheld > 0 {
-        order.cause = Some(crate::units::merge(order.cause, UNHELD));
+        let next = crate::units::merge(order.cause(), UNHELD);
+        order.set_cause(Some(next));
     }
     written.push(order);
     written.extend(order_operands);
@@ -1157,8 +1222,8 @@ fn collect_relaxed(
         .filter(|u| {
             // Only determinate units with at least one site in groups this
             // walk gives detail for (`spec/digest.md` §8).
-            u.cause.is_none()
-                && u.relaxed.is_some()
+            u.cause().is_none()
+                && u.relaxed().is_some()
                 && digests
                     .groups
                     .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
@@ -1175,7 +1240,7 @@ fn collect_relaxed(
     let mut units: Vec<crate::relax::RelaxedUnit> = selected
         .into_iter()
         .map(|u| {
-            let draft = u.relaxed.as_ref().expect("filtered to u.relaxed.is_some()");
+            let draft = u.relaxed().expect("filtered to u.relaxed().is_some()");
             let name = shown
                 .binary_search_by(|(k, _)| k.cmp(&u.key))
                 .map_or_else(|_| String::new(), |at| shown[at].1.clone());
@@ -1234,7 +1299,7 @@ fn name_strings(w: &Walk<'_>, written: &[Written], fed: &[(usize, Digest)]) -> V
         let name = shown
             .binary_search_by(|(k, _)| k.cmp(&key))
             .map_or_else(|_| String::new(), |at| shown[at].1.clone());
-        out.push(NamesUnit { key, names, file: first.file.clone(), name });
+        out.push(NamesUnit { key, names, file: first.file.to_vec(), name });
         j += run;
     }
     out
@@ -1244,7 +1309,7 @@ fn name_strings(w: &Walk<'_>, written: &[Written], fed: &[(usize, Digest)]) -> V
 /// order.
 fn causes(written: &[Written]) -> Vec<(Digest, Cause)> {
     let mut out: Vec<(Digest, Digest, Cause)> =
-        written.iter().filter_map(|u| u.cause.map(|c| (u.key, u.digest, c))).collect();
+        written.iter().filter_map(|u| u.cause().map(|c| (u.key, u.digest, c))).collect();
     out.sort();
     out.dedup_by(|b, a| a.0 == b.0);
     out.into_iter().map(|(k, _, c)| (k, c)).collect()

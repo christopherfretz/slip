@@ -31,18 +31,20 @@ struct Entry {
 
 /// The `digests` section of the written units.
 pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Totals) {
-    let mut by_group: BTreeMap<(GroupClass, Vec<u8>), Vec<Entry>> = BTreeMap::new();
+    let any_alts = written.iter().any(|u| !u.alternates().is_empty());
+    let mut by_group: BTreeMap<(GroupClass, &[u8]), Vec<Entry>> = BTreeMap::new();
     for u in written {
-        let flags = if u.cause.is_some() { Unit::INDETERMINATE } else { 0 };
+        let flags = if u.cause().is_some() { Unit::INDETERMINATE } else { 0 };
         // The mark (`emitted.rs`, WP-155): part of no digest.
         let flags = if u.emitted { flags | Unit::EMITTED } else { flags };
         // An operand unit (§2.4, WP-156 fix round 5): `verify.md` §4
         // step 3 reads one on one side only against its parent.
         let flags = if u.kind == KeyKind::Operands { flags | Unit::OPERAND } else { flags };
-        by_group.entry((u.class, u.file.clone())).or_default().push(Entry {
-            unit: Unit { key: u.key, digest: u.digest, flags },
-            alternates: u.alternates.clone(),
-        });
+        let alternates = if any_alts { u.alternates().to_vec() } else { Vec::new() };
+        by_group
+            .entry((u.class, u.file.as_ref()))
+            .or_default()
+            .push(Entry { unit: Unit { key: u.key, digest: u.digest, flags }, alternates });
     }
     let differing: Option<Vec<GroupSum>> = match detail {
         Detail::Differing(sums) => {
@@ -57,6 +59,7 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
     let mut alt_groups: Vec<AltGroupSum> = Vec::new();
     let mut all_alternates: Vec<Alternate> = Vec::new();
     for ((class, file), mut entries) in by_group {
+        let file = file.to_vec();
         entries.sort_by_key(|e| (e.unit.key, e.unit.digest, e.unit.flags));
         // Two units of one group with the same key and digest are one
         // unit (§11); it is indeterminate if either is. WP-143 F6: a unit
