@@ -253,19 +253,34 @@ impl Walk<'_> {
             return KeyRes::None(Some(crate::local::IN_NUMBERING));
         }
         let e = self.entity(d);
+        let is_ns = self.ast.decls.get(e).kind() == DeclKind::Namespace;
         // WP-144 amendment 2: in probe writing, a namespace is always
         // keyed in its dependency view (never its own view or `ns_table`).
-        if self.probe > 0 && view.is_none() && self.ast.decls.get(e).kind() == DeclKind::Namespace {
+        if self.probe > 0 && view.is_none() && is_ns {
             return self.key_in(e, Some(false));
+        }
+        if is_ns && self.depth_aborted_ns.contains(&e) {
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+            return KeyRes::None(Some(TOO_DEEP));
         }
         let memo = match view {
             None => self.keys.get(&e).copied(),
             Some(b) => self.owned_state.views.get(&(e, b)).copied(),
         };
-        if let Some((k, height)) = memo
-            && self.fits_depth(height)
-        {
-            return k;
+        if let Some((k, height)) = memo {
+            if self.fits_depth(height) {
+                return k;
+            }
+            // A namespace key has no discriminator — only its parent chain.
+            // If its intrinsic height exceeds the remaining depth budget, a
+            // cold re-walk is guaranteed to hit `TOO_DEEP` with no other
+            // observable effect; short-circuit in O(1) time and stack.
+            if is_ns {
+                self.aborts += 1;
+                self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+                return KeyRes::None(Some(TOO_DEEP));
+            }
         }
         let already_memoised = memo.is_some();
         if self.keys_in_progress.contains(&e) {
@@ -352,6 +367,12 @@ impl Walk<'_> {
             if let Some(k) = keyed {
                 self.owned_state.keyed.insert(e, k);
             }
+        } else if is_ns
+            && self.depth == 0
+            && res == KeyRes::None(Some(TOO_DEEP))
+            && self.local.self_rooted == rooted
+        {
+            self.depth_aborted_ns.insert(e);
         }
         res
     }

@@ -249,6 +249,11 @@ pub(crate) struct Walk<'a> {
     /// Keys by entity (its first declaration), paired with intrinsic
     /// `DEPTH_LIMIT` height (WP-208).
     pub keys: HashMap<DeclId, (KeyRes, u32)>,
+    /// Namespaces whose key computation already hit `TOO_DEEP` from
+    /// `self.depth == 0` (intrinsic parent-chain height > `DEPTH_LIMIT`):
+    /// every subsequent lookup at any depth returns `KeyRes::None(Some(TOO_DEEP))`
+    /// in O(1) time and O(1) stack without altering `Walk::keys` (WP-208).
+    pub depth_aborted_ns: HashSet<DeclId>,
     /// Entities whose key is being computed: a cycle is `Unaccounted`.
     pub keys_in_progress: HashSet<DeclId>,
     /// The unit digests of content-keyed entities, needed by their keys,
@@ -484,6 +489,7 @@ impl<'a> Walk<'a> {
             type_memo_no_exc: HashMap::new(),
             aligned_sugar: HashMap::new(),
             keys: HashMap::new(),
+            depth_aborted_ns: HashSet::new(),
             keys_in_progress: HashSet::new(),
             content: HashMap::new(),
             content_in_progress: HashSet::new(),
