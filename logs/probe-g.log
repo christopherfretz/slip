@@ -1,0 +1,137 @@
+    Blocking waiting for file lock on package cache
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 2.63s
+     Running tests/zz_review174g_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174g_apply-f6f70c2ac387a05b)
+
+running 5 tests
+test zzg_copy_of_split_elsewhere ... RES ce-root-before: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\nint v = 8 Q 1;\n" spells []
+RES ce-root-after: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\nint v = 8 Q 1;\n" spells []
+RES ce-edit-only: OK "template <class T> struct A {};\nA<A<int>> x;\nint v = 8 >> 1;\n" spells []
+RES ce-one-copy-before: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\nint v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES ce-one-copy-after: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\nint v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES ce-two-copies-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ce-two-copies-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ce-copy-int-gg: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\nint v = int w = sizeof(int>\n/*INS*/\n> 1);\n" spells []
+RES ce-one-copy-inner-id: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ce-sra-root: OK "template <class T> constexpr int t = 0;\nbool b = t<int>\n/*INS*/\n>=0;\nint v = 8;\nvoid f() { v Q 1; }\n" spells []
+RES ce-sra-edit-only: OK "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\nint v = 8;\nvoid f() { v >>= 1; }\n" spells []
+RES ce-sra-one-copy: OK "template <class T> constexpr int t = 0;\nbool b = t<int>\n/*INS*/\n>=0;\nint v = 8;\nvoid f() { v >\n/*INS*/\n>= 1; }\n" spells []
+RES ce-ge-root: OK "template <class T> int t = 0;\nvoid f() { t<int>\n/*INS*/\n=1; }\nbool c = 2 Q 1;\n" spells []
+RES ce-ge-edit-only: OK "template <class T> int t = 0;\nvoid f() { t<int>=1; }\nbool c = 2 >= 1;\n" spells []
+RES ce-ge-one-copy: OK "template <class T> int t = 0;\nvoid f() { t<int>\n/*INS*/\n=1; }\nbool c = 2 >\n/*INS*/\n= 1;\n" spells []
+RES ce-in-insertion: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\n  int w = 8 >\n/*INS*/\n> 1;\n  int z;\n" spells []
+RES ce-in-insertion-lit: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ce-in-insertion-indent: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\n/*INS*/\n  > int w;\n  int z;\n" spells []
+ok
+test zzg_crlf ... RES cr-lf-dir-after-eol: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-lf-dir-after-eol-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-lf-dir-before-eol: OK "#define X 1\nint s = 0;\nint a = X;\n" spells []
+RES cr-lf-dir-before-eol-copy: OK "#define X 1\nint s = 0;\nint a = X;\n" spells []
+RES cr-lf-dir-after-bol: OK "#define X 1\nint s = 0;\nint a = X;\n" spells []
+RES cr-lf-dir-after-bol-copy: OK "#define X 1\nint s = 0;\nint a = X;\n" spells []
+RES cr-lf-dir-before-bol: OK "#define X 1\nint s = 0;\nint a = X;\n" spells []
+RES cr-lf-dir-before-bol-copy: OK "#define X 1\nint s = 0;\nint a = X;\n" spells []
+RES cr-lf-eof-after-eol: OK "int a = 1;\nint s = 0;\n" spells []
+RES cr-lf-eof-after-eol-copy: OK "int a = 1;\nint s = 0;\n" spells []
+RES cr-lf-eof-after-eof: OK "int a = 1;\nint s = 0;\n" spells []
+RES cr-lf-eof-after-eof-copy: OK "int a = 1;\nint s = 0;\n" spells []
+RES cr-lf-eofdir-after-eof: OK "int a = 1;\n#define X 1\nint s = 0;\n" spells []
+RES cr-lf-eofdir-after-eol: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-lf-noeol-after: OK "int a = 1;\nint b = 2;\nint s = 0;\n" spells []
+RES cr-lf-lc-after-eol: OK "int a = 1; // c\nint s = 0;\nint b;\n" spells []
+RES cr-lf-splice-dir-after-eol: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-lf-splice-dir-before-eol: OK "#define M 1 + \\\n  2\nint s = 0;\nint y = M;\n" spells []
+RES cr-lf-splice-dir-before-bol: OK "#define M 1 + \\\n  2\nint s = 0;\nint y = M;\n" spells []
+RES cr-crlf-dir-after-eol: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-crlf-dir-after-eol-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-crlf-dir-before-eol: OK "#define X 1\r\nint s = 0;\r\nint a = X;\r\n" spells []
+RES cr-crlf-dir-before-eol-copy: OK "#define X 1\r\nint s = 0;\r\nint a = X;\r\n" spells []
+RES cr-crlf-dir-after-bol: OK "#define X 1\r\nint s = 0;\r\nint a = X;\r\n" spells []
+RES cr-crlf-dir-after-bol-copy: OK "#define X 1\r\nint s = 0;\r\nint a = X;\r\n" spells []
+RES cr-crlf-dir-before-bol: OK "#define X 1\r\nint s = 0;\r\nint a = X;\r\n" spells []
+RES cr-crlf-dir-before-bol-copy: OK "#define X 1\r\nint s = 0;\r\nint a = X;\r\n" spells []
+RES cr-crlf-dir-after-mid: OK "#define X 1\r\r\nint s = 0;\nint a = X;\r\n" spells []
+RES cr-crlf-dir-after-mid-copy: OK "#define X 1\r\r\nint s = 0;\nint a = X;\r\n" spells []
+RES cr-crlf-dir-before-mid: OK "#define X 1\r\r\nint s = 0;\nint a = X;\r\n" spells []
+RES cr-crlf-dir-before-mid-copy: OK "#define X 1\r\r\nint s = 0;\nint a = X;\r\n" spells []
+RES cr-crlf-eof-after-eol: OK "int a = 1;\r\nint s = 0;\r\n" spells []
+RES cr-crlf-eof-after-eol-copy: OK "int a = 1;\r\nint s = 0;\r\n" spells []
+RES cr-crlf-eof-after-eof: OK "int a = 1;\r\nint s = 0;\r\n" spells []
+RES cr-crlf-eof-after-eof-copy: OK "int a = 1;\r\nint s = 0;\r\n" spells []
+RES cr-crlf-eof-after-mid: OK "int a = 1;\r\r\nint s = 0;\n" spells []
+RES cr-crlf-eof-after-mid-copy: OK "int a = 1;\r\r\nint s = 0;\n" spells []
+RES cr-crlf-eofdir-after-eof: OK "int a = 1;\r\n#define X 1\r\nint s = 0;\r\n" spells []
+RES cr-crlf-eofdir-after-eol: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-crlf-noeol-after: OK "int a = 1;\r\nint b = 2;\nint s = 0;\n" spells []
+RES cr-crlf-lc-after-eol: OK "int a = 1; // c\r\nint s = 0;\r\nint b;\r\n" spells []
+RES cr-crlf-lc-after-mid: OK "int a = 1; // c\r\r\nint s = 0;\nint b;\r\n" spells []
+RES cr-crlf-splice-dir-after-eol: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES cr-crlf-splice-dir-before-eol: OK "#define M 1 + \\\r\n  2\r\nint s = 0;\r\nint y = M;\r\n" spells []
+RES cr-crlf-splice-dir-before-bol: OK "#define M 1 + \\\r\n  2\r\nint s = 0;\r\nint y = M;\r\n" spells []
+RES cr-lone-dir-before: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES cr-lone-before-bol: OK "int a = 1;\r\r\nint s = 0;\r\nint b = 2;\r" spells []
+RES cr-lone-after-eol: OK "int a = 1;\r\nint s = 0;\rint b = 2;\r" spells []
+RES cr-lone-after-eof: OK "int a = 1;\rint b = 2;\r\r\nint s = 0;\r\n" spells []
+RES cr-lone-lc-before: OK "int a = 1; // c\r\nint s = 0;\nint b;\n" spells []
+RES cr-lone-lc-after: OK "int a = 1; // c\nint s = 0;\rint b;\n" spells []
+RES cr-lone-lc-after-bol: OK "int a = 1; // c\r\nint s = 0;\nint b;\n" spells []
+ok
+test zzg_formed_across_pieces ... RES sp-bs-before-root: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-bs-before-copy: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-bs-before-copy-gg: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-bs-after-root: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n\\\n> x;\n" spells []
+RES sp-bs-after-copy: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n\\\n> x;\n" spells []
+RES sp-after-before-root: OK "template <class T> struct A {};\nA<A<int>\\\n\n/*INS*/\n> x;\n" spells []
+RES sp-after-before-copy: OK "template <class T> struct A {};\nA<A<int>\\\n\n/*INS*/\n> x;\n" spells []
+RES sp-after-before-copy-gg: OK "template <class T> struct A {};\nA<A<int>\\\n\n/*INS*/\n> x;\n" spells []
+RES sp-after-after-root: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-after-after-copy: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-tg-before-root: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-tg-before-copy: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+RES sp-tg-after-before-root: OK "template <class T> struct A {};\nA<A<int>??/\n\n/*INS*/\n> x;\n" spells []
+RES sp-tg-after-before-copy: OK "template <class T> struct A {};\nA<A<int>??/\n\n/*INS*/\n> x;\n" spells []
+RES fp-lit-splice: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-lit-trisplice: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-copy-splice: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-spaceship: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-pct: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-colon: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-arrow: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-gg-tri: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-le: OK "bool c = 3\n/*INS*/\n > 2;\nint v = 8 <\n/*INS*/\n> 1;\n" spells []
+RES fp-ge3: OK "bool c = 3\n/*INS*/\n > 2;\nint v = 8 >>\n/*INS*/\n> 1;\n" spells []
+RES fp-lt-colon: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-lt-coloncolon: OK "namespace n { struct x {}; }\ntemplate <class T> struct B {};\nbool c = 3 <\n/*INS*/\n 2;\nB <\n/*INS*/\n::n::x> y;\n" spells []
+RES fp-lt-coloncolon-none: OK "namespace n { struct x {}; }\ntemplate <class T> struct B {};\nbool c = 3 < 2;\nB <::n::x> y;\n" spells []
+RES fp-lt-colon3: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES fp-lt-colon-gt: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+ok
+test zzg_identity_with_edit ... RES ie-rename-root: OK "template <class T> struct A {};\nA<A<long>\n/*INS*/\n> x;\n" spells []
+RES ie-rename-copy: OK "template <class T> struct A {};\nA<A<long>\n/*INS*/\n> x;\n" spells []
+RES ie-rename-x-copy: OK "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> y;\n" spells []
+RES ie-del-int-copy: OK "template <class T> struct A {};\nA<A<>\n/*INS*/\n> x;\n" spells []
+RES ie-lit-gt-root: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-lit-gt-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-inner-id-first-root: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-inner-id-first-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-inner-id-second-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-edge-end-at-split: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-edge-start-at-split: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-two-at-split: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-wrap-inner: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ie-wrap-inner-none: OK "template <class T> struct A {};\nA<::A<int>> x;\n" spells []
+ok
+test zzg_left_context ... RES lc-arrow-root: OK "struct S { int* operator->(); bool operator>(int); bool operator>>(int); };\ntemplate <auto F> struct X {};\nX<&S::operator->\n/*INS*/\n> x;\n" spells []
+RES lc-arrow-edit-only: OK "struct S { int* operator->(); bool operator>(int); bool operator>>(int); };\ntemplate <auto F> struct X {};\nX<&S::operator>> x;\n" spells []
+RES lc-arrow-del: OK "struct S { int* operator->(); bool operator>(int); bool operator>>(int); };\ntemplate <auto F> struct X {};\nX<&S::operator>\n/*INS*/\n> x;\n" spells []
+RES lc-arrow-del-copy: OK "struct S { int* operator->(); bool operator>(int); bool operator>>(int); };\ntemplate <auto F> struct X {};\nX<&S::operator>\n/*INS*/\n> x;\n" spells []
+RES lc-digraph-root: OK "int a[1] = {4};\nbool b = a<:0:>\n/*INS*/\n>1;\n" spells []
+RES lc-digraph-edit-only: OK "int a[1] = {4};\nbool b = a[0]>>1;\n" spells []
+RES lc-digraph-edit: OK "int a[1] = {4};\nbool b = a[0]>\n/*INS*/\n>1;\n" spells []
+RES lc-ggg-root: OK "template <class T> struct A {};\nA<A<A<int>>\n/*INS*/\n> x;\n" spells []
+RES lc-ggg-edit: OK "template <class T> struct A {};\nA<A<A<int >>\n/*INS*/\n> x;\n" spells []
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+PROBE exit=0

@@ -1,0 +1,73 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 3.74s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 64 tests
+test directive_found_only_with_trigraphs_off ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... ok
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test fr3_directive_continuations_refused ... ok
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_copy_starting_with_space_after_code_matches_root ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... ok
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... ok
+test fr3_insertion_with_inner_splice ... ok
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test fr3_splice_in_macro_argument ... ok
+test fr3_runs_meeting_at_one_offset ... ok
+test fr4_crossed_sides_across_a_copy_edge_keep_the_root_order ... ok
+test fr3_splice_at_end_of_included_file ... ok
+test fr3_trigraph_splice ... ok
+test fr4_trailing_white_space_matches_root ... ok
+test fr4_directive_spellings_refused ... ok
+test fr4_include_copies_keep_order_and_two_files_land_in_copy_order ... ok
+test fr5_after_anchor_known_across_a_copy ... ok
+test fr5_bound_token_far_edge_inside_a_punctuator_refused ... ok
+test fr5_after_insertions_bound_across_a_run_meet ... ok
+test fr4_runs_meeting_at_a_copy_edge_variants ... ok
+test fr5_duplicate_keeps_the_copies_order ... ok
+test fr4_text_after_a_run_would_begin_a_directive_refused ... ok
+test fr5_comment_before_a_hash_and_line_start_shapes ... ok
+test fr5_root_run_after_a_directive_line_refused ... ok
+test fr5_bound_token_edge_inside_a_punctuator_refused ... ok
+test fr5_runs_either_side_of_a_splice_root_bytes ... ok
+test fr6_greater_formed_by_the_edit_refused ... ok
+test fr5_exchange_keeps_the_copies_order ... ok
+test fr4_clamp_gaps_and_insertion_gaps_refused ... ok
+test inner_copy_conjuncts ... ok
+test inner_copy_of_unrelated_edit_suppresses_travel ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+patching file a.h
+test insert_patch_form ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test fr5_runs_inside_a_directive_comment_or_literal_refused ... ok
+test fr3_spaced_splice_is_a_splice ... ok
+test fr3_splice_after_last_insertion_is_closed ... ok
+test fr5_rearrangement_variants ... ok
+test fr6_kiln_split_accepted_from_one_text ... ok
+test fr6_trigraphs_off_reading_tab_gaps_and_measured_edits ... ok
+test fr6_crlf_line_ends_read_as_lf ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+

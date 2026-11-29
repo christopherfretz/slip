@@ -1,0 +1,24 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 2.16s
+     Running tests/zz_review174g_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174g_apply-f6f70c2ac387a05b)
+
+running 1 test
+test zzg_j_shapes ... RES j1-copy-gg-lit-eq: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j1-del-join-root-only: OK "int v = 8;\nvoid f() { v > 0 >\n/*INS*/\n= 1; }\n" spells []
+RES j1-del-join: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j3-root: OK "int v = 8;\nvoid f() { v >>\n/*INS*/\n= 1; }\n" spells []
+RES j3-inner-id: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j3-two-files: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j3-two-files-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j3-two-files-none: OK "template <class T> int t = 0;\nvoid f() { t<int>>= 1; }\n" spells []
+RES j3-id-end-at-split: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j3-id-inner-end-at-split: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j3-id-tracked-root: OK "template <class T> struct A {};\nA<A<\n/*I2*/\nint>\n/*INS*/\n> x;\n" spells []
+RES j3-id-tracked-end-at-split: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES j4-two-renames-root: OK "template <class T> struct A {};\nA<A<long>\n/*INS*/\n> y;\n" spells []
+RES j4-two-renames-copy: OK "template <class T> struct A {};\nA<A<long>\n/*INS*/\n> y;\n" spells []
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.01s
+
+J exit=0

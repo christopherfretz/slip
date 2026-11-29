@@ -1,0 +1,158 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+warning: struct `Level` is never constructed
+   --> crates/slip_apply/src/compose.rs:569:8
+    |
+569 | struct Level {
+    |        ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated items `at` and `take` are never used
+   --> crates/slip_apply/src/compose.rs:585:8
+    |
+584 | impl Level {
+    | ---------- associated items in this implementation
+585 |     fn at(cur: usize) -> Level {
+    |        ^^
+...
+589 |     fn take(&mut self, to: usize) {
+    |        ^^^^
+
+warning: function `check_contexts` is never used
+   --> crates/slip_apply/src/compose.rs:630:4
+    |
+630 | fn check_contexts(raw: &Expansion, path: &[u8]) -> Result<(), ApplyError> {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `check_level` is never used
+   --> crates/slip_apply/src/compose.rs:669:4
+    |
+669 | fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError> {
+    |    ^^^^^^^^^^^
+
+warning: `slip_apply` (lib) generated 4 warnings
+    Finished `test` profile [unoptimized] target(s) in 5.01s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 64 tests
+test directive_found_only_with_trigraphs_off ... ok
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test fr3_directive_continuations_refused ... ok
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_copy_starting_with_space_after_code_matches_root ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... ok
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... ok
+test fr3_insertion_with_inner_splice ... ok
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test fr3_runs_meeting_at_one_offset ... ok
+test fr3_splice_in_macro_argument ... ok
+test fr4_crossed_sides_across_a_copy_edge_keep_the_root_order ... ok
+test fr3_splice_at_end_of_included_file ... ok
+test fr4_include_copies_keep_order_and_two_files_land_in_copy_order ... ok
+test fr4_trailing_white_space_matches_root ... ok
+test fr4_directive_spellings_refused ... ok
+test fr3_trigraph_splice ... ok
+test fr5_after_anchor_known_across_a_copy ... ok
+test fr5_after_insertions_bound_across_a_run_meet ... ok
+test fr5_bound_token_far_edge_inside_a_punctuator_refused ... ok
+test fr4_runs_meeting_at_a_copy_edge_variants ... ok
+test fr5_duplicate_keeps_the_copies_order ... ok
+test fr4_text_after_a_run_would_begin_a_directive_refused ... ok
+test fr5_root_run_after_a_directive_line_refused ... FAILED
+test fr5_comment_before_a_hash_and_line_start_shapes ... ok
+test fr5_runs_inside_a_directive_comment_or_literal_refused ... FAILED
+test fr5_bound_token_edge_inside_a_punctuator_refused ... ok
+test fr6_greater_formed_by_the_edit_refused ... FAILED
+test fr5_runs_either_side_of_a_splice_root_bytes ... ok
+test fr6_trigraphs_off_reading_tab_gaps_and_measured_edits ... FAILED
+test inner_copy_conjuncts ... ok
+test fr5_exchange_keeps_the_copies_order ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+patching file a.h
+test insert_patch_form ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test fr6_kiln_split_accepted_from_one_text ... FAILED
+test inner_copy_of_unrelated_edit_suppresses_travel ... ok
+test fr5_rearrangement_variants ... FAILED
+test fr4_clamp_gaps_and_insertion_gaps_refused ... ok
+test fr6_crlf_line_ends_read_as_lf ... FAILED
+test fr3_splice_after_last_insertion_is_closed ... ok
+test fr3_spaced_splice_is_a_splice ... ok
+
+failures:
+
+---- fr5_root_run_after_a_directive_line_refused stdout ----
+
+thread 'fr5_root_run_after_a_directive_line_refused' (34163) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+root-dir-after: not refused: "#define M 1\nint s = 0;\nint b = M;\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fr5_runs_inside_a_directive_comment_or_literal_refused stdout ----
+
+thread 'fr5_runs_inside_a_directive_comment_or_literal_refused' (34196) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+ctx-dir-before: not refused: "static_assert(1);\nint x = 1;\n#define M\nstatic_assert(1);\n int x = 1;\nnamespace n { M }\n"
+
+---- fr6_greater_formed_by_the_edit_refused stdout ----
+
+thread 'fr6_greater_formed_by_the_edit_refused' (34299) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+>> literal+copy, before: not refused: "bool c = 3 > 2;\nbool d = 4\n/*INS*/\n > 1;\nint e = 5;\nbool f = 6 >= 2;\nint s = 8 >> 1;\nint t = 9;\nvoid g() { t >>= 1; }\nint v = 8 >\n/*INS*/\n> 1;\n"
+
+---- fr6_trigraphs_off_reading_tab_gaps_and_measured_edits stdout ----
+
+thread 'fr6_trigraphs_off_reading_tab_gaps_and_measured_edits' (34319) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+h2-char: not refused: "int s = 0;\nint x = 1;\nint v = 1 ??'\nint s = 0;\n int x = 1; ' ;\n"
+
+---- fr6_kiln_split_accepted_from_one_text stdout ----
+
+thread 'fr6_kiln_split_accepted_from_one_text' (34304) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+split-cut-After: not refused: "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\n"
+
+---- fr5_rearrangement_variants stdout ----
+
+thread 'fr5_rearrangement_variants' (34086) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+xchg-both-adjacent: not refused: "int v =\n#define B 2 +\n B\n#undef B\n#define A 1 +\nA\n#undef A\n 0;\n"
+
+---- fr6_crlf_line_ends_read_as_lf stdout ----
+
+thread 'fr6_crlf_line_ends_read_as_lf' (34198) panicked at crates/slip_apply/tests/insertions.rs:4642:9:
+assertion `left == right` failed: dir-eol-after: Some("#define M 1\nint s = 0;\nint y = M;\n")
+  left: true
+ right: false
+
+
+failures:
+    fr5_rearrangement_variants
+    fr5_root_run_after_a_directive_line_refused
+    fr5_runs_inside_a_directive_comment_or_literal_refused
+    fr6_crlf_line_ends_read_as_lf
+    fr6_greater_formed_by_the_edit_refused
+    fr6_kiln_split_accepted_from_one_text
+    fr6_trigraphs_off_reading_tab_gaps_and_measured_edits
+
+test result: FAILED. 57 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`
