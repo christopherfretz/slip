@@ -1,0 +1,180 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-176b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 10.14s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-176b/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 34 tests
+test check::tests::s6_1_front_end_line ... ok
+test parse::tests::s8_4_inputs_a_file_changed_during_the_parse_is_err ... ok
+test parse::tests::s8_4_directory_that_is_a_regular_file_is_refused ... ok
+test session::tests::embed_scan_cost ... ignored, a measure: --ignored --nocapture
+test session::tests::embed_scan ... ok
+test parse::tests::s8_4_inputs_unreadable_consulted_path_is_err ... ok
+test snippet::tests::joins ... ok
+test snippet::tests::normalised_paths ... ok
+test parse::tests::s8_4_inputs_consulted_embed_mutated_before_collect_fails_closed ... ok
+test parse::tests::s8_4_inputs_buffer_mutated_before_collect_records_parsed_bytes ... ok
+test parse::tests::s8_4_response_file_in_argv_is_not_expanded ... ok
+test snippet::tests::wp038_default_extra_is_parse ... ok
+test session::tests::wp173_session_static_init_facts_is_off_and_flag_refused ... ok
+test session::tests::files_are_each_buffer_read_once ... ok
+test parse::tests::s8_4_inputs_overlaid_files_mutated_before_collect_record_overlaid_bytes ... ok
+test snippet::tests::wp038_errors_of_target_and_combination ... ok
+test snippet::tests::wp038_fields_set_by_hand ... ok
+test snippet::tests::wp038_refused_arguments ... ok
+test parse::tests::wp173_old_module_image_version_is_refused ... ok
+test snippet::tests::wp173_snippet_static_init_facts_is_off_and_flag_refused ... ok
+test tests::links_kiln ... ok
+test written::tests::wp067_equal_dependent_entries_are_one ... ok
+test snippet::tests::wp038_accepted_arguments ... ok
+test written::tests::wp067_equal_entries_are_one_reference ... ok
+test written::tests::wp163_operator_and_ud_suffix_are_left_out ... ok
+test written::tests::wp067_first_walks_the_chain ... ok
+test snippet::tests::wp038_flag_families ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... FAILED
+test snippet::tests::wp038_targets ... ok
+test snippet::tests::wp038_same_diagnostics_as_kiln ... ok
+test snippet::tests::wp038_threads ... ok
+test snippet::tests::wp038_err_exactly_when_kiln_stops ... ok
+test snippet::tests::stack_guard ... ok
+
+failures:
+
+---- written_ops::tests::no_kiln_row_fails_closed_all_forms stdout ----
+
+thread 'kiln-front-end' (27523) panicked at crates/slip_kiln/src/written_ops.rs:2011:17:
+assertion `left == right` failed: expected fail-closed Unknown("operator/no-kiln-row") for Binary, got Builtin
+  left: Builtin
+ right: Unknown("operator/no-kiln-row")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'written_ops::tests::no_kiln_row_fails_closed_all_forms' (27518) panicked at crates/slip_kiln/src/written_ops.rs:1923:76:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: expected fail-closed Unknown(\"operator/no-kiln-row\") for Binary, got Builtin\n  left: Builtin\n right: Unknown(\"operator/no-kiln-row\")"
+
+
+failures:
+    written_ops::tests::no_kiln_row_fails_closed_all_forms
+
+test result: FAILED. 32 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.61s
+
+error: test failed, to rerun pass `-p slip_kiln --lib`
+     Running tests/written_operators.rs (/build/slip-helper/target-rev-176b/debug/deps/written_operators-8ebe7d7e206af59e)
+
+running 37 tests
+test assoc_set_dependency_template ... ok
+test assoc_set_base_and_enclosing ... ok
+test assoc_set_inline_child_namespaces_r1 ... ok
+test assoc_set_member_template_enclosing_class_r8 ... ok
+test assoc_set_nested_function_types_memoised ... ok
+test assoc_set_member_enum_enclosing_class_r4 ... ok
+test adl_and_both_expose_associated_set_on_detailed_ref ... ok
+test assoc_set_enclosing_and_outer_order_independent_wa1 ... ok
+test assoc_set_pointer_array ... ok
+test assoc_set_template_argument ... ok
+test assoc_set_unknown_type_reported ... ok
+test builtin_selection_enum_operands_walked ... ok
+test assoc_set_uninstantiated_specialization_unknown_wa2 ... ok
+test dependent_only_operands_walked_r15 ... ok
+test found_in_all_roles_covered ... ok
+test found_in_block ... ok
+test found_in_class_base ... ok
+test found_in_lambda ... ok
+test builtin_selection_class_with_conversion ... ok
+test found_in_namespace ... ok
+test found_in_template_parameter ... ok
+test found_through_directive_qualified ... ok
+test op_arrow ... ok
+test found_through_using_declaration ... ok
+test op_binary_member ... ok
+test op_binary_adl ... ok
+test op_using_directive_in_class_with_member_op_kiln_3722 ... ignored, needs: Kiln WP-3722 (WP-191)
+test operator_walk_cost_100k ... ignored, a measure: --ignored --nocapture
+test op_call ... ok
+test op_reversed ... ok
+test op_co_await ... ok
+test op_new ... ok
+test op_subscript ... ok
+test udl_suffix ... ok
+test op_rewritten_comparison ... ok
+test op_unary ... ok
+test walk_agrees_with_kiln_row ... ok
+
+test result: ok. 35 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/zz_review176b.rs (/build/slip-helper/target-rev-176b/debug/deps/zz_review176b-f92dbdd225409d8f)
+
+running 23 tests
+test zz_a4_uninstantiated_specialisation_bases ... ok
+test zz_a4b_uninstantiated_specialisation_in_operator ... ok
+test zz_a2_base_added_first_skips_its_template_args ... FAILED
+test zz_a3_function_type_single_type ... ok
+test zz_a7_template_template_member_then_class ... ok
+test zz_a1w_walk_set_too_small_when_kiln_resolves ... ok
+test zz_b1_crtp_cycle ... ok
+test zz_a1_enclosing_class_added_first_skips_its_bases ... FAILED
+test zz_b3_derives_from_enclosing_and_arg_is_enclosing ... ok
+test zz_b2_deep_nesting ... ok
+test zz_b7_lambda_closures ... ok
+test zz_b4_function_types_first ... ok
+test zz_b6_member_enums ... ok
+test zz_b5_member_pointers ... ok
+test zz_c2_explicit_spec_declared_not_defined ... ok
+test zz_b9_walk_cache_warm_order ... ok
+test zz_c1_partial_specialisation ... ok
+test zz_c4_declared_only_spec_forms ... ok
+test zz_c5_uninstantiated_as_template_arg_and_order ... ok
+test zz_c3_incomplete_class ... ok
+test zz_b8_member_class_of_spec_then_spec ... ok
+test zz_d1_detailed_ref_adl_from_kiln_too_small ... FAILED
+test zz_k_kiln_on_clang_yes_files ... ok
+
+failures:
+
+---- zz_a2_base_added_first_skips_its_template_args stdout ----
+zz_a2 set(dv,wv)=Known(ns=["d", "w", "a"], classes=["D", "W", "X"], enums=[]) walked=[] errors=1
+
+thread 'kiln-front-end' (35553) panicked at crates/slip_kiln/tests/zz_review176b.rs:347:9:
+assertion `left == right` failed: set(dv,wv)=Known(ns=["d", "w", "a"], classes=["D", "W", "X"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject dv-wv)
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_a2_base_added_first_skips_its_template_args' (35542) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: set(dv,wv)=Known(ns=[\"d\", \"w\", \"a\"], classes=[\"D\", \"W\", \"X\"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject dv-wv)\n  left: 0\n right: 1"
+
+---- zz_a1_enclosing_class_added_first_skips_its_bases stdout ----
+zz_a1 set(iv,ov)=Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[]) walked=[] errors=1
+
+thread 'kiln-front-end' (35555) panicked at crates/slip_kiln/tests/zz_review176b.rs:317:9:
+assertion `left == right` failed: set(iv,ov)=Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject iv+ov)
+  left: 0
+ right: 1
+
+thread 'zz_a1_enclosing_class_added_first_skips_its_bases' (35540) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: set(iv,ov)=Known(ns=[\"outer_ns\", \"base_ns\"], classes=[\"Inner\", \"Outer\", \"B\"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject iv+ov)\n  left: 0\n right: 1"
+
+---- zz_d1_detailed_ref_adl_from_kiln_too_small stdout ----
+zz_d1 refs=[("g", Expr, Adl, Some("Known(ns=[\"outer_ns\"], classes=[\"Inner\", \"Outer\"], enums=[])")), ("-", Operator, Adl, None)]
+walked:
+[iv - ov | Binary | Function { decl: DeclId(87), how: Adl, using_directive: None, found_in: Namespace(DeclId(77)), using_shadow: None, rewritten: false, reversed: false } | Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[])]
+
+thread 'kiln-front-end' (35586) panicked at crates/slip_kiln/tests/zz_review176b.rs:883:17:
+DetailedRef.adl (from Kiln) lacks base_ns: refs=[("g", Expr, Adl, Some("Known(ns=[\"outer_ns\"], classes=[\"Inner\", \"Outer\"], enums=[])")), ("-", Operator, Adl, None)]
+walked:
+[iv - ov | Binary | Function { decl: DeclId(87), how: Adl, using_directive: None, found_in: Namespace(DeclId(77)), using_shadow: None, rewritten: false, reversed: false } | Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[])]
+
+thread 'zz_d1_detailed_ref_adl_from_kiln_too_small' (35585) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: DetailedRef.adl (from Kiln) lacks base_ns: refs=[(\"g\", Expr, Adl, Some(\"Known(ns=[\\\"outer_ns\\\"], classes=[\\\"Inner\\\", \\\"Outer\\\"], enums=[])\")), (\"-\", Operator, Adl, None)]\nwalked:\n[iv - ov | Binary | Function { decl: DeclId(87), how: Adl, using_directive: None, found_in: Namespace(DeclId(77)), using_shadow: None, rewritten: false, reversed: false } | Known(ns=[\"outer_ns\", \"base_ns\"], classes=[\"Inner\", \"Outer\", \"B\"], enums=[])]"
+
+
+failures:
+    zz_a1_enclosing_class_added_first_skips_its_bases
+    zz_a2_base_added_first_skips_its_template_args
+    zz_d1_detailed_ref_adl_from_kiln_too_small
+
+test result: FAILED. 20 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_review176b`
+error: 2 targets failed:
+    `-p slip_kiln --lib`
+    `-p slip_kiln --test zz_review176b`

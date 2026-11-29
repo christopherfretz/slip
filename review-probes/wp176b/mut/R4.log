@@ -1,0 +1,203 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-176b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 19.06s
+     Running tests/written.rs (/build/slip-helper/target-rev-176b/debug/deps/written-7860e0beb72da611)
+
+running 50 tests
+test recorded_designator ... ok
+test s5_5_origin ... ok
+test recorded_friend_elaborated_reference ... ok
+test recorded_using_declaration_directive_and_alias_names ... ok
+test recorded_offsetof_member_designator ... ok
+test recorded_concept_in_a_type_constraint ... ok
+test recorded_init_capture_declared_name ... ok
+test recorded_specialisation_target_as_a_reference ... ok
+test s5_5_origin_of_a_partial_specialisation_is_its_template ... ok
+test s10_2_macro_argument_substituted_twice_is_two_references ... ok
+test s9_3_a_later_construct_keeps_a_declarations_row ... ok
+test s5_5_origin_of_a_pattern_is_its_template ... ok
+test s9_3_call_through_a_using_declaration ... ok
+test s9_3_decl_names ... ok
+test s9_3_decl_names_written_with_a_ucn_or_a_splice ... ok
+test s9_3_default_initialiser_and_argument_are_one_reference ... ok
+test s8_4_written_off_records_nothing_and_changes_no_shard ... ok
+test s9_3_elaborated_type_and_attribute_expression_are_references ... ok
+test s9_3_found_template_is_not_via_using ... ok
+test s5_5_origin_does_not_follow_a_friend_that_does_not_define ... ok
+test s9_3_destructor_names ... ok
+test s9_3_friend_is_its_function_once ... ok
+test s9_3_explicit_instantiation_of_function_and_variable_has_its_row ... ok
+test s9_3_member_specialisation_and_dependent_using ... ok
+test s9_3_global_and_first ... ok
+test s9_3_overloaded_call_is_the_overload_selected ... ok
+test s9_3_qualified_member_access ... ok
+test s9_3_inheriting_constructor_named_as_written ... ok
+test s9_3_role_base_specifier ... ok
+test s9_3_role_expression_name ... ok
+test s9_3_role_concept_name ... ok
+test s9_3_role_member_initialiser ... ok
+test s9_3_role_qualifier_component ... ok
+test s9_3_role_template_name ... ok
+test s9_3_role_member_name ... ok
+test s9_3_role_type_name ... ok
+test s9_3_row_of_every_row ... ok
+test s8_4_command_already_carrying_the_words ... ok
+test s9_3_stage_3_roles_are_recorded ... ok
+test s9_3_two_explicit_instantiations_of_one_specialisation_are_two_rows ... ok
+test s9_4_dependent_names_are_not_references ... ok
+test unreachable_dependent_name_per_specialisation ... ok
+test s9_3_via_using_through_using_enum ... ok
+test unreachable_name_in_a_string_attribute_argument ... ok
+test unreachable_overloaded_operator_used_as_an_operator ... ok
+test wp160_label_recording ... ok
+test wp163_default_template_argument_rows_are_left_out ... ok
+test wp160_attribute_arguments_probe ... ok
+test s8_4_written_changes_nothing_the_digest_reads ... ok
+test wp085_9_every_reference_of_every_pair_test_names_its_referent ... ok
+
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 53.84s
+
+     Running tests/written_operators.rs (/build/slip-helper/target-rev-176b/debug/deps/written_operators-8ebe7d7e206af59e)
+
+running 37 tests
+test assoc_set_dependency_template ... ok
+test adl_and_both_expose_associated_set_on_detailed_ref ... ok
+test assoc_set_member_template_enclosing_class_r8 ... ok
+test assoc_set_base_and_enclosing ... ok
+test assoc_set_member_enum_enclosing_class_r4 ... FAILED
+test assoc_set_inline_child_namespaces_r1 ... ok
+test assoc_set_nested_function_types_memoised ... ok
+test assoc_set_enclosing_and_outer_order_independent_wa1 ... ok
+test assoc_set_uninstantiated_specialization_unknown_wa2 ... ok
+test assoc_set_template_argument ... ok
+test assoc_set_pointer_array ... ok
+test builtin_selection_class_with_conversion ... ok
+test assoc_set_unknown_type_reported ... ok
+test found_in_block ... ok
+test dependent_only_operands_walked_r15 ... ok
+test found_in_all_roles_covered ... ok
+test builtin_selection_enum_operands_walked ... ok
+test found_in_class_base ... ok
+test found_in_namespace ... ok
+test found_in_lambda ... ok
+test found_through_directive_qualified ... ok
+test found_in_template_parameter ... ok
+test op_arrow ... ok
+test found_through_using_declaration ... ok
+test op_binary_adl ... ok
+test op_call ... ok
+test op_using_directive_in_class_with_member_op_kiln_3722 ... ignored, needs: Kiln WP-3722 (WP-191)
+test operator_walk_cost_100k ... ignored, a measure: --ignored --nocapture
+test op_binary_member ... ok
+test op_new ... ok
+test op_reversed ... ok
+test op_unary ... ok
+test op_rewritten_comparison ... ok
+test op_co_await ... ok
+test udl_suffix ... ok
+test op_subscript ... ok
+test walk_agrees_with_kiln_row ... ok
+
+failures:
+
+---- assoc_set_member_enum_enclosing_class_r4 stdout ----
+
+thread 'kiln-front-end' (60756) panicked at crates/slip_kiln/tests/written_operators.rs:1821:9:
+unscoped member enum's enclosing class
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'assoc_set_member_enum_enclosing_class_r4' (60749) panicked at crates/slip_kiln/tests/written_operators.rs:56:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: unscoped member enum's enclosing class"
+
+
+failures:
+    assoc_set_member_enum_enclosing_class_r4
+
+test result: FAILED. 34 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p slip_kiln --test written_operators`
+     Running tests/zz_review176b.rs (/build/slip-helper/target-rev-176b/debug/deps/zz_review176b-f92dbdd225409d8f)
+
+running 23 tests
+test zz_a4_uninstantiated_specialisation_bases ... ok
+test zz_a1_enclosing_class_added_first_skips_its_bases ... FAILED
+test zz_a2_base_added_first_skips_its_template_args ... FAILED
+test zz_a3_function_type_single_type ... ok
+test zz_a7_template_template_member_then_class ... ok
+test zz_a4b_uninstantiated_specialisation_in_operator ... ok
+test zz_a1w_walk_set_too_small_when_kiln_resolves ... ok
+test zz_b1_crtp_cycle ... ok
+test zz_b2_deep_nesting ... ok
+test zz_b4_function_types_first ... ok
+test zz_b6_member_enums ... FAILED
+test zz_b3_derives_from_enclosing_and_arg_is_enclosing ... ok
+test zz_b8_member_class_of_spec_then_spec ... ok
+test zz_b7_lambda_closures ... ok
+test zz_b5_member_pointers ... ok
+test zz_c2_explicit_spec_declared_not_defined ... ok
+test zz_b9_walk_cache_warm_order ... ok
+test zz_c1_partial_specialisation ... ok
+test zz_c5_uninstantiated_as_template_arg_and_order ... ok
+test zz_c3_incomplete_class ... ok
+test zz_c4_declared_only_spec_forms ... ok
+test zz_d1_detailed_ref_adl_from_kiln_too_small ... FAILED
+test zz_k_kiln_on_clang_yes_files ... ok
+
+failures:
+
+---- zz_a1_enclosing_class_added_first_skips_its_bases stdout ----
+zz_a1 set(iv,ov)=Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[]) walked=[] errors=1
+
+thread 'kiln-front-end' (60849) panicked at crates/slip_kiln/tests/zz_review176b.rs:317:9:
+assertion `left == right` failed: set(iv,ov)=Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject iv+ov)
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_a1_enclosing_class_added_first_skips_its_bases' (60833) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: set(iv,ov)=Known(ns=[\"outer_ns\", \"base_ns\"], classes=[\"Inner\", \"Outer\", \"B\"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject iv+ov)\n  left: 0\n right: 1"
+
+---- zz_a2_base_added_first_skips_its_template_args stdout ----
+zz_a2 set(dv,wv)=Known(ns=["d", "w", "a"], classes=["D", "W", "X"], enums=[]) walked=[] errors=1
+
+thread 'kiln-front-end' (60843) panicked at crates/slip_kiln/tests/zz_review176b.rs:347:9:
+assertion `left == right` failed: set(dv,wv)=Known(ns=["d", "w", "a"], classes=["D", "W", "X"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject dv-wv)
+  left: 0
+ right: 1
+
+thread 'zz_a2_base_added_first_skips_its_template_args' (60835) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: set(dv,wv)=Known(ns=[\"d\", \"w\", \"a\"], classes=[\"D\", \"W\", \"X\"], enums=[]) walked=[] errors=1 (Kiln K1/WP-3730 may reject dv-wv)\n  left: 0\n right: 1"
+
+---- zz_b6_member_enums stdout ----
+
+thread 'kiln-front-end' (60868) panicked at crates/slip_kiln/tests/zz_review176b.rs:617:9:
+E: Known(ns=["outer_ns"], classes=[], enums=["E"])
+
+thread 'zz_b6_member_enums' (60867) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: E: Known(ns=[\"outer_ns\"], classes=[], enums=[\"E\"])"
+
+---- zz_d1_detailed_ref_adl_from_kiln_too_small stdout ----
+zz_d1 refs=[("g", Expr, Adl, Some("Known(ns=[\"outer_ns\"], classes=[\"Inner\", \"Outer\"], enums=[])")), ("-", Operator, Adl, None)]
+walked:
+[iv - ov | Binary | Function { decl: DeclId(87), how: Adl, using_directive: None, found_in: Namespace(DeclId(77)), using_shadow: None, rewritten: false, reversed: false } | Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[])]
+
+thread 'kiln-front-end' (60887) panicked at crates/slip_kiln/tests/zz_review176b.rs:883:17:
+DetailedRef.adl (from Kiln) lacks base_ns: refs=[("g", Expr, Adl, Some("Known(ns=[\"outer_ns\"], classes=[\"Inner\", \"Outer\"], enums=[])")), ("-", Operator, Adl, None)]
+walked:
+[iv - ov | Binary | Function { decl: DeclId(87), how: Adl, using_directive: None, found_in: Namespace(DeclId(77)), using_shadow: None, rewritten: false, reversed: false } | Known(ns=["outer_ns", "base_ns"], classes=["Inner", "Outer", "B"], enums=[])]
+
+thread 'zz_d1_detailed_ref_adl_from_kiln_too_small' (60885) panicked at crates/slip_kiln/tests/zz_review176b.rs:53:82:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: DetailedRef.adl (from Kiln) lacks base_ns: refs=[(\"g\", Expr, Adl, Some(\"Known(ns=[\\\"outer_ns\\\"], classes=[\\\"Inner\\\", \\\"Outer\\\"], enums=[])\")), (\"-\", Operator, Adl, None)]\nwalked:\n[iv - ov | Binary | Function { decl: DeclId(87), how: Adl, using_directive: None, found_in: Namespace(DeclId(77)), using_shadow: None, rewritten: false, reversed: false } | Known(ns=[\"outer_ns\", \"base_ns\"], classes=[\"Inner\", \"Outer\", \"B\"], enums=[])]"
+
+
+failures:
+    zz_a1_enclosing_class_added_first_skips_its_bases
+    zz_a2_base_added_first_skips_its_template_args
+    zz_b6_member_enums
+    zz_d1_detailed_ref_adl_from_kiln_too_small
+
+test result: FAILED. 19 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `-p slip_kiln --test zz_review176b`
+error: 2 targets failed:
+    `-p slip_kiln --test written_operators`
+    `-p slip_kiln --test zz_review176b`

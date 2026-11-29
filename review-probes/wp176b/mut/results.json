@@ -1,0 +1,86 @@
+[
+ [
+  "R1",
+  "inline children of an associated namespace dropped",
+  "killed",
+  "assoc_set_inline_child_namespaces_r1"
+ ],
+ [
+  "R4",
+  "member enum's enclosing class dropped",
+  "killed",
+  "assoc_set_member_enum_enclosing_class_r4 zz_b6_member_enums"
+ ],
+ [
+  "R8",
+  "member template's class (template template arg) dropped",
+  "killed",
+  "assoc_set_member_template_enclosing_class_r8 zz_a7_template_template_member_then_class"
+ ],
+ [
+  "R15",
+  "dependent operands not overloadable",
+  "killed",
+  "dependent_only_operands_walked_r15"
+ ],
+ [
+  "F-WA1",
+  "operand whose class is already in the set is not expanded (WA1 shape)",
+  "killed",
+  "assoc_set_enclosing_and_outer_order_independent_wa1 zz_a7_template_template_member_then_class zz_a3_function_type_single_type zz_a1w_walk_set_too_small_when_kiln_resolves zz_b1_crtp_cycle zz_b7_lambda_closures zz_b5_member_pointers zz_b9_walk_cache_warm_order zz_b4_function_types_first zz_b6_member_enums zz_b8_member_class_of_spec_then_spec zz_b2_deep_nesting"
+ ],
+ [
+  "F-WA2",
+  "is_uninstantiated_spec always false",
+  "killed",
+  "assoc_set_uninstantiated_specialization_unknown_wa2 zz_a4_uninstantiated_specialisation_bases zz_c1_partial_specialisation zz_c4_declared_only_spec_forms zz_c5_uninstantiated_as_template_arg_and_order"
+ ],
+ [
+  "F-MF1",
+  "missing Kiln row reported as a known answer",
+  "killed",
+  "written_ops::tests::no_kiln_row_fails_closed_all_forms"
+ ],
+ [
+  "M1",
+  "class's enclosing class dropped",
+  "killed",
+  "assoc_set_base_and_enclosing zz_b7_lambda_closures"
+ ],
+ [
+  "M2",
+  "function type: parameters after the first dropped",
+  "killed",
+  "assoc_set_enclosing_and_outer_order_independent_wa1 zz_a3_function_type_single_type zz_b4_function_types_first"
+ ],
+ [
+  "M3",
+  "member pointer's class added without its bases",
+  "killed",
+  "zz_b5_member_pointers"
+ ],
+ [
+  "M4",
+  "template type argument: class and its namespace only (no bases/args)",
+  "killed",
+  "assoc_set_dependency_template zz_a4b_uninstantiated_specialisation_in_operator zz_b1_crtp_cycle zz_b3_derives_from_enclosing_and_arg_is_enclosing"
+ ],
+ [
+  "M5",
+  "second distinct operand dropped",
+  "killed",
+  "assoc_set_enclosing_and_outer_order_independent_wa1 zz_a3_function_type_single_type zz_b1_crtp_cycle zz_a7_template_template_member_then_class zz_a1w_walk_set_too_small_when_kiln_resolves zz_b2_deep_nesting zz_b3_derives_from_enclosing_and_arg_is_enclosing zz_b8_member_class_of_spec_then_spec zz_b4_function_types_first zz_b6_member_enums zz_b7_lambda_closures zz_b5_member_pointers zz_b9_walk_cache_warm_order"
+ ],
+ [
+  "M7",
+  "member enum: enclosing class fully expanded (over-inclusion)",
+  "killed",
+  "zz_b6_member_enums"
+ ],
+ [
+  "M8",
+  "enclosing class marked as bases-walked (WA1 shape, class deriving from its enclosing class)",
+  "killed",
+  "zz_b3_derives_from_enclosing_and_arg_is_enclosing"
+ ]
+]
