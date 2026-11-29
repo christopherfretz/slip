@@ -744,7 +744,8 @@ placeholder deduced its type. Every declaration instantiated from it
 fails closed as above, for `kiln/template-head-spec-rows`; an alias
 template, which has no instances, fails closed in its own operand
 unit, where the rows of its uses are written
-(`tests/indeterminate/_/operands-template-head-*`, the control
+(`tests/indeterminate/_/operands-template-head-*`, its cause
+`tests/differ/_/operands-template-head-cause`, the control
 `tests/differ/_/operands-template-head-not-dependent-control`;
 pitfall R29). Kiln's K1 (rows for these entries) closes it. A unit
 that is a gap of both kinds takes the placeholder's cause.
