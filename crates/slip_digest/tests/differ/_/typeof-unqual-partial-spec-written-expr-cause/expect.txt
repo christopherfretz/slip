@@ -1,0 +1,6 @@
+changed mark
+indeterminate UQ
+indeterminate F<type-parameter-0-0, 0> (unaccounted TypeView/TypeOf.unqual)
+indeterminate F<type-parameter-0-0, 0>::<operands> (unaccounted TypeView/TypeOf.unqual)
+indeterminate F<type-parameter-0-0, 0>::m (unaccounted SpecInfo/args-unkept)
+indeterminate v<_Atomic(int)> (unaccounted SpecInfo/args-unkept)

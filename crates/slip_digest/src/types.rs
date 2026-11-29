@@ -3335,9 +3335,10 @@ mod tests {
 
     /// `typedef int T0; typedef T0 T1; …`, `n` typedefs.
     fn typedef_chain(n: usize) -> String {
+        use std::fmt::Write as _;
         let mut s = String::from("typedef int T0;\n");
         for k in 1..n {
-            s.push_str(&format!("typedef T{} T{k};\n", k - 1));
+            let _ = writeln!(s, "typedef T{} T{k};", k - 1);
         }
         s
     }
@@ -3451,8 +3452,8 @@ mod tests {
     // fails closed.
     #[test]
     fn the_scan_has_a_bound_of_its_own() {
-        assert!(20_000 > crate::walk::NODE_LIMIT && 20_000 < super::SCAN_HEIGHT_LIMIT);
-        assert!(40_000 > super::SCAN_HEIGHT_LIMIT);
+        const { assert!(20_000 > crate::walk::NODE_LIMIT && 20_000 < super::SCAN_HEIGHT_LIMIT) };
+        const { assert!(40_000 > super::SCAN_HEIGHT_LIMIT) };
         for (n, want) in [(20_000, None), (40_000, Some(crate::walk::TOO_DEEP))] {
             let got = with_typedefs(&decltype_chain(n), |ast, tys| {
                 let l = tys.iter().find(|(name, _)| name == "L").expect("alias L").1;
