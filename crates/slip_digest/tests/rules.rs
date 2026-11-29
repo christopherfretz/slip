@@ -6049,29 +6049,29 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
 
     // Wrong-form codes are mutually exclusive on their fixtures.
-    let (d_wf, sp_wf) = item9_fixture_coverage(&dir_of("local-entry-wrong-file")).unwrap();
-    item9_code_semantics("local-entry-wrong-file", &d_wf, &sp_wf).unwrap();
-    item9_code_semantics("file-entry-does-not-cover-external", &d_wf, &sp_wf).unwrap_err();
-    item9_code_semantics("key-entry-does-not-cover-local", &d_wf, &sp_wf).unwrap_err();
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("local-entry-wrong-file")).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap_err();
+    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap_err();
 
-    let (d_fe, sp_fe) =
+    let (diffs, sp) =
         item9_fixture_coverage(&dir_of("file-entry-does-not-cover-external")).unwrap();
-    item9_code_semantics("file-entry-does-not-cover-external", &d_fe, &sp_fe).unwrap();
-    item9_code_semantics("local-entry-wrong-file", &d_fe, &sp_fe).unwrap_err();
+    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
 
-    let (d_ke, sp_ke) = item9_fixture_coverage(&dir_of("key-entry-does-not-cover-local")).unwrap();
-    item9_code_semantics("key-entry-does-not-cover-local", &d_ke, &sp_ke).unwrap();
-    item9_code_semantics("local-entry-wrong-file", &d_ke, &sp_ke).unwrap_err();
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("key-entry-does-not-cover-local")).unwrap();
+    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
 
     // `no-namespace-rule` and `whole-namespace-empty` reject each other.
-    let (d_nn, sp_nn) =
+    let (diffs, sp) =
         item9_fixture_coverage(&dir_of("out-of-line-lexical-existing-class-moves")).unwrap();
-    item9_code_semantics("no-namespace-rule", &d_nn, &sp_nn).unwrap();
-    item9_code_semantics("whole-namespace-empty", &d_nn, &sp_nn).unwrap_err();
+    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
 
-    let (d_we, sp_we) =
+    let (diffs, sp) =
         item9_fixture_coverage(&dir_of("whole-namespace-dep-opened-dep-only")).unwrap();
-    item9_code_semantics("whole-namespace-empty", &d_we, &sp_we).unwrap();
-    item9_code_semantics("no-namespace-rule", &d_we, &sp_we).unwrap_err();
-    item9_code_semantics("whole-namespace-receives-moved", &d_we, &sp_we).unwrap_err();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap();
+    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap_err();
+    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap_err();
 }
