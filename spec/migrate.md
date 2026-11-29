@@ -107,7 +107,14 @@ partial specialisation or a member deduction guide, whose unit is its class.
 It is decided by the extractor, which sees the declaration, so the fold's
 mover check (§4.3) needs no rule by kind (WP-175 fix round 7, SF-G2). A blob
 written before the bit reads every entry as a unit (bit 1 clear), the
-conservative reading: such an entry is checked.
+conservative reading: such an entry is checked. A member of a namespace-scope
+anonymous union or struct (an `IndirectField`, `static union { int au; };`)
+is no unit: its unit is the outermost anonymous record's, and it is listed
+although Kiln marks it implicit (WP-175 fix round 8, SF-H1). An entity first
+declared at block scope (`extern int x;` or `int h();` in a function body) is
+a member of the innermost enclosing namespace and **is** its own unit, in
+every observer whatever the declaration order (fix round 8, MF-H1; round 7
+made it no unit, which tied it to its function in one translation unit only).
 
 #### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
 
@@ -171,12 +178,28 @@ only (`#ifdef O namespace legacy { #endif namespace detail {`: the other
 reading's path holds no `legacy` at all). The same text may be under `from`
 in another reading, and an edit made for that reading would break this one;
 the fold sees the readings disagree (§4.4). An opening whose path is empty
-(file scope) is no view. A unit under `from` written in this file
+(file scope) is no view. An opening's `in_included_root` is read through the
+linkage specifications and `export` blocks under `from` that enclose it: an
+opening in `v.h` included inside `extern "C++" { … }` in the root is in an
+included root, as it is when `v.h` is included directly in the root (WP-175
+fix round 8, SF-H2). A unit under `from` written in this file
 outside every opening under `from` (a qualified file-scope declaration:
 `template <> struct legacy::P<int> { … };`, an explicit instantiation) is
 listed in `outside`: status `outside_opening` (`09` §5.1 M7). An entity
 tied to a class by a friend-first declaration (`09` §7 U4) is recorded as a
-member at each of its class's spans (and in `outside` with a class there):
+member at each of its class's spans (and in `outside` with a class there).
+So is an entity under `from` declared by a **block-scope** `extern` variable
+or function declaration (WP-175 fix round 8, MF-H1): such a declaration
+names a member of the innermost enclosing namespace and its declarator
+cannot be qualified, so the entity is recorded at each span of the unit
+whose text writes the declaration (the namespace-scope unit of its function:
+a class for a member function or a local class's, the function template for
+its pattern; for a lambda's body, the unit of the closure's owner, a
+namespace-scope variable it initialises or a function whose default argument
+it is), and tied to that unit (kind 4). A block-scope declaration in a lambda
+owned by no declaration (a `static_assert`'s) fails the extract closed
+(`unit_unknown: … is declared at block scope in a lambda owned by no
+declaration …`):
 
 ```
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root)
@@ -263,8 +286,10 @@ of these ways, or the extract fails closed:
    block, an `#include`, a macro expansion);
 3. in `outside` (status `outside_opening`, `09` §5.1 M7);
 4. not at all, because it is no unit of its own and its unit is recorded
-   by 1–3 (a class member, a block-scope declaration, a template's
-   pattern, an enumerator, a parameter);
+   by 1–3 (a class member, an anonymous union's member, a local class or
+   variable, a template's pattern, an enumerator, a parameter); an entity
+   declared by a block-scope `extern` or function declaration is its own
+   unit and is recorded by its tie, at its writer's spans (fix round 8);
 5. otherwise the extract fails with `unit_unknown: unit … under --from is
    declared in owned file … but is recorded as no member of any opening and
    not as outside one; its text could not be moved or kept`.
@@ -294,13 +319,25 @@ explicit instantiations and written deduction guides to their primary template
 (and any intermediate partial specialisation), and (WP-175 fix round 4, `09`
 §7 U4) one edge `dependent = entity, primary = class` for each entity whose
 first declaration is an unqualified friend declaration in a class under
-`from` (written to the file of the friend declaration):
+`from` (written to the file of the friend declaration), and (fix round 8,
+MF-H1) one edge `dependent = entity, primary = writer` for each block-scope
+`extern` variable or function declaration of an entity under `from`, in every
+translation unit that has one, whatever the declaration order (`writer` as in
+kind 3; written to the file of the block declaration). The fold's S7 iff
+gives the pair one disposition across translation units; the tie guard
+(§4.3) checks both ends:
 
 ```
 PrimariesFact := links: list<PrimaryLink>   non-empty; strictly ascending by (dependent, primary)
 PrimaryLink   := dependent: digest
                  primary:   digest          dependent != primary
 ```
+
+*Version rule (fix round 8).* The block-scope tie is a new use of the
+existing `PrimaryLink`, and the `is_unit` and anonymous-union changes are in
+what the extractor writes, not in the encoding: no new field or code, and
+`FACT_BLOB_FORMAT` is not bumped (WP-175 is unreleased, so no blob of format
+1 was written by a released extractor without them).
 
 #### Kind 5 — `existing` (`FACT_KIND_EXISTING`)
 
@@ -393,6 +430,13 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
   name equals `normalise_signature(<target>)`, or (when `<target>` contains no
   `(`) function signatures whose normalised qualified name before `(` equals
   `normalise_signature(<target>)`.
+- An entity whose display name has no qualifier before its parameter list
+  (an entity first declared at block scope: `x`, `h()`, as clang's qualified
+  name prints it; `slip_digest::display_name` is unchanged, digests depend on
+  it) is indexed under its `namespace_path`-qualified name as well
+  (`legacy::x`, `legacy::h()`), so `stay legacy::x` names it (WP-175 fix
+  round 8, SF-H3). A bare `stay x` matches only when the merged name is the
+  bare one.
 - `stay <path>::*` matches every entity whose `namespace_path` has `<path>` as
   a prefix.
 - Any `stay` (including `stay <path>::*`) or `moves` entry that matches no
@@ -428,17 +472,20 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      stays (`S7Primary`); when a dependent (explicit specialisation, partial
      specialisation, or deduction guide) stays under S2–S6, its primary stays
      (`S7Primary`) and all sibling dependents follow. A friend-first entity and
-     its class (`09` §7 U4) are linked the same way. A key that already stays
+     its class (`09` §7 U4), and an entity declared at block scope and its
+     writer (§2.2, kind 3; fix round 8), are linked the same way. A key that already stays
      for any reason gets no `S7Primary` from a neighbour (so a specialisation
      held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
 6. **Tie guard (`friend_first_declaration`, `09` §7 U4; WP-175 fix round 5)**:
-   after the fixed point, every `PrimaryLink` (a friend-first tie or an S7
-   link; the fold does not tell them apart) has both ends staying or both
-   moving; otherwise the fold fails closed with
-   `FoldError::FriendFirstDeclaration` (`fold: friend_first_declaration: ...`).
+   after the fixed point, every `PrimaryLink` (a friend-first tie, a
+   block-scope tie or an S7 link; the fold does not tell them apart) has both
+   ends staying or both moving; otherwise the fold fails closed with
+   `FoldError::FriendFirstDeclaration` (`fold: friend_first_declaration: tie
+   … (a friend-first or block-scope declaration, or an S7 link) has one end
+   staying and one moving`).
    S7's iff makes this unreachable; it is the guard for a fold that would not
    hold it.
 
@@ -461,7 +508,9 @@ text. Every kind is checked (WP-175 fix round 7, SF-G2): an entity is
 exempt only when no observer's ownership entry has `is_unit` (§2.2, kind
 1), that is a class member whose unit is its class (`template <> template
 <> int S<int>::mt<int>(int)`, a member partial specialisation, a member
-deduction guide) or a declaration at block scope. This is the second line:
+deduction guide) or an anonymous union's member; an entity first declared
+at block scope is its own unit and is checked (fix round 8). This is the
+second line:
 the extract's completeness check (§2.2, kind 3) fails a translation unit
 closed first, for units of every kind.
 
