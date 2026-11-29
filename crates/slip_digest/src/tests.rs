@@ -693,7 +693,7 @@ fn a_unit_without_a_key_is_kept() {
         let m = w.entity(decls_named(w, "m", DeclKind::Field)[0]);
         let s = w.entity(decls_named(w, "S", DeclKind::CXXRecord)[0]);
         let crate::keys::KeyRes::Key { id: parent, .. } = w.key(s) else { panic!("S has a key") };
-        w.keys.insert(m, crate::keys::KeyRes::None(Some(Cause::Unaccounted("key/test"))));
+        w.keys.insert(m, (crate::keys::KeyRes::None(Some(Cause::Unaccounted("key/test"))), 1));
         let u = crate::units::write(w, m, crate::units::UnitClass::Declared).expect("written");
         assert_eq!(u.cause, Some(Cause::Unaccounted("key/test")));
         assert_eq!(u.kind, KeyKind::Field);

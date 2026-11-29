@@ -125,7 +125,7 @@ fn collect_candidates(
     by_file: &mut BTreeMap<Vec<u8>, HashMap<Digest, SpaceAcc>>,
     ns_keys: &mut HashMap<DeclId, Option<Key>>,
 ) -> u64 {
-    let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+    let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
     entities.sort_by_key(|&(e, _)| e.index());
 
     let mut unkeyed: u64 = 0;
@@ -454,7 +454,7 @@ mod tests {
                 })
                 .expect("owned namespace var");
             let entity = w.entity(var);
-            w.keys.insert(entity, KeyRes::None(None));
+            w.keys.insert(entity, (KeyRes::None(None), 1));
             let (lists, unkeyed) = super::lists(&mut w);
             assert_eq!(
                 unkeyed, 1,

@@ -42,9 +42,12 @@ impl Walk<'_> {
     /// which is also its discriminator: written once, with the state of
     /// the unit being written put aside.
     pub(crate) fn content_hash(&mut self, e: DeclId) -> Hashed {
-        if let Some(h) = self.content.get(&e) {
-            return *h;
+        if let Some(&(h, height)) = self.content.get(&e)
+            && self.fits_depth(height)
+        {
+            return h;
         }
+        let already_memoised = self.content.contains_key(&e);
         if !self.content_in_progress.insert(e) {
             // Not memoised above this point (`Walk::aborts`).
             self.aborts += 1;
@@ -55,6 +58,7 @@ impl Walk<'_> {
             };
         }
         let aborts = self.aborts;
+        let h_mark = self.start_height();
         let read = crate::units::read_decl(self, e);
         // A unit digest of its own: a fresh unit state, and not inside the
         // key computation that may have asked for it.
@@ -82,20 +86,23 @@ impl Walk<'_> {
         let h = s.finish(UNIT_TAG);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
-        self.content_operands.insert(e, operands);
+        if !already_memoised {
+            self.content_operands.insert(e, operands);
+        }
         self.keys_in_progress = keys;
         self.in_key = in_key;
         self.restore_types(types);
         self.unit = saved;
         let h = self.hashed(h);
+        let height = self.finish_height(h_mark);
         self.content_in_progress.remove(&e);
-        if self.aborts == aborts {
-            self.content.insert(e, h);
+        if !already_memoised && self.aborts == aborts {
+            self.content.insert(e, (h, height));
             if let Some(r) = relaxed {
                 self.content_relaxed.insert(e, r);
             }
         }
-        if !emits.is_empty() {
+        if !already_memoised && !emits.is_empty() {
             self.content_emits.insert(e, emits);
         }
         h

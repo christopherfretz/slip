@@ -298,8 +298,9 @@ pub(crate) struct OwnedState {
     pub query: bool,
     /// The key of a namespace (its entity) under the view `.1` (`true`:
     /// owned, rules apply along the chain) when that is not the
-    /// namespace's own ownership.
-    pub views: HashMap<(DeclId, bool), KeyRes>,
+    /// namespace's own ownership, paired with intrinsic `DEPTH_LIMIT` height
+    /// (WP-208).
+    pub views: HashMap<(DeclId, bool), (KeyRes, u32)>,
     /// Set when the walk forms its lists of ownership (`own_lists.rs`,
     /// WP-146): `ns_parents` and `keyed` are kept.
     pub record_parents: bool,
@@ -345,8 +346,9 @@ pub(crate) struct ExistingState {
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
     cycles: u64,
-    /// Memo of probe keys `U(e)` (amendment 2), by entity.
-    pub(crate) probe_u: HashMap<DeclId, ProbeKey>,
+    /// Memo of probe keys `U(e)` (amendment 2), by entity, paired with
+    /// intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub(crate) probe_u: HashMap<DeclId, (ProbeKey, u32)>,
     /// Probe-abort causes recorded at top level (`depth == 0`) or during
     /// `ns_table` construction, so an entity whose probe aborted remains
     /// indeterminate even if `probe_memos` warms up later.
@@ -424,10 +426,13 @@ impl Walk<'_> {
     /// cause so its unit is indeterminate).
     pub(crate) fn probe_u(&mut self, e: DeclId) -> ProbeKey {
         let e = self.entity(e);
-        if let Some(&u) = self.existing_state.probe_u.get(&e) {
+        if let Some(&(u, height)) = self.existing_state.probe_u.get(&e)
+            && self.fits_depth(height)
+        {
             return u;
         }
         let saved_probe = self.enter_probe();
+        let h_mark = self.start_height();
         let res = if self.keys_in_progress.contains(&e) {
             self.aborts += 1;
             ProbeKey::Aborted(KEY_CYCLE)
@@ -446,16 +451,19 @@ impl Walk<'_> {
             self.unit = saved;
             self.keys_in_progress.remove(&e);
             self.leave();
+            let height = self.finish_height(h_mark);
             let out = match computed {
                 Ok((key, None)) if self.aborts == aborts => ProbeKey::Key(key.id()),
                 Ok((_, Some(c))) | Err(Some(c)) => ProbeKey::Aborted(c),
                 Ok((_, None)) | Err(None) => ProbeKey::Aborted(PROBE_ABORT),
             };
             if self.aborts == aborts && self.local.self_rooted == rooted {
-                self.existing_state.probe_u.insert(e, out);
+                self.existing_state.probe_u.insert(e, (out, height));
             }
-            out
+            self.leave_probe(saved_probe);
+            return out;
         };
+        let _ = self.finish_height(h_mark);
         self.leave_probe(saved_probe);
         res
     }

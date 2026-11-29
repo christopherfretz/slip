@@ -105,28 +105,34 @@ impl Walk<'_> {
         let c = self.ast.types.canonical(q);
         let raw = c.to_raw();
         let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
-        if let Some(&t) = memo.get(&raw) {
+        if let Some(&(t, height)) = memo.get(&raw)
+            && self.fits_depth(height)
+        {
             self.left_out += u64::from(t.spelling);
             self.op_refs += u64::from(t.refs);
             return t;
         }
         let unit_key = u64::from(raw) | (u64::from(no_exc) << 32);
-        if let Some(&t) = self.unit.types.get(&unit_key) {
+        if let Some(&(t, height)) = self.unit.types.get(&unit_key)
+            && self.fits_depth(height)
+        {
             self.unit.local_uses += 1;
             self.left_out += u64::from(t.spelling);
             self.op_refs += u64::from(t.refs);
             return t;
         }
-        if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc)) {
-            // Computed below a limit hit within this outermost call: the
-            // same result, the same hit (F4).
+        if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc, self.depth)) {
+            // Computed below a limit hit within this outermost call at this
+            // depth: the same result, the same hit (F4, WP-208).
             self.aborts += 1;
             self.unit.local_uses += u64::from(local);
             self.left_out += u64::from(t.spelling);
             self.op_refs += u64::from(t.refs);
             return t;
         }
+        let h_mark = self.start_height();
         if !self.enter() {
+            let _ = self.finish_height(h_mark);
             return TypeRef {
                 digest: Digest([0; 32]),
                 cause: Some(TOO_DEEP),
@@ -155,6 +161,7 @@ impl Walk<'_> {
         self.local.in_type -= 1;
         self.unit.expr = expr;
         self.leave();
+        let height = self.finish_height(h_mark);
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
         let t = TypeRef {
@@ -166,14 +173,14 @@ impl Walk<'_> {
         let local = self.unit.local_uses != uses || self.local.self_rooted != rooted;
         if self.aborts == aborts {
             if local {
-                self.unit.types.insert(unit_key, t);
+                self.unit.types.insert(unit_key, (t, height));
             } else if no_exc {
-                self.type_memo_no_exc.insert(raw, t);
+                self.type_memo_no_exc.insert(raw, (t, height));
             } else {
-                self.type_memo.insert(raw, t);
+                self.type_memo.insert(raw, (t, height));
             }
         } else if self.type_nesting > 0 {
-            self.abort_memo.insert((raw, no_exc), (t, local));
+            self.abort_memo.insert((raw, no_exc, h_mark.1), (t, local));
         }
         if self.type_nesting == 0 {
             self.abort_memo.clear();

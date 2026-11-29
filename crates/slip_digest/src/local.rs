@@ -627,9 +627,11 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
         }
     }
     let saved = w.take_unit();
-    let (depth, node_depth, in_key, in_type) = (w.depth, w.node_depth, w.in_key, w.local.in_type);
+    let (depth, max_depth, node_depth, in_key, in_type) =
+        (w.depth, w.max_depth, w.node_depth, w.in_key, w.local.in_type);
     let (aborts, bytes) = (w.aborts, w.bytes);
     w.depth = 0;
+    w.max_depth = 0;
     w.node_depth = 0;
     w.in_key = 0;
     w.local.in_type = 0;
@@ -647,6 +649,7 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     let cut = (w.aborts != aborts).then_some(TOO_DEEP);
     w.unit = saved;
     w.depth = depth;
+    w.max_depth = max_depth;
     w.node_depth = node_depth;
     w.in_key = in_key;
     w.local.in_type = in_type;

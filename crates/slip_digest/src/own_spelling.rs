@@ -459,10 +459,12 @@ fn alias_due(w: &mut Walk<'_>, d: DeclId) -> bool {
     let due = std::mem::take(&mut w.unit.facts_due);
     let roots = std::mem::take(&mut w.unit.roots);
     let depth = std::mem::take(&mut w.depth);
+    let max_depth = std::mem::take(&mut w.max_depth);
     let node_depth = std::mem::take(&mut w.node_depth);
     let mut scratch = Stream::new();
     ty(w, &mut scratch, underlying, None);
     w.depth = depth;
+    w.max_depth = max_depth;
     w.node_depth = node_depth;
     let mine = w.unit.facts_due || scratch.cause().is_some();
     w.unit.facts = facts;

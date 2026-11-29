@@ -111,8 +111,11 @@
 //! Every recursive step (a type, a key, an `Nns`, a template name, an
 //! argument list, a template head, a declaration stream) enters one level
 //! of `walk::DEPTH_LIMIT` (200); past it the stream is indeterminate with
-//! `Unaccounted("walk/depth")`. The memo of type digests and keys makes
-//! the depth reached that of one new nesting, not of the whole AST.
+//! `Unaccounted("walk/depth")`. Each memoised entry (keys, views, probes,
+//! types, content digests, constants) records its intrinsic nesting height
+//! and is hit only when `depth + height <= DEPTH_LIMIT` (WP-208), so the
+//! stack stays bounded by `DEPTH_LIMIT` while the `walk/depth` outcome
+//! never depends on walk order or memo warmth.
 //!
 //! Statements and expressions nest far deeper than 200 (LLVM has call and
 //! operator chains thousands of levels deep), so they have their own

@@ -57,8 +57,9 @@ pub(crate) struct UnitState {
     /// this unit: a type digest that did is memoised for this unit only
     /// (§4.2).
     pub local_uses: u64,
-    /// Type digests that hold a reference to a local entity of this unit.
-    pub types: HashMap<u64, TypeRef>,
+    /// Type digests that hold a reference to a local entity of this unit,
+    /// paired with their intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub types: HashMap<u64, (TypeRef, u32)>,
     /// The expression walk's state.
     pub expr: ExprState,
     /// The left-out facts of the unit's own spellings, in walk order
@@ -234,25 +235,30 @@ pub(crate) struct Walk<'a> {
     pub probe_memos: ProbeMemos,
     /// References to namespaces under rules (`ns_refs.rs`, WP-141).
     pub ns_refs: crate::ns_refs::NsRefState,
-    /// Type digests by the raw canonical `QualType`.
-    pub type_memo: HashMap<u32, TypeRef>,
+    /// Type digests by the raw canonical `QualType`, paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub type_memo: HashMap<u32, (TypeRef, u32)>,
     /// Digests of function types written without their exception
-    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`.
-    pub type_memo_no_exc: HashMap<u32, TypeRef>,
+    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub type_memo_no_exc: HashMap<u32, (TypeRef, u32)>,
     /// The typedefs carrying an alignment that layout reads through a
     /// sugared type (digest-kinds §4.2 rule 9), by raw `QualType`;
     /// `None` past the bound of the walk.
     pub aligned_sugar: HashMap<u32, Option<Box<[DeclId]>>>,
-    /// Keys by entity (its first declaration).
-    pub keys: HashMap<DeclId, KeyRes>,
+    /// Keys by entity (its first declaration), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub keys: HashMap<DeclId, (KeyRes, u32)>,
     /// Entities whose key is being computed: a cycle is `Unaccounted`.
     pub keys_in_progress: HashSet<DeclId>,
-    /// The unit digests of content-keyed entities, needed by their keys.
-    pub content: HashMap<DeclId, Hashed>,
+    /// The unit digests of content-keyed entities, needed by their keys,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub content: HashMap<DeclId, (Hashed, u32)>,
     pub content_in_progress: HashSet<DeclId>,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
-    /// by `ConstValueId` index (`value::const_digest`).
-    pub const_memo: HashMap<u32, Hashed>,
+    /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub const_memo: HashMap<u32, (Hashed, u32)>,
     /// The scopes whose unnamed types and fields have been numbered
     /// (`spec/digest.md` §3.3), and each one's ordinal.
     pub ordinal_scopes: HashSet<DeclId>,
@@ -270,6 +276,9 @@ pub(crate) struct Walk<'a> {
     /// ordinal (`write_ref`).
     pub in_key: u32,
     pub depth: u32,
+    /// Deepest `depth` reached (including through warm memo hits) since the
+    /// enclosing memoised computation called [`Walk::start_height`] (WP-208).
+    pub max_depth: u32,
     /// The levels of statement and expression recursion entered
     /// ([`Walk::enter_node`]).
     pub node_depth: u32,
@@ -285,12 +294,13 @@ pub(crate) struct Walk<'a> {
     /// How many `type_digest` calls are under way.
     pub type_nesting: u32,
     /// Type digests computed below a depth-limit hit or a cycle, by raw
-    /// canonical `QualType` and whether the exception specification was
-    /// left out, with whether they used a local entity: kept only for the
-    /// outermost `type_digest` call (their cause depends on the path that
-    /// reached them, which within one call is the same), so a type met
-    /// again at the limit is not walked again (WP-036, F4).
-    pub abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
+    /// canonical `QualType`, whether the exception specification was left
+    /// out, and entry `depth`, with whether they used a local entity: kept
+    /// only for the outermost `type_digest` call (their cause depends on the
+    /// path that reached them, which at one depth within one call is the
+    /// same), so a type met again at the limit is not walked again (WP-036,
+    /// F4; depth-keyed in WP-208).
+    pub abort_memo: HashMap<(u32, bool, u32), (TypeRef, bool)>,
     /// `digest.bytes` (`spec/digest.md` §12).
     pub bytes: u64,
     /// Whether the own spelling of a typedef-name holds a left-out fact
@@ -363,8 +373,8 @@ pub(crate) struct Walk<'a> {
     /// so each default is walked once (`expr_misc::reach_default`).
     pub default_reach: HashMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
     /// [`Walk::const_memo`] for the content digests computed with
-    /// [`Walk::by_value`] above 0.
-    pub const_memo_by_value: HashMap<u32, Hashed>,
+    /// [`Walk::by_value`] above 0, paired with intrinsic `DEPTH_LIMIT` height.
+    pub const_memo_by_value: HashMap<u32, (Hashed, u32)>,
     /// How each rule was used (`rule_use.rs`): `None` unless asked for
     /// under a table that is not empty.
     pub rule_use: Option<crate::rule_use::Counting>,
@@ -418,7 +428,7 @@ pub(crate) struct TypeState {
     left_out: u64,
     type_nesting: u32,
     spelling_off: u32,
-    abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
+    abort_memo: HashMap<(u32, bool, u32), (TypeRef, bool)>,
 }
 
 /// Separate memos swapped into [`Walk`] during probe writing (WP-144
@@ -426,19 +436,19 @@ pub(crate) struct TypeState {
 /// `ns_table`-dependent entries from them.
 #[derive(Default)]
 pub(crate) struct ProbeMemos {
-    type_memo: HashMap<u32, TypeRef>,
-    type_memo_no_exc: HashMap<u32, TypeRef>,
-    keys: HashMap<DeclId, KeyRes>,
+    type_memo: HashMap<u32, (TypeRef, u32)>,
+    type_memo_no_exc: HashMap<u32, (TypeRef, u32)>,
+    keys: HashMap<DeclId, (KeyRes, u32)>,
     keys_in_progress: HashSet<DeclId>,
-    views: HashMap<(DeclId, bool), KeyRes>,
-    content: HashMap<DeclId, Hashed>,
+    views: HashMap<(DeclId, bool), (KeyRes, u32)>,
+    content: HashMap<DeclId, (Hashed, u32)>,
     content_in_progress: HashSet<DeclId>,
     content_emits: HashMap<DeclId, Vec<DeclId>>,
     content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: HashMap<DeclId, Option<Hashed>>,
-    const_memo: HashMap<u32, Hashed>,
-    const_memo_by_value: HashMap<u32, Hashed>,
+    const_memo: HashMap<u32, (Hashed, u32)>,
+    const_memo_by_value: HashMap<u32, (Hashed, u32)>,
 }
 
 /// Saved walk state while an outermost probe call is active.
@@ -486,6 +496,7 @@ impl<'a> Walk<'a> {
             unit: UnitState::default(),
             in_key: 0,
             depth: 0,
+            max_depth: 0,
             node_depth: 0,
             aborts: 0,
             left_out: 0,
@@ -618,12 +629,54 @@ impl<'a> Walk<'a> {
             return false;
         }
         self.depth += 1;
+        if self.depth > self.max_depth {
+            self.max_depth = self.depth;
+        }
         true
     }
 
     pub(crate) fn leave(&mut self) {
         debug_assert!(self.depth > 0, "leave without enter");
         self.depth -= 1;
+    }
+
+    /// Checks whether a memoised entry of intrinsic `DEPTH_LIMIT` height
+    /// `height` fits under [`DEPTH_LIMIT`] from the current `self.depth`
+    /// (WP-208). When it fits, records the virtual peak `self.depth + height`
+    /// in `self.max_depth` and returns `true`; otherwise returns `false` so
+    /// the caller falls through to a cold walk that reproduces the exact
+    /// `walk/depth` outcome regardless of memo warmth.
+    #[inline]
+    pub(crate) fn fits_depth(&mut self, height: u32) -> bool {
+        if self.depth.saturating_add(height) <= DEPTH_LIMIT {
+            let peak = self.depth + height;
+            if peak > self.max_depth {
+                self.max_depth = peak;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Begins tracking the intrinsic `DEPTH_LIMIT` height of a memoised
+    /// computation starting at `self.depth`. Pair with [`Walk::finish_height`].
+    #[inline]
+    pub(crate) fn start_height(&mut self) -> (u32, u32) {
+        let saved = self.max_depth;
+        let start = self.depth;
+        self.max_depth = start;
+        (saved, start)
+    }
+
+    /// Finishes tracking the intrinsic height started by
+    /// [`Walk::start_height`], propagating the inner peak into the enclosing
+    /// `self.max_depth` and returning `peak - start`.
+    #[inline]
+    pub(crate) fn finish_height(&mut self, (saved_max, start): (u32, u32)) -> u32 {
+        let peak = self.max_depth;
+        self.max_depth = saved_max.max(peak);
+        peak.saturating_sub(start)
     }
 
     /// Enters one level of statement or expression recursion; `false`

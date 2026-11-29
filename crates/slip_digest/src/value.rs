@@ -101,6 +101,9 @@ struct Ctx {
     /// The names digests of the constants of `local` that have one
     /// ([`Walk::const_names`] for those not memoised).
     local_names: HashMap<u32, Digest>,
+    /// Maximum `height - 1` of any child constant read from the walk memo
+    /// while computing one constant in [`compute`] (WP-208).
+    child_height: u32,
 }
 
 impl Ctx {
@@ -111,6 +114,7 @@ impl Ctx {
             tainted: false,
             computing: false,
             local_names: HashMap::new(),
+            child_height: 0,
         }
     }
 }
@@ -1072,12 +1076,12 @@ pub(crate) fn string_of(w: &Walk<'_>, v: ConstValueId) -> Option<StringLitId> {
 /// The memo of content digests for the walk's mode: one written with
 /// name-derived values by value ([`Walk::by_value`]) differs from one
 /// written with them symbolically.
-fn memo<'w>(w: &'w Walk<'_>) -> &'w HashMap<u32, Hashed> {
+fn memo<'w>(w: &'w Walk<'_>) -> &'w HashMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &w.const_memo_by_value } else { &w.const_memo }
 }
 
 /// [`memo`], to insert into.
-fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut HashMap<u32, Hashed> {
+fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut HashMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &mut w.const_memo_by_value } else { &mut w.const_memo }
 }
 
@@ -1086,47 +1090,64 @@ fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut HashMap<u32, Hashed> {
 /// reaches ([`compute`]).
 fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
     let i = c.index();
-    if let Some(&h) = memo(w).get(&i) {
+    if cx.computing {
+        if let Some(&h) = cx.local.get(&i) {
+            cx.tainted = true;
+            return h;
+        }
+        if let Some(&(h, height)) = memo(w).get(&i) {
+            cx.child_height = cx.child_height.max(height.saturating_sub(1));
+            return h;
+        }
+        // Unreachable with Kiln's store (a value names earlier values
+        // only, and those are computed first).
+        return Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 };
+    }
+    if let Some(&(h, height)) = memo(w).get(&i)
+        && w.fits_depth(height)
+    {
         return h;
     }
     if let Some(&h) = cx.local.get(&i) {
         cx.tainted = true;
         return h;
-    }
-    if cx.computing {
-        // Unreachable with Kiln's store (a value names earlier values
-        // only, and those are computed first).
-        return Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 };
     }
     if !compute(w, cx, c) {
         cx.tainted = true;
         return Hashed { digest: Digest([0; 32]), cause: Some(TOO_DEEP), bytes: 0 };
     }
-    if let Some(&h) = memo(w).get(&i) {
-        return h;
-    }
     if let Some(&h) = cx.local.get(&i) {
         cx.tainted = true;
+        return h;
+    }
+    if let Some(&(h, height)) = memo(w).get(&i)
+        && w.fits_depth(height)
+    {
         return h;
     }
     Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 }
 }
 
 /// Computes the content digest of `root` and of every constant it reaches
-/// that has none yet, in increasing id order (children first), with the
-/// unit's local state put aside. `false` past the depth limit.
+/// that has none yet (or whose memoised height exceeds the remaining depth
+/// budget), in increasing id order (children first), with the unit's local
+/// state put aside. `false` past the depth limit.
 fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
+    let d_outer = w.depth;
     if !w.enter() {
         return false;
     }
     // The constants to compute: a walk over the DAG with an explicit
-    // stack, skipping those already known.
+    // stack, skipping those already known and fitting the remaining depth.
     let mut todo: Vec<ConstValueId> = Vec::new();
     let mut seen: HashSet<u32> = HashSet::new();
     let mut stack = vec![root];
     while let Some(v) = stack.pop() {
         let i = v.index();
-        if memo(w).contains_key(&i) || cx.local.contains_key(&i) || !seen.insert(i) {
+        let warm = memo(w)
+            .get(&i)
+            .is_some_and(|&(_, h)| d_outer.saturating_add(h) <= crate::walk::DEPTH_LIMIT);
+        if warm || cx.local.contains_key(&i) || !seen.insert(i) {
             continue;
         }
         todo.push(v);
@@ -1144,19 +1165,23 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
     for v in todo {
         cx.budget = VALUE_BUDGET;
         cx.tainted = false;
+        cx.child_height = 0;
         let (aborts, rooted) = (w.aborts, w.local.self_rooted);
+        let h_mark = w.start_height();
         let outer = symbolic.then(|| w.names_start());
         let mut s = Stream::new();
         write_value(w, &mut s, v, cx);
         let names = outer.and_then(|o| w.names_end(o));
         let h = w.hashed(s.finish(VALUE_TAG));
+        let wv_h = w.finish_height(h_mark);
+        let total_h = 1 + wv_h.max(cx.child_height);
         if cx.tainted || w.aborts != aborts || w.local.self_rooted != rooted {
             cx.local.insert(v.index(), h);
             if let Some(d) = names {
                 cx.local_names.insert(v.index(), d);
             }
         } else {
-            memo_mut(w).insert(v.index(), h);
+            memo_mut(w).insert(v.index(), (h, total_h));
             if let Some(d) = names {
                 w.const_names.insert(v.index(), d);
             }

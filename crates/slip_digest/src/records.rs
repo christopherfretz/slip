@@ -197,7 +197,7 @@ pub fn key_agreement(
         owned_lists: false,
     };
     let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
-        let mut memo: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+        let mut memo: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
         memo.sort_by_key(|&(e, _)| e.index());
         // Include every written unit's entity even when its key was not
         // memoised in `w.keys` (e.g., an aborted probe inside its key bumped
@@ -225,7 +225,7 @@ pub fn key_agreement(
                 }
             }
         }
-        views.extend(w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)));
+        views.extend(w.owned_state.views.iter().map(|(&(n, b), &(r, _))| (n, b, false, r)));
         views.sort_by_key(|&(n, b, own, _)| (n.index(), b, own));
         (memo, all_keys, views)
     });
@@ -675,7 +675,7 @@ mod tests {
         with_units(|w, [_, m], written| {
             let KeyRes::Key { kind, cause, .. } = w.key(m) else { panic!("m has a key") };
             let wrong = slip_model::Digest([0xee; 32]);
-            w.keys.insert(m, KeyRes::Key { id: wrong, kind, cause });
+            w.keys.insert(m, (KeyRes::Key { id: wrong, kind, cause }, 1));
             written.push(units::write(w, m, UnitClass::Declared).expect("m written"));
             assert_eq!(written[0].key, wrong);
             let output = output_of(w, written);
@@ -719,7 +719,7 @@ mod tests {
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
                 let KeyRes::Key { id: parent, .. } = w.key(s) else { panic!("S has a key") };
-                w.keys.insert(m, KeyRes::None(Some(Cause::Unaccounted("key/test"))));
+                w.keys.insert(m, (KeyRes::None(Some(Cause::Unaccounted("key/test"))), 1));
                 let um = units::write(&mut w, m, UnitClass::Declared).expect("m written");
                 let us = units::write(&mut w, s, UnitClass::Declared).expect("S written");
                 let written = [um, us];
@@ -826,10 +826,11 @@ mod tests {
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
                 let acme = w.entity(named(w, "acme", DeclKind::Namespace));
-                let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+                let mut memo: Vec<_> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
                 memo.sort_by_key(|&(e, _)| e.index());
-                let views: Vec<_> =
-                    w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)).collect();
+                let mut views: Vec<_> =
+                    w.owned_state.views.iter().map(|(&(n, b), &(r, _))| (n, b, false, r)).collect();
+                views.sort_by_key(|&(n, b, own, _)| (n.index(), b, own));
                 (memo, views, acme)
             });
             let had = super::check_counterfactuals(
@@ -985,10 +986,11 @@ mod tests {
                     w.probe_u(f_decl),
                     crate::owned::ProbeKey::Aborted(crate::keys::KEY_CYCLE)
                 );
-                let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+                let mut memo: Vec<_> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
                 memo.sort_by_key(|&(e, _)| e.index());
-                let views: Vec<_> =
-                    w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)).collect();
+                let mut views: Vec<_> =
+                    w.owned_state.views.iter().map(|(&(n, b), &(r, _))| (n, b, false, r)).collect();
+                views.sort_by_key(|&(n, b, own, _)| (n.index(), b, own));
                 (memo, views, acme)
             });
             assert!(
@@ -1064,10 +1066,11 @@ mod tests {
             owned_lists: false,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {
-            let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+            let mut memo: Vec<_> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
             memo.sort_by_key(|&(e, _)| e.index());
-            let views: Vec<_> =
-                w.owned_state.views.iter().map(|(&(n, b), &r)| (n, b, false, r)).collect();
+            let mut views: Vec<_> =
+                w.owned_state.views.iter().map(|(&(n, b), &(r, _))| (n, b, false, r)).collect();
+            views.sort_by_key(|&(n, b, own, _)| (n.index(), b, own));
             (memo, views)
         })
     }
@@ -1109,101 +1112,130 @@ mod tests {
             .collect()
     }
 
-    fn deep_acme_prefix(inner: &str) -> String {
-        let mut src = String::from("namespace acme {\n");
-        for _ in 0..100 {
-            src.push_str("namespace {\n");
-        }
-        src.push_str("int mid_warm();\nint mid_warm_mapped();\n");
-        for _ in 0..101 {
-            src.push_str("namespace {\n");
-        }
-        src.push_str(inner);
-        for _ in 0..201 {
-            src.push_str("}\n");
-        }
-        src.push_str("}\n");
-        src
-    }
-
     fn beyond_16_src() -> String {
         use std::fmt::Write as _;
-        let mut inner = String::new();
+        let mut src = String::from("namespace acme {\n");
         for i in 1..=18 {
-            writeln!(inner, "namespace t{i} {{ int x{i}(); }}").unwrap();
+            writeln!(
+                src,
+                "  int f{i}();\n  template <class T> struct Box{i} {{ friend int f{i}() {{ return {i}; }} }};\n  inline Box{i}<int> box{i};"
+            )
+            .unwrap();
         }
-        let mut src = deep_acme_prefix(&inner);
         src.push_str(
-            "namespace acme {\n\
-               template <class T> auto mid_warm_caller(T t) -> decltype(acme::mid_warm_mapped(), t);\n\
-             }\n\
+            "}\n\
              namespace gate_only18 {\n\
-               template <class T> auto b_only18(T t) -> decltype(acme::t1::x1() + acme::t2::x2() + acme::t18::x18(), t);\n\
+               template <class T> auto b_only18(T t) -> decltype(acme::f1() + acme::f2() + acme::f18(), t);\n\
              }\n\
              namespace gate_except3 {\n\
-               template <class T> auto b_except3(T t) -> decltype(acme::t1::x1() + acme::t2::x2() + acme::t3::x3(), t);\n\
+               template <class T> auto b_except3(T t) -> decltype(acme::f1() + acme::f2() + acme::f3(), t);\n\
              }\n",
         );
         src
+    }
+
+    fn friend_rules_and_existing(
+        plain: &[super::Record],
+        mapped_ns: &[super::Record],
+        names: &[String],
+    ) -> (Vec<slip_model::keys::Rule>, Vec<slip_model::Digest>) {
+        let acme_plain =
+            Parent::Unit(plain.iter().find(|r| r.name == "acme").expect("plain acme").id);
+        let acme_mapped =
+            Parent::Unit(mapped_ns.iter().find(|r| r.name == "acme").expect("mapped acme").id);
+        let mut rules = Vec::new();
+        let mut existing = Vec::new();
+        for fname in names {
+            let new_name = format!("{fname}_new");
+            let plain_rec = plain
+                .iter()
+                .find(|r| {
+                    r.key.as_ref().is_some_and(|k| {
+                        k.kind == KeyKind::Function
+                            && k.name == Name::Identifier(fname.as_bytes().to_vec())
+                            && k.parent == acme_plain
+                    })
+                })
+                .unwrap_or_else(|| panic!("missing acme::{fname}()"));
+            let plain_key = plain_rec.key.as_ref().expect("plain key");
+            let pat_rec = mapped_ns
+                .iter()
+                .find(|r| {
+                    !r.name.contains("Tag")
+                        && r.key.as_ref().is_some_and(|k| {
+                            k.kind == KeyKind::Function
+                                && k.name == Name::Identifier(fname.as_bytes().to_vec())
+                                && k.parent != acme_mapped
+                        })
+                })
+                .unwrap_or_else(|| panic!("missing pattern for {fname}"));
+            let pat_key = pat_rec.key.as_ref().expect("pattern key");
+            rules.push(slip_model::keys::Rule {
+                kind: pat_key.kind,
+                parent: pat_key.parent,
+                name: pat_key.name.clone(),
+                disc: pat_key.disc,
+                to_parent: pat_key.parent,
+                to_name: Name::Identifier(new_name.as_bytes().to_vec()),
+            });
+            rules.push(slip_model::keys::Rule {
+                kind: plain_key.kind,
+                parent: plain_key.parent,
+                name: plain_key.name.clone(),
+                disc: plain_key.disc,
+                to_parent: plain_key.parent,
+                to_name: Name::Identifier(new_name.as_bytes().to_vec()),
+            });
+            let renamed =
+                Key { name: Name::Identifier(new_name.as_bytes().to_vec()), ..plain_key.clone() };
+            existing.push(renamed.id());
+        }
+        (rules, existing)
     }
 
     fn cf_all_union_src() -> String {
-        use std::fmt::Write as _;
-        let mut src = String::from("template <class T> struct W {};\n");
-        for i in 0..=150 {
-            writeln!(src, "struct D{i} {{").unwrap();
-        }
-        for _ in 0..=150 {
-            src.push_str("};\n");
-        }
-        let mut d150 = String::from("D0");
-        for i in 1..=150 {
-            write!(d150, "::D{i}").unwrap();
-        }
-        let mut w60 = d150.clone();
-        for _ in 0..60 {
-            w60 = format!("W<{w60}>");
-        }
-        writeln!(src, "using D150_t = {d150};\nusing W60_t = {w60};").unwrap();
-        src.push_str(&deep_acme_prefix(
-            "namespace target_a { int x_a(); int warm_fn(D150_t); }\n\
-             namespace target_b { int x_b(); }\n",
-        ));
-        src.push_str(
-            "namespace acme {\n\
-               int y(W60_t);\n\
-               int late_warm(D150_t);\n\
-               template <class T> auto mid_warm_caller(T t) -> decltype(acme::mid_warm_mapped(), t);\n\
+        String::from(
+            "template <auto P> struct Tag {};\n\
+             template <class A, class B> struct BoxY { static int m(); };\n\
+             namespace acme {\n\
+               int f1();\n\
+               template <class T> struct Box1 { friend int f1() { return 1; } };\n\
+               inline Box1<int> box1;\n\
+               int f2();\n\
+               template <class T> struct Box2 { friend int f2() { return 2; } };\n\
+               inline Box2<int> box2;\n\
              }\n\
-             namespace gate {\n\
-               template <class T> auto b(T t) -> decltype(acme::target_a::x_a() + acme::target_b::x_b() + acme::y(W60_t{}), t);\n\
+             namespace ns_y {\n\
+               template <class T> auto y(T t) -> decltype(BoxY<Tag<&acme::f1>, Tag<&acme::f2>>::m(), t);\n\
              }\n",
-        );
-        src
+        )
     }
 
-    // WP-144 PR 2c FR1 (SF2 — kills BOTH R11 and R12):
-    // 18 nested namespaces `t1..t18` abort cold in Pass 1 (`TOO_DEEP`), while
-    // `mid_warm` + `mid_warm_caller` warm depth 100 in both views before
-    // `gate_only18::b_only18` and `gate_except3::b_except3` are probed:
-    // - `gate_only18` matches `existing` ONLY at `(t1=F, t2=F, t18=T)`, which
-    //   is reached ONLY by single-toggle `cf_only(t18)` (index 17 >= 16), NOT
-    //   by `cf_all`, `cf_only(t1..t16)`, or any `cf_except` -> kills R11.
-    // - `gate_except3` matches `existing` ONLY at `(t1=T, t2=T, t3=F)`, which
-    //   is reached ONLY by `cf_except(t3)`, NOT by `cf_all` or any `cf_only`
+    // WP-144 PR 2c FR1 (SF2 — kills BOTH R11 and R12), made depth- and
+    // memo-warmth-independent in WP-208:
+    // 18 namespace-scope functions `acme::f1..f18` befriended+defined by
+    // instantiated class templates `Box1<int>..Box18<int>` trigger a genuine
+    // `existing_res` `in_progress` `KEY_CYCLE` inside `follow_patterns` during
+    // `probe_u` (independent of depth or memo warmth):
+    // - Under `probe_override`, `forced(f_i) == false` keeps `acme::f_i`
+    //   not-existing (`legacy::f_i_new`), while `forced(f_i) == true` matches
+    //   `acme::f_i_new` in `existing` (`acme::f_i_new`), both cleanly.
+    // - `gate_only18` matches `existing` ONLY at `(f1=F, f2=F, f18=T)`, which
+    //   is reached ONLY by single-toggle `cf_only(f18)` (index 17 >= 16), NOT
+    //   by `cf_all`, `cf_only(f1..f16)`, or any `cf_except` -> kills R11.
+    // - `gate_except3` matches `existing` ONLY at `(f1=T, f2=T, f3=F)`, which
+    //   is reached ONLY by `cf_except(f3)`, NOT by `cf_all` or any `cf_only`
     //   -> kills R12.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end 18-entity oracle test killing R11 and R12"
+    )]
     fn counterfactual_oracle_toggles_beyond_16() {
         use std::collections::HashSet;
 
         on_walk_stack(|| {
             let src = beyond_16_src();
-            let rules = RuleTable::new(vec![
-                ns_rule("legacy", "acme"),
-                ns_rule("gate_only18_old", "gate_only18"),
-                ns_rule("gate_except3_old", "gate_except3"),
-            ])
-            .unwrap();
             let files = [("main.cpp", src.as_str())];
             let snippet = slip_kiln::snippet::Snippet {
                 files: &files,
@@ -1211,25 +1243,46 @@ mod tests {
                 include: &[""],
                 std: "c++20",
             };
-            let dummy_local = [slip_model::declared::ExistingLocal {
-                key: slip_model::Digest([9; 32]),
-                file: b"/dummy.cpp".to_vec(),
-            }];
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                 let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
-                let dummy_ex = [slip_model::Digest([1; 32])];
+                let plain = super::records(
+                    &input,
+                    &RuleTable::empty(),
+                    crate::ReadOnly::EVERY_FILE,
+                    &[],
+                    &[],
+                )
+                .unwrap();
+                let ns_only = RuleTable::new(vec![
+                    ns_rule("legacy", "acme"),
+                    ns_rule("gate_only18_old", "gate_only18"),
+                    ns_rule("gate_except3_old", "gate_except3"),
+                ])
+                .unwrap();
+                let mapped_ns =
+                    super::records(&input, &ns_only, crate::ReadOnly::NO_FILE, &[], &[]).unwrap();
+                let fnames: Vec<String> = (1..=18).map(|i| format!("f{i}")).collect();
+                let (mut rule_list, mut base_existing) =
+                    friend_rules_and_existing(&plain, &mapped_ns, &fnames);
+                rule_list.push(ns_rule("legacy", "acme"));
+                rule_list.push(ns_rule("gate_only18_old", "gate_only18"));
+                rule_list.push(ns_rule("gate_except3_old", "gate_except3"));
+                let rules = RuleTable::new(rule_list).unwrap();
+                base_existing.sort();
+                base_existing.dedup();
+
                 let probe_none = super::fresh_with_override(
                     &input,
                     crate::ReadOnly::NO_FILE,
                     &rules,
-                    &dummy_ex,
-                    &dummy_local,
+                    &base_existing,
+                    &[],
                     (false, HashSet::new()),
                 );
-                let t3 = probe_none.entity(named(&probe_none, "t3", DeclKind::Namespace));
-                let t18 = probe_none.entity(named(&probe_none, "t18", DeclKind::Namespace));
+                let f3 = probe_none.entity(named(&probe_none, "f3", DeclKind::Function));
+                let f18 = probe_none.entity(named(&probe_none, "f18", DeclKind::Function));
                 let b_only18 =
                     probe_none.entity(named(&probe_none, "b_only18", DeclKind::FunctionTemplate));
                 let b_except3 =
@@ -1239,46 +1292,50 @@ mod tests {
                 let gate_except3 =
                     probe_none.entity(named(&probe_none, "gate_except3", DeclKind::Namespace));
                 assert_eq!(probe_none.existing_state.override_hits.len(), 18);
-                let pos_t18 = probe_none
+                let pos_f18 = probe_none
                     .existing_state
                     .override_hits
                     .iter()
-                    .position(|&d| d == t18)
-                    .expect("t18 in aborted");
-                assert!(pos_t18 >= 16, "t18 must be beyond index 16, got {pos_t18}");
+                    .position(|&d| d == f18)
+                    .expect("f18 in aborted");
+                assert!(pos_f18 >= 16, "f18 must be beyond index 16, got {pos_f18}");
 
                 let u_only18 =
-                    probe_u_under(&input, &rules, &dummy_ex, &dummy_local, false, t18, b_only18);
+                    probe_u_under(&input, &rules, &base_existing, &[], false, f18, b_only18);
                 let u_except3 =
-                    probe_u_under(&input, &rules, &dummy_ex, &dummy_local, true, t3, b_except3);
-                let mut existing = vec![u_only18, u_except3];
+                    probe_u_under(&input, &rules, &base_existing, &[], true, f3, b_except3);
+                let mut existing = base_existing;
+                existing.push(u_only18);
+                existing.push(u_except3);
                 existing.sort();
                 existing.dedup();
 
-                let (memo, views) = run_memo_views(&input, &rules, &existing, &dummy_local);
+                let (memo, views) = run_memo_views(&input, &rules, &existing, &[]);
                 let check = |m: &[(DeclId, KeyRes)]| {
                     super::check_counterfactuals(
                         &input,
                         &rules,
                         crate::ReadOnly::NO_FILE,
                         &existing,
-                        &dummy_local,
+                        &[],
                         m,
                         &views,
                     )
                 };
                 assert!(check(&memo).expect("real walk passes"));
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                    .expect("full key_agreement passes");
                 let err_r11 = check(&strip_cause(&memo, gate_only18))
-                    .expect_err("stripping gate_only18 cause must be caught by cf_only(t18)");
+                    .expect_err("stripping gate_only18 cause must be caught by cf_only(f18)");
                 assert!(
-                    err_r11.contains("t18 existing") && err_r11.contains("gate_only18"),
+                    err_r11.contains("f18() existing") && err_r11.contains("gate_only18"),
                     "{err_r11}"
                 );
                 let err_r12 = check(&strip_cause(&memo, gate_except3))
-                    .expect_err("stripping gate_except3 cause must be caught by cf_except(t3)");
+                    .expect_err("stripping gate_except3 cause must be caught by cf_except(f3)");
                 assert!(
                     err_r12.contains("all except ")
-                        && err_r12.contains("::t3 existing")
+                        && err_r12.contains("::f3() existing")
                         && err_r12.contains("gate_except3"),
                     "{err_r12}"
                 );
@@ -1287,24 +1344,30 @@ mod tests {
         });
     }
 
-    // WP-144 PR 2c FR1 (N2 — kills R10):
-    // `y` probes cleanly in `cf_none` (because `target_a::warm_fn` runs when
-    // `listed(target_a) == false` and warms `D150` in `probe_memos.keys`), so
-    // `y` is NOT in `cf_none.override_hits`. In `cf_all`, `listed(target_a) == true`
-    // short-circuits `warm_fn`, leaving `D150` cold so `probe_u(y)` hits
-    // `TOO_DEEP` (`60 + 150 > 200`) and `y` IS in `cf_all.override_hits`.
-    // `gate::b` matches `existing` ONLY at `(target_a=T, target_b=T, y=F)`,
-    // which is reached ONLY by `cf_except(y)` -> requires unioning `cf_all`'s
-    // `override_hits` into `aborted` (kills R10).
+    // WP-144 PR 2c FR1 (N2 — kills R10), made depth- and memo-warmth-
+    // independent in WP-208:
+    // `ns_y::y` references `BoxY<Tag<&acme::f1>, Tag<&acme::f2>>::m()`.
+    // A rule matching `BoxY<Tag<&acme::f1_new>, Tag<&acme::f2_new>>::m`
+    // triggers `RULE_ON_INSTANTIATED_MEMBER` ONLY when `f1 == T && f2 == T`
+    // (`cf_all` and `cf_except(y)`), NOT for `(F,F)`, `(T,F)`, or `(F,T)`.
+    // Putting all three clean probe keys of `y` (`(F,F)`, `(T,F)`, `(F,T)`)
+    // into `existing` makes `y` cleanly existing (and `ns_y` stay) in
+    // `cf_none`, `cf_only(*)`, `cf_except(f1)`, and `cf_except(f2)` — so `y`
+    // is NOT in `cf_none.override_hits`, IS in `cf_all.override_hits` (where
+    // `forced(y) == T`, so `ns_y` still stays), and `ns_y` moves ONLY in
+    // `cf_except(y)` (`f1 == T && f2 == T && forced(y) == F`).
+    // Catching a stripped cause on `ns_y` therefore requires unioning
+    // `cf_all.override_hits` into `aborted` (kills R10).
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end cf_all override_hits union test killing R10"
+    )]
     fn counterfactual_oracle_unions_cf_all_hits() {
         use std::collections::HashSet;
 
         on_walk_stack(|| {
             let src = cf_all_union_src();
-            let rules =
-                RuleTable::new(vec![ns_rule("legacy", "acme"), ns_rule("gate_old", "gate")])
-                    .unwrap();
             let files = [("main.cpp", src.as_str())];
             let snippet = slip_kiln::snippet::Snippet {
                 files: &files,
@@ -1312,62 +1375,548 @@ mod tests {
                 include: &[""],
                 std: "c++20",
             };
-            let dummy_local = [slip_model::declared::ExistingLocal {
-                key: slip_model::Digest([9; 32]),
-                file: b"/dummy.cpp".to_vec(),
-            }];
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                 let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
-                let dummy_ex = [slip_model::Digest([1; 32])];
+                let plain = super::records(
+                    &input,
+                    &RuleTable::empty(),
+                    crate::ReadOnly::EVERY_FILE,
+                    &[],
+                    &[],
+                )
+                .unwrap();
+                let ns_only =
+                    RuleTable::new(vec![ns_rule("legacy", "acme"), ns_rule("ns_y_moved", "ns_y")])
+                        .unwrap();
+                let mapped_ns =
+                    super::records(&input, &ns_only, crate::ReadOnly::NO_FILE, &[], &[]).unwrap();
+                let fnames = vec!["f1".to_owned(), "f2".to_owned()];
+                let (mut rule_list, mut base_existing) =
+                    friend_rules_and_existing(&plain, &mapped_ns, &fnames);
+                rule_list.push(ns_rule("legacy", "acme"));
+                rule_list.push(ns_rule("ns_y_moved", "ns_y"));
+                let base_rules = RuleTable::new(rule_list.clone()).unwrap();
+                base_existing.sort();
+                base_existing.dedup();
+
+                // Compute `BoxY<Tag<&acme::f1_new>, Tag<&acme::f2_new>>::m`'s
+                // key under `cf_all` so a rule on it triggers
+                // `RULE_ON_INSTANTIATED_MEMBER` ONLY when `f1 == T && f2 == T`.
+                let mut probe_m = super::fresh_with_override(
+                    &input,
+                    crate::ReadOnly::NO_FILE,
+                    &base_rules,
+                    &base_existing,
+                    &[],
+                    (true, HashSet::new()),
+                );
+                let f1 = probe_m.entity(named(&probe_m, "f1", DeclKind::Function));
+                let f2 = probe_m.entity(named(&probe_m, "f2", DeclKind::Function));
+                let y = probe_m.entity(named(&probe_m, "y", DeclKind::FunctionTemplate));
+                let ns_y = probe_m.entity(named(&probe_m, "ns_y", DeclKind::Namespace));
+                let box_m = probe_m
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        let n = probe_m.ast.decls.get(d);
+                        n.kind() == DeclKind::CXXMethod
+                            && matches!(
+                                probe_m.ast.names.view(n.name()),
+                                DeclNameView::Identifier(s)
+                                    if probe_m.ast.symbols().as_str(s) == "m"
+                            )
+                            && probe_m.ast.instantiated_from(d).is_some()
+                    })
+                    .expect("instantiated BoxY<...>::m");
+                let box_m_key = super::key_again(&mut probe_m, box_m, None)
+                    .expect("BoxY<...>::m key under cf_all");
+                rule_list.push(slip_model::keys::Rule {
+                    kind: box_m_key.kind,
+                    parent: box_m_key.parent,
+                    name: box_m_key.name,
+                    disc: box_m_key.disc,
+                    to_parent: box_m_key.parent,
+                    to_name: Name::Identifier(b"m_bad".to_vec()),
+                });
+                let rules = RuleTable::new(rule_list).unwrap();
+
+                // Compute `y`'s three clean probe keys (`(F,F)`, `(T,F)`,
+                // `(F,T)`) and include them in `existing`.
+                let probe_neither = {
+                    let mut w = super::fresh_with_override(
+                        &input,
+                        crate::ReadOnly::NO_FILE,
+                        &rules,
+                        &base_existing,
+                        &[],
+                        (false, HashSet::new()),
+                    );
+                    match w.probe_u(y) {
+                        crate::owned::ProbeKey::Key(u) => u,
+                        crate::owned::ProbeKey::Aborted(c) => panic!("(F,F) aborted: {c:?}"),
+                    }
+                };
+                let probe_only_f1 =
+                    probe_u_under(&input, &rules, &base_existing, &[], false, f1, y);
+                let probe_only_f2 =
+                    probe_u_under(&input, &rules, &base_existing, &[], false, f2, y);
+                let mut existing = base_existing;
+                existing.extend([probe_neither, probe_only_f1, probe_only_f2]);
+                existing.sort();
+                existing.dedup();
+
                 let cf_none = super::fresh_with_override(
                     &input,
                     crate::ReadOnly::NO_FILE,
                     &rules,
-                    &dummy_ex,
-                    &dummy_local,
+                    &existing,
+                    &[],
                     (false, HashSet::new()),
                 );
                 let cf_all = super::fresh_with_override(
                     &input,
                     crate::ReadOnly::NO_FILE,
                     &rules,
-                    &dummy_ex,
-                    &dummy_local,
+                    &existing,
+                    &[],
                     (true, HashSet::new()),
                 );
-                let y = cf_none.entity(named(&cf_none, "y", DeclKind::Function));
-                let b = cf_none.entity(named(&cf_none, "b", DeclKind::FunctionTemplate));
-                let gate = cf_none.entity(named(&cf_none, "gate", DeclKind::Namespace));
                 assert!(!cf_none.existing_state.override_hits.contains(&y));
                 assert!(cf_all.existing_state.override_hits.contains(&y));
 
-                let u_except_y = probe_u_under(&input, &rules, &dummy_ex, &dummy_local, true, y, b);
-                let existing = [u_except_y];
-                let (memo, views) = run_memo_views(&input, &rules, &existing, &dummy_local);
+                let (memo, views) = run_memo_views(&input, &rules, &existing, &[]);
                 let check = |m: &[(DeclId, KeyRes)]| {
                     super::check_counterfactuals(
                         &input,
                         &rules,
                         crate::ReadOnly::NO_FILE,
                         &existing,
-                        &dummy_local,
+                        &[],
                         m,
                         &views,
                     )
                 };
                 assert!(check(&memo).expect("real walk passes"));
-                let err = check(&strip_cause(&memo, gate))
-                    .expect_err("stripping gate cause must be caught via cf_all hit y");
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                    .expect("full key_agreement passes");
+                let err = check(&strip_cause(&memo, ns_y))
+                    .expect_err("stripping ns_y cause must be caught via cf_all hit y");
                 assert!(
-                    err.contains("all except acme::y(")
-                        && err.contains(" existing)")
-                        && err.contains("gate"),
+                    err.contains("all except ns_y::y existing") && err.contains("ns_y"),
                     "{err}"
                 );
             })
             .expect("cf_all union snippet parses");
+        });
+    }
+
+    // WP-208 (Deliverable 3): walking a deep-nesting input under ascending,
+    // descending, middle-out, and pseudo-random entity/view orders produces
+    // identical `KeyRes` for every entity and every namespace view (warmth-
+    // and order-independent `DEPTH_LIMIT`), and `key_agreement` passes.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "multi-order walk-order determinism test for WP-208")]
+    fn wp208_deep_nesting_order_independent() {
+        use std::fmt::Write as _;
+
+        on_walk_stack(|| {
+            let mut src = String::from("namespace acme {\n");
+            for _ in 0..100 {
+                src.push_str("namespace {\n");
+            }
+            src.push_str("int mid();\n");
+            for _ in 0..101 {
+                src.push_str("namespace {\n");
+            }
+            for i in 1..=4 {
+                writeln!(src, "namespace t{i} {{ int x{i}(); }}").unwrap();
+            }
+            for _ in 0..201 {
+                src.push_str("}\n");
+            }
+            src.push_str("}\nnamespace other { int y() { return 1; } }\n");
+
+            let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse(&snippet, |p| {
+                assert_eq!(p.errors, 0, "parse errors");
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let plain = super::records(
+                    &input,
+                    &RuleTable::empty(),
+                    crate::ReadOnly::EVERY_FILE,
+                    &[],
+                    &[],
+                )
+                .unwrap();
+                let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
+                let existing = [other_y];
+
+                // Full `key_agreement` (forward vs reverse + counterfactual oracle) passes.
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                    .expect("deep nesting passes key_agreement");
+
+                // Collect every namespace entity in AST order.
+                let mut ns_ids: Vec<DeclId> = p
+                    .ast
+                    .decls
+                    .ids()
+                    .filter(|&d| p.ast.decls.get(d).kind() == DeclKind::Namespace)
+                    .map(|d| p.ast.first(d))
+                    .collect();
+                ns_ids.sort_by_key(|d| d.index());
+                ns_ids.dedup();
+
+                let eval_order = |order: &[DeclId]| -> Vec<(DeclId, KeyRes, KeyRes, KeyRes)> {
+                    let mut w =
+                        super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &[]);
+                    let mut out: Vec<_> = order
+                        .iter()
+                        .map(|&n| (n, w.key(n), w.view_key(n, false), w.view_key(n, true)))
+                        .collect();
+                    out.sort_by_key(|&(n, _, _, _)| n.index());
+                    out
+                };
+
+                // 1. Ascending (warms shallow ancestors first).
+                let asc = eval_order(&ns_ids);
+                // 2. Descending (coldest / deepest first).
+                let mut desc_ids = ns_ids.clone();
+                desc_ids.reverse();
+                let desc = eval_order(&desc_ids);
+                assert_eq!(asc, desc, "ascending vs descending walk orders must agree");
+
+                // 3. Middle-out (warms depth ~100 first, then deep, then shallow).
+                let mid = ns_ids.len() / 2;
+                let mut mid_ids = Vec::with_capacity(ns_ids.len());
+                mid_ids.extend_from_slice(&ns_ids[mid..]);
+                mid_ids.extend_from_slice(&ns_ids[..mid]);
+                let mid_out = eval_order(&mid_ids);
+                assert_eq!(asc, mid_out, "middle-out walk order must agree");
+
+                // 4. Five fixed-seed shuffles (simulating HashMap RandomState orders).
+                for seed in 1u64..=5 {
+                    let mut shuf = ns_ids.clone();
+                    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    for i in (1..shuf.len()).rev() {
+                        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                        let j = usize::try_from(state >> 33).unwrap() % (i + 1);
+                        shuf.swap(i, j);
+                    }
+                    assert_eq!(
+                        asc,
+                        eval_order(&shuf),
+                        "shuffled order (seed {seed}) must match ascending"
+                    );
+                }
+
+                // Verify `t1` (depth > 200) is `TOO_DEEP` even in ascending (warm) order!
+                let t1 = p
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        let n = p.ast.decls.get(d);
+                        n.kind() == DeclKind::Namespace
+                            && matches!(
+                                p.ast.names.view(n.name()),
+                                DeclNameView::Identifier(s) if p.ast.symbols().as_str(s) == "t1"
+                            )
+                    })
+                    .expect("t1");
+                let (_, t1_own, t1_dep, t1_owned) =
+                    asc.iter().find(|&&(n, _, _, _)| n == t1).copied().expect("t1 result");
+                assert_eq!(t1_own, KeyRes::None(Some(crate::walk::TOO_DEEP)));
+                assert_eq!(t1_dep, KeyRes::None(Some(crate::walk::TOO_DEEP)));
+                assert_eq!(t1_owned, KeyRes::None(Some(crate::walk::TOO_DEEP)));
+            })
+            .expect("deep nesting snippet parses");
+        });
+    }
+
+    // WP-208 (Deliverable 4): adversarial variants covering under/at/over
+    // `DEPTH_LIMIT` (200), named/anonymous/inline namespaces, class nesting,
+    // template argument nesting, pure pointer type depth, and mixed type+key
+    // depth — each verified under both cold (deep-first) and warm
+    // (shallow-first / mid-warmed) walk orders.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "adversarial matrix covering all 6 WP-208 variants")]
+    fn wp208_adversarial_depth_variants() {
+        use std::fmt::Write as _;
+
+        fn check_keys_cold_vs_warm(
+            src: &str,
+            warm_first: &[(&str, DeclKind)],
+            expect_ok: &[(&str, DeclKind)],
+            expect_deep: &[(&str, DeclKind)],
+        ) {
+            let files = [("main.cpp", src)];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            let rules = RuleTable::empty();
+            slip_kiln::snippet::parse(&snippet, |p| {
+                assert_eq!(p.errors, 0, "parse errors in variant");
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+
+                let run = |warm: bool| {
+                    let mut w = Walk::new(&input, &rules);
+                    if warm {
+                        for &(nm, kd) in warm_first {
+                            let d = w.entity(named(&w, nm, kd));
+                            let _ = w.key(d);
+                        }
+                    }
+                    let mut ok_res = Vec::new();
+                    for &(nm, kd) in expect_ok {
+                        let d = w.entity(named(&w, nm, kd));
+                        let r = w.key(d);
+                        assert!(
+                            matches!(r, KeyRes::Key { cause: None, .. }),
+                            "warm={warm}: expected clean key for {nm}, got {r:?}"
+                        );
+                        ok_res.push(r);
+                    }
+                    let mut deep_res = Vec::new();
+                    for &(nm, kd) in expect_deep {
+                        let d = w.entity(named(&w, nm, kd));
+                        let r = w.key(d);
+                        assert_eq!(
+                            r,
+                            KeyRes::None(Some(crate::walk::TOO_DEEP)),
+                            "warm={warm}: expected TOO_DEEP for {nm}, got {r:?}"
+                        );
+                        deep_res.push(r);
+                    }
+                    (ok_res, deep_res)
+                };
+                let cold = run(false);
+                let warm = run(true);
+                assert_eq!(cold, warm, "cold vs warm key results must be identical");
+            })
+            .expect("variant snippet parses");
+        }
+
+        fn check_var_types_cold_vs_warm(
+            src: &str,
+            warm_vars: &[&str],
+            expect_ok: &[&str],
+            expect_deep: &[&str],
+        ) {
+            let files = [("main.cpp", src)];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            let rules = RuleTable::empty();
+            slip_kiln::snippet::parse(&snippet, |p| {
+                assert_eq!(p.errors, 0, "parse errors in type variant");
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+
+                let run = |warm: bool| {
+                    let mut w = Walk::new(&input, &rules);
+                    if warm {
+                        for &nm in warm_vars {
+                            let d = named(&w, nm, DeclKind::Var);
+                            let q = w.ast.decls.get(d).ty().expect("var type");
+                            let _ = w.type_digest(q, false);
+                        }
+                    }
+                    let mut ok_res = Vec::new();
+                    for &nm in expect_ok {
+                        let d = named(&w, nm, DeclKind::Var);
+                        let q = w.ast.decls.get(d).ty().expect("var type");
+                        let t = w.type_digest(q, false);
+                        assert_eq!(
+                            t.cause, None,
+                            "warm={warm}: expected clean type for {nm}, got {t:?}"
+                        );
+                        ok_res.push(t);
+                    }
+                    let mut deep_res = Vec::new();
+                    for &nm in expect_deep {
+                        let d = named(&w, nm, DeclKind::Var);
+                        let q = w.ast.decls.get(d).ty().expect("var type");
+                        let t = w.type_digest(q, false);
+                        assert_eq!(
+                            t.cause,
+                            Some(crate::walk::TOO_DEEP),
+                            "warm={warm}: expected TOO_DEEP type for {nm}, got {t:?}"
+                        );
+                        deep_res.push(t);
+                    }
+                    (ok_res, deep_res)
+                };
+                let cold = run(false);
+                let warm = run(true);
+                assert_eq!(cold, warm, "cold vs warm type results must be identical");
+            })
+            .expect("type variant snippet parses");
+        }
+
+        on_walk_stack(|| {
+            // Variant 1: Named namespaces — under (199), at (200), over (201) DEPTH_LIMIT.
+            let mut named_ns = String::new();
+            for i in 1..=201 {
+                writeln!(named_ns, "namespace n{i} {{").unwrap();
+            }
+            for _ in 1..=201 {
+                named_ns.push_str("}\n");
+            }
+            check_keys_cold_vs_warm(
+                &named_ns,
+                &[
+                    ("n100", DeclKind::Namespace),
+                    ("n199", DeclKind::Namespace),
+                    ("n200", DeclKind::Namespace),
+                ],
+                &[("n199", DeclKind::Namespace), ("n200", DeclKind::Namespace)],
+                &[("n201", DeclKind::Namespace)],
+            );
+
+            // Variant 2: Anonymous namespaces — markers at key height 199, 200, 201.
+            let mut anon_ns = String::new();
+            for i in 1..=200 {
+                anon_ns.push_str("namespace {\n");
+                match i {
+                    100 => anon_ns.push_str("int mid;\n"),
+                    198 => anon_ns.push_str("int under;\n"),
+                    199 => anon_ns.push_str("int exact;\n"),
+                    200 => anon_ns.push_str("int over;\n"),
+                    _ => {}
+                }
+            }
+            for _ in 1..=200 {
+                anon_ns.push_str("}\n");
+            }
+            check_keys_cold_vs_warm(
+                &anon_ns,
+                &[("mid", DeclKind::Var), ("under", DeclKind::Var), ("exact", DeclKind::Var)],
+                &[("under", DeclKind::Var), ("exact", DeclKind::Var)],
+                &[("over", DeclKind::Var)],
+            );
+
+            // Variant 3: Inline namespaces — under (199), at (200), over (201) DEPTH_LIMIT.
+            let mut inline_ns = String::new();
+            for i in 1..=201 {
+                writeln!(inline_ns, "inline namespace i{i} {{").unwrap();
+            }
+            for _ in 1..=201 {
+                inline_ns.push_str("}\n");
+            }
+            check_keys_cold_vs_warm(
+                &inline_ns,
+                &[
+                    ("i100", DeclKind::Namespace),
+                    ("i199", DeclKind::Namespace),
+                    ("i200", DeclKind::Namespace),
+                ],
+                &[("i199", DeclKind::Namespace), ("i200", DeclKind::Namespace)],
+                &[("i201", DeclKind::Namespace)],
+            );
+
+            // Variant 4: Class nesting — under (199), at (200), over (201) DEPTH_LIMIT.
+            let mut nested_cls = String::new();
+            for i in 1..=201 {
+                writeln!(nested_cls, "struct C{i} {{").unwrap();
+            }
+            for _ in 1..=201 {
+                nested_cls.push_str("};\n");
+            }
+            check_keys_cold_vs_warm(
+                &nested_cls,
+                &[
+                    ("C100", DeclKind::CXXRecord),
+                    ("C199", DeclKind::CXXRecord),
+                    ("C200", DeclKind::CXXRecord),
+                ],
+                &[("C199", DeclKind::CXXRecord), ("C200", DeclKind::CXXRecord)],
+                &[("C201", DeclKind::CXXRecord)],
+            );
+
+            // Variant 5: Template argument nesting (W^k<int>, height = 3*k + 1):
+            // k=66 -> height 199 (under), k=67 -> height 202 (over).
+            let mut templ_src = String::from("template <class T> struct W {};\n");
+            let mut w = String::from("int");
+            for k in 1..=67 {
+                w = format!("W<{w}>");
+                if k == 33 {
+                    writeln!(templ_src, "{w} w_mid;").unwrap();
+                } else if k == 66 {
+                    writeln!(templ_src, "{w} w_under;").unwrap();
+                } else if k == 67 {
+                    writeln!(templ_src, "{w} w_over;").unwrap();
+                }
+            }
+            check_var_types_cold_vs_warm(
+                &templ_src,
+                &["w_mid", "w_under"],
+                &["w_under"],
+                &["w_over"],
+            );
+
+            // Variant 6a: Pure type depth (pointer nesting): 198* (199), 199* (200), 200* (201).
+            let ptr_src = format!(
+                "int {}p_mid;\nint {}p_under;\nint {}p_exact;\nint {}p_over;\n",
+                "*".repeat(100),
+                "*".repeat(198),
+                "*".repeat(199),
+                "*".repeat(200),
+            );
+            check_var_types_cold_vs_warm(
+                &ptr_src,
+                &["p_mid", "p_under", "p_exact"],
+                &["p_under", "p_exact"],
+                &["p_over"],
+            );
+
+            // Variant 6b: Mixed type + key depth (D1..D150 class key height 150
+            // wrapped in W^16 -> 3*16 + 1 + 150 = 199 vs W^17 -> 3*17 + 1 + 150 = 202):
+            // warming D150 (key height 150) and W^16<D150> must NOT rescue W^17<D150>.
+            let mut mixed_src = String::from("template <class T> struct W {};\n");
+            for i in 1..=150 {
+                writeln!(mixed_src, "struct D{i} {{").unwrap();
+            }
+            for _ in 1..=150 {
+                mixed_src.push_str("};\n");
+            }
+            let mut d150 = String::from("D1");
+            for i in 2..=150 {
+                write!(d150, "::D{i}").unwrap();
+            }
+            writeln!(mixed_src, "{d150} d_warm;").unwrap();
+            let mut mw = d150;
+            for k in 1..=17 {
+                mw = format!("W<{mw}>");
+                if k == 16 {
+                    writeln!(mixed_src, "{mw} m_under;").unwrap();
+                } else if k == 17 {
+                    writeln!(mixed_src, "{mw} m_over;").unwrap();
+                }
+            }
+            check_var_types_cold_vs_warm(
+                &mixed_src,
+                &["d_warm", "m_under"],
+                &["d_warm", "m_under"],
+                &["m_over"],
+            );
         });
     }
 }
