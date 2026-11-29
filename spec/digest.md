@@ -495,15 +495,13 @@ declaration itself whenever it was instantiated from a pattern; the
 search for the redeclaration whose pattern has a body (`:2329`) is
 reached only for a declaration that was not, so the later friend's
 pattern, which has no body, is the one instantiated, and nothing is.
-Kiln WP-3686 (PR #954, pinned in WP-191) fixed this: in both two-class
-orders `fr(X, D *)::<definition>` is instantiated and differs
-(`rules/wp158/friend-two-classes-rev`, pitfall R26 `bad/`).
-The request to Kiln is in `docs/wp/WP-158.md` ("Fix round 1", "For
-Kiln"). Nothing guards it in Slip (Kiln is parked, and the guard the
-review sketched would read the same missing definition). The rules
-pairs `rules/wp158/friend-two-classes-rev` (equal today: the limit) and
-`friend-twice-one-class-rev` (the collision) and the pitfall row R26
-pin it; each changes when Kiln instantiates the definition.
+Kiln WP-3686 (PR #948 `60449e5d9`, pinned in WP-191) fixed this: in both
+two-class orders `fr(X, D *)::<definition>` is instantiated and differs
+(`rules/wp158/friend-two-classes-rev`, pitfall R26 `bad/`). The original
+request to Kiln is recorded in `docs/wp/WP-158.md` ("Fix round 1", "For
+Kiln"). The rules pairs `rules/wp158/friend-two-classes-rev` (now
+differing) and `friend-twice-one-class-rev` (failing closed via the
+collision) and the pitfall row R26 pin this behaviour.
 
 ### 2.4 Operand units
 
@@ -2427,9 +2425,11 @@ the number 3. The supervisor confirms that at the merge.
 WP-191 (the Kiln pin `fd3b10ed0`) adds four rows: `ColdDeclData`
 `decl_qualifier` (`unsupported`, WP-156 / WP-126), `TemplateTables`
 `explicit_inst_qualifiers` (`unsupported`, WP-156 / WP-126), `DeclArena`
-`decl_gen` (`out`, bookkeeping for `WrittenExtents`), and `CallExpr`
-`bits-member-syntax` (`out`, `ExprFlags::MEMBER_SYNTAX`, read only by
-`Ast::begin_loc` / `WrittenExtents`). No stream reads any of the four;
+`decl_gen` (`out`, monotonic declaration generation counter invalidating
+memoised substitution failures after new declarations, Kiln WP-3697), and
+`CallExpr` `bits-member-syntax` (`out`, `location`,
+`ExprFlags::MEMBER_SYNTAX`, read only by `Ast::begin_loc` /
+`WrittenExtents`). No stream reads any of the four;
 two Kiln fixes change outcomes on previously-defective cases — WP-3686
 instantiates the friend definition in `rules/wp158/friend-two-classes-rev`
 (closing the wrong-equal limit of §2.3) and WP-3697 clears

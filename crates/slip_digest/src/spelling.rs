@@ -670,8 +670,12 @@ mod tests {
             Role::SpecTarget,
             Role::Concept,
             Role::Designator,
+            Role::Redecl,
+            Role::Label,
         ];
         assert!(all.iter().all(|&r| takes_part(r)));
+        assert!(!takes_part(Role::Operator));
+        assert!(!takes_part(Role::UdSuffix));
     }
 
     // Digest §3.4, §12: a part's key (a resolved or `default_argument`

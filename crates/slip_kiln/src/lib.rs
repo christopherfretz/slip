@@ -81,9 +81,7 @@ mod written_ops;
 
 pub use check::KilnCheck;
 pub use lookups::Lookups;
-pub use parse::{
-    ParseOptions, Tokens, Unit, check_std_config, parse_observer, parse_observer_with,
-};
+pub use parse::{ParseOptions, Tokens, Unit, parse_observer, parse_observer_with};
 
 /// The 9-hex-digit commit pin of the `kiln` submodule this build of Slip
 /// links (`SLIP_KILN_PIN`, validated and set by `build.rs`, which fails the

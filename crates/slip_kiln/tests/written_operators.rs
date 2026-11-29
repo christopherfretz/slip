@@ -12,9 +12,10 @@ use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, AssocUnknown, DetailedRef, FoundScope, LocalScope, Lookup,
-    OperatorCallee, OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances,
-    all_written_refs, associated_set, associated_set_of_types, operator_exprs, written_refs,
+    AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_SPEC_ROW,
+    DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
+    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
+    operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -145,11 +146,13 @@ fn walked_with_text(u: &Unit<'_>, src: &str, tok: &str) -> Vec<OperatorExpr> {
 }
 
 /// Test-local linear O(N) agreement checker using only the public API
-/// (`operator_exprs` and `all_written_refs`).
+/// (`operator_exprs`, `all_written_refs`, and Kiln `SpecRef` rows; WP-191 SF4).
 fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
+    use slip_kiln::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN, RefRole, SPEC_BUILTIN};
     let walked = operator_exprs(unit);
     let refs = all_written_refs(unit);
     let ast = unit.ast();
+    let table = &ast.written_refs;
     let mut mismatches = Vec::new();
 
     let mut kiln_by_lo: HashMap<Loc, Vec<&DetailedRef>> = HashMap::new();
@@ -161,54 +164,124 @@ fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
         }
     }
 
+    let mut spec_ops_by_key: HashMap<(DeclId, Loc), Vec<_>> = HashMap::new();
+    let mut spec_builtins_by_key: HashMap<(DeclId, Loc), Vec<_>> = HashMap::new();
+    for (_, r) in table.specs() {
+        let entry = table.get(r.entry);
+        if entry.role != RefRole::Operator {
+            continue;
+        }
+        if r.flags & SPEC_BUILTIN != 0 {
+            spec_builtins_by_key
+                .entry((r.spec, entry.range.lo))
+                .or_default()
+                .push((entry.range, r));
+        } else if r.entity.is_some() {
+            spec_ops_by_key.entry((r.spec, entry.range.lo)).or_default().push((entry.range, r));
+        }
+    }
+
     let mut walked_by_lo: HashMap<Loc, Vec<&OperatorExpr>> = HashMap::new();
+    let mut walked_spec_by_key: HashMap<(DeclId, Loc), Vec<&OperatorExpr>> = HashMap::new();
     for op in &walked {
-        match op.callee {
-            OperatorCallee::Function {
-                decl,
-                how,
-                using_directive,
-                found_in,
-                using_shadow,
-                rewritten,
-                reversed,
-            } => {
-                walked_by_lo.entry(op.op_range.lo).or_default().push(op);
-                let hit = kiln_by_lo.get(&op.op_range.lo).is_some_and(|rows| {
-                    rows.iter().any(|r| {
-                        r.name == op.op_range
-                            && r.referent == decl
-                            && r.how == how
-                            && r.using_directive == using_directive
-                            && r.found_in == found_in
-                            && r.using_shadow == using_shadow
-                            && r.rewritten == rewritten
-                            && r.reversed == reversed
-                    })
-                });
-                if !hit {
+        match op.spec {
+            None => match op.callee {
+                OperatorCallee::Function {
+                    decl,
+                    how,
+                    using_directive,
+                    found_in,
+                    using_shadow,
+                    rewritten,
+                    reversed,
+                } => {
+                    walked_by_lo.entry(op.op_range.lo).or_default().push(op);
+                    let hit = kiln_by_lo.get(&op.op_range.lo).is_some_and(|rows| {
+                        rows.iter().any(|r| {
+                            r.name == op.op_range
+                                && r.referent == decl
+                                && r.how == how
+                                && r.using_directive == using_directive
+                                && r.found_in == found_in
+                                && r.using_shadow == using_shadow
+                                && r.rewritten == rewritten
+                                && r.reversed == reversed
+                        })
+                    });
+                    if !hit {
+                        mismatches.push(format!(
+                            "walked operator {:?} at {:?} naming {:?} has no matching Kiln row",
+                            op.kind, op.op_range, decl
+                        ));
+                    }
+                }
+                OperatorCallee::Builtin => {
+                    if let Some(rows) = kiln_by_lo.get(&op.op_range.lo)
+                        && let Some(r) = rows.first()
+                    {
+                        mismatches.push(format!(
+                            "walked built-in {:?} at {:?} conflicts with Kiln row naming {:?}",
+                            op.kind, op.op_range, r.referent
+                        ));
+                    }
+                }
+                OperatorCallee::Dependent => {}
+                OperatorCallee::Unknown(cause) => {
                     mismatches.push(format!(
-                        "walked operator {:?} at {:?} naming {:?} has no matching Kiln row",
-                        op.kind, op.op_range, decl
+                        "walked operator {:?} at {:?} failed closed with Unknown({cause:?})",
+                        op.kind, op.op_range
                     ));
                 }
-            }
-            OperatorCallee::Builtin => {
-                if let Some(rows) = kiln_by_lo.get(&op.op_range.lo)
-                    && let Some(r) = rows.first()
-                {
-                    mismatches.push(format!(
-                        "walked built-in {:?} at {:?} conflicts with Kiln row naming {:?}",
-                        op.kind, op.op_range, r.referent
-                    ));
+            },
+            Some(spec) => {
+                walked_spec_by_key.entry((spec, op.op_range.lo)).or_default().push(op);
+                match op.callee {
+                    OperatorCallee::Function {
+                        decl,
+                        how,
+                        using_directive,
+                        rewritten,
+                        reversed,
+                        ..
+                    } => {
+                        let hit =
+                            spec_ops_by_key.get(&(spec, op.op_range.lo)).is_some_and(|rows| {
+                                rows.iter().any(|(range, r)| {
+                                    *range == op.op_range
+                                        && r.entity == Some(decl)
+                                        && r.how == how
+                                        && r.udir == using_directive
+                                        && (r.flags & REF_REWRITTEN != 0) == rewritten
+                                        && (r.flags & REF_REVERSED != 0) == reversed
+                                })
+                            });
+                        if !hit {
+                            mismatches.push(format!(
+                                "walked spec operator {:?} at {:?} (spec={spec:?}) naming {decl:?} has no matching Kiln SpecRef row",
+                                op.kind, op.op_range
+                            ));
+                        }
+                    }
+                    OperatorCallee::Builtin => {
+                        let hit =
+                            spec_builtins_by_key.get(&(spec, op.op_range.lo)).is_some_and(|rows| {
+                                rows.iter().any(|(range, _)| *range == op.op_range)
+                            });
+                        if !hit {
+                            mismatches.push(format!(
+                                "walked spec built-in {:?} at {:?} (spec={spec:?}) has no matching Kiln SPEC_BUILTIN row",
+                                op.kind, op.op_range
+                            ));
+                        }
+                    }
+                    OperatorCallee::Dependent => {}
+                    OperatorCallee::Unknown(cause) => {
+                        mismatches.push(format!(
+                            "walked spec operator {:?} at {:?} (spec={spec:?}) failed closed with Unknown({cause:?})",
+                            op.kind, op.op_range
+                        ));
+                    }
                 }
-            }
-            OperatorCallee::Dependent => {}
-            OperatorCallee::Unknown(cause) => {
-                mismatches.push(format!(
-                    "walked operator {:?} at {:?} failed closed with Unknown({cause:?})",
-                    op.kind, op.op_range
-                ));
             }
         }
     }
@@ -238,6 +311,51 @@ fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
                 "Kiln Role::Operator row at {:?} naming {:?} was not yielded by operator_exprs",
                 r.name, r.referent
             ));
+        }
+    }
+
+    for ((spec, lo), rows) in &spec_ops_by_key {
+        for (range, r) in rows {
+            let entity = r.entity.unwrap();
+            let is_alloc = matches!(
+                ast.decls.get(entity).name().as_operator(),
+                Some(OO::New | OO::ArrayNew | OO::Delete | OO::ArrayDelete)
+            );
+            if is_alloc {
+                continue;
+            }
+            let hit = walked_spec_by_key.get(&(*spec, *lo)).is_some_and(|ops| {
+                ops.iter().any(|op| {
+                    matches!(
+                        op.callee,
+                        OperatorCallee::Function { decl, rewritten, reversed, .. }
+                            if decl == entity
+                                && op.op_range == *range
+                                && rewritten == (r.flags & REF_REWRITTEN != 0)
+                                && reversed == (r.flags & REF_REVERSED != 0)
+                    )
+                })
+            });
+            if !hit {
+                mismatches.push(format!(
+                    "Kiln SpecRef Role::Operator row at {range:?} (spec={spec:?}) naming {entity:?} was not yielded by operator_exprs"
+                ));
+            }
+        }
+    }
+    for ((spec, lo), rows) in &spec_builtins_by_key {
+        for (range, r) in rows {
+            if r.adl.is_none() {
+                continue;
+            }
+            let hit = walked_spec_by_key.get(&(*spec, *lo)).is_some_and(|ops| {
+                ops.iter().any(|op| op.callee == OperatorCallee::Builtin && op.op_range == *range)
+            });
+            if !hit {
+                mismatches.push(format!(
+                    "Kiln SpecRef SPEC_BUILTIN row at {range:?} (spec={spec:?}) was not yielded by operator_exprs"
+                ));
+            }
         }
     }
 
@@ -3317,5 +3435,706 @@ int caller(m::S s, m::E e) {
             assert!(assoc.namespaces.contains(&ns_m));
             assert!(assoc.enums.contains(&enum_e));
         }
+
+        assert!(check_walk_agrees_with_kiln(u).is_empty());
+    });
+}
+
+// ===========================================================================
+// WP-191 FR1 — MF1/MF2/MF3, SF2 (M8), SF4, reviewer probes, and adversarial
+// variants (direct + through a macro)
+// ===========================================================================
+
+#[test]
+fn wp191_phase2_using_directive_m8() {
+    // WP-191 SF2 (kills M8): Phase 2 `SpecRef` rows MUST preserve `r.udir` on
+    // instantiated templates (both member templates in a class declaring a
+    // member `operator==` and free function templates inside a namespace with
+    // `using namespace ops;`). Also covers reviewer `zz_udir` shapes (`inl`,
+    // `ool`, `Nested::n`, `lam`, `tm`).
+    let src = r"
+namespace other { struct P { int v; }; }
+namespace legacy {
+namespace ops { bool operator==(other::P, other::P) { return true; } }
+using namespace ops;
+struct Box {
+    int x;
+    bool operator==(const Box&) const { return true; }
+    bool inl(other::P a, other::P b) const { return a == b; }
+    bool ool(other::P a, other::P b) const;
+    struct Nested { bool n(other::P a, other::P b) const { return a == b; } };
+    bool lam(other::P a, other::P b) const { return [&] { return a == b; }(); }
+    template <class T> bool tm(T a, T b) const { return a == b; }
+};
+bool Box::ool(other::P a, other::P b) const { return a == b; }
+template <class T> bool free_tm(T a, T b) { return a == b; }
+bool use_member = Box{}.tm(other::P{}, other::P{});
+bool use_free = free_tm(other::P{}, other::P{});
+}
+";
+    with_unit("wp191_phase2_using_directive_m8", src, |u| {
+        let ns_ops = find_ns(u, "ops");
+        let ns_other = find_ns(u, "other");
+        let rec_p = find_decl(u, DeclKind::CXXRecord, "P");
+
+        assert!(
+            check_walk_agrees_with_kiln(u).is_empty(),
+            "walk mismatches: {:?}",
+            check_walk_agrees_with_kiln(u)
+        );
+
+        let walked = operator_exprs(u);
+        let phase2_eqs: Vec<_> = walked
+            .iter()
+            .filter(|o| o.spec.is_some() && span_text(u, src, o.op_range) == "==")
+            .collect();
+        assert_eq!(
+            phase2_eqs.len(),
+            2,
+            "expected 2 Phase 2 `==` ops (`Box::tm` and `free_tm`), got: {phase2_eqs:#?}"
+        );
+        for op in &phase2_eqs {
+            match op.callee {
+                OperatorCallee::Function { how, using_directive, found_in, .. } => {
+                    assert_eq!(how, Lookup::Unqualified);
+                    assert_eq!(found_in, FoundScope::Namespace(ns_ops));
+                    let udir = using_directive
+                        .expect("Phase 2 `SpecRef` must preserve using_directive (kills M8)");
+                    assert_eq!(
+                        u.ast().using_target(udir).map(|t| u.ast().primary_context(t)),
+                        Some(ns_ops),
+                        "using_directive must target `legacy::ops`"
+                    );
+                }
+                other => panic!("expected Function with udir, got {other:?}"),
+            }
+            let assoc = op.assoc.as_known().expect("known assoc for P == P");
+            assert!(assoc.namespaces.contains(&ns_other));
+            assert!(assoc.classes.contains(&rec_p));
+        }
+
+        // Phase 1 `==` ops (`inl`, `ool`, `Nested::n`, `lam`) all report udir too.
+        let phase1_eqs: Vec<_> = walked
+            .iter()
+            .filter(|o| {
+                o.spec.is_none()
+                    && span_text(u, src, o.op_range) == "=="
+                    && matches!(o.callee, OperatorCallee::Function { .. })
+            })
+            .collect();
+        assert_eq!(phase1_eqs.len(), 4);
+        for op in phase1_eqs {
+            let OperatorCallee::Function { using_directive, .. } = op.callee else {
+                unreachable!();
+            };
+            let udir = using_directive.expect("Phase 1 `==` must carry udir");
+            assert_eq!(
+                u.ast().using_target(udir).map(|t| u.ast().primary_context(t)),
+                Some(ns_ops)
+            );
+        }
+    });
+}
+
+#[test]
+fn wp191_fr1_folds_fail_closed_direct_and_macro() {
+    // WP-191 MF1 & MF2 + adversarial variants:
+    // - Unary right fold `(x + ...)` and unary left fold `(... + x)`
+    // - Binary right fold `(x + ... + init)` and binary left fold `(init + ... + x)`
+    // - Both class operators (`lib::A`) and built-in enum operators (`app::U`)
+    // - 1-element unary fold (`t_ur(lib::A{})`)
+    // - Every fold shape BOTH direct AND through a macro
+    //
+    // In EVERY case:
+    // - MUST NOT panic in debug builds (MF1).
+    // - MUST NEVER synthesize a walk-only `Builtin` or `Known` fact for fold
+    //   inner combinations without a Kiln row (MF2): every Phase 2 fold entry
+    //   fails closed with `OperatorCallee::Unknown(...)` and
+    //   `AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement)`.
+    let src = r"
+namespace lib {
+struct A { int v; };
+A operator+(A x, A y) { return {x.v + y.v}; }
+}
+namespace app {
+enum U { u1 = 1, u2 = 2 };
+#define UNARY_R(x) ((x) + ...)
+#define UNARY_L(x) (... + (x))
+#define BINARY_R(x, init) ((x) + ... + (init))
+#define BINARY_L(init, x) ((init) + ... + (x))
+
+template <class... T> auto f_ur(T... x) { return (x + ...); }
+template <class... T> auto f_ul(T... x) { return (... + x); }
+template <class I, class... T> auto f_br(I init, T... x) { return (x + ... + init); }
+template <class I, class... T> auto f_bl(I init, T... x) { return (init + ... + x); }
+
+template <class... T> auto m_ur(T... x) { return UNARY_R(x); }
+template <class... T> auto m_ul(T... x) { return UNARY_L(x); }
+template <class I, class... T> auto m_br(I init, T... x) { return BINARY_R(x, init); }
+template <class I, class... T> auto m_bl(I init, T... x) { return BINARY_L(init, x); }
+
+// Class operator instantiations (direct + macro + 1-element).
+lib::A c_ur = f_ur(lib::A{1}, lib::A{2}, lib::A{3});
+lib::A c_ul = f_ul(lib::A{1}, lib::A{2}, lib::A{3});
+lib::A c_br = f_br(lib::A{0}, lib::A{1}, lib::A{2});
+lib::A c_bl = f_bl(lib::A{0}, lib::A{1}, lib::A{2});
+lib::A c_one = f_ur(lib::A{7});
+
+lib::A mc_ur = m_ur(lib::A{1}, lib::A{2}, lib::A{3});
+lib::A mc_ul = m_ul(lib::A{1}, lib::A{2}, lib::A{3});
+lib::A mc_br = m_br(lib::A{0}, lib::A{1}, lib::A{2});
+lib::A mc_bl = m_bl(lib::A{0}, lib::A{1}, lib::A{2});
+
+// Built-in enum operator instantiations (direct + macro).
+int e_ur = f_ur(u1, u2, u1);
+int e_ul = f_ul(u1, u2, u1);
+int e_br = f_br(u1, u2, u1);
+int e_bl = f_bl(u1, u2, u1);
+
+int me_ur = m_ur(u1, u2, u1);
+int me_ul = m_ul(u1, u2, u1);
+int me_br = m_br(u1, u2, u1);
+int me_bl = m_bl(u1, u2, u1);
+}
+";
+    with_unit("wp191_fr1_folds_fail_closed_direct_and_macro", src, |u| {
+        let walked = operator_exprs(u);
+        let pattern_folds: Vec<_> =
+            walked.iter().filter(|o| o.spec.is_none() && o.kind == OperatorKind::Fold).collect();
+        assert_eq!(
+            pattern_folds.len(),
+            8,
+            "expected 8 dependent fold patterns (4 direct + 4 macro)"
+        );
+
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        assert!(
+            !inst_ops.is_empty(),
+            "expected Phase 2 fail-closed entries for instantiated folds"
+        );
+        // Every single Phase 2 fold entry MUST fail closed (never Builtin,
+        // never Function, never Known assoc).
+        let mut no_row_count = 0usize;
+        let mut unwalked_spec_count = 0usize;
+        for op in &inst_ops {
+            match op.callee {
+                OperatorCallee::Unknown(cause) if cause == CAUSE_NO_KILN_ROW => no_row_count += 1,
+                OperatorCallee::Unknown(cause) if cause == CAUSE_UNWALKED_SPEC_ROW => {
+                    unwalked_spec_count += 1;
+                }
+                other => panic!(
+                    "fold instantiation must fail closed with Unknown, NEVER {other:?} (op={op:#?})"
+                ),
+            }
+            assert_eq!(
+                op.assoc,
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                "fold instantiation must NOT synthesize Known assoc (MF2): {op:#?}"
+            );
+        }
+        // 16 multi-element instantiations (8 class + 8 enum) each have 2 inner
+        // combinations at `...` -> 32 `CAUSE_NO_KILN_ROW` entries.
+        assert_eq!(
+            no_row_count, 32,
+            "expected 32 inner-combination Unknown(no-kiln-row) entries across 16 folds"
+        );
+        // And every unmatched `+` SpecRef across those 16 folds fails closed
+        // with `CAUSE_UNWALKED_SPEC_ROW` (binary folds have 2 `+` tokens!).
+        assert!(
+            unwalked_spec_count >= 16,
+            "expected unmatched `+` SpecRef entries to fail closed, got {unwalked_spec_count}"
+        );
+    });
+}
+
+#[test]
+fn wp191_fr1_nsdmi_nested_class_templates_direct_and_macro() {
+    // WP-191 MF1 shape (b) + adversarial variant: NSDMIs in class templates
+    // and nested class templates, both direct and through a macro.
+    let src = r"
+namespace lib {
+struct A { int v; };
+bool operator==(A, A) { return true; }
+}
+#define NSDMI_EQ(x, y) ((x) == (y))
+template <class T>
+struct Outer {
+    T oa{};
+    bool oc = (oa == oa);
+    bool om = NSDMI_EQ(oa, oa);
+    template <class U>
+    struct Inner {
+        T a{};
+        U b{};
+        bool c = (a == b);
+        bool m = NSDMI_EQ(a, b);
+    };
+};
+Outer<lib::A> o1;
+Outer<lib::A>::Inner<lib::A> i1;
+";
+    with_unit("wp191_fr1_nsdmi_nested_class_templates_direct_and_macro", src, |u| {
+        let ns_lib = find_ns(u, "lib");
+        let rec_a = find_decl(u, DeclKind::CXXRecord, "A");
+
+        assert!(
+            check_walk_agrees_with_kiln(u).is_empty(),
+            "walk mismatches: {:?}",
+            check_walk_agrees_with_kiln(u)
+        );
+
+        let walked = operator_exprs(u);
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        assert_eq!(
+            inst_ops.len(),
+            4,
+            "expected 4 instantiated NSDMI `==` ops (Outer direct+macro, Inner direct+macro), got: {inst_ops:#?}"
+        );
+        for op in &inst_ops {
+            let spec_decl = op.spec.unwrap();
+            assert_eq!(
+                u.ast().decls.get(spec_decl).kind(),
+                DeclKind::Field,
+                "NSDMI SpecRef is keyed on Field"
+            );
+            assert!(matches!(op.callee, OperatorCallee::Function { how: Lookup::Adl, .. }));
+            let assoc = op.assoc.as_known().expect("known assoc for NSDMI A == A");
+            assert!(assoc.namespaces.contains(&ns_lib));
+            assert!(assoc.classes.contains(&rec_a));
+        }
+    });
+}
+
+#[test]
+fn wp191_fr1_default_args_in_templates_direct_and_macro() {
+    // Adversarial variant: default arguments in free & member templates, both
+    // direct and through a macro.
+    let src = r"
+namespace lib {
+struct A { int v; };
+bool operator==(A, A) { return true; }
+}
+#define DARG_EQ(T) (T{} == T{})
+template <class T>
+bool fn_darg(T a, bool b = (T{} == T{}), bool m = DARG_EQ(T)) {
+    return b && m;
+}
+template <class T>
+struct Box {
+    bool mem_darg(T a, bool b = (T{} == T{}), bool m = DARG_EQ(T)) const {
+        return b && m;
+    }
+};
+bool r1 = fn_darg(lib::A{});
+bool r2 = Box<lib::A>{}.mem_darg(lib::A{});
+";
+    with_unit("wp191_fr1_default_args_in_templates_direct_and_macro", src, |u| {
+        let ns_lib = find_ns(u, "lib");
+        let rec_a = find_decl(u, DeclKind::CXXRecord, "A");
+
+        assert!(
+            check_walk_agrees_with_kiln(u).is_empty(),
+            "walk mismatches: {:?}",
+            check_walk_agrees_with_kiln(u)
+        );
+
+        let walked = operator_exprs(u);
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        assert_eq!(
+            inst_ops.len(),
+            4,
+            "expected 4 instantiated default-arg `==` ops (fn + mem, direct + macro), got: {inst_ops:#?}"
+        );
+        for op in &inst_ops {
+            assert!(matches!(op.callee, OperatorCallee::Function { how: Lookup::Adl, .. }));
+            let assoc = op.assoc.as_known().expect("known assoc");
+            assert!(assoc.namespaces.contains(&ns_lib));
+            assert!(assoc.classes.contains(&rec_a));
+        }
+    });
+}
+
+#[test]
+fn wp191_fr1_lambdas_in_templates_direct_and_macro() {
+    // WP-191 MF1 shape (c) + adversarial variant: lambdas in function
+    // templates and member templates, both direct and through a macro.
+    let src = r"
+namespace lib {
+struct A { int v; };
+bool operator==(A, A) { return true; }
+}
+#define LAM_EQ(x, y) ([&] { return (x) == (y); }())
+template <class T>
+bool fn_lam(T a) {
+    bool d = [&] { return a == a; }();
+    bool m = LAM_EQ(a, a);
+    return d && m;
+}
+template <class T>
+struct Outer {
+    template <class U>
+    bool mem_lam(T t, U u) const {
+        bool d = [&] { return t == u; }();
+        bool m = LAM_EQ(t, u);
+        return d && m;
+    }
+};
+bool r1 = fn_lam(lib::A{});
+bool r2 = Outer<lib::A>{}.mem_lam(lib::A{}, lib::A{});
+";
+    with_unit("wp191_fr1_lambdas_in_templates_direct_and_macro", src, |u| {
+        let ns_lib = find_ns(u, "lib");
+        let rec_a = find_decl(u, DeclKind::CXXRecord, "A");
+
+        assert!(
+            check_walk_agrees_with_kiln(u).is_empty(),
+            "walk mismatches: {:?}",
+            check_walk_agrees_with_kiln(u)
+        );
+
+        let walked = operator_exprs(u);
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        let eq_ops: Vec<_> = inst_ops.iter().filter(|o| o.kind == OperatorKind::Binary).collect();
+        let call_ops: Vec<_> = inst_ops.iter().filter(|o| o.kind == OperatorKind::Call).collect();
+        assert_eq!(
+            eq_ops.len(),
+            4,
+            "expected 4 instantiated `==` inside lambdas, got: {eq_ops:#?}"
+        );
+        assert_eq!(
+            call_ops.len(),
+            4,
+            "expected 4 instantiated lambda `()` calls, got: {call_ops:#?}"
+        );
+        for op in &eq_ops {
+            assert!(matches!(op.callee, OperatorCallee::Function { how: Lookup::Adl, .. }));
+            let assoc = op.assoc.as_known().expect("known assoc");
+            assert!(assoc.namespaces.contains(&ns_lib));
+            assert!(assoc.classes.contains(&rec_a));
+        }
+        for op in &call_ops {
+            assert!(matches!(op.callee, OperatorCallee::Function { how: Lookup::Member, .. }));
+        }
+    });
+}
+
+#[test]
+fn wp191_fr1_generic_lambdas_two_types_direct_and_macro() {
+    // WP-191 MF3 + adversarial variant: generic lambdas called twice with
+    // different types (class ADL operator AND built-in enum operator), both
+    // direct and through a macro, and also nested inside a member template.
+    let src = r"
+namespace lib {
+struct A { int v; };
+A operator+(A x, A y) { return {x.v + y.v}; }
+enum E { e1 = 1, e2 = 2 };
+}
+#define MAKE_GLAM() ([](auto x, auto y) { return x + y; })
+#define CALL_GLAM(g, x, y) ((g)((x), (y)))
+
+auto g_direct = [](auto x, auto y) { return x + y; };
+auto g_macro = MAKE_GLAM();
+
+lib::A a1 = g_direct(lib::A{1}, lib::A{2});
+int e1 = g_direct(lib::e1, lib::e2);
+
+lib::A a2 = CALL_GLAM(g_macro, lib::A{3}, lib::A{4});
+int e2 = CALL_GLAM(g_macro, lib::e1, lib::e2);
+
+template <class T>
+struct Holder {
+    template <class U>
+    auto run(T t, U u) const {
+        auto inner = [](auto p, auto q) { return p + q; };
+        return inner(t, u);
+    }
+};
+lib::A a3 = Holder<lib::A>{}.run(lib::A{5}, lib::A{6});
+int e3 = Holder<lib::E>{}.run(lib::e1, lib::e2);
+";
+    with_unit("wp191_fr1_generic_lambdas_two_types_direct_and_macro", src, |u| {
+        let ns_lib = find_ns(u, "lib");
+        let rec_a = find_decl(u, DeclKind::CXXRecord, "A");
+        let enum_e = find_decl(u, DeclKind::Enum, "E");
+
+        assert!(
+            check_walk_agrees_with_kiln(u).is_empty(),
+            "walk mismatches: {:?}",
+            check_walk_agrees_with_kiln(u)
+        );
+
+        let walked = operator_exprs(u);
+        let inst_plus: Vec<_> = walked
+            .iter()
+            .filter(|o| {
+                o.spec.is_some()
+                    && o.kind == OperatorKind::Binary
+                    && o.callee != OperatorCallee::Dependent
+            })
+            .collect();
+        // 3 generic lambdas (g_direct, g_macro, Holder::run's inner) x 2 types
+        // (lib::A, lib::E) = 6 resolved instantiated `+` operations.
+        assert_eq!(
+            inst_plus.len(),
+            6,
+            "expected 6 generic-lambda instantiated `+` ops (3 lambdas x 2 types), got: {inst_plus:#?}"
+        );
+        // Plus the 2 still-dependent patterns of `Holder::run`'s inner generic
+        // lambda instantiated inside `Holder<lib::A>::run` and `Holder<lib::E>::run`.
+        let nested_dep_plus = walked
+            .iter()
+            .filter(|o| {
+                o.spec.is_some()
+                    && o.kind == OperatorKind::Binary
+                    && o.callee == OperatorCallee::Dependent
+            })
+            .count();
+        assert_eq!(nested_dep_plus, 2);
+        let fn_plus: Vec<_> = inst_plus
+            .iter()
+            .filter(|o| matches!(o.callee, OperatorCallee::Function { how: Lookup::Adl, .. }))
+            .collect();
+        let bi_plus: Vec<_> =
+            inst_plus.iter().filter(|o| o.callee == OperatorCallee::Builtin).collect();
+        assert_eq!(fn_plus.len(), 3, "3 lib::A instantiations resolve via ADL");
+        assert_eq!(bi_plus.len(), 3, "3 lib::E instantiations resolve to Builtin");
+        for op in fn_plus {
+            let assoc = op.assoc.as_known().expect("known assoc for A + A");
+            assert!(assoc.namespaces.contains(&ns_lib));
+            assert!(assoc.classes.contains(&rec_a));
+        }
+        for op in bi_plus {
+            let assoc = op.assoc.as_known().expect("known assoc for E + E");
+            assert!(assoc.namespaces.contains(&ns_lib));
+            assert!(assoc.enums.contains(&enum_e));
+        }
+    });
+}
+
+#[test]
+fn wp191_fr1_variable_templates_direct_and_macro() {
+    // Adversarial variant: variable templates (class ADL & enum built-in) and
+    // static data member templates, both direct and through a macro.
+    let src = r"
+namespace lib {
+struct A { int v; };
+bool operator==(A, A) { return true; }
+enum E { e1 = 1 };
+}
+#define VT_EQ(T) (T{} == T{})
+template <class T> bool vt_direct = (T{} == T{});
+template <class T> bool vt_macro = VT_EQ(T);
+template <class T> struct Box {
+    static inline bool sdm_direct = (T{} == T{});
+    static inline bool sdm_macro = VT_EQ(T);
+};
+bool b1 = vt_direct<lib::A>;
+bool b2 = vt_direct<lib::E>;
+bool b3 = vt_macro<lib::A>;
+bool b4 = vt_macro<lib::E>;
+bool b5 = Box<lib::A>::sdm_direct;
+bool b6 = Box<lib::A>::sdm_macro;
+";
+    with_unit("wp191_fr1_variable_templates_direct_and_macro", src, |u| {
+        assert!(
+            check_walk_agrees_with_kiln(u).is_empty(),
+            "walk mismatches: {:?}",
+            check_walk_agrees_with_kiln(u)
+        );
+        let walked = operator_exprs(u);
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        assert_eq!(
+            inst_ops.len(),
+            6,
+            "expected 6 instantiated variable-template/SDM `==` ops, got: {inst_ops:#?}"
+        );
+        assert_eq!(
+            inst_ops
+                .iter()
+                .filter(|o| matches!(o.callee, OperatorCallee::Function { how: Lookup::Adl, .. }))
+                .count(),
+            4
+        );
+        assert_eq!(inst_ops.iter().filter(|o| o.callee == OperatorCallee::Builtin).count(), 2);
+    });
+}
+
+#[test]
+fn wp191_fr1_requires_clauses_direct_and_macro() {
+    // Adversarial variant + SF4: `requires`-clauses and `concept` satisfaction
+    // checks, both direct and through a macro. Kiln records `SpecRef` rows for
+    // constraint satisfaction checks without creating a walked specialization
+    // AST body; SF4 MUST fail closed (`CAUSE_UNWALKED_SPEC_ROW`), never
+    // silently drop them, and MUST NOT panic.
+    let src = r"
+namespace lib {
+struct A { int v; };
+constexpr bool operator==(A, A) { return true; }
+}
+#define REQ_EQ(T) (T{} == T{})
+template <class T>
+concept HasEqDirect = requires(T a, T b) { a == b; };
+template <class T>
+concept HasEqMacro = requires(T a) { REQ_EQ(T); };
+
+template <class T>
+    requires (T{} == T{})
+int req_direct(T) { return 1; }
+
+template <class T>
+    requires REQ_EQ(T)
+int req_macro(T) { return 2; }
+
+static_assert(HasEqDirect<lib::A>);
+static_assert(HasEqMacro<lib::A>);
+int r1 = req_direct(lib::A{});
+int r2 = req_macro(lib::A{});
+";
+    with_unit("wp191_fr1_requires_clauses_direct_and_macro", src, |u| {
+        let walked = operator_exprs(u);
+        // Pattern dependent `==` expressions in concepts and requires-clauses
+        // are walked in Phase 1.
+        let pattern_ops: Vec<_> = walked
+            .iter()
+            .filter(|o| o.spec.is_none() && o.callee == OperatorCallee::Dependent)
+            .collect();
+        assert_eq!(
+            pattern_ops.len(),
+            4,
+            "expected 4 dependent pattern `==` ops (2 concepts + 2 requires-clauses), got: {pattern_ops:#?}"
+        );
+
+        // Every instantiated constraint satisfaction check's `SpecRef` is caught
+        // fail-closed by SF4 (`CAUSE_UNWALKED_SPEC_ROW`), never silently dropped!
+        let unwalked: Vec<_> = walked
+            .iter()
+            .filter(|o| {
+                o.spec.is_some() && o.callee == OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW)
+            })
+            .collect();
+        assert!(
+            unwalked.len() >= 4,
+            "expected >=4 SF4 fail-closed entries for concept/requires checks (kills SF4 mutant), got: {unwalked:#?}"
+        );
+        for op in unwalked {
+            assert_eq!(op.expr, None);
+            assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement));
+        }
+    });
+}
+
+#[test]
+fn wp191_fr1_decltype_in_instantiations_direct_and_macro() {
+    // Adversarial variant: `decltype` in instantiations (trailing return type,
+    // local alias inside template body, and alias template), both direct and
+    // through a macro. No panics; every SpecRef is either matched accurately or
+    // caught fail-closed by SF4.
+    let src = r"
+namespace lib {
+struct A { int v; };
+A operator+(A x, A y) { return {x.v + y.v}; }
+}
+#define DT_ADD(x, y) decltype((x) + (y))
+
+template <class T>
+auto dt_ret_direct(T a) -> decltype(a + a) {
+    using R = decltype(a + a);
+    return R{a.v};
+}
+template <class T>
+auto dt_ret_macro(T a) -> DT_ADD(a, a) {
+    using R = DT_ADD(a, a);
+    return R{a.v};
+}
+template <class T>
+using DtAliasDirect = decltype(T{} + T{});
+template <class T>
+using DtAliasMacro = DT_ADD(T{}, T{});
+
+lib::A r1 = dt_ret_direct(lib::A{1});
+lib::A r2 = dt_ret_macro(lib::A{2});
+DtAliasDirect<lib::A> r3{3};
+DtAliasMacro<lib::A> r4{4};
+";
+    with_unit("wp191_fr1_decltype_in_instantiations_direct_and_macro", src, |u| {
+        let ns_lib = find_ns(u, "lib");
+        let rec_a = find_decl(u, DeclKind::CXXRecord, "A");
+        let walked = operator_exprs(u);
+
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        assert!(!inst_ops.is_empty(), "expected Phase 2 entries for decltype instantiations");
+        // Every Kiln `SpecRef` operator row in this TU must be accounted for
+        // either as a matched `Function` (for walked trailing return / local
+        // alias `decltype`) or as `Unknown(CAUSE_UNWALKED_SPEC_ROW)` (for alias
+        // templates which have no specialization AST decl).
+        let mut fn_count = 0usize;
+        let mut unwalked_count = 0usize;
+        for op in &inst_ops {
+            match op.callee {
+                OperatorCallee::Function { how: Lookup::Adl, .. } => {
+                    fn_count += 1;
+                    let assoc = op.assoc.as_known().expect("known assoc for A + A");
+                    assert!(assoc.namespaces.contains(&ns_lib));
+                    assert!(assoc.classes.contains(&rec_a));
+                }
+                OperatorCallee::Unknown(cause) if cause == CAUSE_UNWALKED_SPEC_ROW => {
+                    unwalked_count += 1;
+                    assert_eq!(
+                        op.assoc,
+                        AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement)
+                    );
+                }
+                other => panic!("unexpected callee in decltype instantiation: {other:?}"),
+            }
+        }
+        assert!(fn_count >= 2, "expected walked decltype Function ops, got {fn_count}");
+        assert!(
+            unwalked_count >= 2,
+            "expected alias-template decltype SpecRefs caught fail-closed by SF4, got {unwalked_count}"
+        );
+    });
+}
+
+#[test]
+fn wp191_fr1_reviewer_probes_all_shapes() {
+    // All 12 non-fold shapes from `origin/review-probes/wp191:probes/zz_191.rs`
+    // in one translation unit: NSDMI, lambda in function template, generic
+    // lambda, static data member, variable template, default argument, member
+    // template, local class in template, rewritten `!=`, explicit
+    // instantiation, built-in enum instantiation, and constructor initializer.
+    // Zero panics, zero `Unknown`s, and full `SpecRef` agreement!
+    let src = r"
+namespace lib { struct A { int v; }; bool operator==(A, A) { return true; } enum E { e1 }; }
+template <class T> struct W { T a{}; bool c = (a == a); };
+W<lib::A> w1;
+template <class T> bool lam(T a) { return [&] { return a == a; }(); }
+bool l1 = lam(lib::A{});
+auto g = [](auto x) { return x == x; };
+bool g1 = g(lib::A{});
+template <class T> struct V { static inline bool b = T{} == T{}; };
+bool v1 = V<lib::A>::b;
+template <class T> bool vt = T{} == T{};
+bool vt1 = vt<lib::A>;
+template <class T> bool d(T a, bool b = T{} == T{}) { return b; }
+bool d1 = d(lib::A{});
+template <class T> struct O { template <class U> bool m(T t, U u) { return t == u; } };
+bool o1 = O<lib::A>{}.m(lib::A{}, lib::A{});
+template <class T> bool lc(T t) { struct L { static bool k(T a) { return a == a; } }; return L::k(t); }
+bool lc1 = lc(lib::A{});
+template <class T> bool rw(T a, T b) { return a != b; }
+bool rw1 = rw(lib::A{}, lib::A{});
+template <class T> bool ei(T a) { return a == a; }
+template bool ei<lib::A>(lib::A);
+template <class T> bool en(T a) { return a == a; }
+bool en1 = en(lib::e1);
+template <class T> struct CI { bool c; CI(T a) : c(a == a) {} };
+CI<lib::A> ci1{lib::A{}};
+";
+    with_unit("wp191_fr1_reviewer_probes_all_shapes", src, |u| {
+        let mismatches = check_walk_agrees_with_kiln(u);
+        assert!(
+            mismatches.is_empty(),
+            "all 12 reviewer shapes must agree with Kiln (including SpecRefs), got: {mismatches:#?}"
+        );
     });
 }

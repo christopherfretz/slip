@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kiln_driver::args::Args;
-use kiln_driver::front_end::{
-    Content, FrontEnd, FrontEndError, FrontEndOptions, run_front_end, std_config as kiln_std_config,
-};
+use kiln_driver::front_end::{Content, FrontEnd, FrontEndError, FrontEndOptions, run_front_end};
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
 use slip_model::{Counter, Digest, FileRef, Observer, Outcome, Phase, Shard, Status};
@@ -63,25 +61,6 @@ pub struct ParseOptions<'a> {
     /// digest from these bytes; [`Unit::overlaid`] says which buffers are
     /// the overlay's.
     pub overlay: &'a [(&'a [u8], Arc<[u8]>)],
-}
-
-/// Probes Kiln's standard configuration for `-std=<std>` (Kiln WP-3699,
-/// `kiln_driver::front_end::std_config`). Any [`FrontEndError`] or driver
-/// error is returned as an input error (`Err(String)`) naming `-std=<std>`,
-/// never a panic.
-pub fn check_std_config(std: &str, working_directory: Option<&Path>) -> Result<(), String> {
-    let mut fe = FrontEndOptions::default();
-    fe.working_directory = working_directory.map(Path::to_path_buf);
-    let report =
-        kiln_std_config(std, &fe).map_err(|e| format!("configuration `-std={std}` failed: {e}"))?;
-    if report.value.is_none() || report.errors > 0 {
-        let detail = report
-            .first_error
-            .as_ref()
-            .map_or_else(|| format!("{} driver error(s)", report.errors), |e| e.message.clone());
-        return Err(format!("configuration `-std={std}` rejected: {detail}"));
-    }
-    Ok(())
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -1214,32 +1193,6 @@ mod tests {
             "expected unsupported version refusal, got {:?}",
             bad.outcome
         );
-    }
-
-    // WP-191 item 2 (Kiln WP-3699): `kiln_driver::front_end::std_config`
-    // returns `Result<FrontEndReport<JobConfig>, FrontEndError>`. An `Err`
-    // (such as a non-existent working directory) or an unknown standard must
-    // surface as an input error naming the configuration, never a panic.
-    #[test]
-    fn wp191_std_config_err_is_input_error() {
-        let base = test_dir("std-config-err");
-        let missing = base.join("does-not-exist");
-        let err = super::check_std_config("c++20", Some(&missing))
-            .expect_err("non-existent working directory must be an input error");
-        assert!(
-            err.contains("-std=c++20"),
-            "error must name the configuration `-std=c++20`, got: {err}"
-        );
-
-        let bad_std = super::check_std_config("c++999", Some(&base))
-            .expect_err("unknown standard must be an input error");
-        assert!(
-            bad_std.contains("-std=c++999"),
-            "error must name the configuration `-std=c++999`, got: {bad_std}"
-        );
-
-        super::check_std_config("c++20", Some(&base))
-            .expect("valid configuration and working directory must succeed");
     }
 
     // WP-148 item 2 (F9): modifying an included header on disk between the
