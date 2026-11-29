@@ -118,7 +118,7 @@ pub fn extract_facts_from_digest(
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
-    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
@@ -474,14 +474,16 @@ pub(super) fn friend_ties(
 /// the function's unit must have one disposition in every observer: the tie is emitted
 /// whatever the declaration order (block first, or after a namespace-scope declaration),
 /// and the entity is recorded at the function's unit's spans, as a friend is at its class
-/// (`spec/migrate.md` §2.2, kind 3; `09` §5.3).
+/// (`spec/migrate.md` §2.2, kind 3; `09` §5.3). A lambda's body is written by the
+/// closure's owner (a namespace-scope variable initialised by it, a function whose default
+/// argument it is); a closure owned by no declaration fails the extract closed.
 pub(super) fn block_scope_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     out: &mut FriendTies,
-) {
+) -> Result<(), String> {
     let ast = unit.ast();
     let sm = unit.sm();
     for d in ast.decls.ids() {
@@ -494,7 +496,27 @@ pub(super) fn block_scope_ties(
         if !ns_cache.under_from(ast, target) {
             continue;
         }
-        let writer = namespace_scope_unit(ast, keys, function);
+        let mut writer = namespace_scope_unit(ast, keys, function);
+        // A lambda at namespace scope (a variable's initializer, a default argument): its
+        // closure is no unit; the declaration its text is part of is (`Ast::closure_owner`).
+        for _ in 0..64 {
+            let Some(owner) = ast.closure_owner(writer) else { break };
+            if matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::Namespace
+                    | DeclKind::TranslationUnit
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            ) {
+                let name = slip_digest::display_name(ast, target);
+                return Err(format!(
+                    "unit_unknown: {name} under --from is declared at block scope in a lambda \
+                     owned by no declaration, so no unit carries its text and it cannot be \
+                     requalified (`spec/migrate.md` §2.2, kind 3)"
+                ));
+            }
+            writer = namespace_scope_unit(ast, keys, owner);
+        }
         if writer == target || !ns_cache.under_from(ast, writer) {
             continue;
         }
@@ -507,6 +529,7 @@ pub(super) fn block_scope_ties(
         out.by_class.entry(wk).or_default().insert(tk);
         out.links.insert((tk, wk, file));
     }
+    Ok(())
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
@@ -580,6 +603,13 @@ pub(super) fn unit_key(
 /// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
 pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
     let mut cur = keys.entity(d);
+    // MF-H1 (FR8): an entity first declared at block scope (`extern int x;`, `int h();`
+    // in a function body) is a member of the innermost enclosing namespace, its own unit
+    // in every observer whatever the declaration order; its tie to the function it is
+    // declared in is [`block_scope_ties`].
+    if is_block_scope_namespace_member(ast, cur) {
+        return cur;
+    }
     for _ in 0..256 {
         let Some(parent) = ast.decls.get(cur).ctx() else {
             return canonical_unit_entity(ast, keys, cur);

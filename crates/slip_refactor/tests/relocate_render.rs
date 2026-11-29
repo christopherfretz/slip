@@ -2753,9 +2753,9 @@ fn render_sfg1_linkage_blocks_in_the_root() {
 
 /// SF-G2: an owned header included inside a read-only file's `namespace legacy` writes
 /// `legacy::Y` in an owned file, inside no opening of an owned file: the extract's
-/// completeness check fails closed (`unit_unknown`). A block-scope `extern` declaration
-/// is no unit of its own (`is_unit == false`; its unit is the function): `legacy::x`,
-/// declared only, keeps its unit `g` (S2) with it.
+/// completeness check fails closed (`unit_unknown`). A block-scope `extern` declaration's
+/// entity is its own unit, tied to its function (FR8, MF-H1): `legacy::x`, declared only
+/// (S2), keeps `g` (S7) with it.
 #[test]
 #[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_sfg2_completeness_fails_closed() {
@@ -2786,7 +2786,14 @@ fn render_sfg2_completeness_fails_closed() {
         &one("a.cpp"),
         "",
     );
-    assert_eq!(r.reasons("legacy::g"), [StayReason::S2DeclaredOnly], "{}", r.summary());
+    // FR8 (MF-H1): `x` is its own unit, declared only (S2), and tied to `g` (S7).
+    assert_eq!(
+        r.out.stay_set.get(&key_either(&r, "legacy::x")),
+        Some(&[StayReason::S2DeclaredOnly][..]),
+        "{}",
+        r.summary()
+    );
+    assert_eq!(r.reasons("legacy::g"), [StayReason::S7Primary], "{}", r.summary());
     assert!(!r.stays("legacy::Y"), "{}", r.summary());
 }
 
@@ -2989,8 +2996,8 @@ fn render_sfh3_block_first_names() {
         link(tag, &r, &A4_MAINS);
     }
     // Only `g.cpp` and `m.cpp` observed: `x` and `h` are seen at block scope only, so no
-    // observed name of theirs is qualified. Declared only, both pairs stay (S2 on the
-    // functions); the policy names the entity itself (S3).
+    // observed name of theirs is qualified. Declared only, both pairs stay (S2, and S7 on
+    // the functions); the policy names the entity itself (S3).
     let obs: [(&str, &[&str]); 2] = [("g.cpp", &[]), ("m.cpp", &[])];
     for (tag, pol, name) in [
         ("sfh3_a4_g_only_stay_x", "stay legacy::x\n", "legacy::x"),
@@ -2999,7 +3006,7 @@ fn render_sfh3_block_first_names() {
         let r = run(tag, &a4_files(false), &obs, pol);
         let s = r.summary();
         let reasons = r.out.stay_set.get(&key_either(&r, name)).map(<[StayReason]>::to_vec);
-        assert_eq!(reasons, Some(vec![StayReason::S3Policy]), "{tag}: {s}");
+        assert!(reasons.is_some_and(|v| v.contains(&StayReason::S3Policy)), "{tag}: {s}");
         assert!(r.stays("legacy::g") && r.stays("legacy::h2"), "{tag}: {s}");
     }
     let files = [
@@ -3018,4 +3025,184 @@ fn render_sfh3_block_first_names() {
     assert!(r.stays("legacy::g2") && stays_either(&r, "legacy::hh"), "{}", r.summary());
     assert!(!r.stays("legacy::Y") && !r.stays("legacy::Z"), "{}", r.summary());
     link("sfh3_blockfn_stay_hh", &r, &["a.cpp"]);
+}
+
+/// MF-H1 variants: a block `extern` variable and a block function declaration `aa`
+/// (whose block-first name `aa` sorts before `legacy::aa`) written in `legacy::u`:
+/// {block first, namespace-scope first, only in a header's inline function, in a lambda
+/// body, in a function template, through a macro} × {stay the user, stay the target, no
+/// policy} × {target defined in another TU, in the same TU}. The pair has one disposition
+/// and the pre and the post image link.
+#[test]
+fn render_mfh1_variants() {
+    for (kn, decl, use_, def) in [
+        ("var", "extern int aa;", "aa", "int aa = 1;"),
+        ("fn", "int aa();", "aa()", "int aa() { return 2; }"),
+    ] {
+        for pos in ["block", "nsfirst", "header", "lambda", "template", "macro"] {
+            for (tn, other_tu) in [("other", true), ("same", false)] {
+                for (pn, pol) in [
+                    ("none", ""),
+                    ("stay_user", "stay legacy::u\n"),
+                    ("stay_aa", "stay legacy::aa\n"),
+                ] {
+                    mfh1_variant(
+                        &format!("mfh1_{kn}_{pos}_{tn}_{pn}"),
+                        decl,
+                        use_,
+                        def,
+                        pos,
+                        other_tu,
+                        pn,
+                        pol,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "one variant of the matrix")]
+fn mfh1_variant(
+    tag: &str,
+    decl: &str,
+    use_: &str,
+    def: &str,
+    pos: &str,
+    other_tu: bool,
+    pn: &str,
+    pol: &str,
+) {
+    let call = if pos == "template" { "$(legacy::u)<int>()" } else { "$(legacy::u)()" };
+    let body = match pos {
+        "lambda" => format!("{{ return [] {{ {decl} return {use_}; }}(); }}"),
+        "macro" => format!("{{ DECL_AA return {use_}; }}"),
+        _ => format!("{{ {decl} return {use_}; }}"),
+    };
+    let in_header = matches!(pos, "header" | "template");
+    let user = match pos {
+        "header" => format!("inline int u() {body}\n"),
+        "template" => format!("template <class T> int u() {body}\n"),
+        "nsfirst" => format!("{decl}\nint u() {body}\n"),
+        _ => format!("int u() {body}\n"),
+    };
+    let x = if in_header {
+        format!("namespace legacy {{\n{user}struct K {{ int v; }};\n}}\n")
+    } else {
+        "namespace legacy {\nint u();\nstruct K { int v; };\n}\n".to_owned()
+    };
+    let mac = if pos == "macro" { format!("#define DECL_AA {decl}\n") } else { String::new() };
+    let mut u = format!("#include \"x.h\"\n{mac}");
+    if in_header {
+        u.push_str(&format!("int uu() {{ return {call}; }}\n"));
+    } else {
+        u.push_str(&format!("namespace legacy {{\n{user}}}\n"));
+    }
+    if !other_tu {
+        u.push_str(&format!("namespace legacy {{\n{def}\n}}\n"));
+    }
+    let m = format!("#include \"x.h\"\nint main() {{ return {call} + $(legacy::K){{}}.v; }}\n");
+    let d = format!("#include \"x.h\"\nnamespace legacy {{\n{def}\n}}\n");
+    let mut files: Vec<(&str, &str)> = vec![("x.h", &x), ("u.cpp", &u), ("m.cpp", &m)];
+    let mut obs: Vec<(&str, &[&str])> = vec![("u.cpp", &[]), ("m.cpp", &[])];
+    let mut mains = vec!["u.cpp", "m.cpp"];
+    if other_tu {
+        files.push(("d.cpp", &d));
+        obs.push(("d.cpp", &[]));
+        mains.push("d.cpp");
+    }
+    let r = run(tag, &files, &obs, pol);
+    let s = r.summary();
+    let (su, sa) = (r.stays("legacy::u"), stays_either(&r, "legacy::aa"));
+    assert_eq!(su, sa, "{tag}: the pair split: {s}");
+    if pn != "none" {
+        assert!(su, "{tag}: {s}");
+    }
+    assert!(!r.stays("legacy::K"), "{tag}: {s}");
+    link(tag, &r, &mains);
+    eprintln!("variant {tag}: u and aa {}, linked", if su { "stay" } else { "move" });
+}
+
+/// MF-H1: the unit whose text writes the block declaration, for writers other than a
+/// namespace-scope function: a lambda initialising a namespace-scope variable and one in
+/// a default argument (the closure's owner: the variable, the function), a member function
+/// (its class), an out-of-line definition at file scope, a local class's member function
+/// (the enclosing function). A lambda owned by no declaration (in a `static_assert`) fails
+/// the extract closed, named so. Each with `aa` defined in another TU.
+#[test]
+fn render_mfh1_writers() {
+    let d = "#include \"x.h\"\nnamespace legacy {\nint aa = 1;\n}\n";
+    let k = "namespace legacy {\nstruct K { int v; };\n";
+    let cases = [
+        (
+            "nsvar_lambda",
+            format!("{k}extern int u;\n}}\n"),
+            "#include \"x.h\"\nnamespace legacy {\nint u = [] { extern int aa; return aa; }();\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::u) + $(legacy::K){}.v; }\n",
+            "legacy::u",
+        ),
+        (
+            "defarg",
+            format!("{k}int u(int = [] {{ extern int aa; return aa; }}());\n}}\n"),
+            "#include \"x.h\"\nnamespace legacy {\nint u(int a) { return a; }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::u)() + $(legacy::K){}.v; }\n",
+            "legacy::u",
+        ),
+        (
+            "member",
+            format!("{k}struct S {{ static int u(); }};\n}}\n"),
+            "#include \"x.h\"\nnamespace legacy {\nint S::u() { extern int aa; return aa; }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::S)::u() + $(legacy::K){}.v; }\n",
+            "legacy::S",
+        ),
+        (
+            "out_of_line",
+            format!("{k}int u();\n}}\n"),
+            "#include \"x.h\"\nint $(legacy::u)() { extern int aa; return aa; }\n",
+            "#include \"x.h\"\nint main() { return $(legacy::u)() + $(legacy::K){}.v; }\n",
+            "legacy::u",
+        ),
+        (
+            "local_class",
+            format!("{k}int u();\n}}\n"),
+            "#include \"x.h\"\nnamespace legacy {\nint u() { struct L { static int f() { extern int aa; \
+             return aa; } }; return L::f(); }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::u)() + $(legacy::K){}.v; }\n",
+            "legacy::u",
+        ),
+    ];
+    let obs: [(&str, &[&str]); 3] = [("u.cpp", &[]), ("m.cpp", &[]), ("d.cpp", &[])];
+    for (n, x, u, m, user) in &cases {
+        for (pn, pol) in [
+            ("none", String::new()),
+            ("stay_user", format!("stay {user}\n")),
+            ("stay_aa", "stay legacy::aa\n".to_owned()),
+        ] {
+            let tag = format!("mfh1_writer_{n}_{pn}");
+            let files = [("x.h", x.as_str()), ("u.cpp", u), ("m.cpp", m), ("d.cpp", d)];
+            let r = run(&tag, &files, &obs, &pol);
+            let s = r.summary();
+            let (su, sa) = (r.stays(user), stays_either(&r, "legacy::aa"));
+            assert_eq!((su, sa), (pn != "none", pn != "none"), "{tag}: {s}");
+            assert!(!r.stays("legacy::K"), "{tag}: {s}");
+            link(&tag, &r, &["u.cpp", "m.cpp", "d.cpp"]);
+        }
+    }
+    let x = format!(
+        "{k}int u();\nstatic_assert([] {{ extern int aa; return sizeof(aa) == 4; }}());\n}}\n"
+    );
+    let e = fold_error(
+        "mfh1_writer_static_assert",
+        &[
+            ("x.h", &x),
+            ("u.cpp", "#include \"x.h\"\nnamespace legacy {\nint u() { return 0; }\n}\n"),
+            ("d.cpp", d),
+        ],
+        &[("u.cpp", &[]), ("d.cpp", &[])],
+        "",
+    );
+    assert!(
+        e.starts_with("extract: unit_unknown: aa under --from is declared at block scope in a lambda owned by no declaration"),
+        "{e}"
+    );
 }
