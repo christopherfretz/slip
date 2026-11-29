@@ -2831,3 +2831,141 @@ fn render_sfg3_keyword_in_header() {
     assert!(e.contains("its name and its braces, are in different files"), "{e}");
     assert!(e.contains("spec/migrate.md §2.2, kind 3"), "{e}");
 }
+
+// ===================================================================================
+// FR8 MF-H1 (WH1): a block-scope `extern` variable or block-scope function declaration
+// names a member of the innermost enclosing namespace and cannot be requalified, so its
+// entity and the unit of the function it is written in have one disposition in every
+// observer, whatever the declaration order. The images are also linked: the wrong
+// answer this class gives shows up at link time only.
+
+/// Links the pre and the post image of the observers `mains` (no arguments) into one
+/// program with clang, when one is on `PATH`: the pre image must link, and so must the
+/// post image.
+fn link(tag: &str, done: &Done, mains: &[&str]) {
+    let Some(cc) = compiler() else {
+        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
+        return;
+    };
+    let root = done.fx.tree.root();
+    for img in ["zz_pre", "zz_post"] {
+        let dir = root.join(img);
+        let o = std::process::Command::new(&cc)
+            .args(["-std=c++20", "-Wno-everything"])
+            .arg(format!("-I{}", dir.display()))
+            .arg(format!("-I{}/dep", dir.display()))
+            .args(mains.iter().map(|m| dir.join(m)))
+            .arg("-o")
+            .arg(dir.join("a.out"))
+            .output()
+            .expect("run clang++");
+        assert!(
+            o.status.success(),
+            "{tag}: the {img} image does not link:\n{}\n{}",
+            String::from_utf8_lossy(&o.stderr),
+            done.summary()
+        );
+    }
+}
+
+/// The key of the entity displayed as `legacy::name` or `name` (a block-first entity's
+/// display name is unqualified, as clang's), with or without a parameter list.
+fn key_either(r: &Done, name: &str) -> Digest {
+    let names = r.fx.names();
+    let bare = name.strip_prefix("legacy::").unwrap_or(name);
+    let mut hits: BTreeSet<Digest> = BTreeSet::new();
+    for (n, k) in &names {
+        let base = n.split('(').next().unwrap_or(n);
+        if base == name || base == bare {
+            hits.insert(*k);
+        }
+    }
+    assert_eq!(hits.len(), 1, "no single entity named `{name}`: {:?}", names.keys());
+    hits.into_iter().next().unwrap()
+}
+
+fn stays_either(r: &Done, name: &str) -> bool {
+    r.out.stay_set.contains(&key_either(r, name))
+}
+
+/// The re-check's three-observer tree: `g` and `h2` (in `g.cpp`) declare `x` and `h` at
+/// block scope, defined in `d.cpp`; `m.cpp` calls `g` and `h2`. `nsfirst` writes
+/// `extern int x;` at namespace scope in `g.cpp` before the block declaration.
+fn a4_files(nsfirst: bool) -> Vec<(&'static str, &'static str)> {
+    let g = if nsfirst {
+        "#include \"x.h\"\nnamespace legacy {\nextern int x;\nint g() { extern int x; return x; }\n\
+         int h2() { return 0; }\n}\n"
+    } else {
+        "#include \"x.h\"\nnamespace legacy {\nint g() { extern int x; return x; }\n\
+         int h2() { int h(); return h(); }\n}\n"
+    };
+    vec![
+        ("x.h", "namespace legacy {\nint g();\nint h2();\nstruct K { int v; };\n}\n"),
+        ("g.cpp", g),
+        ("d.cpp", "#include \"x.h\"\nnamespace legacy {\nint x = 1;\nint h() { return 2; }\n}\n"),
+        (
+            "m.cpp",
+            "#include \"x.h\"\nint main() { return $(legacy::g)() + $(legacy::h2)() + $(legacy::K){}.v; }\n",
+        ),
+    ]
+}
+
+const A4_OBS: [(&str, &[&str]); 3] = [("g.cpp", &[]), ("d.cpp", &[]), ("m.cpp", &[])];
+const A4_MAINS: [&str; 3] = ["g.cpp", "d.cpp", "m.cpp"];
+
+/// WH1: the re-check's five probes (`zzh_a4_stay_g`, `zzh_r2_a4_stay_x`,
+/// `zzh_a4_nsfirst_stay_g`, `zzh_a4_nsfirst_stay_x`, `zzh_r2_blockfn_stay_g2`) and their
+/// controls (no policy, `stay legacy::K`): each pair has one disposition and every image
+/// links.
+#[test]
+fn render_mfh1_wh1_block_scope_ties() {
+    // (tag, nsfirst, policy, g and x stay, h2 and h stay, K stays)
+    for (tag, nsfirst, pol, gx, hh, k) in [
+        ("mfh1_a4_none", false, "", false, false, false),
+        ("mfh1_a4_stay_k", false, "stay legacy::K\n", false, false, true),
+        ("mfh1_a4_stay_g", false, "stay legacy::g\nstay legacy::h2\n", true, true, false),
+        ("mfh1_a4_stay_x", false, "stay legacy::x\n", true, false, false),
+        ("mfh1_a4_nsfirst_none", true, "", false, false, false),
+        ("mfh1_a4_nsfirst_stay_g", true, "stay legacy::g\n", true, false, false),
+        ("mfh1_a4_nsfirst_stay_x", true, "stay legacy::x\n", true, false, false),
+    ] {
+        let r = run(tag, &a4_files(nsfirst), &A4_OBS, pol);
+        let s = r.summary();
+        assert_eq!(r.stays("legacy::g"), gx, "{tag}: {s}");
+        assert_eq!(stays_either(&r, "legacy::x"), gx, "{tag}: {s}");
+        assert_eq!(r.stays("legacy::h2"), hh, "{tag}: {s}");
+        if !nsfirst {
+            assert_eq!(stays_either(&r, "legacy::h"), hh, "{tag}: {s}");
+        }
+        assert_eq!(r.stays("legacy::K"), k, "{tag}: {s}");
+        link(tag, &r, &A4_MAINS);
+    }
+    // A bare `stay x` still names nothing (the policy names entities by qualified name).
+    let e = fold_error("mfh1_a4_stay_x_bare", &a4_files(false), &A4_OBS, "stay x\n");
+    assert_eq!(e, "policy: stay x names no entity", "{e}");
+
+    // The same-TU block function declaration: `hh` is declared in `g2` and defined after it.
+    let files = [
+        (
+            "x.h",
+            "namespace legacy {\nstruct Y { int v; };\nint g2() { int hh(); return hh(); }\n\
+             int hh() { return 3; }\nstruct Z { int v; };\n}\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) { return y.v + z.v + \
+             $(legacy::g2)(); }\nint main() { return 0; }\nnamespace legacy {\nstruct Mine {};\n}\n\
+             $(legacy::Mine) gm;\n",
+        ),
+    ];
+    for (tag, pol, gh) in
+        [("mfh1_blockfn_none", "", false), ("mfh1_blockfn_stay_g2", "stay legacy::g2\n", true)]
+    {
+        let r = run(tag, &files, &one("a.cpp"), pol);
+        let s = r.summary();
+        assert_eq!(r.stays("legacy::g2"), gh, "{tag}: {s}");
+        assert_eq!(stays_either(&r, "legacy::hh"), gh, "{tag}: {s}");
+        assert!(!r.stays("legacy::Mine"), "{tag}: {s}");
+        link(tag, &r, &["a.cpp"]);
+    }
+}

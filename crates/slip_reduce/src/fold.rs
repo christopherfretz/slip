@@ -230,8 +230,9 @@ pub enum FoldError {
     MoverUnknown { key: Digest, name: Option<String> },
     /// A file read from [`FileSource`] failed or was absent for a mixed block.
     FileRead { file: Vec<u8>, detail: String },
-    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, or any S7
-    /// link: the fold cannot tell them apart) has one end staying and the other moving
+    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, a block-scope
+    /// declaration's tie of `spec/migrate.md` §2.2 (WP-175 FR8), or any S7 link: the fold
+    /// cannot tell them apart) has one end staying and the other moving
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
@@ -298,7 +299,7 @@ impl fmt::Display for FoldError {
             }
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
-                "fold: friend_first_declaration: tie {dependent} -> {primary} has one end staying and one moving"
+                "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
             ),
         }
     }

@@ -17,7 +17,7 @@ use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
@@ -117,7 +117,8 @@ pub fn extract_facts_from_digest(
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
-    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
@@ -406,15 +407,21 @@ impl<'a> FileCache<'a> {
 // ---------------------------------------------------------------------------
 // Friend ties (`09` §7 U4 as amended by WP-175 FR4, WB4)
 
-/// Entities whose declaration in this observer is an unqualified friend declaration
-/// not visible to ordinary lookup (`FriendKind::Undeclared`: the entity's first
-/// declaration, or a redeclaration while it is still hidden) in class `C`, tied to
-/// `C`'s unit: same side, both ways (S7-style "iff").
+/// Entities declared in this observer by a declaration written in another unit's text
+/// that cannot be requalified, tied to that unit: same side, both ways (S7-style "iff").
+///
+/// - WB4: an unqualified friend declaration not visible to ordinary lookup
+///   (`FriendKind::Undeclared`: the entity's first declaration, or a redeclaration while
+///   it is still hidden) in class `C`, tied to `C`'s unit.
+/// - MF-H1 (FR8): a block-scope `extern` variable or block-scope function declaration,
+///   which names a member of the innermost enclosing namespace, tied to the unit of its
+///   function ([`block_scope_ties`]).
 #[derive(Default)]
 pub(super) struct FriendTies {
-    /// `(friend unit key, class unit key, file of the friend declaration)`.
+    /// `(tied entity's unit key, writing unit's key, file of the declaration)`.
     pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,
-    /// Class unit key -> friend unit keys it writes.
+    /// Writing unit key (the class, or the block declaration's function's unit) -> the
+    /// tied unit keys its text writes.
     pub by_class: HashMap<Digest, BTreeSet<Digest>>,
 }
 
@@ -458,6 +465,62 @@ pub(super) fn friend_ties(
         out.links.insert((fk, ck, file));
     }
     out
+}
+
+/// MF-H1 (FR8, WH1): ties every block-scope `extern` variable and block-scope function
+/// declaration whose entity is under `--from` to the namespace-scope unit of the function
+/// it is written in. Such a declaration names a member of the innermost enclosing namespace
+/// and its declarator cannot be qualified ([basic.link], [dcl.meaning]), so the entity and
+/// the function's unit must have one disposition in every observer: the tie is emitted
+/// whatever the declaration order (block first, or after a namespace-scope declaration),
+/// and the entity is recorded at the function's unit's spans, as a friend is at its class
+/// (`spec/migrate.md` §2.2, kind 3; `09` §5.3).
+pub(super) fn block_scope_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    for d in ast.decls.ids() {
+        if !is_block_scope_namespace_member(ast, d) || is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let node = ast.decls.get(d);
+        let Some(function) = node.ctx() else { continue };
+        let target = keys.entity(d);
+        if !ns_cache.under_from(ast, target) {
+            continue;
+        }
+        let writer = namespace_scope_unit(ast, keys, function);
+        if writer == target || !ns_cache.under_from(ast, writer) {
+            continue;
+        }
+        let Some(tk) = unit_key(ast, sm, keys, file_cache, target) else { continue };
+        let Some(wk) = unit_key(ast, sm, keys, file_cache, writer) else { continue };
+        if tk == wk {
+            continue;
+        }
+        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else { continue };
+        out.by_class.entry(wk).or_default().insert(tk);
+        out.links.insert((tk, wk, file));
+    }
+}
+
+/// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
+/// Kiln's `local_extern` bit, or (as `slip_digest` reads it, the way Kiln's mangler does)
+/// a function, or a variable declared `extern`, whose semantic context is a function.
+fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if n.misc().local_extern() {
+        return true;
+    }
+    let candidate = n.kind() == DeclKind::Function
+        || (n.kind() == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
+    candidate && n.ctx().is_some_and(|c| ast.decls.function(c).is_some())
 }
 
 // ---------------------------------------------------------------------------
