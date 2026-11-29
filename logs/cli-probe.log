@@ -1,0 +1,13 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 7.78s
+     Running tests/zz_review174c_cli.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174c_cli-07bb207042e971ef)
+
+running 1 test
+slip check: status=Some(3)
+stdout=
+stderr=slip: the edit set's declared changes: edit set combines insertions with dependent pieces: dependent landings cannot be computed from the edit set alone when insertions are present
+
+test zzc_slip_check_dependent_with_insertions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.71s
+

@@ -1,0 +1,9 @@
+cross/copy-x.cc: cross/copy-x.cc:2:9: error: use of undeclared identifier 'G'
+cross/copy-y.cc: cross/copy-y.cc:2:9: error: use of undeclared identifier 'G'
+cross/root.cc: OK
+cross/split-at-10.cc: cross/split-at-10.cc:2:9: error: use of undeclared identifier 'G'
+cross/split-at-11.cc: cross/split-at-11.cc:2:9: error: use of undeclared identifier 'G'
+hand/h1-copy-ends-in-line-comment.cc: hand/h1-copy-ends-in-line-comment.cc:3:2: error: unknown type name 'note'
+hand/h1-root.cc: OK
+hand/h3-copy-of-y.cc: hand/h3-copy-of-y.cc:1:9: error: use of undeclared identifier 'x'
+hand/h3-root.cc: hand/h3-root.cc:3:2: error: use of undeclared identifier 'x'

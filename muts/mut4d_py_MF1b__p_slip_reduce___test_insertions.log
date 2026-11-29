@@ -1,0 +1,39 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 6.92s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-7b80175d909c5c3c)
+
+running 16 tests
+test insert_in_readonly_file_refused ... ok
+test insert_after_at_replace_hi_accepted ... ok
+test insert_different_sides_at_one_offset_are_distinct_sites ... ok
+test declared_refuses_dependent_piece_with_insertions ... FAILED
+test insert_cyclic_sets ... ok
+test insert_inside_keep_or_unresolved_contested ... ok
+test insert_divergent ... ok
+test adv_declared_dependent_with_insertions_cross_file_and_both_orders ... ok
+test insert_inside_replaced_but_carried_by_copy_is_accepted ... ok
+test insert_inside_replaced_contested ... ok
+test insert_keep_and_unresolved_at_site ... ok
+test insert_mixed_groups ... ok
+test insert_refuse_wins_site ... ok
+test insert_sites_counted_in_reduce_counters ... ok
+test insert_order_independence ... ok
+test insert_unanimous ... ok
+
+failures:
+
+---- declared_refuses_dependent_piece_with_insertions stdout ----
+
+thread 'declared_refuses_dependent_piece_with_insertions' (78071) panicked at crates/slip_reduce/tests/insertions.rs:942:61:
+called `Result::unwrap_err()` on an `Ok` value: Some(Declared { rules: RuleTable { rules: [], matches: [], refused: None, produced: [] }, changed: [], created: [], removed: [], kept: [], files: None, existing: [], existing_local: [], tokens: [] })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    declared_refuses_dependent_piece_with_insertions
+
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_reduce --test insertions`
+error: 1 target failed:
+    `-p slip_reduce --test insertions`

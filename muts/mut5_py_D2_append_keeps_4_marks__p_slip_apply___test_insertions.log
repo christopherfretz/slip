@@ -1,0 +1,131 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 5.24s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 41 tests
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... FAILED
+test adv_consecutive_leading_insertions_in_copy_matches_root ... FAILED
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... FAILED
+test fr3_directive_continuations_refused ... ok
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_insertion_with_inner_splice ... FAILED
+test fr3_runs_meeting_at_one_offset ... FAILED
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_spaced_splice_is_a_splice ... FAILED
+test fr3_copy_starting_with_space_after_code_matches_root ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test fr3_splice_after_last_insertion_is_closed ... FAILED
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... FAILED
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_rank_order ... FAILED
+test insert_spelled_obligation_ranges ... okpatching file a.h
+
+test insert_travels_with_copy ... ok
+test insert_patch_form ... ok
+test zzb_dependent_landings_copy_path ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... FAILED
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test zzb_inner_copy_conjuncts ... ok
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... ok
+test fr3_splice_in_macro_argument ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test fr3_trigraph_splice ... ok
+test fr3_splice_at_end_of_included_file ... ok
+
+failures:
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (59056) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fr3_copy_cut_mid_crlf_at_both_ends stdout ----
+
+thread 'fr3_copy_cut_mid_crlf_at_both_ends' (59058) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: mid-crlf-24: wrap 0 [(13, 25)] differs from the root
+  left: "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;int t = 0;\r\nint c = G + b + t;\r\n"
+ right: "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;\r\nint t = 0;\r\nint c = G + b + t;\r\n"
+
+---- adv_consecutive_leading_insertions_in_copy_matches_root stdout ----
+
+thread 'adv_consecutive_leading_insertions_in_copy_matches_root' (59052) panicked at crates/slip_apply/tests/insertions.rs:1999:9:
+assertion `left == right` failed: consecutive leading insertions in copy must match root
+  left: "  G1;\n    G2;;\n"
+ right: "  G1;\n  G2;\n  ;\n"
+
+---- fr3_copy_keeps_root_order_across_clamped_offsets stdout ----
+
+thread 'fr3_copy_keeps_root_order_across_clamped_offsets' (59079) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+
+---- fr3_insertion_with_inner_splice stdout ----
+
+thread 'fr3_insertion_with_inner_splice' (59090) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+
+---- fr3_runs_meeting_at_one_offset stdout ----
+
+thread 'fr3_runs_meeting_at_one_offset' (59106) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: meet-0-1: wrap 0 [(0, 20)] differs from the root
+  left: "int a = 1;\nint s1 = a;\nint s2 = 3;int b = 2;\nint c = s1 + s2 + b;\n"
+ right: "int a = 1;\nint s1 = a;\nint s2 = 3;\nint b = 2;\nint c = s1 + s2 + b;\n"
+
+---- fr3_spaced_splice_is_a_splice stdout ----
+
+thread 'fr3_spaced_splice_is_a_splice' (59114) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+
+---- fr3_splice_after_last_insertion_is_closed stdout ----
+
+thread 'fr3_splice_after_last_insertion_is_closed' (59127) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+
+---- insert_copy_indent_matches_root stdout ----
+
+thread 'insert_copy_indent_matches_root' (59471) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+
+---- insert_rank_order stdout ----
+
+thread 'insert_rank_order' (59492) panicked at crates/slip_apply/src/compose.rs:234:5:
+every run of insertions is closed
+
+---- zz_inner_copy_of_unrelated_edit_suppresses_travel stdout ----
+
+thread 'zz_inner_copy_of_unrelated_edit_suppresses_travel' (59530) panicked at crates/slip_apply/tests/insertions.rs:920:21:
+case 2: ID_C1 not on own line: "aa\nID_I3\n bb c;\n  <dd\n  ID_I0\n  SP_I2\n ee;\naa\nID_I3\n bb cID_C1 e ID_S0;\nS1;\n;<dd\n  ID_I0\n   SP_I2ee ID_S2;\n"
+
+
+failures:
+    adv_consecutive_leading_insertions_in_copy_matches_root
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    fr3_copy_cut_mid_crlf_at_both_ends
+    fr3_copy_keeps_root_order_across_clamped_offsets
+    fr3_insertion_with_inner_splice
+    fr3_runs_meeting_at_one_offset
+    fr3_spaced_splice_is_a_splice
+    fr3_splice_after_last_insertion_is_closed
+    insert_copy_indent_matches_root
+    insert_rank_order
+    zz_inner_copy_of_unrelated_edit_suppresses_travel
+
+test result: FAILED. 30 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

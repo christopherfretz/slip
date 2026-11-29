@@ -1,0 +1,111 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:509:9
+    |
+509 |     let mut pick = |r: &mut Rng, m: usize| -> Vec<u64> {
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:613:9
+    |
+613 |     let mut bump = |s: &str, stats: &mut BTreeMap<String, usize>| *stats.entry(s.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: `slip_apply` (test "zz_review174d_apply") generated 2 warnings (run `cargo fix --test "zz_review174d_apply" -p slip_apply` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 2.08s
+     Running tests/zz_review174d_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174d_apply-6f9fe6215e81860b)
+
+running 1 test
+STAT include1 exception-differs: 6
+STAT include1 identical: 294
+STAT include2 exception-differs: 6
+STAT include2 identical: 271
+STAT nest2 exception-differs: 25
+STAT nest2 identical: 796
+STAT nest2 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 19
+STAT nest2 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 19
+STAT nest2 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 11
+STAT nest2 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 6
+STAT nest2 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 2
+STAT nest2 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 1
+STAT nest3 exception-differs: 32
+STAT nest3 identical: 745
+STAT nest3 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 29
+STAT nest3 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 30
+STAT nest3 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 12
+STAT nest3 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 15
+STAT nest3 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 3
+STAT nest3 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 1
+STAT root built: 300
+STAT single NONEXC-DIFFERS: 1
+STAT single exception-differs: 37
+STAT single identical: 1661
+STAT single refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 23
+STAT single refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 19
+STAT single refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 15
+STAT single refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 10
+STAT single refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 4
+STAT single refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 1
+STAT split exception-differs: 28
+STAT split identical: 817
+STAT split refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 8
+STAT split refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 9
+STAT split refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 7
+STAT split refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 3
+STAT split refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 2
+STAT split refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 1
+STAT split-full exception-differs: 6
+STAT split-full identical: 276
+STAT split-in-outer exception-differs: 28
+STAT split-in-outer identical: 816
+STAT split-in-outer refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 9
+STAT split-in-outer refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 9
+STAT split-in-outer refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 7
+STAT split-in-outer refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 3
+STAT split-in-outer refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 2
+STAT split-in-outer refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 1
+STAT two NONEXC-DIFFERS: 2
+STAT two exception-differs: 30
+STAT two identical: 743
+STAT two refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 13
+STAT two refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 12
+STAT two refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 8
+STAT two refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 10
+STAT two refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 1
+STAT two refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 1
+PROBLEM c00117 single [(26, 41)] differs (not the exception):
+ ins  [(41, Before, 2, 42, 56, "int s1 = 1; // t \\"), (22, Before, 1, 22, 23, "int s2 = 2;"), (42, Before, 1, 42, 56, "int s3 = 3;"), (42, After, 1, 40, 41, "/* i4 */")]
+ pre  " \u{b}int v1 \\\u{c}\r  = /*c*/ 1 + 2;\r\r \tauto v2 = R\"d(a  \r b\\)d\" ;"
+ root " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n int s1 = 1; // t \\\n\n /* i4 */\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+ copy " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n /* i4 */\n int s1 = 1; // t \\\n\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+PROBLEM c00117 two [(0, 22), (42, 57)] differs (not the exception):
+ ins  [(41, Before, 2, 42, 56, "int s1 = 1; // t \\"), (22, Before, 1, 22, 23, "int s2 = 2;"), (42, Before, 1, 42, 56, "int s3 = 3;"), (42, After, 1, 40, 41, "/* i4 */")]
+ pre  " \u{b}int v1 \\\u{c}\r  = /*c*/ 1 + 2;\r\r \tauto v2 = R\"d(a  \r b\\)d\" ;"
+ root " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n int s1 = 1; // t \\\n\n /* i4 */\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+ copy " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n /* i4 */\n int s1 = 1; // t \\\n\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+PROBLEM c00180 two [(78, 81), (116, 120)] differs (not the exception):
+ ins  [(42, Before, 0, 42, 57, "int s1 = 1; \\ \t"), (115, Before, 1, 119, 120, "int s2 = 1 + \\\n 2;"), (82, Before, 2, 82, 83, "int s3 = 3; \\ \t")]
+ pre  "\u{b}#define F(a, b) ((a) + (b))\r\n  auto v1 = R\"d(a  \r\n b\\)d\" ;  \u{b}int v2 = /*c*/ 1  + 2 \\ \r\n\t; /*b*/\r\n\tint v3 = 1 + 2 \\ \r\n\u{b};\r\n"
+ root "\u{b}#define F(a, b) ((a) + (b))\r\n  auto v1 =\r\n  int s1 = 1; \\ \t\r\n\r\n R\"d(a  \r\n b\\)d\" ;  \u{b}int v2 = /*c*/ 1  +\r\n int s3 = 3; \\ \t\r\n\r\n 2 \\ \r\n\t; /*b*/\r\n\tint v3 = 1 + 2 \\\r\n\r\nint s2 = 1 + \\\n 2;\r\n \r\n\u{b};\r\n"
+ copy "\u{b}#define F(a, b) ((a) + (b))\r\n  auto v1 =\r\n  int s1 = 1; \\ \t\r\n\r\n R\"d(a  \r\n b\\)d\" ;  \u{b}int v2 = /*c*/ 1  +\r\n int s3 = 3; \\ \t\r\n\r\n 2 \\ \r\n\t; /*b*/\r\n\tint v3 = 1 + 2 \\\r\n\r\nint s2 = 1 + \\\n 2; \r\n\u{b};\r\n"
+PROBLEMS 3
+
+thread 'zzd_root_vs_copy_differential' (28344) panicked at crates/slip_apply/tests/zz_review174d_apply.rs:734:5:
+3 problems
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zzd_root_vs_copy_differential ... FAILED
+
+failures:
+
+failures:
+    zzd_root_vs_copy_differential
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.77s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174d_apply`

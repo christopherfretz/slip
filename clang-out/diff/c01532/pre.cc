@@ -1,0 +1,1 @@
+	int v1 =1 + 2 ; /*b*/auto v2 /*c*/ = R"d(a   b\)d" ;  int /*c*/ v3 =1 + 2 ;  int v4 = 1 + \  2 \;

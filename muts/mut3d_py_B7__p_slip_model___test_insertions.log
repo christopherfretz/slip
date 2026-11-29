@@ -1,0 +1,15 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 2.98s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-966664af6a393a1b)
+
+running 7 tests
+test editset_insertions_round_trip_and_omission ... ok
+test shard_section_38_wire_guards ... ok
+test shard_insertions_round_trip_and_normalise ... ok
+test editset_section_2_wire_and_field_guards ... ok
+test editset_section_2_s3_reader_guards ... ok
+test editset_v4_unresolved_reasons_with_section_2_insertions_round_trip ... ok
+test shard_insertions_reader_guards_per_field ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

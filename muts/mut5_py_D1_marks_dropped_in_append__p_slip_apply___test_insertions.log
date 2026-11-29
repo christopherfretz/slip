@@ -1,0 +1,275 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 6.36s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 41 tests
+test fr3_after_at_copy_end_before_line_end_matches_root ... FAILED
+test adv_consecutive_leading_insertions_in_copy_matches_root ... FAILED
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test adv_line_splice_chains_macros_and_double_backslash ... FAILED
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... FAILED
+test fr3_copy_cut_mid_crlf_at_both_ends ... FAILED
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... FAILED
+test fr3_copy_from_splice_newline_matches_root ... FAILED
+test fr3_copy_starting_with_space_after_code_matches_root ... FAILED
+test fr3_directive_continuations_refused ... ok
+test fr3_insertion_with_inner_splice ... FAILED
+test fr3_copy_keeps_root_order_across_clamped_offsets ... FAILED
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... FAILED
+test fr3_runs_meeting_at_one_offset ... FAILED
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... FAILED
+test fr3_spaced_splice_is_a_splice ... FAILED
+test fr3_spelled_white_space_before_a_run_stays ... FAILED
+test fr3_splice_after_last_insertion_is_closed ... FAILED
+test fr3_splice_at_end_of_included_file ... FAILED
+test fr3_splice_in_macro_argument ... FAILED
+test fr3_trigraph_splice ... FAILED
+test insert_after_at_edit_hi ... FAILED
+test insert_after_backslash_newline_splice_stays_on_own_line ... FAILED
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_indent_matches_root ... FAILED
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_expansion_after_code_breaks_line ... FAILED
+test insert_keyed_identifier_obligation ... ok
+test insert_indent_own_line ... ok
+test insert_rank_order ... FAILED
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... FAILED
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... FAILEDpatching file a.h
+
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test zzb_inner_copy_conjuncts ... ok
+test insert_patch_form ... ok
+
+failures:
+
+---- fr3_after_at_copy_end_before_line_end_matches_root stdout ----
+
+thread 'fr3_after_at_copy_end_before_line_end_matches_root' (44874) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: after-at-copy-hi: wrap 0 [(2, 5)] differs from the root
+  left: "  aa;  G1;\n  bb;\n"
+ right: "  aa;\n  G1;\n  bb;\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- adv_consecutive_leading_insertions_in_copy_matches_root stdout ----
+
+thread 'adv_consecutive_leading_insertions_in_copy_matches_root' (44869) panicked at crates/slip_apply/tests/insertions.rs:1999:9:
+assertion `left == right` failed: consecutive leading insertions in copy must match root
+  left: "    G1;  G2;;\n"
+ right: "  G1;\n  G2;\n  ;\n"
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (44873) panicked at crates/slip_apply/tests/insertions.rs:1940:5:
+assertion `left == right` failed
+  left: "    G1;  G2;foo + T1;\n      G1;  G2;foo + T1;\n\t   G1;  G2;foo + T1;\nx = \\\r\n\t \t   G1;  G2;foo + T1;\r\n;\t   G1;  G2;foo + T1;\n"
+ right: "  G1;\n  G2;\n  foo + T1;\n  G1;\n  G2;\n    foo + T1;\n  G1;\n  G2;\n\t foo + T1;\nx = \\\r\n\n  G1;\n  G2;\n\t \t foo + T1;\r\n;\n  G1;\n  G2;\n\t foo + T1;\n"
+
+---- adv_line_splice_chains_macros_and_double_backslash stdout ----
+
+thread 'adv_line_splice_chains_macros_and_double_backslash' (44872) panicked at crates/slip_apply/tests/insertions.rs:1742:9:
+assertion `left == right` failed
+  left: [120, 32, 61, 32, 92, 10, 92, 10, 103, 59, 102, 111, 111, 59, 10]
+ right: [120, 32, 61, 32, 92, 10, 92, 10, 10, 103, 59, 10, 102, 111, 111, 59, 10]
+
+---- adv_cross_file_copy_splice_indent_and_inner_copy stdout ----
+
+thread 'adv_cross_file_copy_splice_indent_and_inner_copy' (44870) panicked at crates/slip_apply/tests/insertions.rs:1658:5:
+assertion `left == right` failed
+  left: "y = \\\n\t  G1;foo + TAIL;\n"
+ right: "y = \\\n\r\n  G1;\r\n\tfoo + TAIL;\n"
+
+---- fr3_copy_cut_mid_crlf_at_both_ends stdout ----
+
+thread 'fr3_copy_cut_mid_crlf_at_both_ends' (44875) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: mid-crlf-24: wrap 0 [(13, 25)] differs from the root
+  left: "int a = 1; \\\r\n#define G 2int b = 2;int t = 0;\r\nint c = G + b + t;\r\n"
+ right: "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;\r\nint t = 0;\r\nint c = G + b + t;\r\n"
+
+---- adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch stdout ----
+
+thread 'adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch' (44868) panicked at crates/slip_apply/tests/insertions.rs:2203:9:
+assertion `left == right` failed
+  left: [9, 32, 32, 9, 32, 32, 71, 59, 105, 110, 116, 32, 120, 59]
+ right: [9, 32, 32, 71, 59, 10, 9, 32, 32, 105, 110, 116, 32, 120, 59]
+
+---- fr3_copy_from_splice_newline_matches_root stdout ----
+
+thread 'fr3_copy_from_splice_newline_matches_root' (44885) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: splice-copy-from-12-1: wrap 0 [(12, 24)] differs from the root
+  left: "int a = 1; \\\n#define G 2int b = 2;\nint c = G + b;\n"
+ right: "int a = 1; \\\n\n#define G 2\nint b = 2;\nint c = G + b;\n"
+
+---- fr3_copy_starting_with_space_after_code_matches_root stdout ----
+
+thread 'fr3_copy_starting_with_space_after_code_matches_root' (44896) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: space-copy-after-code: wrap 0 [(4, 15), (4, 5)] differs from the root
+  left: "  bb   Q1z;) ;\n  cc;\n"
+ right: "  bb\n  Q1z;\n ) ;\n  cc;\n"
+
+---- fr3_insertion_with_inner_splice stdout ----
+
+thread 'fr3_insertion_with_inner_splice' (44906) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: inner-splice-1: wrap 0 [(12, 24)] differs from the root
+  left: "int a = 1; \\\n#define G \\\n  2int s = 1 + \\\r\n 1;int b = 2;\nint c = G + s + b;\n"
+ right: "int a = 1; \\\n\n#define G \\\n  2\nint s = 1 + \\\r\n 1;\nint b = 2;\nint c = G + s + b;\n"
+
+---- fr3_copy_keeps_root_order_across_clamped_offsets stdout ----
+
+thread 'fr3_copy_keeps_root_order_across_clamped_offsets' (44892) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: order-1: wrap 0 [(2, 12)] differs from the root
+  left: "    #define G 1  int s62 = G;int b = 2;\nint c = s62 + b;\n"
+ right: "  #define G 1\n  int s62 = G;\n  int b = 2;\nint c = s62 + b;\n"
+
+---- fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own stdout ----
+
+thread 'fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own' (44914) panicked at crates/slip_apply/tests/insertions.rs:3054:9:
+assertion `left == right` failed: eol 1
+  left: "int a;\nint j;\nint a;int j;\nint b;\n"
+ right: "int a;\nint j;\nint a;\nint j;\nint b;\n"
+
+---- fr3_runs_meeting_at_one_offset stdout ----
+
+thread 'fr3_runs_meeting_at_one_offset' (44920) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: meet-0-1: wrap 0 [(0, 20)] differs from the root
+  left: "int a = 1;int s1 = a;int s2 = 3;int b = 2;\nint c = s1 + s2 + b;\n"
+ right: "int a = 1;\nint s1 = a;\nint s2 = 3;\nint b = 2;\nint c = s1 + s2 + b;\n"
+
+---- fr3_runs_meeting_before_a_line_ending_are_one_run stdout ----
+
+thread 'fr3_runs_meeting_before_a_line_ending_are_one_run' (44929) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: meet-eol-1: wrap 0 [(0, 22)] differs from the root
+  left: "int a = 1;int s1 = a;int s2 = 3;\nint b = 2;\n"
+ right: "int a = 1;\nint s1 = a;\nint s2 = 3;\nint b = 2;\n"
+
+---- fr3_spaced_splice_is_a_splice stdout ----
+
+thread 'fr3_spaced_splice_is_a_splice' (44932) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: spaced-splice- -1: wrap 0 [(12, 25)] differs from the root
+  left: "int a = 1; \\ \n#define G 2#define H 3int b = 2;\nint c = G + H + b;\n"
+ right: "int a = 1; \\ \n\n#define G 2\n#define H 3\nint b = 2;\nint c = G + H + b;\n"
+
+---- fr3_spelled_white_space_before_a_run_stays stdout ----
+
+thread 'fr3_spelled_white_space_before_a_run_stays' (44936) panicked at crates/slip_apply/tests/insertions.rs:2987:9:
+assertion `left == right` failed: wrap 1
+  left: "int y = f(w  /* I */);\n"
+ right: "int y = f(w  \n/* I */\n);\n"
+
+---- fr3_splice_after_last_insertion_is_closed stdout ----
+
+thread 'fr3_splice_after_last_insertion_is_closed' (44941) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: last-lone-1-1: wrap 0 [(11, 22)] differs from the root
+  left: "int b = 2;\nint s = 1; // tail \\int c = b;\nint d = c + s;\n"
+ right: "int b = 2;\nint s = 1; // tail \\\n\nint c = b;\nint d = c + s;\n"
+
+---- fr3_splice_at_end_of_included_file stdout ----
+
+thread 'fr3_splice_at_end_of_included_file' (44944) panicked at crates/slip_apply/tests/insertions.rs:2767:9:
+assertion `left == right` failed
+  left: "namespace n {\nint a = 1;\nint b = a; \\\nint c = b;\n}\nint d = n::c + n::b;\n"
+ right: "namespace n {\nint a = 1;\nint b = a; \\\n\nint c = b;\n\n}\nint d = n::c + n::b;\n"
+
+---- fr3_splice_in_macro_argument stdout ----
+
+thread 'fr3_splice_in_macro_argument' (44951) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: macro-arg-1: wrap 0 [(54, 57)] differs from the root
+  left: "#define ID(...) __VA_ARGS__\nconstexpr int v = ID(1 + \\\n3 -2);\nstatic_assert(v == 2, \"\");\n"
+ right: "#define ID(...) __VA_ARGS__\nconstexpr int v = ID(1 + \\\n\n3 -\n2);\nstatic_assert(v == 2, \"\");\n"
+
+---- fr3_trigraph_splice stdout ----
+
+thread 'fr3_trigraph_splice' (44955) panicked at crates/slip_apply/tests/insertions.rs:2434:9:
+assertion `left == right` failed: trigraph-1: wrap 0 [(30, 42)] differs from the root
+  left: "int b = 2;\nint a = 1; // c ??/\n#define G 2int c = 3;\nint d = G + b;\n"
+ right: "int b = 2;\nint a = 1; // c ??/\n\n#define G 2\nint c = 3;\nint d = G + b;\n"
+
+---- insert_after_at_edit_hi stdout ----
+
+thread 'insert_after_at_edit_hi' (44958) panicked at crates/slip_apply/tests/insertions.rs:1090:5:
+assertion `left == right` failed
+  left: "int renamed;\nint next;\nint renamed;// AFTER_M_HI\n\n"
+ right: "int renamed;\nint next;\nint renamed;\n// AFTER_M_HI\n\n"
+
+---- insert_after_backslash_newline_splice_stays_on_own_line stdout ----
+
+thread 'insert_after_backslash_newline_splice_stays_on_own_line' (44964) panicked at crates/slip_apply/tests/insertions.rs:1267:5:
+assertion `left == right` failed: copy path after LF splice must match root
+  left: "x = \\\ng;foo;\n"
+ right: "x = \\\n\ng;\nfoo;\n"
+
+---- insert_copy_indent_matches_root stdout ----
+
+thread 'insert_copy_indent_matches_root' (44985) panicked at crates/slip_apply/tests/insertions.rs:1364:5:
+assertion `left == right` failed: copy path indent must match root
+  left: "    g;foo;\n"
+ right: "  g;\n  foo;\n"
+
+---- insert_expansion_after_code_breaks_line stdout ----
+
+thread 'insert_expansion_after_code_breaks_line' (44988) panicked at crates/slip_apply/tests/insertions.rs:955:5:
+assertion `left == right` failed
+  left: "return gfoo;\n"
+ right: "return\ng\n foo;\n"
+
+---- insert_rank_order stdout ----
+
+thread 'insert_rank_order' (45018) panicked at crates/slip_apply/tests/insertions.rs:205:5:
+assertion `left == right` failed
+  left: "  // RANK_10  // RANK_2int x;\n\n"
+ right: "  // RANK_10\n  // RANK_2\nint x;\n\n"
+
+---- insert_travels_with_copy stdout ----
+
+thread 'insert_travels_with_copy' (45035) panicked at crates/slip_apply/tests/insertions.rs:258:5:
+assertion `left == right` failed
+  left: "int mid;\n// HEAD_TRAVELSint target;\n\n"
+ right: "int mid;\n// HEAD_TRAVELS\nint target;\n\n"
+
+---- zz_inner_copy_of_unrelated_edit_suppresses_travel stdout ----
+
+thread 'zz_inner_copy_of_unrelated_edit_suppresses_travel' (45038) panicked at crates/slip_apply/tests/insertions.rs:657:5:
+assertion `left == right` failed
+  left: "aa zz cc;\naa INSzz cc;\nYY;\n"
+ right: "aa zz cc;\naa\nINS\n zz cc;\nYY;\n"
+
+
+failures:
+    adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch
+    adv_consecutive_leading_insertions_in_copy_matches_root
+    adv_cross_file_copy_splice_indent_and_inner_copy
+    adv_line_splice_chains_macros_and_double_backslash
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    fr3_after_at_copy_end_before_line_end_matches_root
+    fr3_copy_cut_mid_crlf_at_both_ends
+    fr3_copy_from_splice_newline_matches_root
+    fr3_copy_keeps_root_order_across_clamped_offsets
+    fr3_copy_starting_with_space_after_code_matches_root
+    fr3_insertion_with_inner_splice
+    fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own
+    fr3_runs_meeting_at_one_offset
+    fr3_runs_meeting_before_a_line_ending_are_one_run
+    fr3_spaced_splice_is_a_splice
+    fr3_spelled_white_space_before_a_run_stays
+    fr3_splice_after_last_insertion_is_closed
+    fr3_splice_at_end_of_included_file
+    fr3_splice_in_macro_argument
+    fr3_trigraph_splice
+    insert_after_at_edit_hi
+    insert_after_backslash_newline_splice_stays_on_own_line
+    insert_copy_indent_matches_root
+    insert_expansion_after_code_breaks_line
+    insert_rank_order
+    insert_travels_with_copy
+    zz_inner_copy_of_unrelated_edit_suppresses_travel
+
+test result: FAILED. 14 passed; 27 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

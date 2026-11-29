@@ -1,0 +1,24 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 7.78s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-7b80175d909c5c3c)
+
+running 16 tests
+test insert_divergent ... ok
+test declared_refuses_dependent_piece_with_insertions ... ok
+test insert_after_at_replace_hi_accepted ... ok
+test insert_different_sides_at_one_offset_are_distinct_sites ... ok
+test insert_in_readonly_file_refused ... ok
+test insert_cyclic_sets ... ok
+test insert_inside_keep_or_unresolved_contested ... ok
+test adv_declared_dependent_with_insertions_cross_file_and_both_orders ... ok
+test insert_inside_replaced_but_carried_by_copy_is_accepted ... ok
+test insert_inside_replaced_contested ... ok
+test insert_refuse_wins_site ... ok
+test insert_unanimous ... ok
+test insert_keep_and_unresolved_at_site ... ok
+test insert_sites_counted_in_reduce_counters ... ok
+test insert_mixed_groups ... ok
+test insert_order_independence ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

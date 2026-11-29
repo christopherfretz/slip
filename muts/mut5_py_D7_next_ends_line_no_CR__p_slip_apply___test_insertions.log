@@ -1,0 +1,75 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 3.64s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 41 tests
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... ok
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... FAILED
+test fr3_directive_continuations_refused ... ok
+test fr3_copy_starting_with_space_after_code_matches_root ... ok
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... FAILED
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... ok
+test fr3_insertion_with_inner_splice ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+patching file a.h
+test insert_patch_form ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test zzb_inner_copy_conjuncts ... ok
+test fr3_splice_in_macro_argument ... ok
+test fr3_runs_meeting_at_one_offset ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... ok
+test fr3_splice_at_end_of_included_file ... ok
+test fr3_trigraph_splice ... ok
+test fr3_splice_after_last_insertion_is_closed ... ok
+test fr3_spaced_splice_is_a_splice ... ok
+
+failures:
+
+---- fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own stdout ----
+
+thread 'fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own' (18883) panicked at crates/slip_apply/tests/insertions.rs:3054:9:
+assertion `left == right` failed: eol 2
+  left: "int a;\r\nint j;\r\n\r\nint a;\r\nint j;\r\nint b;\r\n"
+ right: "int a;\r\nint j;\r\nint a;\r\nint j;\r\nint b;\r\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fr3_runs_meeting_before_a_line_ending_are_one_run stdout ----
+
+thread 'fr3_runs_meeting_before_a_line_ending_are_one_run' (18901) panicked at crates/slip_apply/tests/insertions.rs:3026:9:
+assertion `left == right` failed: meet-eol-2
+  left: "int a = 1;\r\nint s1 = a;\r\nint s2 = 3;\r\n\r\nint b = 2;\r\n"
+ right: "int a = 1;\r\nint s1 = a;\r\nint s2 = 3;\r\nint b = 2;\r\n"
+
+
+failures:
+    fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own
+    fr3_runs_meeting_before_a_line_ending_are_one_run
+
+test result: FAILED. 39 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

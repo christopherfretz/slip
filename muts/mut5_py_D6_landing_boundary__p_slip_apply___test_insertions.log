@@ -1,0 +1,173 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 2.84s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 41 tests
+test adv_cross_file_dependent_with_insertions ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... FAILED
+test adv_line_splice_chains_macros_and_double_backslash ... FAILED
+test adv_cross_file_copy_splice_indent_and_inner_copy ... FAILED
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... FAILED
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... FAILED
+test adv_consecutive_leading_insertions_in_copy_matches_root ... ok
+test fr3_copy_from_splice_newline_matches_root ... FAILED
+test fr3_copy_starting_with_space_after_code_matches_root ... FAILED
+test fr3_insertion_with_inner_splice ... FAILED
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_directive_continuations_refused ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_runs_meeting_at_one_offset ... FAILED
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... FAILED
+test fr3_spaced_splice_is_a_splice ... FAILED
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_splice_after_last_insertion_is_closed ... FAILED
+test fr3_splice_at_end_of_included_file ... FAILED
+test fr3_splice_in_macro_argument ... FAILED
+test fr3_trigraph_splice ... FAILED
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... FAILED
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... ok
+test insert_expansion_after_code_breaks_line ... FAILED
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... patching file a.h
+ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zz_inner_copy_of_unrelated_edit_suppresses_travel ... FAILED
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test insert_patch_form ... ok
+test zzb_inner_copy_conjuncts ... FAILED
+test fr3_copy_keeps_root_order_across_clamped_offsets ... ok
+
+failures:
+
+---- fr3_copy_cut_mid_crlf_at_both_ends stdout ----
+
+thread 'fr3_copy_cut_mid_crlf_at_both_ends' (13138) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+mid-crlf-24: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- adv_line_splice_chains_macros_and_double_backslash stdout ----
+
+thread 'adv_line_splice_chains_macros_and_double_backslash' (13135) panicked at crates/slip_apply/tests/insertions.rs:1725:63:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- adv_cross_file_copy_splice_indent_and_inner_copy stdout ----
+
+thread 'adv_cross_file_copy_splice_indent_and_inner_copy' (13132) panicked at crates/slip_apply/tests/insertions.rs:1694:35:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/b.cc: spelled text crosses the start or end of an insertion")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fr3_after_at_copy_end_before_line_end_matches_root stdout ----
+
+thread 'fr3_after_at_copy_end_before_line_end_matches_root' (13137) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+eof-11: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch stdout ----
+
+thread 'adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch' (13130) panicked at crates/slip_apply/tests/insertions.rs:2158:43:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/eof.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_copy_from_splice_newline_matches_root stdout ----
+
+thread 'fr3_copy_from_splice_newline_matches_root' (13140) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+splice-copy-from-12-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_copy_starting_with_space_after_code_matches_root stdout ----
+
+thread 'fr3_copy_starting_with_space_after_code_matches_root' (13143) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+at-before-copy-lo: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_insertion_with_inner_splice stdout ----
+
+thread 'fr3_insertion_with_inner_splice' (13147) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+inner-splice-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_runs_meeting_at_one_offset stdout ----
+
+thread 'fr3_runs_meeting_at_one_offset' (13151) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+meet-0-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_runs_meeting_before_a_line_ending_are_one_run stdout ----
+
+thread 'fr3_runs_meeting_before_a_line_ending_are_one_run' (13152) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+meet-eol-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_spaced_splice_is_a_splice stdout ----
+
+thread 'fr3_spaced_splice_is_a_splice' (13153) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+spaced-splice- -1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_splice_after_last_insertion_is_closed stdout ----
+
+thread 'fr3_splice_after_last_insertion_is_closed' (13158) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+last-lone-1-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_splice_at_end_of_included_file stdout ----
+
+thread 'fr3_splice_at_end_of_included_file' (13159) panicked at crates/slip_apply/tests/insertions.rs:2763:81:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/h.h: spelled text crosses the start or end of an insertion")
+
+---- fr3_splice_in_macro_argument stdout ----
+
+thread 'fr3_splice_in_macro_argument' (13160) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+macro-arg-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- fr3_trigraph_splice stdout ----
+
+thread 'fr3_trigraph_splice' (13163) panicked at crates/slip_apply/tests/insertions.rs:2402:29:
+trigraph-1: root: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- insert_after_backslash_newline_splice_stays_on_own_line stdout ----
+
+thread 'insert_after_backslash_newline_splice_stays_on_own_line' (13165) panicked at crates/slip_apply/tests/insertions.rs:1251:51:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- insert_expansion_after_code_breaks_line stdout ----
+
+thread 'insert_expansion_after_code_breaks_line' (13171) panicked at crates/slip_apply/tests/insertions.rs:952:43:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- zz_inner_copy_of_unrelated_edit_suppresses_travel stdout ----
+
+thread 'zz_inner_copy_of_unrelated_edit_suppresses_travel' (13183) panicked at crates/slip_apply/tests/insertions.rs:655:59:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+---- zzb_inner_copy_conjuncts stdout ----
+
+thread 'zzb_inner_copy_conjuncts' (13189) panicked at crates/slip_apply/tests/insertions.rs:1466:35:
+called `Result::unwrap()` on an `Err` value: Invalid("/src/a.cc: spelled text crosses the start or end of an insertion")
+
+
+failures:
+    adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch
+    adv_cross_file_copy_splice_indent_and_inner_copy
+    adv_line_splice_chains_macros_and_double_backslash
+    fr3_after_at_copy_end_before_line_end_matches_root
+    fr3_copy_cut_mid_crlf_at_both_ends
+    fr3_copy_from_splice_newline_matches_root
+    fr3_copy_starting_with_space_after_code_matches_root
+    fr3_insertion_with_inner_splice
+    fr3_runs_meeting_at_one_offset
+    fr3_runs_meeting_before_a_line_ending_are_one_run
+    fr3_spaced_splice_is_a_splice
+    fr3_splice_after_last_insertion_is_closed
+    fr3_splice_at_end_of_included_file
+    fr3_splice_in_macro_argument
+    fr3_trigraph_splice
+    insert_after_backslash_newline_splice_stays_on_own_line
+    insert_expansion_after_code_breaks_line
+    zz_inner_copy_of_unrelated_edit_suppresses_travel
+    zzb_inner_copy_conjuncts
+
+test result: FAILED. 22 passed; 19 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

@@ -1,0 +1,60 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:509:9
+    |
+509 |     let mut pick = |r: &mut Rng, m: usize| -> Vec<u64> {
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:613:9
+    |
+613 |     let mut bump = |s: &str, stats: &mut BTreeMap<String, usize>| *stats.entry(s.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: `slip_apply` (test "zz_review174d_apply") generated 2 warnings (run `cargo fix --test "zz_review174d_apply" -p slip_apply` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 2.24s
+     Running tests/zz_review174d_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174d_apply-6f9fe6215e81860b)
+
+running 2 tests
+HAND h1-root: "int a; // note x\nint g = 1;\nint b;\n" spells []
+CROSS root: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+HAND h1-copy-ends-in-line-comment: "int a; //\nint g = 1;\n note x\nint b;\n" spells []
+HAND h2-root: "int a; /* note */\nint g = 1;\nint b;\n" spells []
+CROSS copy-x: "int x = 1;\nint g = G;\n#define G 1\n int y = 2;\n"
+CROSS copy-y: "int x = 1;\nint g = G;\n#define G 1\n int y = 2;\n"
+HAND h2-copy-ends-in-block-comment: "int a; /*\nint g = 1;\n note */\nint b;\n" spells []
+CROSS split-at-10: "int x = 1;\nint g = G;\n#define G 1\n int y = 2;\n"
+CROSS split-at-11: "int x = 1;\nint g = G;\n#define G 1\n int y = 2;\n"
+TRAIL root: "int a;\nint g = 1;\n  \nint b;\n"
+TRAIL copy: "int a;\nint g = 1;\n  \nint b;\n"
+HAND h2b-root: "int a;\nint g = 1;\n /* note */ int b;\n" spells []
+HAND h2b-copy-starts-in-block-comment: "int a; /* no\nint g = 1;\nte */ int b;\n" spells []
+TRAIL copy8: "int a;\nint g = 1;\n  \nint b;\n"
+HAND h3-root: "int a =\n0 +\n x + y;\n" spells []
+TRAILB root: "int a;\nint g = 1;\n  \nint b;\n"
+HAND h3-copy-of-y: "int a = x +\n0 +\n y;\n" spells []
+TRAILB copy9: "int a;  \nint g = 1;\nint b;\n"
+HAND h4-raw-string-then-run: "auto s = R\"(a  )\"\n+ 0\n   ; int b;\n" spells []
+TRAILB copy8: "int a;\nint g = 1;  \nint b;\n"
+HAND h5-run-before-line-commenttest zzd_crossed_sides_across_copy_edge ... ok: "
+int x = 1 +\n  0 +\n   // c\n  2;\n" spells []
+HAND h6-hash-in-macro-args: "#define IGN(...) 0\nint v = IGN(a\nc\n # b);\n" spells []
+HAND h7-inside-import: "export module m;\nimport\nint q;\n n;\nint z;\n" spells []
+HAND h8-0-root: "int a;\nint g = 1; \\\n\\\n\nint b;\n" spells []
+HAND h8-0-copy: "int a;\nint g = 1; \\\n\\\n\nint b;\n" spells []
+HAND h8-1-root: "int a;\nint g = 1; \\\r\n\nint b;\n" spells []
+HAND h8-1-copy: "int a;\nint g = 1; \\\r\n\nint b;\n" spells []
+HAND h8-2-root: "int a;\nint g = 1; ??/\r\n??/\n\nint b;\n" spells []
+HAND h8-2-copy: "int a;\nint g = 1; ??/\r\n??/\n\nint b;\n" spells []
+HAND h8-3-root: "int a;\nint g = 1; \\\n\\\r\n\\ \n\nint b;\n" spells []
+HAND h8-3-copy: "int a;\nint g = 1; \\\n\\\r\n\\ \n\nint b;\n" spells []
+test zzd_hand_shapes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.17s
+

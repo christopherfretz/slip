@@ -1,0 +1,304 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:509:9
+    |
+509 |     let mut pick = |r: &mut Rng, m: usize| -> Vec<u64> {
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_review174d_apply.rs:613:9
+    |
+613 |     let mut bump = |s: &str, stats: &mut BTreeMap<String, usize>| *stats.entry(s.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: `slip_apply` (test "zz_review174d_apply") generated 2 warnings (run `cargo fix --test "zz_review174d_apply" -p slip_apply` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 2.64s
+     Running tests/zz_review174d_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174d_apply-6f9fe6215e81860b)
+
+running 1 test
+STAT include1 NONEXC-DIFFERS: 1
+STAT include1 exception-differs: 60
+STAT include1 identical: 2931
+STAT include2 exception-differs: 45
+STAT include2 identical: 2736
+STAT nest2 NONEXC-DIFFERS: 8
+STAT nest2 exception-differs: 229
+STAT nest2 identical: 7979
+STAT nest2 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 194
+STAT nest2 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 137
+STAT nest2 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 102
+STAT nest2 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 59
+STAT nest2 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 34
+STAT nest2 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 5
+STAT nest2 refused: Invalid("sections.insertions.edits[6]: the edit is not effective: it i: 1
+STAT nest3 NONEXC-DIFFERS: 8
+STAT nest3 exception-differs: 308
+STAT nest3 identical: 7513
+STAT nest3 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 265
+STAT nest3 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 222
+STAT nest3 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 156
+STAT nest3 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 92
+STAT nest3 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 40
+STAT nest3 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 14
+STAT root built: 2992
+STAT root refused: Invalid("sections.insertions.edits[0]: a preprocessing direc: 8
+STAT single NONEXC-DIFFERS: 8
+STAT single exception-differs: 309
+STAT single identical: 16773
+STAT single refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 217
+STAT single refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 151
+STAT single refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 112
+STAT single refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 74
+STAT single refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 40
+STAT single refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 6
+STAT split NONEXC-DIFFERS: 9
+STAT split exception-differs: 286
+STAT split identical: 8027
+STAT split refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 106
+STAT split refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 63
+STAT split refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 63
+STAT split refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 25
+STAT split refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 17
+STAT split refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 5
+STAT split-full exception-differs: 32
+STAT split-full identical: 2836
+STAT split-in-outer NONEXC-DIFFERS: 9
+STAT split-in-outer exception-differs: 284
+STAT split-in-outer identical: 8013
+STAT split-in-outer refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 112
+STAT split-in-outer refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 69
+STAT split-in-outer refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 65
+STAT split-in-outer refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 25
+STAT split-in-outer refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 18
+STAT split-in-outer refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 6
+STAT two NONEXC-DIFFERS: 10
+STAT two exception-differs: 235
+STAT two identical: 7541
+STAT two refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 171
+STAT two refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 124
+STAT two refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 102
+STAT two refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 66
+STAT two refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 20
+STAT two refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 6
+PROBLEM c00117 single [(26, 41)] differs (not the exception):
+ ins  [(41, Before, 2, 42, 56, "int s1 = 1; // t \\"), (22, Before, 1, 22, 23, "int s2 = 2;"), (42, Before, 1, 42, 56, "int s3 = 3;"), (42, After, 1, 40, 41, "/* i4 */")]
+ pre  " \u{b}int v1 \\\u{c}\r  = /*c*/ 1 + 2;\r\r \tauto v2 = R\"d(a  \r b\\)d\" ;"
+ root " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n int s1 = 1; // t \\\n\n /* i4 */\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+ copy " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n /* i4 */\n int s1 = 1; // t \\\n\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+PROBLEM c00117 two [(0, 22), (42, 57)] differs (not the exception):
+ ins  [(41, Before, 2, 42, 56, "int s1 = 1; // t \\"), (22, Before, 1, 22, 23, "int s2 = 2;"), (42, Before, 1, 42, 56, "int s3 = 3;"), (42, After, 1, 40, 41, "/* i4 */")]
+ pre  " \u{b}int v1 \\\u{c}\r  = /*c*/ 1 + 2;\r\r \tauto v2 = R\"d(a  \r b\\)d\" ;"
+ root " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n int s1 = 1; // t \\\n\n /* i4 */\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+ copy " \u{b}int v1 \\\u{c}\r  = /*c*/\n int s2 = 2;\n 1 + 2;\r\r \tauto v2 =\n /* i4 */\n int s1 = 1; // t \\\n\n int s3 = 3;\n R\"d(a  \r b\\)d\" ;"
+PROBLEM c00180 two [(78, 81), (116, 120)] differs (not the exception):
+ ins  [(42, Before, 0, 42, 57, "int s1 = 1; \\ \t"), (115, Before, 1, 119, 120, "int s2 = 1 + \\\n 2;"), (82, Before, 2, 82, 83, "int s3 = 3; \\ \t")]
+ pre  "\u{b}#define F(a, b) ((a) + (b))\r\n  auto v1 = R\"d(a  \r\n b\\)d\" ;  \u{b}int v2 = /*c*/ 1  + 2 \\ \r\n\t; /*b*/\r\n\tint v3 = 1 + 2 \\ \r\n\u{b};\r\n"
+ root "\u{b}#define F(a, b) ((a) + (b))\r\n  auto v1 =\r\n  int s1 = 1; \\ \t\r\n\r\n R\"d(a  \r\n b\\)d\" ;  \u{b}int v2 = /*c*/ 1  +\r\n int s3 = 3; \\ \t\r\n\r\n 2 \\ \r\n\t; /*b*/\r\n\tint v3 = 1 + 2 \\\r\n\r\nint s2 = 1 + \\\n 2;\r\n \r\n\u{b};\r\n"
+ copy "\u{b}#define F(a, b) ((a) + (b))\r\n  auto v1 =\r\n  int s1 = 1; \\ \t\r\n\r\n R\"d(a  \r\n b\\)d\" ;  \u{b}int v2 = /*c*/ 1  +\r\n int s3 = 3; \\ \t\r\n\r\n 2 \\ \r\n\t; /*b*/\r\n\tint v3 = 1 + 2 \\\r\n\r\nint s2 = 1 + \\\n 2; \r\n\u{b};\r\n"
+PROBLEM c00658 nest3 [(0, 122), (8, 103), (54, 86)] differs (not the exception):
+ ins  [(123, After, 0, 106, 120, "int s1 = 1;")]
+ pre  " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\ \n;\n"
+ root " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1; \n;\n"
+ copy " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1;\n \n;\n"
+PROBLEM c00658 split [(70, 122), (122, 124)] differs (not the exception):
+ ins  [(123, After, 0, 106, 120, "int s1 = 1;")]
+ pre  " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\ \n;\n"
+ root " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1; \n;\n"
+ copy " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1;\n \n;\n"
+PROBLEM c00658 split-in-outer [(70, 124), (70, 122), (122, 124)] differs (not the exception):
+ ins  [(123, After, 0, 106, 120, "int s1 = 1;")]
+ pre  " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\ \n;\n"
+ root " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1; \n;\n"
+ copy " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1;\n \n;\n"
+PROBLEM c00658 include1 [(19, 122)] differs (not the exception):
+ ins  [(123, After, 0, 106, 120, "int s1 = 1;")]
+ pre  " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\ \n;\n"
+ root " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1; \n;\n"
+ copy " \tint v1\n= 1 + 2  ; /*b*/\n\u{c} auto  v2 = R\"d(a  \n b\\)d\" ;\n\n    auto v3 = R\"d(a  \n b\\)d\";\n\tauto v4 // cm\n  = R\"d(a  \n b\\)d\" \\\n\n  int s1 = 1;\n \n;\n"
+PROBLEM c01088 single [(41, 86)] differs (not the exception):
+ ins  [(86, Before, 0, 91, 94, "int s1 = 1; \\ \t"), (91, Before, 1, 91, 94, "int s2 = 2; \\"), (91, After, 1, 85, 86, "int s3 = 3; \\\r"), (67, Before, 2, 67, 68, "int s4 = 1 + \\\n 4;"), (42, Before, 1, 44, 46, "int s5 = 5;")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint // cm\n    v1\n \u{b}= F \\ \r\n  (  3\r\n  ,4 \\ \n \t) \\ \r\n    ;     int \\ \r\n\tv2  = 1\n    + \\ \u{b}\n \u{b}2 ;\n\n    int  v3 \\\n    = 1 +\n  2 ;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint // cm\n    int s5 = 5;\n    v1\n \u{b}= F \\ \r\n  (  3\r\n  int s4 = 1 + \\\n 4;\n  ,4 \\ \n \t) \\ \r\n    ;\r\n    int s1 = 1; \\ \t\r\n\r\n    int s3 = 3; \\\r\r\n    int s2 = 2; \\\r\n\r\n     int \\ \r\n\tv2  = 1\n    + \\ \u{b}\n \u{b}2 ;\n\n    int  v3 \\\n    = 1 +\n  2 ;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint // cm\n    int s5 = 5;\n    v1\n \u{b}= F \\ \r\n  (  3\r\n  int s4 = 1 + \\\n 4;\n  ,4 \\ \n \t) \\ \r\n    ;\r\n    int s3 = 3; \\\r\r\n    int s1 = 1; \\ \t\r\n\r\n    int s2 = 2; \\\r\n\r\n     int \\ \r\n\tv2  = 1\n    + \\ \u{b}\n \u{b}2 ;\n\n    int  v3 \\\n    = 1 +\n  2 ;\r\n"
+PROBLEM c01088 single [(91, 156)] differs (not the exception):
+ ins  [(86, Before, 0, 91, 94, "int s1 = 1; \\ \t"), (91, Before, 1, 91, 94, "int s2 = 2; \\"), (91, After, 1, 85, 86, "int s3 = 3; \\\r"), (67, Before, 2, 67, 68, "int s4 = 1 + \\\n 4;"), (42, Before, 1, 44, 46, "int s5 = 5;")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint // cm\n    v1\n \u{b}= F \\ \r\n  (  3\r\n  ,4 \\ \n \t) \\ \r\n    ;     int \\ \r\n\tv2  = 1\n    + \\ \u{b}\n \u{b}2 ;\n\n    int  v3 \\\n    = 1 +\n  2 ;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint // cm\n    int s5 = 5;\n    v1\n \u{b}= F \\ \r\n  (  3\r\n  int s4 = 1 + \\\n 4;\n  ,4 \\ \n \t) \\ \r\n    ;\r\n    int s1 = 1; \\ \t\r\n\r\n    int s3 = 3; \\\r\r\n    int s2 = 2; \\\r\n\r\n     int \\ \r\n\tv2  = 1\n    + \\ \u{b}\n \u{b}2 ;\n\n    int  v3 \\\n    = 1 +\n  2 ;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint // cm\n    int s5 = 5;\n    v1\n \u{b}= F \\ \r\n  (  3\r\n  int s4 = 1 + \\\n 4;\n  ,4 \\ \n \t) \\ \r\n    ;\r\n    int s3 = 3; \\\r\r\n    int s1 = 1; \\ \t\r\n\r\n    int s2 = 2; \\\r\n\r\n     int \\ \r\n\tv2  = 1\n    + \\ \u{b}\n \u{b}2 ;\n\n    int  v3 \\\n    = 1 +\n  2 ;\r\n"
+PROBLEM c01121 nest3 [(7, 48), (7, 19), (11, 18)] differs (not the exception):
+ ins  [(43, Before, 1, 43, 44, "int s1 = 1;"), (7, Before, 0, 7, 9, "int s2 = 2; // c2"), (7, After, 0, 3, 6, "int s3 = 1 + \\\n 3;"), (6, Before, 1, 7, 9, "int s4 = 4;"), (42, Before, 2, 43, 44, "int s5 = 5; ??/")]
+ pre  "\t \u{b}int v1 \\\r\n \t=\r\n\u{b}1 + 2 ;\r\n \tint \\ \u{b}\r\n\tv2 = 1 + /*c*/ 2 ;"
+ root "\t \u{b}int\r\n\t int s4 = 4;\r\n\t int s3 = 1 + \\\n 3;\r\n\t int s2 = 2; // c2\r\n v1 \\\r\n \t=\r\n\u{b}1 + 2 ;\r\n \tint \\ \u{b}\r\n\tv2\n\tint s5 = 5; ??/\n\n\tint s1 = 1;\n = 1 + /*c*/ 2 ;"
+ copy "\t \u{b}int\r\n\t int s3 = 1 + \\\n 3;\r\n\t int s4 = 4;\r\n\t int s2 = 2; // c2\r\n v1 \\\r\n \t=\r\n\u{b}1 + 2 ;\r\n \tint \\ \u{b}\r\n\tv2\n\tint s5 = 5; ??/\n\n\tint s1 = 1;\n = 1 + /*c*/ 2 ;"
+PROBLEM c01153 nest3 [(12, 77), (21, 69), (38, 61)] differs (not the exception):
+ ins  [(80, Before, 0, 80, 81, "int s1 = 1;"), (37, Before, 2, 40, 41, "int s2 = 2;"), (50, Before, 2, 50, 52, "int s3 = 3; // c3"), (74, Before, 0, 74, 76, "int s4 = 4; \\")]
+ pre  "\t    auto v1 \\\u{c}\r  =  R\"d(a  \r b\\)d\" \\\t\r\u{b};     int v2 = 1 +2 ; /*b*/\r \u{b}int v3 = 1+ 2 ;\r"
+ root "\t    auto v1 \\\u{c}\r  =  R\"d(a  \r b\\)d\" \\\r\n\r\n\t    int s2 = 2;\r\n\t\r\u{b};     int\r\n\t    int s3 = 3; // c3\r\n v2 = 1 +2 ; /*b*/\r \u{b}int\r\n\t    int s4 = 4; \\\r\n\r\n v3 = 1\r\n\t    int s1 = 1;\r\n+ 2 ;\r"
+ copy "\t    auto v1 \\\u{c}\r  =  R\"d(a  \r b\\)d\" \\\r\n\r\n\t    int s2 = 2;\t\r\u{b};     int\r\n\t    int s3 = 3; // c3\r\n v2 = 1 +2 ; /*b*/\r \u{b}int\r\n\t    int s4 = 4; \\\r\n\r\n v3 = 1\r\n\t    int s1 = 1;\r\n+ 2 ;\r"
+PROBLEM c01244 nest3 [(40, 197), (44, 143), (73, 86)] differs (not the exception):
+ ins  [(86, Before, 2, 86, 87, "int s1 = 1;"), (86, After, 2, 85, 86, "int s2 = 2;"), (141, After, 0, 140, 141, "int s3 = 3;"), (40, After, 1, 37, 39, "int s4 = 4; // t \\"), (39, Before, 2, 40, 41, "int s5 = 5; \\ \t"), (39, After, 0, 37, 39, "int s6 = 6; \\")]
+ pre  "#define F(a, b) ((a) + (b))\r\n \tauto  v1 = \\\u{c}\r\n \tR\"d(a  \r\n b\\)d\"; // tail\r\n\u{c} int v2 = F(3 ,4 /*c*/ )\r\n\u{b};\r\nint v3 = 1  +2 /*c*/ ;     auto v4 =  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} int v5 = 1 +\r\n\t2 \\ \r\n    ;"
+ root "#define F(a, b) ((a) + (b))\r\n \tauto  v1\r\n \tint s6 = 6; \\\r\n\r\n \tint s5 = 5; \\ \t\r\n\r\n \tint s4 = 4; // t \\\r\n\r\n = \\\u{c}\r\n \tR\"d(a  \r\n b\\)d\"; // tail\r\n\u{c} int v2 = F\r\nint s2 = 2;\r\nint s1 = 1;\r\n(3 ,4 /*c*/ )\r\n\u{b};\r\nint v3 = 1  +2 /*c*/ ;     auto v4 =\r\nint s3 = 3;\r\n  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} int v5 = 1 +\r\n\t2 \\ \r\n    ;"
+ copy "#define F(a, b) ((a) + (b))\r\n \tauto  v1\r\n \tint s6 = 6; \\\r\n\r\n \tint s4 = 4; // t \\\r\n\r\n \tint s5 = 5; \\ \t\r\n\r\n = \\\u{c}\r\n \tR\"d(a  \r\n b\\)d\"; // tail\r\n\u{c} int v2 = F\r\nint s2 = 2;\r\nint s1 = 1;\r\n(3 ,4 /*c*/ )\r\n\u{b};\r\nint v3 = 1  +2 /*c*/ ;     auto v4 =\r\nint s3 = 3;\r\n  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} int v5 = 1 +\r\n\t2 \\ \r\n    ;"
+PROBLEM c01244 two [(40, 47), (142, 181)] differs (not the exception):
+ ins  [(86, Before, 2, 86, 87, "int s1 = 1;"), (86, After, 2, 85, 86, "int s2 = 2;"), (141, After, 0, 140, 141, "int s3 = 3;"), (40, After, 1, 37, 39, "int s4 = 4; // t \\"), (39, Before, 2, 40, 41, "int s5 = 5; \\ \t"), (39, After, 0, 37, 39, "int s6 = 6; \\")]
+ pre  "#define F(a, b) ((a) + (b))\r\n \tauto  v1 = \\\u{c}\r\n \tR\"d(a  \r\n b\\)d\"; // tail\r\n\u{c} int v2 = F(3 ,4 /*c*/ )\r\n\u{b};\r\nint v3 = 1  +2 /*c*/ ;     auto v4 =  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} int v5 = 1 +\r\n\t2 \\ \r\n    ;"
+ root "#define F(a, b) ((a) + (b))\r\n \tauto  v1\r\n \tint s6 = 6; \\\r\n\r\n \tint s5 = 5; \\ \t\r\n\r\n \tint s4 = 4; // t \\\r\n\r\n = \\\u{c}\r\n \tR\"d(a  \r\n b\\)d\"; // tail\r\n\u{c} int v2 = F\r\nint s2 = 2;\r\nint s1 = 1;\r\n(3 ,4 /*c*/ )\r\n\u{b};\r\nint v3 = 1  +2 /*c*/ ;     auto v4 =\r\nint s3 = 3;\r\n  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} int v5 = 1 +\r\n\t2 \\ \r\n    ;"
+ copy "#define F(a, b) ((a) + (b))\r\n \tauto  v1\r\n \tint s6 = 6; \\\r\n\r\n \tint s4 = 4; // t \\\r\n\r\n \tint s5 = 5; \\ \t\r\n\r\n = \\\u{c}\r\n \tR\"d(a  \r\n b\\)d\"; // tail\r\n\u{c} int v2 = F\r\nint s2 = 2;\r\nint s1 = 1;\r\n(3 ,4 /*c*/ )\r\n\u{b};\r\nint v3 = 1  +2 /*c*/ ;     auto v4 =\r\nint s3 = 3;\r\n  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} int v5 = 1 +\r\n\t2 \\ \r\n    ;"
+PROBLEM c01532 split [(5, 12), (12, 80)] differs (not the exception):
+ ins  [(12, Before, 0, 13, 14, "int s1 = 1 + \\\n 1;"), (12, After, 2, 11, 12, "int s2 = 2; \\"), (13, After, 1, 11, 12, "int s3 = 3; // c3"), (68, Before, 1, 68, 70, "int s4 = 4; ??/"), (37, Before, 1, 37, 38, "int s5 = 5; \\\r"), (37, After, 2, 28, 30, "int s6 = 6; \\ \t")]
+ pre  "\tint v1 =1 + 2 ; /*b*/\rauto v2 /*c*/ = R\"d(a  \r b\\)d\" ; \u{c} int /*c*/ v3 =\r\u{b}1 + 2 ;\r  int v4 = 1 + \\\u{c}\r  2 \\\r;\r"
+ root "\tint v1 =1 +\r\n\tint s2 = 2; \\\r\n\r\n\tint s1 = 1 + \\\n 1;\r\n\tint s3 = 3; // c3\r\n 2 ; /*b*/\rauto v2 /*c*/\r\n\tint s6 = 6; \\ \t\r\n\r\n\tint s5 = 5; \\\r\r\n = R\"d(a  \r b\\)d\" ; \u{c} int /*c*/\r\n\tint s4 = 4; ??/\r\n\r\n v3 =\r\u{b}1 + 2 ;\r  int v4 = 1 + \\\u{c}\r  2 \\\r;\r"
+ copy "\tint v1 =1 +\r\n\tint s2 = 2; \\\r\n\r\n\tint s3 = 3; // c3\r\n\tint s1 = 1 + \\\n 1;\r\n 2 ; /*b*/\rauto v2 /*c*/\r\n\tint s6 = 6; \\ \t\r\n\r\n\tint s5 = 5; \\\r\r\n = R\"d(a  \r b\\)d\" ; \u{c} int /*c*/\r\n\tint s4 = 4; ??/\r\n\r\n v3 =\r\u{b}1 + 2 ;\r  int v4 = 1 + \\\u{c}\r  2 \\\r;\r"
+PROBLEM c01532 split-in-outer [(5, 80), (5, 12), (12, 80)] differs (not the exception):
+ ins  [(12, Before, 0, 13, 14, "int s1 = 1 + \\\n 1;"), (12, After, 2, 11, 12, "int s2 = 2; \\"), (13, After, 1, 11, 12, "int s3 = 3; // c3"), (68, Before, 1, 68, 70, "int s4 = 4; ??/"), (37, Before, 1, 37, 38, "int s5 = 5; \\\r"), (37, After, 2, 28, 30, "int s6 = 6; \\ \t")]
+ pre  "\tint v1 =1 + 2 ; /*b*/\rauto v2 /*c*/ = R\"d(a  \r b\\)d\" ; \u{c} int /*c*/ v3 =\r\u{b}1 + 2 ;\r  int v4 = 1 + \\\u{c}\r  2 \\\r;\r"
+ root "\tint v1 =1 +\r\n\tint s2 = 2; \\\r\n\r\n\tint s1 = 1 + \\\n 1;\r\n\tint s3 = 3; // c3\r\n 2 ; /*b*/\rauto v2 /*c*/\r\n\tint s6 = 6; \\ \t\r\n\r\n\tint s5 = 5; \\\r\r\n = R\"d(a  \r b\\)d\" ; \u{c} int /*c*/\r\n\tint s4 = 4; ??/\r\n\r\n v3 =\r\u{b}1 + 2 ;\r  int v4 = 1 + \\\u{c}\r  2 \\\r;\r"
+ copy "\tint v1 =1 +\r\n\tint s2 = 2; \\\r\n\r\n\tint s3 = 3; // c3\r\n\tint s1 = 1 + \\\n 1;\r\n 2 ; /*b*/\rauto v2 /*c*/\r\n\tint s6 = 6; \\ \t\r\n\r\n\tint s5 = 5; \\\r\r\n = R\"d(a  \r b\\)d\" ; \u{c} int /*c*/\r\n\tint s4 = 4; ??/\r\n\r\n v3 =\r\u{b}1 + 2 ;\r  int v4 = 1 + \\\u{c}\r  2 \\\r;\r"
+PROBLEM c01660 nest2 [(51, 150), (75, 96)] differs (not the exception):
+ ins  [(96, Before, 1, 97, 98, "int s1 = 1;"), (96, After, 0, 95, 96, "/* i2 */"), (75, Before, 0, 76, 77, "#define G3 3"), (97, Before, 0, 97, 98, "int s4 = 4;"), (97, After, 1, 95, 96, "int s5 = 5; ??/")]
+ pre  "\u{b}#define F(a, b) ((a) + (b))\r\n \tint \\\r\n \u{b}v1 = /*c*/ F ( 3 , /*c*/ 4 /*c*/ ) ;\r\n\u{b}int // cm\r\n\u{b}v2 = F \\\r\n  ( 3 , 4 \\ \u{b}\r\n\t)\r\n \u{b}; /*b*/\r\n    int \\\u{c}\r\n  v3\r\n\t= 1 + /*c*/ 2 ;\r\n\r\n \tauto v4 = R\"d(a  \r\n b\\)d\" ;\r\n"
+ root "\u{b}#define F(a, b) ((a) + (b))\r\n \tint \\\r\n \u{b}v1 = /*c*/ F ( 3 , /*c*/ 4 /*c*/ )\r\n #define G3 3\r\n ;\r\n\u{b}int // cm\r\n\u{b}v2 =\r\n/* i2 */\r\nint s1 = 1;\r\nint s5 = 5; ??/\r\n\r\nint s4 = 4;\r\n F \\\r\n  ( 3 , 4 \\ \u{b}\r\n\t)\r\n \u{b}; /*b*/\r\n    int \\\u{c}\r\n  v3\r\n\t= 1 + /*c*/ 2 ;\r\n\r\n \tauto v4 = R\"d(a  \r\n b\\)d\" ;\r\n"
+ copy "\u{b}#define F(a, b) ((a) + (b))\r\n \tint \\\r\n \u{b}v1 = /*c*/ F ( 3 , /*c*/ 4 /*c*/ )\r\n #define G3 3\r\n ;\r\n\u{b}int // cm\r\n\u{b}v2 =\r\n/* i2 */\r\nint s5 = 5; ??/\r\n\r\nint s1 = 1;\r\nint s4 = 4;\r\n F \\\r\n  ( 3 , 4 \\ \u{b}\r\n\t)\r\n \u{b}; /*b*/\r\n    int \\\u{c}\r\n  v3\r\n\t= 1 + /*c*/ 2 ;\r\n\r\n \tauto v4 = R\"d(a  \r\n b\\)d\" ;\r\n"
+PROBLEM c01833 two [(30, 50), (53, 119)] differs (not the exception):
+ ins  [(51, After, 0, 47, 48, "int s1 = 1;")]
+ pre  "#define F(a, b) ((a) + (b))\r\n    int \\ \u{b}\r\n\tv1  = \\\t\r\n \t1 +\r\n  2 \\ \u{b}\r\n; \u{b}auto v2 = \\\t\r\nR\"d(a  \r\n b\\)d\" \\\u{c}\r\n \t;\r\n\r\n  int v3 = F // cm\r\n  ( 3 , 4 ) ; \tint \\\r\nv4=\r\n \u{b}F ( 3 \\\r\n,4 ) ;\t\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n    int \\ \u{b}\r\n\tv1  = \\\r\n\r\n\tint s1 = 1;\t\r\n \t1 +\r\n  2 \\ \u{b}\r\n; \u{b}auto v2 = \\\t\r\nR\"d(a  \r\n b\\)d\" \\\u{c}\r\n \t;\r\n\r\n  int v3 = F // cm\r\n  ( 3 , 4 ) ; \tint \\\r\nv4=\r\n \u{b}F ( 3 \\\r\n,4 ) ;\t\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n    int \\ \u{b}\r\n\tv1  = \\\r\n\r\n\tint s1 = 1;\r\n\t\r\n \t1 +\r\n  2 \\ \u{b}\r\n; \u{b}auto v2 = \\\t\r\nR\"d(a  \r\n b\\)d\" \\\u{c}\r\n \t;\r\n\r\n  int v3 = F // cm\r\n  ( 3 , 4 ) ; \tint \\\r\nv4=\r\n \u{b}F ( 3 \\\r\n,4 ) ;\t\r\n"
+PROBLEM c01982 nest3 [(16, 89), (17, 85), (19, 60)] differs (not the exception):
+ ins  [(122, Before, 1, 124, 126, "int s1 = 1; \\\r"), (122, After, 1, 119, 122, "int s2 = 2; \\\r"), (63, Before, 1, 64, 65, "#define G3 3"), (34, Before, 2, 34, 35, "s4 = 4;"), (16, Before, 2, 18, 19, "int s5 = 5;")]
+ pre  "     \tint v1 = \\ \n1 +2;\n\n\u{b}auto  v2= R\"d(a  \n b\\)d\";\nint\n\u{b}v3 =\n \u{b}1 + 2 ; // tail\nauto v4 = R\"d(a  \n b\\)d\" // cm\n\t;\n\n    int  v5 = 1\n  + \\\t\n\t2 ;\n"
+ root "     \tint v1 = \\\n\nint s5 = 5;\n \n1 +2;\n\n\u{b}auto  v2\ns4 = 4;\n= R\"d(a  \n b\\)d\";\nint\n\u{b}v3 =\n #define G3 3\n \u{b}1 + 2 ; // tail\nauto v4 = R\"d(a  \n b\\)d\" // cm\n\t;\n\n    int\n    int s2 = 2; \\\r\n\n    int s1 = 1; \\\r\n\n  v5 = 1\n  + \\\t\n\t2 ;\n"
+ copy "     \tint v1 = \\\n\nint s5 = 5; \n1 +2;\n\n\u{b}auto  v2\ns4 = 4;\n= R\"d(a  \n b\\)d\";\nint\n\u{b}v3 =\n #define G3 3\n \u{b}1 + 2 ; // tail\nauto v4 = R\"d(a  \n b\\)d\" // cm\n\t;\n\n    int\n    int s2 = 2; \\\r\n\n    int s1 = 1; \\\r\n\n  v5 = 1\n  + \\\t\n\t2 ;\n"
+PROBLEM c02010 split [(3, 58), (58, 105)] differs (not the exception):
+ ins  [(46, Before, 0, 46, 50, "int s1 = 1; // t \\"), (57, Before, 2, 58, 72, "int s2 = 2;"), (58, Before, 2, 58, 72, "int s3 = 3; // c3"), (58, After, 2, 55, 56, "s4 = 4;")]
+ pre  "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}auto\n\tv2 =  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+ root "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}\nint s1 = 1; // t \\\n\nauto\n\tv2 =\n\tint s2 = 2;\n\ts4 = 4;\n\tint s3 = 3; // c3\n  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+ copy "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}\nint s1 = 1; // t \\\n\nauto\n\tv2 =\n\ts4 = 4;\n\tint s2 = 2;\n\tint s3 = 3; // c3\n  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+PROBLEM c02010 split-in-outer [(3, 105), (3, 58), (58, 105)] differs (not the exception):
+ ins  [(46, Before, 0, 46, 50, "int s1 = 1; // t \\"), (57, Before, 2, 58, 72, "int s2 = 2;"), (58, Before, 2, 58, 72, "int s3 = 3; // c3"), (58, After, 2, 55, 56, "s4 = 4;")]
+ pre  "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}auto\n\tv2 =  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+ root "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}\nint s1 = 1; // t \\\n\nauto\n\tv2 =\n\tint s2 = 2;\n\ts4 = 4;\n\tint s3 = 3; // c3\n  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+ copy "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}\nint s1 = 1; // t \\\n\nauto\n\tv2 =\n\ts4 = 4;\n\tint s2 = 2;\n\tint s3 = 3; // c3\n  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+PROBLEM c02010 two [(58, 86), (108, 122)] differs (not the exception):
+ ins  [(46, Before, 0, 46, 50, "int s1 = 1; // t \\"), (57, Before, 2, 58, 72, "int s2 = 2;"), (58, Before, 2, 58, 72, "int s3 = 3; // c3"), (58, After, 2, 55, 56, "s4 = 4;")]
+ pre  "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}auto\n\tv2 =  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+ root "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}\nint s1 = 1; // t \\\n\nauto\n\tv2 =\n\tint s2 = 2;\n\ts4 = 4;\n\tint s3 = 3; // c3\n  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+ copy "   \u{b}auto v1 /*c*/ =\nR\"d(a  \n b\\)d\" ; // tail\n\u{b}\nint s1 = 1; // t \\\n\nauto\n\tv2 =\n\ts4 = 4;\n\tint s2 = 2;\n\tint s3 = 3; // c3\n  R\"d(a  \n b\\)d\"\n \t;   auto \\ \n  v3 /*c*/ = // cm\n  R\"d(a  \n b\\)d\" ;\n"
+PROBLEM c02037 two [(21, 38), (54, 83)] differs (not the exception):
+ ins  [(82, After, 1, 81, 82, "int s1 = 1; ??/"), (53, Before, 1, 56, 57, "int s2 = 1 + \\\n 2;"), (5, Before, 2, 5, 7, "/* i3 */"), (41, Before, 1, 41, 42, "int s4 = 4; \\\r")]
+ pre  "auto v1 // cm\n\u{b}= \\\t\n \tR\"d(a  \n b\\)d\" \\\u{c}\n\u{b};\n\tauto v2 \\\t\n\t= R\"d(a  \n b\\)d\" // cm\n\u{c} ;\n"
+ root "auto\n/* i3 */\n v1 // cm\n\u{b}= \\\t\n \tR\"d(a  \n b\\)d\" \\\u{c}\n\u{b}\nint s4 = 4; \\\r\n\n;\n\tauto v2 \\\n\n\tint s2 = 1 + \\\n 2;\n\t\n\t= R\"d(a  \n b\\)d\" // cm\n\u{c} ;\nint s1 = 1; ??/\n\n\n"
+ copy "auto\n/* i3 */\n v1 // cm\n\u{b}= \\\t\n \tR\"d(a  \n b\\)d\" \\\u{c}\n\u{b}\nint s4 = 4; \\\r\n\n;\n\tauto v2 \\\n\n\tint s2 = 1 + \\\n 2;\t\n\t= R\"d(a  \n b\\)d\" // cm\n\u{c} ;\nint s1 = 1; ??/\n\n\n"
+PROBLEM c02077 nest2 [(46, 87), (48, 49)] differs (not the exception):
+ ins  [(88, Before, 2, 88, 90, "int s1 = 1; // c1"), (88, After, 0, 82, 86, "int s2 = 2; ??/"), (17, Before, 0, 17, 31, "int s3 = 1 + \\\n 3;"), (87, Before, 2, 88, 90, "/* i4 */")]
+ pre  "    auto v1\r\n\u{c} = R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+ root "    auto v1\r\n\u{c} =\nint s3 = 1 + \\\n 3;\n R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto\r\n \t/* i4 */\r\n \tint s2 = 2; ??/\r\n\r\n \tint s1 = 1; // c1\r\n  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+ copy "    auto v1\r\n\u{c} =\nint s3 = 1 + \\\n 3;\n R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto\r\n \tint s2 = 2; ??/\r\n\r\n \t/* i4 */\r\n \tint s1 = 1; // c1\r\n  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+PROBLEM c02077 split [(14, 87), (87, 90)] differs (not the exception):
+ ins  [(88, Before, 2, 88, 90, "int s1 = 1; // c1"), (88, After, 0, 82, 86, "int s2 = 2; ??/"), (17, Before, 0, 17, 31, "int s3 = 1 + \\\n 3;"), (87, Before, 2, 88, 90, "/* i4 */")]
+ pre  "    auto v1\r\n\u{c} = R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+ root "    auto v1\r\n\u{c} =\nint s3 = 1 + \\\n 3;\n R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto\r\n \t/* i4 */\r\n \tint s2 = 2; ??/\r\n\r\n \tint s1 = 1; // c1\r\n  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+ copy "    auto v1\r\n\u{c} =\nint s3 = 1 + \\\n 3;\n R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto\r\n \tint s2 = 2; ??/\r\n\r\n \t/* i4 */\r\n \tint s1 = 1; // c1\r\n  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+PROBLEM c02077 split-in-outer [(14, 90), (14, 87), (87, 90)] differs (not the exception):
+ ins  [(88, Before, 2, 88, 90, "int s1 = 1; // c1"), (88, After, 0, 82, 86, "int s2 = 2; ??/"), (17, Before, 0, 17, 31, "int s3 = 1 + \\\n 3;"), (87, Before, 2, 88, 90, "/* i4 */")]
+ pre  "    auto v1\r\n\u{c} = R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+ root "    auto v1\r\n\u{c} =\nint s3 = 1 + \\\n 3;\n R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto\r\n \t/* i4 */\r\n \tint s2 = 2; ??/\r\n\r\n \tint s1 = 1; // c1\r\n  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+ copy "    auto v1\r\n\u{c} =\nint s3 = 1 + \\\n 3;\n R\"d(a  \n b\\)d\" ;\r\n\n  auto v2 =  R\"d(a  \n b\\)d\" \\\t\r\n  ; // tail\n \tauto\r\n \tint s2 = 2; ??/\r\n\r\n \t/* i4 */\r\n \tint s1 = 1; // c1\r\n  v3 // cm\r\n \t= R\"d(a  \r\n b\\)d\" ;\t\n"
+PROBLEM c02140 single [(8, 37)] differs (not the exception):
+ ins  [(8, Before, 1, 8, 10, "#define G1 1"), (8, After, 2, 2, 6, "int s2 = 2;"), (7, Before, 0, 8, 10, "int s3 = 3; \\\r")]
+ pre  "\u{c} auto  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ root "\u{c} auto\r\nint s3 = 3; \\\r\r\nint s2 = 2;\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ copy "\u{c} auto\r\nint s2 = 2;\r\nint s3 = 3; \\\r\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+PROBLEM c02140 split [(8, 10), (10, 56)] differs (not the exception):
+ ins  [(8, Before, 1, 8, 10, "#define G1 1"), (8, After, 2, 2, 6, "int s2 = 2;"), (7, Before, 0, 8, 10, "int s3 = 3; \\\r")]
+ pre  "\u{c} auto  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ root "\u{c} auto\r\nint s3 = 3; \\\r\r\nint s2 = 2;\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ copy "\u{c} auto\r\nint s2 = 2;\r\nint s3 = 3; \\\r\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+PROBLEM c02140 split-in-outer [(8, 56), (8, 10), (10, 56)] differs (not the exception):
+ ins  [(8, Before, 1, 8, 10, "#define G1 1"), (8, After, 2, 2, 6, "int s2 = 2;"), (7, Before, 0, 8, 10, "int s3 = 3; \\\r")]
+ pre  "\u{c} auto  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ root "\u{c} auto\r\nint s3 = 3; \\\r\r\nint s2 = 2;\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ copy "\u{c} auto\r\nint s2 = 2;\r\nint s3 = 3; \\\r\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+PROBLEM c02140 two [(8, 28), (85, 86)] differs (not the exception):
+ ins  [(8, Before, 1, 8, 10, "#define G1 1"), (8, After, 2, 2, 6, "int s2 = 2;"), (7, Before, 0, 8, 10, "int s3 = 3; \\\r")]
+ pre  "\u{c} auto  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ root "\u{c} auto\r\nint s3 = 3; \\\r\r\nint s2 = 2;\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+ copy "\u{c} auto\r\nint s2 = 2;\r\nint s3 = 3; \\\r\r\n#define G1 1\r\n  v1 = R\"d(a  \r\n b\\)d\" /*c*/ ; /*b*/\r\n\u{b}auto\r\n\u{b}v2 = /*c*/ R\"d(a  \r\n b\\)d\" \\\r\n  ;\r\n"
+PROBLEM c02273 single [(40, 102)] differs (not the exception):
+ ins  [(40, After, 1, 38, 39, "#define G1 1"), (39, Before, 1, 40, 41, "int s2 = 1 + \\\n 2;"), (36, Before, 0, 36, 37, "/* i3 */"), (36, Before, 2, 36, 37, "int s4 = 4; \\"), (36, After, 2, 34, 36, "/* i5 */")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint v1= F ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\tint s2 = 1 + \\\n 2;\r\n\t#define G1 1\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\t#define G1 1\r\n\tint s2 = 1 + \\\n 2;\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+PROBLEM c02273 two [(29, 39), (59, 102)] differs (not the exception):
+ ins  [(40, After, 1, 38, 39, "#define G1 1"), (39, Before, 1, 40, 41, "int s2 = 1 + \\\n 2;"), (36, Before, 0, 36, 37, "/* i3 */"), (36, Before, 2, 36, 37, "int s4 = 4; \\"), (36, After, 2, 34, 36, "/* i5 */")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint v1= F ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\tint s2 = 1 + \\\n 2;\r\n\t#define G1 1\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\t#define G1 1\r\n\tint s2 = 1 + \\\n 2;\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+PROBLEM c02273 nest2 [(40, 95), (71, 85)] differs (not the exception):
+ ins  [(40, After, 1, 38, 39, "#define G1 1"), (39, Before, 1, 40, 41, "int s2 = 1 + \\\n 2;"), (36, Before, 0, 36, 37, "/* i3 */"), (36, Before, 2, 36, 37, "int s4 = 4; \\"), (36, After, 2, 34, 36, "/* i5 */")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint v1= F ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\tint s2 = 1 + \\\n 2;\r\n\t#define G1 1\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\t#define G1 1\r\n\tint s2 = 1 + \\\n 2;\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+PROBLEM c02273 split [(40, 44), (44, 55)] differs (not the exception):
+ ins  [(40, After, 1, 38, 39, "#define G1 1"), (39, Before, 1, 40, 41, "int s2 = 1 + \\\n 2;"), (36, Before, 0, 36, 37, "/* i3 */"), (36, Before, 2, 36, 37, "int s4 = 4; \\"), (36, After, 2, 34, 36, "/* i5 */")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint v1= F ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\tint s2 = 1 + \\\n 2;\r\n\t#define G1 1\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\t#define G1 1\r\n\tint s2 = 1 + \\\n 2;\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+PROBLEM c02273 split-in-outer [(40, 55), (40, 44), (44, 55)] differs (not the exception):
+ ins  [(40, After, 1, 38, 39, "#define G1 1"), (39, Before, 1, 40, 41, "int s2 = 1 + \\\n 2;"), (36, Before, 0, 36, 37, "/* i3 */"), (36, Before, 2, 36, 37, "int s4 = 4; \\"), (36, After, 2, 34, 36, "/* i5 */")]
+ pre  "#define F(a, b) ((a) + (b))\r\n\tint v1= F ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ root "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\tint s2 = 1 + \\\n 2;\r\n\t#define G1 1\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\tint v1\r\n\t/* i5 */\r\n\t/* i3 */\r\n\tint s4 = 4; \\\r\n\r\n= F\r\n\t#define G1 1\r\n\tint s2 = 1 + \\\n 2;\r\n ( 3 \\\u{c}\r\n    ,  4 );\r\n \tint v2  = /*c*/ 1 \\\u{c}\r\n\t+ // cm\r\n \t2\r\n;\r\n"
+PROBLEM c02289 nest2 [(39, 100), (55, 81)] differs (not the exception):
+ ins  [(39, Before, 1, 39, 41, "int s1 = 1; // c1"), (39, After, 1, 35, 38, "/* i2 */"), (103, Before, 1, 103, 104, "int s3 = 3; ??/"), (38, Before, 2, 39, 41, "s4 = 4;")]
+ pre  "auto v1 = R\"d(a  \n b\\)d\" /*c*/ ;\n \u{b}int v2 \\\u{c}\n    = 1\n  + 2 // cm\n; \u{c} int v3 = 1+ // cm\n2\n\u{c} ;\n \u{b}auto v4 = R\"d(a  \n b\\)d\" ; \u{b}int v5= \\ \u{b}\n\t1 \\ \u{b}\n \u{b}+ 2 ;\n"
+ root "auto v1 = R\"d(a  \n b\\)d\" /*c*/ ;\n \u{b}int\n s4 = 4;\n /* i2 */\n int s1 = 1; // c1\n v2 \\\u{c}\n    = 1\n  + 2 // cm\n; \u{c} int v3 = 1+ // cm\n2\n\u{c} ;\n \u{b}auto v4\n int s3 = 3; ??/\n\n = R\"d(a  \n b\\)d\" ; \u{b}int v5= \\ \u{b}\n\t1 \\ \u{b}\n \u{b}+ 2 ;\n"
+ copy "auto v1 = R\"d(a  \n b\\)d\" /*c*/ ;\n \u{b}int\n /* i2 */\n s4 = 4;\n int s1 = 1; // c1\n v2 \\\u{c}\n    = 1\n  + 2 // cm\n; \u{c} int v3 = 1+ // cm\n2\n\u{c} ;\n \u{b}auto v4\n int s3 = 3; ??/\n\n = R\"d(a  \n b\\)d\" ; \u{b}int v5= \\ \u{b}\n\t1 \\ \u{b}\n \u{b}+ 2 ;\n"
+PROBLEM c02381 single [(41, 79)] differs (not the exception):
+ ins  [(39, Before, 1, 39, 40, "int s1 = 1;"), (40, Before, 0, 41, 42, "int s2 = 2; ??/"), (41, After, 0, 39, 40, "s3 = 3;")]
+ pre  "#define F(a, b) ((a) + (b))\nint v1 \\ \n\t= 1  +2 ;\n\n    auto v2 = R\"d(a  \n b\\)d\" \\\t\n \u{b};\n"
+ root "#define F(a, b) ((a) + (b))\nint v1 \\ \n\n\tint s1 = 1;\n\t=\n\tint s2 = 2; ??/\n\n\ts3 = 3;\n 1  +2 ;\n\n    auto v2 = R\"d(a  \n b\\)d\" \\\t\n \u{b};\n"
+ copy "#define F(a, b) ((a) + (b))\nint v1 \\ \n\n\tint s1 = 1;\n\t=\n\ts3 = 3;\n\tint s2 = 2; ??/\n\n 1  +2 ;\n\n    auto v2 = R\"d(a  \n b\\)d\" \\\t\n \u{b};\n"
+PROBLEM c02381 nest2 [(38, 62), (41, 44)] differs (not the exception):
+ ins  [(39, Before, 1, 39, 40, "int s1 = 1;"), (40, Before, 0, 41, 42, "int s2 = 2; ??/"), (41, After, 0, 39, 40, "s3 = 3;")]
+ pre  "#define F(a, b) ((a) + (b))\nint v1 \\ \n\t= 1  +2 ;\n\n    auto v2 = R\"d(a  \n b\\)d\" \\\t\n \u{b};\n"
+ root "#define F(a, b) ((a) + (b))\nint v1 \\ \n\n\tint s1 = 1;\n\t=\n\tint s2 = 2; ??/\n\n\ts3 = 3;\n 1  +2 ;\n\n    auto v2 = R\"d(a  \n b\\)d\" \\\t\n \u{b};\n"
+ copy "#define F(a, b) ((a) + (b))\nint v1 \\ \n\n\tint s1 = 1;\n\t=\n\ts3 = 3;\n\tint s2 = 2; ??/\n\n 1  +2 ;\n\n    auto v2 = R\"d(a  \n b\\)d\" \\\t\n \u{b};\n"
+PROBLEM c02505 single [(49, 73)] differs (not the exception):
+ ins  [(76, Before, 1, 77, 80, "int s1 = 1; ??/"), (76, Before, 0, 77, 80, "int s2 = 2; \\ \t"), (77, Before, 1, 77, 80, "s3 = 3;"), (77, After, 0, 71, 72, "int s4 = 4;"), (82, Before, 1, 85, 87, "#define G5 5")]
+ pre  " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n    int\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+ root " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n    int s2 = 2; \\ \t\n\n    int s1 = 1; ??/\n\n int s4 = 4;\n    s3 = 3;\n    int\n    #define G5 5\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+ copy " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n int s4 = 4;\n    int s2 = 2; \\ \t\n\n    int s1 = 1; ??/\n\n    s3 = 3;\n    int\n    #define G5 5\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+PROBLEM c02505 nest3 [(50, 75), (59, 65), (60, 62)] differs (not the exception):
+ ins  [(76, Before, 1, 77, 80, "int s1 = 1; ??/"), (76, Before, 0, 77, 80, "int s2 = 2; \\ \t"), (77, Before, 1, 77, 80, "s3 = 3;"), (77, After, 0, 71, 72, "int s4 = 4;"), (82, Before, 1, 85, 87, "#define G5 5")]
+ pre  " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n    int\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+ root " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n    int s2 = 2; \\ \t\n\n    int s1 = 1; ??/\n\n int s4 = 4;\n    s3 = 3;\n    int\n    #define G5 5\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+ copy " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n int s4 = 4;\n    int s2 = 2; \\ \t\n\n    int s1 = 1; ??/\n\n    s3 = 3;\n    int\n    #define G5 5\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+PROBLEM c02505 nest2 [(34, 76), (41, 66)] differs (not the exception):
+ ins  [(76, Before, 1, 77, 80, "int s1 = 1; ??/"), (76, Before, 0, 77, 80, "int s2 = 2; \\ \t"), (77, Before, 1, 77, 80, "s3 = 3;"), (77, After, 0, 71, 72, "int s4 = 4;"), (82, Before, 1, 85, 87, "#define G5 5")]
+ pre  " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n    int\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+ root " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n    int s2 = 2; \\ \t\n\n    int s1 = 1; ??/\n\n int s4 = 4;\n    s3 = 3;\n    int\n    #define G5 5\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+ copy " \u{b}#define F(a, b) ((a) + (b))\nint v1 \\ \n= F\n    ( // cm\n\u{c} 3 , 4 ) \\\u{c}\n \u{b};\n int s4 = 4;\n    int s2 = 2; \\ \t\n\n    int s1 = 1; ??/\n\n    s3 = 3;\n    int\n    #define G5 5\n    v2 \\ \u{b}\n\t=1 \\\t\n    + 2 \\ \u{b}\n\u{c} ;\n"
+PROBLEMS 53
+
+thread 'zzd_root_vs_copy_differential' (51170) panicked at crates/slip_apply/tests/zz_review174d_apply.rs:734:5:
+53 problems
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zzd_root_vs_copy_differential ... FAILED
+
+failures:
+
+failures:
+    zzd_root_vs_copy_differential
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 16.79s
+
+error: test failed, to rerun pass `-p slip_apply --test zz_review174d_apply`
+DIFF exit=101
