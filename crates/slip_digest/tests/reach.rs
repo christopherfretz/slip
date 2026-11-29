@@ -286,12 +286,16 @@ fn check_tripwire(unaccounted: &[(String, String)]) -> Result<(), String> {
         );
     }
     if got.len() != KILN_K1_TRIPWIRE.len() && extra.is_empty() && gone.is_empty() {
-        let _ = write!(msg, "a Kiln K1 tripwire node appears more than once: {got:?}\n");
+        let _ = writeln!(msg, "a Kiln K1 tripwire node appears more than once: {got:?}");
     }
     if msg.is_empty() { Ok(()) } else { Err(msg) }
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the gate: scan, tripwire, refusals, table and node-list compare and bless"
+)]
 fn reach_gate_all_pairs() {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for root in ROOTS {

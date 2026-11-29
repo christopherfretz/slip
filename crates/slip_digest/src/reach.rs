@@ -5408,6 +5408,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     // `DeclRefExpr` after it at its location), `sema` is
     // `is_sema_resolved_lookup` under the unit state the audit gives it, or
     // under `state` when given.
+    #[allow(clippy::many_single_char_names)]
     fn sema_resolved_ules(
         input: &Input<'_>,
         state: Option<UnitStatus>,
