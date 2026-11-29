@@ -1,0 +1,207 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.61s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+skipped (pending): differ/DeclFlags/0-injected
+skipped (pending): differ/DeclNode/LifetimeExtendedTemporary.data
+skipped (pending): differ/DeclNode/flags
+skipped (pending): differ/ExcSpec/DependentNoexcept.0
+skipped (pending): differ/ExprNode/ConstantExpr.b
+skipped (pending): differ/ExprNode/FloatingLiteral.a
+skipped (pending): differ/ExprNode/IntegerLiteral.a-wide
+skipped (pending): differ/ExprNode/StringLiteral.a
+skipped (pending): differ/FieldData/flags-no-unique-address
+skipped (pending): differ/NoexceptValue/Dependent.0
+skipped (pending): differ/Owner/unit
+skipped (pending): differ/TemplateTables/pack_index_origin
+skipped (pending): differ/TemplateTables/pseudo_dtor_first-type
+skipped (pending): differ/TemplateTables/pseudo_dtor_name
+skipped (pending): differ/UnitInfo/imports
+skipped (pending): differ/UnitKind/Header
+skipped (pending): differ/UnitKind/Implementation
+skipped (pending): differ/_/decltype-pseudo-dtor-name
+skipped (pending): differ/_/decltype-pseudo-dtor-param
+skipped (pending): differ/_/dtor-noexcept
+skipped (pending): differ/_/friend-redeclares-member-of-instantiation
+skipped (pending): differ/_/mem-initializer-base-in-template
+skipped (pending): differ/_/mem-initializer-in-template
+skipped (pending): differ/_/mem-initializer-operand-in-template
+skipped (pending): differ/_/module-explicit-def-across-units
+skipped (pending): differ/_/module-import-added
+skipped (pending): differ/_/module-imported-unit-as-main
+skipped (pending): differ/_/name-value-cost-plain-added-earlier
+skipped (pending): differ/_/name-value-local-lambda-pretty-respelled
+skipped (pending): differ/_/name-value-template-lambda-pretty-respelled
+skipped (pending): differ/_/param-attr-nested-declarator
+skipped (pending): differ/_/spelling-prefix-array-bound
+skipped (pending): differ/_/value-pointer-to-union-members
+differ: 2855 run, 33 skipped, 3 failed
+
+thread 'differ' (97817) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+3 of 2855 failed:
+differ/_/typeof-unqual-k1-spec-head-cause: side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: `indeterminate UQ` names no unit flagged
+side A: `indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: `indeterminate UQ` names no unit flagged
+side B: `indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+
+differ/_/typeof-unqual-k1-value-arg-cause: side A: `indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side A: `indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side A: `indeterminate X<false>::a (unaccounted SpecInfo/args-unkept)` names no unit flagged
+side B: `indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side B: `indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side B: `indeterminate X<false>::a (unaccounted SpecInfo/args-unkept)` names no unit flagged
+
+differ/_/typeof-unqual-partial-spec-written-expr-cause: side A: `indeterminate F<type-parameter-0-0, 0> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side A: `indeterminate F<type-parameter-0-0, 0>::<operands> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side A: `indeterminate F<type-parameter-0-0, 0>::m (unaccounted SpecInfo/args-unkept)` names no unit flagged
+side A: `indeterminate UQ` names no unit flagged
+side B: `indeterminate F<type-parameter-0-0, 0> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side B: `indeterminate F<type-parameter-0-0, 0>::<operands> (unaccounted TypeView/TypeOf.unqual)` names no unit flagged
+side B: `indeterminate F<type-parameter-0-0, 0>::m (unaccounted SpecInfo/args-unkept)` names no unit flagged
+side B: `indeterminate UQ` names no unit flagged
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.04s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+     Running tests/equal.rs (/build/slip-helper/target-rev-106b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-106b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... FAILED
+
+failures:
+
+---- indeterminate stdout ----
+skipped (pending): indeterminate/_/header-unit-import
+skipped (pending): indeterminate/_/lambda-in-dependent-type
+skipped (pending): indeterminate/_/lambda-in-key
+indeterminate: 262 run, 3 skipped, 26 failed
+
+thread 'indeterminate' (23324) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+26 of 262 failed:
+indeterminate/_/typeof-unqual-adv-bitint-syntactic-init: expected but not flagged: ["template <class> void caller_g()"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-declref-requires: expected but not flagged: ["body_b()", "body_m(Mem)", "body_v()", "template <class> void caller_req_b(type-parameter-0-0)", "template <class> void caller_req_v(type-parameter-0-0)", "template <class> void req_b(type-parameter-0-0) requires (Box<const typeof_unqual(_Atomic(int))>::val == 0)", "template <class> void req_v(type-parameter-0-0) requires (v<const typeof_unqual(_Atomic(int))> == 0)"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-default-targ: expected but not flagged: ["DefAtomic"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-generic-order: expected but not flagged: ["gen_def_first_nondep_assoc(int)", "gen_def_first_nondep_assoc(int)::<operands>", "gen_def_first_nondep_expr(int)", "gen_def_first_nondep_expr(int)::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-include: expected but not flagged: ["caller_atomic()", "fn_ref", "fn_ref::<operands>", "hdr_atomic(const _Atomic(int) *)", "hdr_stmtexpr()", "hdr_stmtexpr()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-macro: expected but not flagged: ["mac_atomic", "mac_choose()", "mac_choose()::<operands>", "mac_stmt()", "mac_stmt()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-nesting: expected but not flagged: ["NestAlias::m", "deep_requires_nondep()", "nest_atomic_arr", "nest_atomic_ptr", "nest_td_atomic", "nest_wrap_atomic"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-partial-spec-syntactic: expected but not flagged: ["F<type-parameter-0-0, 1>", "F<type-parameter-0-0, 1>::<operands>", "F<type-parameter-0-0, 1>::m"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-scopes: expected but not flagged: ["(anonymous namespace)::anon_generic(int)", "(anonymous namespace)::anon_generic(int)::<operands>", "(anonymous namespace)::anon_stmt()", "(anonymous namespace)::anon_stmt()::<operands>", "v1::InlAtomic::p"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-adv-templates: expected but not flagged: ["Outer::Inner::p", "coro_nondep()", "template <class> Task coro_dep(type-parameter-0-0)"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-atomic-dep: expected but not flagged: ["S::m"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-atomic-nondep: expected but not flagged: ["v"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-bitint-cast-written-ref: expected but not flagged: ["template <class> void caller_g()"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-choose-expr: expected but not flagged: ["h()", "h()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-declref-targs-scan: expected but not flagged: ["g()", "g()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-generic-assoc: expected but not flagged: ["h(int)", "h(int)::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-generic-type-ctrl: expected but not flagged: ["h()", "h()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-k1-array-bound-qualifier: expected but not flagged: ["UQ", "a", "a::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-k1-expr-atomic-lvalue: expected but not flagged: ["v", "v::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-k1-noexcept: expected but not flagged: ["nx()", "nx()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-k1-qualifier-in-noexcept: expected but not flagged: ["UQ", "nx()", "nx()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-k1-redecl-second: expected but not flagged: ["h(const _Atomic(int) *)"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-k1-unkept-positions: expected but not flagged: ["P", "P::<friend X<false>::f()>", "P::<friend X<false>::f()>::<operands>", "Pa<type-parameter-0-0 *>", "U", "X<false>", "X<false>::f()", "X<false>::f()::<operands>", "Z<X<false>>", "Z<X<false>>::s", "Z<X<false>>::s::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-partial-spec-written-expr: expected but not flagged: ["F<type-parameter-0-0, 0>", "F<type-parameter-0-0, 0>::<operands>", "F<type-parameter-0-0, 0>::m"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-stmtexpr-body: expected but not flagged: ["h()", "h()::<operands>"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-tname-ctad-requires: expected but not flagged: ["template <class> void caller_g(type-parameter-0-0)"] (of which only pending: [])
+flagged but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    indeterminate
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.88s
+
+error: test failed, to rerun pass `-p slip_digest --test indeterminate`
+error: 2 targets failed:
+    `-p slip_digest --test differ`
+    `-p slip_digest --test indeterminate`

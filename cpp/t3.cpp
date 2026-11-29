@@ -1,0 +1,17 @@
+template <bool> struct X { static constexpr int v = 0; };
+int h(int) noexcept;
+template <class T> int h(T);
+constexpr bool b1 = noexcept(h(static_cast<__typeof_unqual__(_Atomic int)>(0)));
+static_assert(b1);
+_BitInt(8 + __is_same(__typeof_unqual__(_Atomic int), int)) bv;
+static_assert(__is_same(decltype(bv), _BitInt(9)));
+typedef int V __attribute__((vector_size(__is_same(__typeof_unqual__(_Atomic int), int) ? 16 : 8)));
+static_assert(sizeof(V) == 16);
+struct alignas(__is_same(__typeof_unqual__(_Atomic int), int) ? 16 : 4) SA {};
+static_assert(alignof(SA) == 16);
+template <class T> concept C = __is_same(T, const int);
+static_assert(C<const __typeof_unqual__(_Atomic int)>);
+auto l = [](__typeof_unqual__(_Atomic int) x) {};
+static_assert(__is_same(decltype(&decltype(l)::operator()), void (decltype(l)::*)(int) const));
+_Atomic int ai;
+static_assert(__is_same(const __typeof_unqual__(decltype(ai)), const int));

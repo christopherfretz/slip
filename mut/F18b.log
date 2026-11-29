@@ -1,0 +1,92 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 9.05s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+skipped (pending): differ/DeclFlags/0-injected
+skipped (pending): differ/DeclNode/LifetimeExtendedTemporary.data
+skipped (pending): differ/DeclNode/flags
+skipped (pending): differ/ExcSpec/DependentNoexcept.0
+skipped (pending): differ/ExprNode/ConstantExpr.b
+skipped (pending): differ/ExprNode/FloatingLiteral.a
+skipped (pending): differ/ExprNode/IntegerLiteral.a-wide
+skipped (pending): differ/ExprNode/StringLiteral.a
+skipped (pending): differ/FieldData/flags-no-unique-address
+skipped (pending): differ/NoexceptValue/Dependent.0
+skipped (pending): differ/Owner/unit
+skipped (pending): differ/TemplateTables/pack_index_origin
+skipped (pending): differ/TemplateTables/pseudo_dtor_first-type
+skipped (pending): differ/TemplateTables/pseudo_dtor_name
+skipped (pending): differ/UnitInfo/imports
+skipped (pending): differ/UnitKind/Header
+skipped (pending): differ/UnitKind/Implementation
+skipped (pending): differ/_/decltype-pseudo-dtor-name
+skipped (pending): differ/_/decltype-pseudo-dtor-param
+skipped (pending): differ/_/dtor-noexcept
+skipped (pending): differ/_/friend-redeclares-member-of-instantiation
+skipped (pending): differ/_/mem-initializer-base-in-template
+skipped (pending): differ/_/mem-initializer-in-template
+skipped (pending): differ/_/mem-initializer-operand-in-template
+skipped (pending): differ/_/module-explicit-def-across-units
+skipped (pending): differ/_/module-import-added
+skipped (pending): differ/_/module-imported-unit-as-main
+skipped (pending): differ/_/name-value-cost-plain-added-earlier
+skipped (pending): differ/_/name-value-local-lambda-pretty-respelled
+skipped (pending): differ/_/name-value-template-lambda-pretty-respelled
+skipped (pending): differ/_/param-attr-nested-declarator
+skipped (pending): differ/_/spelling-prefix-array-bound
+skipped (pending): differ/_/value-pointer-to-union-members
+differ: 2855 run, 33 skipped, 1 failed
+
+thread 'differ' (42479) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 2855 failed:
+differ/TypeView/SubstTemplateTypeParmPack.associated: expected but not seen: [Changed("Outer<int, long>::g<int, long>()")]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.83s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+     Running tests/equal.rs (/build/slip-helper/target-rev-106b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-106b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+
+error: 1 target failed:
+    `-p slip_digest --test differ`

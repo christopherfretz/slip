@@ -1,0 +1,86 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.20s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_: 10 of 2898 directories
+differ: 10 run, 0 skipped, 9 failed
+
+thread 'differ' (74414) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+9 of 10 failed:
+differ/_/zz_k02_partial_dep_typeof_first_plain_second: side B: indeterminate Pa<type-parameter-0-0, const type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Pa<type-parameter-0-0, const type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Pa<type-parameter-0-0, const type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("Pa<type-parameter-0-0, const type-parameter-0-0>"), Changed("Pa<type-parameter-0-0, const type-parameter-0-0>::v")]
+
+differ/_/zz_k03_fn_tmpl_redecl_dep_typeof: side B: indeterminate template <class> int f(type-parameter-0-0 *, type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> int f(type-parameter-0-0 *, type-parameter-0-0)")]
+
+differ/_/zz_m2_addrspace_k4: side B: indeterminate X<false>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+expected but not seen: []
+seen but not expected: [Changed("X<false>::f()")]
+
+differ/_/zz_m5_pack_written_expr: side B: indeterminate H<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<int>::H() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<int>::m::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<int>::m (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H::m::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H::m (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate V<false, false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate V<false, false>::n (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("H")]
+seen but not expected: [Changed("H::m")]
+
+differ/_/zz_m5b_pack_written_expr_fn: side B: indeterminate template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Added("template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>)"), Removed("template <class...> void f(V<false, (sizeof(T) == 0)...>)")]
+
+differ/_/zz_q2i_real_atomic: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:2:10: fatal error: 'atomic' file not found
+    2 | #include <atomic>
+      |          ^
+
+
+differ/_/zz_q2j_real_atomic_dep_typeof: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:2:10: fatal error: 'atomic' file not found
+    2 | #include <atomic>
+      |          ^
+
+
+differ/_/zz_q2k_real_vector: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:2:10: fatal error: 'vector' file not found
+    2 | #include <vector>
+      |          ^
+
+
+differ/_/zz_q2l_libcxx_addressof_atomic: side A: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &)::<definition> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &)::<definition> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &) (unaccounted SpecInfo/args-unkept)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+rc=101

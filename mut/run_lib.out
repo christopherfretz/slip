@@ -1,0 +1,11 @@
+F20a: KILLED rc=101 new_fails(2)=['lib:expr_profile::tests::the_bytes_are_pinned', 'lib:types::tests::unreachable_rows_are_written'] gone=[]
+F22b: KILLED rc=101 new_fails(1)=['lib:types::tests::unreachable_rows_are_written'] gone=[]
+R-QUAD: KILLED rc=101 new_fails(2)=['lib:expr_profile::tests::a_chain_at_the_depth_limit_is_linear', 'lib:types::tests::the_scan_of_a_typedef_chain_is_linear'] gone=[]
+R-BUDGET: COMPILE-ERROR rc=101 new_fails(0)=[] gone=[]
+D9: KILLED rc=101 new_fails(1)=['lib:records::tests::counterfactual_oracle_unions_cf_all_hits'] gone=[]
+D2: SURVIVED rc=0 new_fails(0)=[] gone=[]
+D5: SURVIVED rc=0 new_fails(0)=[] gone=[]
+D6: SURVIVED rc=0 new_fails(0)=[] gone=[]
+D8: SURVIVED rc=0 new_fails(0)=[] gone=[]
+X13: SURVIVED rc=0 new_fails(0)=[] gone=[]
+MUTDONE

@@ -1,0 +1,5 @@
+zz_h1_chain20k_sugar_deep: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: L (unaccounted TypeView/TypeOf.unqual)
+zz_h2_chain40k_sugar_deep: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: L (unaccounted walk/depth)
+PROBESDONE

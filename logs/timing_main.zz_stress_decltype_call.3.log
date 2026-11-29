@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized] target(s) in 0.53s
+     Running tests/equal.rs (/build/slip-helper/target-rev-106b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+SLIP_DIGEST_ONLY=zz_stress_decltype_call: 1 of 331 directories
+equal: 1 run, 0 skipped, 0 failed
+equal: the twenty slowest directories
+      341 ms  equal/_/zz_stress_decltype_call
+test equal ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+

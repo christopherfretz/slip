@@ -1,0 +1,29 @@
+zz_e09_enable_if_attr: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: f(int) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("f(int)")]
+zz_e10_matrix_type: B-indet-main=0 B-indet-ops=0 A-indet=0
+zz_e11_decltype_of_bitint_cast: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("x")]
+     seen but not expected: []
+zz_o9_decl_order_memo: B-indet-main=17 B-indet-ops=3 A-indet=20
+    Bi: g1(XB<false>) (unaccounted TypeView/TypeOf.unqual)
+    Bi: Y<const int>::a (unaccounted SpecInfo/args-unkept)
+    Bi: Y<_Atomic(int)>::a (unaccounted TypeView/TypeOf.unqual)
+    Bi: Y<const int> (unaccounted SpecInfo/args-unkept)
+    Bi: Y<const int>::b (unaccounted SpecInfo/args-unkept)
+    Bi: UQT (unaccounted TypeView/TypeOf.unqual)
+    Bi: Y<const int>::Y() (unaccounted SpecInfo/args-unkept)
+    Bi: Y<_Atomic(int)>::Y() (unaccounted SpecInfo/args-unkept)
+    Bi: X<int>::n (unaccounted SpecInfo/args-unkept)
+    Bi: XB<true>::m (unaccounted SpecInfo/args-unkept)
+    Bi: Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+    Bi: Y::a (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<int> (unaccounted SpecInfo/args-unkept)
+    Bi: Y<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+    Bi: XB<true> (unaccounted SpecInfo/args-unkept)
+    Bi: f1(X<int>, int (&)[1]) (unaccounted TypeView/TypeOf.unqual)
+    Bi: k1 (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: []
+     seen but not expected: [Changed("<order>")]
+PROBESDONE

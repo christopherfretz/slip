@@ -1,0 +1,33 @@
+    Finished `test` profile [unoptimized] target(s) in 0.69s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_: 2 of 2890 directories
+differ: 2 run, 0 skipped, 2 failed
+
+thread 'differ' (78625) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 2 failed:
+differ/_/zz_q2g_real_atomic_header: side A (`kiln -std=c++20 -isystem/usr/lib/llvm-19/include/c++/v1 -fsyntax-only`): argument `-isystem/usr/lib/llvm-19/include/c++/v1` is refused: it changes what is read or written (`Args::dirs`), and a snippet's files are its only input
+
+differ/_/zz_q2h_real_atomic_header_and_dep_typeof: side A (`kiln -std=c++20 -isystem/usr/lib/llvm-19/include/c++/v1 -fsyntax-only`): argument `-isystem/usr/lib/llvm-19/include/c++/v1` is refused: it changes what is read or written (`Args::dirs`), and a snippet's files are its only input
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+rc=101

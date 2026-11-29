@@ -1,0 +1,81 @@
+    Finished `test` profile [unoptimized] target(s) in 0.16s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_: 4 of 2892 directories
+differ: 4 run, 0 skipped, 4 failed
+
+thread 'differ' (97156) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+4 of 4 failed:
+differ/_/zz_e09_enable_if_attr: side B: indeterminate f(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("f(int)")]
+
+differ/_/zz_e10_matrix_type: side A (`kiln -std=c++20 -fenable-matrix -fsyntax-only`): argument `-fenable-matrix`: Kiln's driver reports Unknown("-fenable-matrix")
+
+differ/_/zz_e11_decltype_of_bitint_cast: expected but not seen: [Changed("x")]
+seen but not expected: []
+
+differ/_/zz_o9_decl_order_memo: side A: indeterminate Y<const int>::a::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g1(XB<false>) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<const int>::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::a (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<const int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<const int>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<const int>::Y() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::Y() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::a::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate XB<true>::m (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g1(XB<false>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y::a (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate XB<true> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f1(X<int>, int (&)[1]) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate k1 (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int>::a::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate g1(XB<false>) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int>::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::a (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<const int>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::a::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate XB<true>::m (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate g1(XB<false>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y::a (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate XB<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f1(X<int>, int (&)[1]) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate k1 (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("<order>")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+rc=101

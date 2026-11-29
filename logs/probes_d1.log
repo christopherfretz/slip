@@ -1,0 +1,200 @@
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized] target(s) in 0.48s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_: 35 of 2923 directories
+differ: 35 run, 0 skipped, 35 failed
+
+thread 'differ' (57325) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+35 of 35 failed:
+differ/_/zz_d01_bitint_width_nondep: expected but not seen: [Changed("v")]
+seen but not expected: []
+
+differ/_/zz_d01b_bitint_width_param: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_d01c_bitint_width_body: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_d02_vector_size: expected but not seen: [Changed("V")]
+seen but not expected: []
+
+differ/_/zz_d02b_ext_vector: expected but not seen: [Changed("V")]
+seen but not expected: []
+
+differ/_/zz_d03_alignas_expr_struct: side B: indeterminate SA (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d03b_alignas_expr_var: side B: indeterminate x (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d03c_aligned_attr_typedef: side B: indeterminate AI (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d03d_alignas_member: side B: indeterminate S::m (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("S")]
+seen but not expected: [Changed("S::m")]
+
+differ/_/zz_d04_array_bound_nondep: side B: indeterminate a (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d05_enumerator: side B: indeterminate e (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("E")]
+seen but not expected: [Changed("e")]
+
+differ/_/zz_d06_if_constexpr: side B: indeterminate f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f()")]
+
+differ/_/zz_d07_default_fn_arg: side B: indeterminate f(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f(int)")]
+
+differ/_/zz_d08_noexcept_of_expr: side A: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f()")]
+
+differ/_/zz_d08b_noexcept_value_bitint: side A: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("v")]
+seen but not expected: []
+
+differ/_/zz_d09_lambda_param: side B: indeterminate l (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d09b_lambda_param_in_fn: side B: indeterminate f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f()")]
+
+differ/_/zz_d09c_lambda_param_bitint: expected but not seen: [Changed("l")]
+seen but not expected: []
+
+differ/_/zz_d10_fn_type_param: side B: indeterminate fp (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d10b_fn_type_param_value: expected but not seen: [Changed("fp")]
+seen but not expected: []
+
+differ/_/zz_d11_concept_value_var: side B: indeterminate cb (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d11b_concept_requires_fn: side B: indeterminate template <class> requires C<const typeof_unqual(_Atomic(int))> int f(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> requires C<const _Atomic(int)> int f(type-parameter-0-0)")]
+
+differ/_/zz_d12_alias_template_drops: side B: indeterminate k (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate k::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("k")]
+
+differ/_/zz_d12b_alias_template_drops_value: side A: indeterminate DropT::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate DropT::<operands> (unsupported kiln/bit-int-width)
+
+differ/_/zz_d13_deduction_guide_value: expected but not seen: [Changed("G")]
+seen but not expected: []
+
+differ/_/zz_d13b_deduction_guide_used: side B: indeterminate G<_BitInt(8)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate G<_BitInt(8)>::G(int) (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_d20_spec_is_same_value: side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+
+differ/_/zz_d21_spec_typedef_chain: side A: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<const _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<const int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const int> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_d22_spec_decltype: side A: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<const _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<const _Atomic(int)>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<const int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)>::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_d23_var_tmpl_spec_value: side B: indeterminate vt<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate vt<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate vt<false> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("vt<false>")]
+
+differ/_/zz_d24_spec_bitint_arg: side B: indeterminate X<_BitInt(9)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(8)>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(8)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(8)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(9)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<_BitInt(8)>"), Changed("X<_BitInt(8)>::v")]
+
+differ/_/zz_d25_spec_is_same_std_like: side B: indeterminate is_same_v<type-parameter-0-0, type-parameter-0-0> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate is_same_v<const _Atomic(int), const int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate is_same_v<const _Atomic(int), const int>::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate is_same_v<const _Atomic(int), const int>::<definition> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v"), Changed("is_same_v<type-parameter-0-0, type-parameter-0-0>")]
+
+differ/_/zz_d26_spec_noexcept_value: side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+
+differ/_/zz_d27_concept_id_in_spec: side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+
+differ/_/zz_d28_fn_type_param_spec: side A: indeterminate FT<void (_Atomic(int))> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate FT<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate FT<void (_Atomic(int))> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate FT<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate FT<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate FT<void (int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+rc=101

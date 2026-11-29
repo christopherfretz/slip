@@ -1,0 +1,7 @@
+lib2 D9: SURVIVED rc=0 new_fails(0)=[] gone=[]
+lib2 MUTDONE
+combo rc=101
+reverted
+differ/_/typeof-unqual-partial-spec-written-expr-cause
+indeterminate/_/typeof-unqual-adv-declref-requires
+SEQ2DONE

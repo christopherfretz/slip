@@ -1,0 +1,1216 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 8.62s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+skipped (pending): differ/DeclFlags/0-injected
+skipped (pending): differ/DeclNode/LifetimeExtendedTemporary.data
+skipped (pending): differ/DeclNode/flags
+skipped (pending): differ/ExcSpec/DependentNoexcept.0
+skipped (pending): differ/ExprNode/ConstantExpr.b
+skipped (pending): differ/ExprNode/FloatingLiteral.a
+skipped (pending): differ/ExprNode/IntegerLiteral.a-wide
+skipped (pending): differ/ExprNode/StringLiteral.a
+skipped (pending): differ/FieldData/flags-no-unique-address
+skipped (pending): differ/NoexceptValue/Dependent.0
+skipped (pending): differ/Owner/unit
+skipped (pending): differ/TemplateTables/pack_index_origin
+skipped (pending): differ/TemplateTables/pseudo_dtor_first-type
+skipped (pending): differ/TemplateTables/pseudo_dtor_name
+skipped (pending): differ/UnitInfo/imports
+skipped (pending): differ/UnitKind/Header
+skipped (pending): differ/UnitKind/Implementation
+skipped (pending): differ/_/decltype-pseudo-dtor-name
+skipped (pending): differ/_/decltype-pseudo-dtor-param
+skipped (pending): differ/_/dtor-noexcept
+skipped (pending): differ/_/friend-redeclares-member-of-instantiation
+skipped (pending): differ/_/mem-initializer-base-in-template
+skipped (pending): differ/_/mem-initializer-in-template
+skipped (pending): differ/_/mem-initializer-operand-in-template
+skipped (pending): differ/_/module-explicit-def-across-units
+skipped (pending): differ/_/module-import-added
+skipped (pending): differ/_/module-imported-unit-as-main
+skipped (pending): differ/_/name-value-cost-plain-added-earlier
+skipped (pending): differ/_/name-value-local-lambda-pretty-respelled
+skipped (pending): differ/_/name-value-template-lambda-pretty-respelled
+skipped (pending): differ/_/param-attr-nested-declarator
+skipped (pending): differ/_/spelling-prefix-array-bound
+skipped (pending): differ/_/value-pointer-to-union-members
+differ: 2855 run, 33 skipped, 215 failed
+
+thread 'differ' (44054) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+215 of 2855 failed:
+differ/ArgView/Expr: side A: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/ArgView/Expr.expr: side A: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/ArgView/Profile.0: side B: indeterminate S::m (unaccounted walk/depth)
+
+differ/ArgView/TemplateExpansion: side A: indeterminate S::m (unaccounted walk/depth)
+side B: indeterminate S::m (unaccounted walk/depth)
+
+differ/ArgView/TemplateExpansion.name: side A: indeterminate O::S::m (unaccounted walk/depth)
+side B: indeterminate O::S::m (unaccounted walk/depth)
+
+differ/ByteImage/bytes: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ByteImage/padding: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ByteImage/relocs: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ByteImage/ty: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ByteRange/len: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ByteRange/start: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ConstValue/Aggregate.0: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/DeclKind/TemplateParamObject: side A: indeterminate N<V{1, 2}>::<operands> (unaccounted walk/depth)
+side A: indeterminate N<V{1, 2}> (unaccounted walk/depth)
+side B: indeterminate N<V{1, 3}> (unaccounted walk/depth)
+side B: indeterminate N<V{1, 3}>::<operands> (unaccounted walk/depth)
+
+differ/ExcSpec/DependentNoexcept: side B: indeterminate template <class> void f() (unaccounted walk/depth)
+
+differ/ExprKind/IntegerPackExpr: side A: indeterminate MS (unaccounted walk/depth)
+side A: indeterminate MS::<operands> (unaccounted walk/depth)
+
+differ/ExprNode/IntegerPackExpr.a: side A: indeterminate MS (unaccounted walk/depth)
+side A: indeterminate MS::<operands> (unaccounted walk/depth)
+side B: indeterminate MS (unaccounted walk/depth)
+side B: indeterminate MS::<operands> (unaccounted walk/depth)
+
+differ/FloatKind/BFloat16: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/FloatKind/Half: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/FloatKind/Quad: side A: indeterminate x (unaccounted walk/depth)
+
+differ/MemberKind/Data: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/MemberKind/Function: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/NullKind/MemberData: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/NullKind/MemberFunction: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/NullKind/Pointer: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/PtrBase/Const: side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Reloc/at: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Reloc/value: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/Float.kind: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/Int.ty: side A: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/MemberPtr.derived: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/MemberPtr.kind: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/MemberPtr.member: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/MemberPtr.path: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/MemberPtr.ty: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/Null.kind: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/Null.ty: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/Pointer.base: side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/Scalar/Pointer.unions: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/TemplateName/DependentIdentifier: side A: indeterminate S::m (unaccounted walk/depth)
+side B: indeterminate S::m (unaccounted walk/depth)
+
+differ/TemplateName/DependentIdentifier.name: side A: indeterminate S::m (unaccounted walk/depth)
+side B: indeterminate S::m (unaccounted walk/depth)
+
+differ/TemplateName/DependentIdentifier.nns: side A: indeterminate S::m (unaccounted walk/depth)
+side B: indeterminate S::m (unaccounted walk/depth)
+
+differ/TemplateName/SubstTemplateTemplateParmPack: side A: indeterminate template <class...> void S<A, K>::f(Ps<type-parameter-0-0>...) (unaccounted walk/depth)
+side A: indeterminate S<A, K> (unaccounted walk/depth)
+
+differ/TemplateName/SubstTemplateTemplateParmPack.args: side A: indeterminate S1<A, K> (unaccounted walk/depth)
+side A: indeterminate template <class...> void S1<A, K>::f(Ps<type-parameter-0-0>...) (unaccounted walk/depth)
+side B: indeterminate template <class...> void S1<A, C>::f(Ps<type-parameter-0-0>...) (unaccounted walk/depth)
+side B: indeterminate S1<A, C> (unaccounted walk/depth)
+
+differ/TemplateName/SubstTemplateTemplateParmPack.associated: side A: indeterminate Outer<A, K>::Inner<A, K> (unaccounted walk/depth)
+side A: indeterminate template <class...> void Outer<A, K>::Inner<A, K>::f(Ps<type-parameter-0-0>...) (unaccounted walk/depth)
+side A: indeterminate Outer<A, K>::<definition> (unaccounted walk/depth)
+side A: indeterminate Outer<A, K>::Inner (unaccounted walk/depth)
+side A: indeterminate keep (unaccounted walk/depth)
+side A: indeterminate Outer<A, K>::Inner<A, K>::Inner() (unaccounted walk/depth)
+side A: indeterminate Outer<A, K>::Inner<A, K>::Inner()::<exception_spec> (unaccounted walk/depth)
+side A: indeterminate Outer<A, K> (unaccounted walk/depth)
+side A: indeterminate Outer<A, K>::Inner<A, K>::<definition> (unaccounted walk/depth)
+side B: indeterminate Outer<A, K>::Inner<A, K> (unaccounted walk/depth)
+side B: indeterminate Outer<A, K>::<definition> (unaccounted walk/depth)
+side B: indeterminate Outer<A, K>::Inner (unaccounted walk/depth)
+side B: indeterminate keep (unaccounted walk/depth)
+side B: indeterminate Outer<A, K>::Inner<A, K>::Inner() (unaccounted walk/depth)
+side B: indeterminate template <class...> void Outer<A, K>::Inner<A, K>::f(Qs<type-parameter-0-0>...) (unaccounted walk/depth)
+side B: indeterminate Outer<A, K>::Inner<A, K>::Inner()::<exception_spec> (unaccounted walk/depth)
+side B: indeterminate Outer<A, K> (unaccounted walk/depth)
+side B: indeterminate Outer<A, K>::Inner<A, K>::<definition> (unaccounted walk/depth)
+
+differ/TemplateName/SubstTemplateTemplateParmPack.index: side A: indeterminate template <class...> void H<L<A, K>, L<A, K>>::f(type-parameter-0<type-parameter-0-0>...) (unaccounted walk/depth)
+side A: indeterminate H<L<template-parameter-0-0...>, L<template-parameter-0-1...>> (unaccounted walk/depth)
+side A: indeterminate template <class...> void H<L<template-parameter-0-0...>, L<template-parameter-0-1...>>::f(template-parameter-0-0<type-parameter-1-0>...) (unaccounted walk/depth)
+side A: indeterminate H<L<A, K>, L<A, K>> (unaccounted walk/depth)
+side B: indeterminate H<L<template-parameter-0-0...>, L<template-parameter-0-1...>> (unaccounted walk/depth)
+side B: indeterminate template <class...> void H<L<template-parameter-0-0...>, L<template-parameter-0-1...>>::f(template-parameter-0-1<type-parameter-1-0>...) (unaccounted walk/depth)
+side B: indeterminate H<L<A, K>, L<A, K>> (unaccounted walk/depth)
+side B: indeterminate template <class...> void H<L<A, K>, L<A, K>>::f(type-parameter-1<type-parameter-0-0>...) (unaccounted walk/depth)
+
+differ/TemplateTables/param_object_values: side A: indeterminate v (unaccounted walk/depth)
+side A: indeterminate v::<operands> (unaccounted walk/depth)
+side B: indeterminate v (unaccounted walk/depth)
+side B: indeterminate v::<operands> (unaccounted walk/depth)
+
+differ/UnionMember/field: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/ValueKind/Aggregate: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+
+differ/ValueKind/Int: side B: indeterminate x (unaccounted walk/depth)
+
+differ/ValueKind/MemberPtr: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/argview-expr-concept-in-profile: side A: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/argview-expr-concept-in-type: side A: indeterminate M::p::<operands> (unaccounted walk/depth)
+side A: indeterminate M::p (unaccounted walk/depth)
+side B: indeterminate M::p::<operands> (unaccounted walk/depth)
+side B: indeterminate M::p (unaccounted walk/depth)
+
+differ/_/converted-arg-partial-pack-mixed: side A: indeterminate P<type-parameter-0-0, 0, Ns...>::<operands> (unaccounted walk/depth)
+side A: indeterminate P<type-parameter-0-0, 0, Ns...>::m (unaccounted walk/depth)
+side A: indeterminate P<type-parameter-0-0, 0, Ns...> (unaccounted walk/depth)
+side B: indeterminate P<type-parameter-0-0, 0, Ns...>::<operands> (unaccounted walk/depth)
+side B: indeterminate P<type-parameter-0-0, 0, Ns...>::m (unaccounted walk/depth)
+side B: indeterminate P<type-parameter-0-0, 0, Ns...> (unaccounted walk/depth)
+
+differ/_/coroutine-return-value-void: side A: indeterminate f() (unaccounted walk/depth)
+side B: indeterminate f() (unaccounted walk/depth)
+
+differ/_/decltype-member-pointer-paren: side B: indeterminate template <class> decltype(&(T::m)) f(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/deferrable-friend-redeclared: side A: indeterminate A::friend g(int) (unaccounted walk/depth)
+side B: indeterminate A::friend g(int) (unaccounted walk/depth)
+
+differ/_/dependent-member-template-keyword: side A: indeterminate v (unaccounted walk/depth)
+side A: indeterminate v::<operands> (unaccounted walk/depth)
+
+differ/_/key-member-pointer-args: side A: indeterminate N<&M::a> (unaccounted walk/depth)
+side A: indeterminate N<&M::a>::<operands> (unaccounted walk/depth)
+side B: indeterminate N<&M::a> (unaccounted walk/depth)
+side B: indeterminate N<&M::a>::<operands> (unaccounted walk/depth)
+
+differ/_/lambda-in-lambda-noexcept: side A: indeterminate f()::<operands> (unaccounted walk/depth)
+side A: indeterminate f() (unaccounted walk/depth)
+side B: indeterminate f()::<operands> (unaccounted walk/depth)
+side B: indeterminate f() (unaccounted walk/depth)
+
+differ/_/name-value-character-template-argument: side A: indeterminate legacy::f() (unaccounted walk/depth)
+side B: indeterminate acme::f() (unaccounted walk/depth)
+
+differ/_/name-value-pretty-template-written-qualifier: side A: indeterminate template <class> unsigned long h(type-parameter-0-0, int) (unaccounted walk/depth)
+side A: indeterminate template <class> unsigned long h(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("template <class> unsigned long h(type-parameter-0-0, int)"), DerivedChanged("template <class> unsigned long h(type-parameter-0-0, int)::<operands>")]
+
+differ/_/name-value-sizeof-template-argument: side A: indeterminate legacy::f() (unaccounted walk/depth)
+side B: indeterminate acme::f() (unaccounted walk/depth)
+
+differ/_/name-value-template-pretty-written-read: side B: indeterminate template <class> unsigned long h(type-parameter-0-0, int) (unaccounted walk/depth)
+side B: indeterminate template <class> unsigned long h(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("template <class> unsigned long h(type-parameter-0-0, int)"), DerivedChanged("template <class> unsigned long h(type-parameter-0-0, int)::<operands>")]
+
+differ/_/nttp-key-class: side A: indeterminate f(A<S{1}>)::<operands> (unaccounted walk/depth)
+side A: indeterminate f(A<S{1}>) (unaccounted walk/depth)
+side B: indeterminate f(A<S{2}>)::<operands> (unaccounted walk/depth)
+side B: indeterminate f(A<S{2}>) (unaccounted walk/depth)
+
+differ/_/nttp-key-member-pointer: side A: indeterminate f(A<&D::x>) (unaccounted walk/depth)
+side A: indeterminate f(A<&D::x>)::<operands> (unaccounted walk/depth)
+side B: indeterminate f(A<&D::y>)::<operands> (unaccounted walk/depth)
+side B: indeterminate f(A<&D::y>) (unaccounted walk/depth)
+
+differ/_/nttp-key-pointer: side A: indeterminate f(A<&g>) (unaccounted walk/depth)
+side A: indeterminate f(A<&g>)::<operands> (unaccounted walk/depth)
+side B: indeterminate f(A<&h>)::<operands> (unaccounted walk/depth)
+side B: indeterminate f(A<&h>) (unaccounted walk/depth)
+
+differ/_/operands-adjusted-parameter: side A: indeterminate template <class> void p(type-parameter-0-0, decltype(T::s()) *) (unaccounted walk/depth)
+side B: indeterminate template <class> void p(type-parameter-0-0, decltype(T::s()) *) (unaccounted walk/depth)
+
+differ/_/operands-adjusted-parameter-2: side A: indeterminate template <class> void p1(type-parameter-0-0, Q<sizeof (make(T()))> *) (unaccounted walk/depth)
+side B: indeterminate template <class> void p1(type-parameter-0-0, Q<sizeof (make(T()))> *) (unaccounted walk/depth)
+
+differ/_/operands-array-bound-function-name: side A: indeterminate buf::<operands> (unaccounted walk/depth)
+side A: indeterminate buf (unaccounted walk/depth)
+side B: indeterminate buf::<operands> (unaccounted walk/depth)
+side B: indeterminate buf (unaccounted walk/depth)
+
+differ/_/operands-compound-literal-type-name: side A: indeterminate n::f()::<operands> (unaccounted walk/depth)
+side A: indeterminate n::f() (unaccounted walk/depth)
+side B: indeterminate n::f()::<operands> (unaccounted walk/depth)
+side B: indeterminate n::f() (unaccounted walk/depth)
+
+differ/_/operands-concept-bound: side B: indeterminate n::cb::<operands> (unaccounted walk/depth)
+side B: indeterminate n::cb (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("n::cb")]
+
+differ/_/operands-concept-field-bound: side B: indeterminate n::CF::a::<operands> (unaccounted walk/depth)
+side B: indeterminate n::CF::a (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("n::CF::a")]
+
+differ/_/operands-concept-local-bound: side B: indeterminate n::fk()::<operands> (unaccounted walk/depth)
+side B: indeterminate n::fk() (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("n::fk()")]
+
+differ/_/operands-concept-param-bound: side B: indeterminate n::fpk(char (*)[4])::<operands> (unaccounted walk/depth)
+side B: indeterminate n::fpk(char (*)[4]) (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("n::fpk(char (*)[4])")]
+
+differ/_/operands-dependent-arg-body: side A: indeterminate template <class> int fc(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> int fc(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int fc(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int fc(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+differ/_/operands-dependent-arg-field: side A: indeterminate FD::f::<operands> (unaccounted walk/depth)
+side A: indeterminate FD::f (unaccounted walk/depth)
+side B: indeterminate FD::f::<operands> (unaccounted walk/depth)
+side B: indeterminate FD::f (unaccounted walk/depth)
+
+differ/_/operands-dependent-arg-signature: side A: indeterminate template <class> void fa(type-parameter-0-0, W2<sizeof(T) + sizeof(Wr<decltype(make(x))>)> *) (unaccounted walk/depth)
+side A: indeterminate template <class> void fa(type-parameter-0-0, W2<sizeof(T) + sizeof(Wr<decltype(make(x))>)> *)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void fa(type-parameter-0-0, W2<sizeof(T) + sizeof(Wr<decltype(make(x))>)> *) (unaccounted walk/depth)
+side B: indeterminate template <class> void fa(type-parameter-0-0, W2<sizeof(T) + sizeof(Wr<decltype(make(x))>)> *)::<operands> (unaccounted walk/depth)
+
+differ/_/operands-dependent-bound-type-name: side A: indeterminate template <class> void n::f(int (*)[sizeof(T) + sizeof(W2<sizeof(X)>)]) (unaccounted walk/depth)
+side A: indeterminate template <class> void n::f(int (*)[sizeof(T) + sizeof(W2<sizeof(X)>)])::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void n::f(int (*)[sizeof(T) + sizeof(W2<sizeof(X)>)]) (unaccounted walk/depth)
+side B: indeterminate template <class> void n::f(int (*)[sizeof(T) + sizeof(W2<sizeof(X)>)])::<operands> (unaccounted walk/depth)
+
+differ/_/operands-expr-holders-2: side B: indeterminate e_offs (unaccounted walk/depth)
+side B: indeterminate e_offs::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("e_offs")]
+
+differ/_/operands-exprtargs: side B: indeterminate o_vt (unaccounted walk/depth)
+side B: indeterminate o_vt::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("o_vt")]
+
+differ/_/operands-iife-bound-rebinds: side A: indeterminate rq::<operands> (unaccounted walk/depth)
+side A: indeterminate rq (unaccounted walk/depth)
+side B: indeterminate rq::<operands> (unaccounted walk/depth)
+side B: indeterminate rq (unaccounted walk/depth)
+
+differ/_/operands-inst-sites: side A: indeterminate i_ret<n::S>(n::S) (unaccounted walk/depth)
+side A: indeterminate i_u1 (unaccounted walk/depth)
+side A: indeterminate i_ret<n::S>(n::S)::<operands> (unaccounted walk/depth)
+side B: indeterminate i_ret<n::S>(n::S) (unaccounted walk/depth)
+side B: indeterminate i_u1 (unaccounted walk/depth)
+side B: indeterminate i_ret<n::S>(n::S)::<operands> (unaccounted walk/depth)
+
+differ/_/operands-instantiated-qualifier: side A: indeterminate template <class> int f()::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int f() (unaccounted walk/depth)
+side B: indeterminate template <class> int f()::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int f() (unaccounted walk/depth)
+
+differ/_/operands-layer-s: side B: indeterminate PB::a (unaccounted walk/depth)
+side B: indeterminate PB::a::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("PB::a")]
+
+differ/_/operands-pack-index: side A: indeterminate P::f (unaccounted walk/depth)
+side B: indeterminate P::f (unaccounted walk/depth)
+
+differ/_/operands-pack-index-type-name-not-dependent: side A: indeterminate P::f (unaccounted walk/depth)
+side B: indeterminate P::f (unaccounted walk/depth)
+
+differ/_/operands-pattern-nested: side A: indeterminate template <class> void f22(type-parameter-0-0, typename In<type-parameter-0-0>::t) (unaccounted walk/depth)
+side A: indeterminate template <class> void pf(type-parameter-0-0, Wr<int>) (unaccounted walk/depth)
+side A: indeterminate template <class> void pf(type-parameter-0-0, Wr<int>)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void f22(type-parameter-0-0, typename In<type-parameter-0-0>::t)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void f22(type-parameter-0-0, typename In<type-parameter-0-0>::t) (unaccounted walk/depth)
+side B: indeterminate template <class> void pf(type-parameter-0-0, Wr<int>) (unaccounted walk/depth)
+side B: indeterminate template <class> void pf(type-parameter-0-0, Wr<int>)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void f22(type-parameter-0-0, typename In<type-parameter-0-0>::t)::<operands> (unaccounted walk/depth)
+
+differ/_/operands-scan-arms: side B: indeterminate pm (unaccounted walk/depth)
+side B: indeterminate pm::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("pm")]
+
+differ/_/operands-substituted-order: side A: indeterminate a::<operands> (unaccounted walk/depth)
+side A: indeterminate fe<int>(Wr<int> *) (unaccounted walk/depth)
+side A: indeterminate b (unaccounted walk/depth)
+side A: indeterminate a (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("a"), Changed("b"), DerivedChanged("a::<operands>"), DerivedChanged("fe<int>(Wr<int> *)")]
+
+differ/_/operands-substituted-stop: side A: indeterminate u1 (unaccounted walk/depth)
+side A: indeterminate d1 (unaccounted walk/depth)
+side A: indeterminate d1::<operands> (unaccounted walk/depth)
+side A: indeterminate u1::<operands> (unaccounted walk/depth)
+side B: indeterminate fe<int>(Wr<int> *) (unaccounted walk/depth)
+side B: indeterminate u1 (unaccounted walk/depth)
+side B: indeterminate u1::<operands> (unaccounted walk/depth)
+expected but not seen: []
+seen but not expected: [Changed("d1"), DerivedChanged("d1::<operands>"), DerivedChanged("fe<int>(Wr<int> *)")]
+
+differ/_/operands-template-head-cause: side A: indeterminate ntf<n::S, 1>() (unaccounted walk/depth)
+side A: indeterminate template <class, C<typename type-parameter-0-0::X> auto> int ntf() (unaccounted walk/depth)
+side A: indeterminate ntf<n::S, 1>()::<operands> (unaccounted walk/depth)
+side A: indeterminate ntf<n::S, 1>()::<definition> (unaccounted walk/depth)
+side A: indeterminate u (unaccounted walk/depth)
+side A: `indeterminate ntf<n::S, 1>()::<operands> (unsupported kiln/template-head-spec-rows)` names no unit flagged
+side B: indeterminate ntf<n::S, 1>() (unaccounted walk/depth)
+side B: indeterminate template <class, C<typename type-parameter-0-0::X> auto> int ntf() (unaccounted walk/depth)
+side B: indeterminate ntf<n::S, 1>()::<operands> (unaccounted walk/depth)
+side B: indeterminate ntf<n::S, 1>()::<definition> (unaccounted walk/depth)
+side B: indeterminate u (unaccounted walk/depth)
+side B: `indeterminate ntf<n::S, 1>()::<operands> (unsupported kiln/template-head-spec-rows)` names no unit flagged
+
+differ/_/operands-template-head-not-dependent-control: side A: indeterminate template <class, C<n::S::X> auto> int ntc() (unaccounted walk/depth)
+side B: indeterminate template <class, C<Base::X> auto> int ntc() (unaccounted walk/depth)
+
+differ/_/operands-unjoined-class-requires-clause: side A: indeterminate rq (unaccounted walk/depth)
+side A: indeterminate RQ<n::S>::RQ()::<exception_spec> (unaccounted walk/depth)
+side A: indeterminate RQ<n::S>::RQ() (unaccounted walk/depth)
+side A: indeterminate RQ::<operands> (unaccounted walk/depth)
+side A: indeterminate RQ<n::S>::<definition> (unaccounted walk/depth)
+side A: indeterminate RQ (unaccounted walk/depth)
+side A: indeterminate RQ<n::S> (unaccounted walk/depth)
+side A: indeterminate RQ<n::S>::a (unaccounted walk/depth)
+side A: indeterminate RQ::a (unaccounted walk/depth)
+side B: indeterminate rq (unaccounted walk/depth)
+side B: indeterminate RQ<n::S>::RQ()::<exception_spec> (unaccounted walk/depth)
+side B: indeterminate RQ<n::S>::RQ() (unaccounted walk/depth)
+side B: indeterminate RQ::<operands> (unaccounted walk/depth)
+side B: indeterminate RQ<n::S>::<definition> (unaccounted walk/depth)
+side B: indeterminate RQ (unaccounted walk/depth)
+side B: indeterminate RQ<n::S> (unaccounted walk/depth)
+side B: indeterminate RQ<n::S>::a (unaccounted walk/depth)
+side B: indeterminate RQ::a (unaccounted walk/depth)
+
+differ/_/operands-unjoined-lambda-constrained-parameter: side A: indeterminate fb<n::S>()::<definition>::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int fb() (unaccounted walk/depth)
+side A: indeterminate fb<n::S>()::<definition> (unaccounted walk/depth)
+side A: indeterminate fb<n::S>()::local(0)::operator()<int>(int) const::<exception_spec> (unaccounted walk/depth)
+side A: indeterminate fb<n::S>()::local(0)::operator()<int>(int) const::<definition> (unaccounted walk/depth)
+side A: indeterminate fb<n::S>()::local(0)::operator()<int>(int) const (unaccounted walk/depth)
+side B: indeterminate fb<n::S>()::<definition>::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int fb() (unaccounted walk/depth)
+side B: indeterminate fb<n::S>()::<definition> (unaccounted walk/depth)
+side B: indeterminate fb<n::S>()::local(0)::operator()<int>(int) const::<exception_spec> (unaccounted walk/depth)
+side B: indeterminate fb<n::S>()::local(0)::operator()<int>(int) const::<definition> (unaccounted walk/depth)
+side B: indeterminate fb<n::S>()::local(0)::operator()<int>(int) const (unaccounted walk/depth)
+
+differ/_/operands-unjoined-requires-clause: side A: indeterminate fb<n::S>()::<definition> (unaccounted walk/depth)
+side A: indeterminate template <class> int fb() requires C<int, typename T::X> (unaccounted walk/depth)
+side A: indeterminate template <class> int fb() requires C<int, typename T::X>::<operands> (unaccounted walk/depth)
+side A: indeterminate fb<n::S>() (unaccounted walk/depth)
+side A: indeterminate u (unaccounted walk/depth)
+side B: indeterminate fb<n::S>()::<definition> (unaccounted walk/depth)
+side B: indeterminate template <class> int fb() requires C<int, typename T::X> (unaccounted walk/depth)
+side B: indeterminate template <class> int fb() requires C<int, typename T::X>::<operands> (unaccounted walk/depth)
+side B: indeterminate fb<n::S>() (unaccounted walk/depth)
+side B: indeterminate u (unaccounted walk/depth)
+
+differ/_/operands-voidt: side A: indeterminate f<n::S>(n::S)::<operands> (unaccounted walk/depth)
+side A: indeterminate p (unaccounted walk/depth)
+side A: indeterminate f<n::S>(n::S) (unaccounted walk/depth)
+side A: indeterminate template <class> void * f(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate f<n::S>(n::S)::<operands> (unaccounted walk/depth)
+side B: indeterminate p (unaccounted walk/depth)
+side B: indeterminate f<n::S>(n::S) (unaccounted walk/depth)
+side B: indeterminate template <class> void * f(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/pattern-noexcept-fn-template: side A: indeterminate template <class> void f() (unaccounted walk/depth)
+side B: indeterminate template <class> void f() (unaccounted walk/depth)
+
+differ/_/pattern-noexcept-member: side A: indeterminate S::f() (unaccounted walk/depth)
+side B: indeterminate S::f() (unaccounted walk/depth)
+
+differ/_/pattern-noexcept-member-def: side A: indeterminate S::f() (unaccounted walk/depth)
+side B: indeterminate S::f() (unaccounted walk/depth)
+
+differ/_/resolved-spec-addr-deferred: side A: indeterminate A::f() (unaccounted walk/depth)
+side B: indeterminate A::f() (unaccounted walk/depth)
+
+differ/_/resolved-spec-addr-deferred-differs: side A: indeterminate A::f() (unaccounted walk/depth)
+side B: indeterminate A::f() (unaccounted walk/depth)
+
+differ/_/spelling-adjusted-parameter: side A: indeterminate template <class> void g(type-parameter-0-0, decltype(f(T())) *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, decltype(f(T())) *) (unaccounted walk/depth)
+
+differ/_/spelling-adjusted-parameter-const: side A: indeterminate template <class> void g(type-parameter-0-0, const decltype(f(T())) *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, const decltype(f(T())) *) (unaccounted walk/depth)
+
+differ/_/spelling-adjusted-parameter-transform: side A: indeterminate template <class> void g(type-parameter-0-0, __underlying_type(decltype(f(T()))) *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, __underlying_type(decltype(f(T()))) *) (unaccounted walk/depth)
+
+differ/_/spelling-args-address-of-overload: side A: indeterminate template <class> void g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-args-dependent-member: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-args-operator-function-id: side A: indeterminate template <class> int g(type-parameter-0-0, X) (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, X)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, X) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, X)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-args-overloaded-member: side A: indeterminate template <class> int g(type-parameter-0-0, M)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, M) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, M)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, M) (unaccounted walk/depth)
+
+differ/_/spelling-args-unresolved-lookup: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-base-specifier: side A: indeterminate G (unaccounted walk/depth)
+side B: indeterminate G (unaccounted walk/depth)
+
+differ/_/spelling-body-member-prefix: side A: indeterminate S (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, S) (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, S)::<operands> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, S) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, S)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-body-prefix: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-body-prefix-local-alias: side A: indeterminate template <class> void g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-body-prefix-other-name: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-body-variable-template-argument: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-decl-base-specifier: side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+
+differ/_/spelling-decl-conversion-type: side A: indeterminate S::operator Y() (unaccounted walk/depth)
+side B: indeterminate S::operator Y() (unaccounted walk/depth)
+
+differ/_/spelling-decl-explicit-specialisation-member: side A: indeterminate S<int>::h<4>()::<operands> (unaccounted walk/depth)
+side A: indeterminate S<int>::h<4>() (unaccounted walk/depth)
+side B: indeterminate S<int>::h<8>() (unaccounted walk/depth)
+side B: indeterminate S<int>::h<8>()::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-decl-friend-class-template-id: side A: indeterminate S (unaccounted walk/depth)
+side A: indeterminate S::<friend Bq<sizeof (sizeof (f(T())))>> (unaccounted walk/depth)
+side B: indeterminate S::<friend Bq<sizeof (sizeof (f(T())))>> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+
+differ/_/spelling-decl-friend-type: side A: indeterminate S::<friend Bq<8>> (unaccounted walk/depth)
+side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::<friend Bq<8>> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+
+differ/_/spelling-decl-friend-typename: side A: indeterminate S::<friend Bq<8>::Y> (unaccounted walk/depth)
+side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::<friend Bq<8>::Y> (unaccounted walk/depth)
+
+differ/_/spelling-decl-inheriting-constructor: side A: indeterminate S::<using Bq<sizeof (sizeof (f(T())))>::Bq> (unaccounted walk/depth)
+side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::<using Bq<sizeof (sizeof (f(T())))>::Bq> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+
+differ/_/spelling-decl-partial-specialisation-arguments: side A: indeterminate S (unaccounted walk/depth)
+side A: indeterminate S::Z<type-parameter-1-0, sizeof (sizeof (f(T())))> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::Z<type-parameter-1-0, sizeof (sizeof (f(T())))> (unaccounted walk/depth)
+
+differ/_/spelling-decl-using-member: side A: indeterminate S::<using Bq<sizeof (sizeof (f(T())))>::g> (unaccounted walk/depth)
+side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::<using Bq<sizeof (sizeof (f(T())))>::g> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+
+differ/_/spelling-decl-using-typename: side A: indeterminate S::<using Bq<sizeof (sizeof (f(T())))>::Y> (unaccounted walk/depth)
+side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::<using Bq<sizeof (sizeof (f(T())))>::Y> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+
+differ/_/spelling-dependent-template-arguments: side A: indeterminate template <class> void g(type-parameter-0-0, typename type-parameter-0-0::template X<decltype(f(T()))>) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, typename type-parameter-0-0::template X<decltype(f(T()))>) (unaccounted walk/depth)
+
+differ/_/spelling-destructor-name-decltype: side A: indeterminate template <class> void g(type-parameter-0-0, X<8> *)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, X<8> *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, X<8> *)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, X<8> *) (unaccounted walk/depth)
+
+differ/_/spelling-elaborated-qualifier: side A: indeterminate template <class> void g(type-parameter-0-0, S<8>::X) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, S<8>::X) (unaccounted walk/depth)
+
+differ/_/spelling-fp-round: side A: indeterminate template <class> A<(1. / 3.) * sizeof(T)> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<(1. / 3.) * sizeof(T)> g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-fp-round-nested: side A: indeterminate template <class> A<1. / (3. * sizeof(T))> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1. / (3. * sizeof(T))> g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-instantiation-alias-template: side A: indeterminate Al (unaccounted walk/depth)
+side B: indeterminate Al (unaccounted walk/depth)
+
+differ/_/spelling-instantiation-argument-profile: side A: indeterminate C::m (unaccounted walk/depth)
+side B: indeterminate C::m (unaccounted walk/depth)
+
+differ/_/spelling-instantiation-member-argument: side A: indeterminate C::m (unaccounted walk/depth)
+side B: indeterminate C::m (unaccounted walk/depth)
+
+differ/_/spelling-instantiation-other-name: side A: indeterminate template <class> A<8> g(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> A<8> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> A<8> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<8> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-instantiation-parameter-argument: side A: indeterminate template <class> void g(type-parameter-0-0, A<8> *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, A<8> *) (unaccounted walk/depth)
+
+differ/_/spelling-instantiation-return-argument: side A: indeterminate template <class> A<8> g(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> A<8> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> A<8> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<8> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-lookup-template-arguments: side A: indeterminate template <class> decltype(h<decltype(f(T()))>(t)) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(h<decltype(f(T()))>(t)) g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(h<decltype(f(T()))>(t)) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(h<decltype(f(T()))>(t)) g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-member-pointer-class: side A: indeterminate template <class> void g(type-parameter-0-0, int S<decltype(f(T()))>::*) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int S<decltype(f(T()))>::*) (unaccounted walk/depth)
+
+differ/_/spelling-noexcept-of-function-type: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)() noexcept(noexcept(f(T())))) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)() noexcept(noexcept(f(T())))) (unaccounted walk/depth)
+
+differ/_/spelling-nttp-argument: side A: indeterminate template <class> void g(type-parameter-0-0, Z<sizeof (f(T()))>) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, Z<sizeof (f(T()))>) (unaccounted walk/depth)
+
+differ/_/spelling-own-noexcept: side A: indeterminate template <class> void g0(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g0(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-own-noexcept-first: side A: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-own-noexcept-member: side A: indeterminate S::k(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> void g0(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate S::k(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g0(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-own-noexcept-member-first: side A: indeterminate S::k(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate S::k(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-partial-specialisation: side A: indeterminate G<type-parameter-0-0, sizeof (f(T()))> (unaccounted walk/depth)
+side B: indeterminate G<type-parameter-0-0, sizeof (f(T()))> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-address: side A: indeterminate template <class> void g(type-parameter-0-0, Ap<&Bq<8>::k> *)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, Ap<&Bq<8>::k> *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, Ap<&Bq<8>::k> *)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, Ap<&Bq<8>::k> *) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-alias-template: side A: indeterminate Al (unaccounted walk/depth)
+side A: indeterminate Al::<operands> (unaccounted walk/depth)
+side B: indeterminate Al (unaccounted walk/depth)
+side B: indeterminate Al::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-base: side A: indeterminate D::<operands> (unaccounted walk/depth)
+side A: indeterminate D (unaccounted walk/depth)
+side B: indeterminate D::<operands> (unaccounted walk/depth)
+side B: indeterminate D (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-arity: side A: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t)))>::value) g(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t)))>::value) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t, 0)))>::value) g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t, 0)))>::value) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-body: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-body-added: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-call: side A: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t)))>::k()) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t)))>::k()) g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(Bq<sizeof (sizeof (h(t)))>::k()) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(Bq<sizeof (sizeof (h(t)))>::k()) g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-member: side A: indeterminate S (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, S) (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, S)::<operands> (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, S) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, S)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-other-name: side A: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t)))>::value) g(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(Bq<sizeof (sizeof (f(t)))>::value) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(Bq<sizeof (sizeof (h(t)))>::value) g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(Bq<sizeof (sizeof (h(t)))>::value) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-decltype-pseudo-destructor: side A: indeterminate template <class> void g(type-parameter-0-0, int *) (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, int *)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int *)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-default-argument: side A: indeterminate template <class> void g(type-parameter-0-0, int) (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-default-argument-other-name: side A: indeterminate template <class> void g(type-parameter-0-0, int) (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-enumerator: side A: indeterminate template <class> void g(type-parameter-0-0, A<1> *)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, A<1> *) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, A<1> *)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, A<1> *) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-member-initialiser: side A: indeterminate C::m (unaccounted walk/depth)
+side B: indeterminate C::m (unaccounted walk/depth)
+
+differ/_/spelling-prefix-overloaded-member: side A: indeterminate template <class> int g(type-parameter-0-0, DD)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0, DD) (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, DD)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0, DD) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-overloaded-member-signature: side A: indeterminate template <class> decltype(x.k(t)) g(type-parameter-0-0, DD) (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(x.k(t)) g(type-parameter-0-0, DD)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(x.k(t)) g(type-parameter-0-0, DD) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(x.k(t)) g(type-parameter-0-0, DD)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-own-noexcept: side A: indeterminate template <class> void g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-pack-indexing: side A: indeterminate template <class...> int g(type-parameter-0-0...)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class...> int g(type-parameter-0-0...) (unaccounted walk/depth)
+side B: indeterminate template <class...> int g(type-parameter-0-0...)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class...> int g(type-parameter-0-0...) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-partial-specialisation: side A: indeterminate C<type-parameter-0-0, A<1>> (unaccounted walk/depth)
+side A: indeterminate C<type-parameter-0-0, A<1>>::<operands> (unaccounted walk/depth)
+side B: indeterminate C<type-parameter-0-0, A<1>> (unaccounted walk/depth)
+side B: indeterminate C<type-parameter-0-0, A<1>>::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-prefix-requires-clause: side A: indeterminate template <class> requires (Bq<sizeof (sizeof (f(T())))>::value == 1) void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> requires (Bq<sizeof (sizeof (h(T())))>::value == 1) void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-return: side A: indeterminate template <class> A<1> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> A<1> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-return-other-name: side A: indeterminate template <class> A<1> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> A<1> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-prefix-using-declaration: side A: indeterminate D::<using Bq<sizeof (sizeof (f(T())))>::value> (unaccounted walk/depth)
+side A: indeterminate D (unaccounted walk/depth)
+side B: indeterminate D::<using Bq<sizeof (sizeof (h(T())))>::value> (unaccounted walk/depth)
+side B: indeterminate D (unaccounted walk/depth)
+
+differ/_/spelling-site-addr-space: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(int ** __attribute__((address_space(sizeof (f(T()))))))) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(int ** __attribute__((address_space(sizeof (f(T()))))))) (unaccounted walk/depth)
+
+differ/_/spelling-site-arg: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(S<sizeof (f(T()))> *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(S<sizeof (f(T()))> *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-array-bound: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(int (*)[sizeof (f(T()))])) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(int (*)[sizeof (f(T()))])) (unaccounted walk/depth)
+
+differ/_/spelling-site-decltype: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(f(T())) *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(f(T())) *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-decltype-prefix: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(decltype(Bq<sizeof (sizeof (f(T())))>{})::value)) *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(decltype(Bq<sizeof (sizeof (f(T())))>{})::value)) *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-dependent-member: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(T().Bq<sizeof (sizeof (f(T())))>::value)) *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(T().Bq<sizeof (sizeof (f(T())))>::value)) *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-enumerator: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(Bq<sizeof (sizeof (f(T())))>::E1)) *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(Bq<sizeof (sizeof (f(T())))>::E1)) *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-member: side A: indeterminate S (unaccounted walk/depth)
+side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(s.value)) *)) (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(s.value)) *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-noexcept: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(void (**)() noexcept(noexcept(f(T()))))) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(void (**)() noexcept(noexcept(f(T()))))) (unaccounted walk/depth)
+
+differ/_/spelling-site-pack-index: side A: indeterminate template <class...> void g(type-parameter-0-0..., void (*)(type-parameter-0-0...[sizeof (f(T()...))] *)) (unaccounted walk/depth)
+side B: indeterminate template <class...> void g(type-parameter-0-0..., void (*)(type-parameter-0-0...[sizeof (f(T()...))] *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-prefix: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(Bq<sizeof (sizeof (f(T())))>::value)) *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(decltype(T(Bq<sizeof (sizeof (f(T())))>::value)) *)) (unaccounted walk/depth)
+
+differ/_/spelling-site-vector-size: side A: indeterminate template <class> void g(type-parameter-0-0, void (*)(__attribute__((__vector_size__(sizeof (f(T())) * 4 * sizeof(type-parameter-0-0)))) type-parameter-0-0 *)) (unaccounted walk/depth)
+side B: indeterminate template <class> void g(type-parameter-0-0, void (*)(__attribute__((__vector_size__(sizeof (f(T())) * 4 * sizeof(type-parameter-0-0)))) type-parameter-0-0 *)) (unaccounted walk/depth)
+
+differ/_/spelling-static-assert: side A: indeterminate S::<static_assert> (unaccounted walk/depth)
+side A: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S (unaccounted walk/depth)
+side B: indeterminate S::<static_assert> (unaccounted walk/depth)
+
+differ/_/spelling-type-requirement: side A: indeterminate template <class> requires requires { typename S<decltype(f(T()))>; } void g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> requires requires { typename S<decltype(f(T()))>; } void g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-type-requirement-argument: side A: indeterminate template <class> W<requires { typename S<decltype(f(T()))>; }> g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> W<requires { typename S<decltype(f(T()))>; }> g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/spelling-variable-template-arguments: side A: indeterminate template <class> decltype(v<decltype(f(T()))> + t) g(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(v<decltype(f(T()))> + t) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(v<decltype(f(T()))> + t) g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(v<decltype(f(T()))> + t) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+differ/_/spelling-variable-template-instantiation-argument: side A: indeterminate template <class> decltype(v<decltype(sizeof (f(T())))> + t) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(v<decltype(sizeof (f(T())))> + t) g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(v<decltype(sizeof (f(T())))> + t) g(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(v<decltype(sizeof (f(T())))> + t) g(type-parameter-0-0) (unaccounted walk/depth)
+
+differ/_/subst-failed-alias-enable-if: side B: indeterminate u() (unaccounted walk/depth)
+side B: indeterminate f<int>(int) (unaccounted walk/depth)
+side B: indeterminate f<int>(int)::<operands> (unaccounted walk/depth)
+
+differ/_/subst-failed-ctor-template: side B: indeterminate u() (unaccounted walk/depth)
+side B: indeterminate R::R<long>(long, int *) (unaccounted walk/depth)
+side B: indeterminate R::R<long>(long, int *)::<default_argument 1> (unaccounted walk/depth)
+side B: indeterminate R::R<long>(long, int *)::<operands> (unaccounted walk/depth)
+
+differ/_/subst-failed-succeeds-and-wins: side B: indeterminate u() (unaccounted walk/depth)
+side B: indeterminate g<int>(int)::<operands> (unaccounted walk/depth)
+side B: indeterminate g<int>(int) (unaccounted walk/depth)
+
+differ/_/type-arg-nullptr-two-types: side A: indeterminate v (unaccounted walk/depth)
+side B: indeterminate v (unaccounted walk/depth)
+
+differ/_/type-r2-void-t-found-set-differ: side A: indeterminate template <class> void f(void *) (unaccounted walk/depth)
+side B: indeterminate template <class> void f(void *) (unaccounted walk/depth)
+
+differ/_/value-array-member: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-bitint: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-enum-type: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-int128-high-word: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-int128-signed: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-llong: side A: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-long: side A: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-negative-zero: side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-nullptr-t: side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-pointer-to-param-object: side A: indeterminate x::<operands> (unaccounted walk/depth)
+side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x::<operands> (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-schar: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-short: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-uchar: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-ullong: side A: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-ulong: side A: indeterminate x (unaccounted walk/depth)
+
+differ/_/value-ushort: side A: indeterminate x (unaccounted walk/depth)
+side B: indeterminate x (unaccounted walk/depth)
+
+differ/_/virtual-override-across-header: side A: indeterminate r (unaccounted walk/depth)
+side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate r (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-covariant-return: side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-diamond-and-multilevel: side A: indeterminate dm (unaccounted walk/depth)
+side A: indeterminate mu (unaccounted walk/depth)
+side A: indeterminate ch (unaccounted walk/depth)
+side B: indeterminate dm (unaccounted walk/depth)
+side B: indeterminate mu (unaccounted walk/depth)
+side B: indeterminate ch (unaccounted walk/depth)
+
+differ/_/virtual-override-final: side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-flips-reverse: side A: indeterminate r (unaccounted walk/depth)
+side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate r (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-flips-runtime: side A: indeterminate r (unaccounted walk/depth)
+side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate r (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-flips-through-one-sided-member: side A: indeterminate r (unaccounted walk/depth)
+side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate r (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-from-macro: side A: indeterminate vsf (unaccounted walk/depth)
+side A: indeterminate vs (unaccounted walk/depth)
+side B: indeterminate vsf (unaccounted walk/depth)
+side B: indeterminate vs (unaccounted walk/depth)
+
+differ/_/virtual-override-unnamed-and-inline-ns: side A: indeterminate (anonymous namespace)::vs_anon (unaccounted walk/depth)
+side A: indeterminate v1::vs_inline (unaccounted walk/depth)
+side B: indeterminate (anonymous namespace)::vs_anon (unaccounted walk/depth)
+side B: indeterminate v1::vs_inline (unaccounted walk/depth)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.61s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+     Running tests/equal.rs (/build/slip-helper/target-rev-106b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+equal: 409 run, 12 skipped, 21 failed
+
+thread 'equal' (57269) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+21 of 409 failed:
+equal/TemplateName/TemplateTemplateParm.decl: side A: indeterminate S::m (unaccounted walk/depth)
+side B: indeterminate S::m (unaccounted walk/depth)
+
+equal/TemplateName/TemplateTemplateParm.pack: side A: indeterminate S::m (unaccounted walk/depth)
+side B: indeterminate S::m (unaccounted walk/depth)
+
+equal/TypeView/SubstTemplateTypeParm.replacement: side A: indeterminate v (unaccounted walk/depth)
+differs: v
+
+equal/_/argview-expr-alias: side A: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int f(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> int f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+equal/_/decltype-requalified: side A: indeterminate template <class> decltype(ns::g(a)) f(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(ns::g(a)) f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+differs: template <class> decltype(ns::g(a)) f(type-parameter-0-0)::<operands>
+differs: template <class> decltype(ns::g(a)) f(type-parameter-0-0)
+
+equal/_/friend-template-declared-by-instantiations-at-two-depths: side A: indeterminate use_o() (unaccounted walk/depth)
+differs: use_o()
+
+equal/_/name-value-template-func-respelled: side B: indeterminate template <class> unsigned long h(type-parameter-0-0, int) (unaccounted walk/depth)
+side B: indeterminate template <class> unsigned long h(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+differs: template <class> unsigned long h(type-parameter-0-0, int)
+differs: template <class> unsigned long h(type-parameter-0-0, int)::<operands>
+
+equal/_/name-value-template-pretty-written-passed: side B: indeterminate template <class> void h(type-parameter-0-0, int) (unaccounted walk/depth)
+side B: indeterminate template <class> void h(type-parameter-0-0, int)::<operands> (unaccounted walk/depth)
+differs: template <class> void h(type-parameter-0-0, int)
+differs: template <class> void h(type-parameter-0-0, int)::<operands>
+
+equal/_/operands-control-instantiated-qualifier: side A: indeterminate template <class> int legacy::f() (unaccounted walk/depth)
+side A: indeterminate template <class> int legacy::f()::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int acme::f() (unaccounted walk/depth)
+side B: indeterminate template <class> int acme::f()::<operands> (unaccounted walk/depth)
+
+equal/_/operands-iife-bound-function: side A: indeterminate legacy::f() (unaccounted walk/depth)
+side B: indeterminate acme::f() (unaccounted walk/depth)
+
+equal/_/operands-iife-bound-namespace: side A: indeterminate legacy::la (unaccounted walk/depth)
+side B: indeterminate acme::la (unaccounted walk/depth)
+
+equal/_/operands-iife-bound-template-argument: side A: indeterminate legacy::w (unaccounted walk/depth)
+side A: indeterminate legacy::w::<operands> (unaccounted walk/depth)
+side B: indeterminate acme::w (unaccounted walk/depth)
+side B: indeterminate acme::w::<operands> (unaccounted walk/depth)
+
+equal/_/operands-iife-local-class-bound: side A: indeterminate legacy::g() (unaccounted walk/depth)
+side B: indeterminate acme::g() (unaccounted walk/depth)
+
+equal/_/spelling-order-own-noexcept: side A: indeterminate template <class> void A1::g(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> void A2::h(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void A1::g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> void A2::h(type-parameter-0-0) (unaccounted walk/depth)
+
+equal/_/spelling-prefix-not-instantiation-dependent: side A: indeterminate template <class> A<1> k(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> A<1> k(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> k(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> k(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+equal/_/spelling-requalified-name-signature: side B: indeterminate Bq<1> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(t + Bq<1>::value) Bq<1>::k(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(t + Bq<1>::value) Bq<1>::k(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+differs: Bq<1>
+differs: template <class> decltype(t + value) Bq<1>::k(type-parameter-0-0)
+differs: template <class> decltype(t + S::v) g(type-parameter-0-0)
+differs: template <class> decltype(t + value) Bq<1>::k(type-parameter-0-0)::<operands>
+differs: template <class> decltype(t + S::v) g(type-parameter-0-0)::<operands>
+
+equal/_/spelling-requalified-name-template-prefix: side A: indeterminate template <class> A<1> k(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> A<1> k(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side A: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> k(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> A<1> k(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted walk/depth)
+
+equal/_/type-arg-evaluated-expr-equal: side A: indeterminate v (unaccounted walk/depth)
+differs: v
+
+equal/_/type-tname-ctad-qualified-equal: side A: indeterminate template <class> decltype(n::<dependent type>(t)) f(type-parameter-0-0) (unaccounted walk/depth)
+side A: indeterminate template <class> decltype(n::<dependent type>(t)) f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(<dependent type>(t)) f(type-parameter-0-0) (unaccounted walk/depth)
+side B: indeterminate template <class> decltype(<dependent type>(t)) f(type-parameter-0-0)::<operands> (unaccounted walk/depth)
+
+equal/_/value-arithmetic: side A: indeterminate x (unaccounted walk/depth)
+differs: x
+
+equal/_/value-char-cast: side B: indeterminate x (unaccounted walk/depth)
+differs: x
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-106b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... FAILED
+
+failures:
+
+---- indeterminate stdout ----
+skipped (pending): indeterminate/_/header-unit-import
+skipped (pending): indeterminate/_/lambda-in-dependent-type
+skipped (pending): indeterminate/_/lambda-in-key
+indeterminate: 262 run, 3 skipped, 9 failed
+
+thread 'indeterminate' (59081) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+9 of 262 failed:
+indeterminate/_/operands-template-head-alias: expected but not flagged: [] (of which only pending: [])
+flagged but not expected: ["AT"]
+
+indeterminate/_/operands-template-head-member-enable-if: expected but not flagged: [] (of which only pending: [])
+flagged but not expected: ["EI<true, type-parameter-0-0>", "M2", "M2<int>::g<n::S, 0>(n::S)::<definition>", "template <class, typename EI<(sizeof(typename T::X) > 0), int>::type> int M2::g(type-parameter-1-0)", "template <class, typename EI<(sizeof(typename T::X) > 0), int>::type> int M2<int>::g(type-parameter-0-0)"]
+
+indeterminate/_/operands-template-head-nttp-constraint: expected but not flagged: [] (of which only pending: [])
+flagged but not expected: ["ntf<n::S, 1>()", "ntf<n::S, 1>()::<definition>", "template <class, C<typename type-parameter-0-0::X> auto> int ntf()", "u"]
+
+indeterminate/_/spelling-specialisation-arguments-variable: expected but not flagged: [] (of which only pending: [])
+flagged but not expected: ["S", "S::v<sizeof (sizeof (f(T())))>::<value>"]
+
+indeterminate/_/typeof-unqual-adv-declref-requires: expected but not flagged: [] (of which only pending: [])
+flagged but not expected: ["body_clean_b()", "k_b"]
+
+indeterminate/_/typeof-unqual-call-args-sig: expected but not flagged: ["template <class> decltype(h<T>(t)) g(type-parameter-0-0)", "template <class> decltype(h<T>(t)) g(type-parameter-0-0)::<operands>"] (of which only pending: [])
+flagged but not expected: ["template <class> decltype(h<T>(t)) f(type-parameter-0-0)", "template <class> decltype(h<T>(t)) f(type-parameter-0-0)::<operands>"]
+
+indeterminate/_/typeof-unqual-nns-body: expected but not flagged: [] (of which only pending: [])
+flagged but not expected: ["template <class> int f(type-parameter-0-0)"]
+
+indeterminate/_/typeof-unqual-sizeof-type-scan: expected but not flagged: ["template <class> void g(type-parameter-0-0, char (*)[sizeof(Sz<T>)])"] (of which only pending: [])
+flagged but not expected: []
+
+indeterminate/_/typeof-unqual-tname-ctad-requires: expected but not flagged: ["template <class> void caller_g(type-parameter-0-0)"] (of which only pending: [])
+flagged but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    indeterminate
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
+
+error: test failed, to rerun pass `-p slip_digest --test indeterminate`
+error: 3 targets failed:
+    `-p slip_digest --test differ`
+    `-p slip_digest --test equal`
+    `-p slip_digest --test indeterminate`

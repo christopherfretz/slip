@@ -1,0 +1,23 @@
+applied R-MF2-ext to crates/slip_digest/src/templ.rs
+reverted crates/slip_digest/src/templ.rs
+applied X13 to crates/slip_digest/src/templ.rs
+reverted crates/slip_digest/src/templ.rs
+applied X13+SW-M3+SW-M4 to crates/slip_digest/src/expr_core.rs crates/slip_digest/src/expr_profile.rs crates/slip_digest/src/templ.rs
+reverted crates/slip_digest/src/expr_core.rs crates/slip_digest/src/expr_profile.rs crates/slip_digest/src/templ.rs
+applied X03 to crates/slip_digest/src/types.rs
+reverted crates/slip_digest/src/types.rs
+applied D2 to crates/slip_digest/src/types.rs
+reverted crates/slip_digest/src/types.rs
+applied D5 to crates/slip_digest/src/types.rs
+reverted crates/slip_digest/src/types.rs
+applied D6 to crates/slip_digest/src/templ.rs
+reverted crates/slip_digest/src/templ.rs
+applied D8 to crates/slip_digest/src/templ.rs
+reverted crates/slip_digest/src/templ.rs
+applied X09 to crates/slip_digest/src/types.rs
+reverted crates/slip_digest/src/types.rs
+applied X02' to crates/slip_digest/src/types.rs
+reverted crates/slip_digest/src/types.rs
+applied R-MF2-gate to crates/slip_digest/src/types.rs
+reverted crates/slip_digest/src/types.rs
+SEQDONE

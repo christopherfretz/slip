@@ -1,0 +1,15 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+error[E0080]: evaluation panicked: assertion failed: 20_000 > crate::walk::NODE_LIMIT && 20_000 < super::SCAN_HEIGHT_LIMIT
+    --> crates/slip_digest/src/types.rs:3455:17
+     |
+3455 |         const { assert!(20_000 > crate::walk::NODE_LIMIT && 20_000 < super::SCAN_HEIGHT_LIMIT) };
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `types::tests::the_scan_has_a_bound_of_its_own::{constant#0}` failed here
+
+note: erroneous constant encountered
+    --> crates/slip_digest/src/types.rs:3455:9
+     |
+3455 |         const { assert!(20_000 > crate::walk::NODE_LIMIT && 20_000 < super::SCAN_HEIGHT_LIMIT) };
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0080`.
+error: could not compile `slip_digest` (lib test) due to 1 previous error

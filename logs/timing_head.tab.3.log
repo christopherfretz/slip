@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-106b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+SLIP_DIGEST_ONLY=typedef-alignment-bound: 1 of 265 directories
+indeterminate: 1 run, 0 skipped, 0 failed
+indeterminate: the twenty slowest directories
+     2291 ms  indeterminate/_/typedef-alignment-bound
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+

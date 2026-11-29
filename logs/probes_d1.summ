@@ -1,0 +1,149 @@
+zz_d01_bitint_width_nondep: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("v")]
+     seen but not expected: []
+zz_d01b_bitint_width_param: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("f")]
+     seen but not expected: []
+zz_d01c_bitint_width_body: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("f")]
+     seen but not expected: []
+zz_d02_vector_size: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("V")]
+     seen but not expected: []
+zz_d02b_ext_vector: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("V")]
+     seen but not expected: []
+zz_d03_alignas_expr_struct: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: SA (unaccounted TypeView/TypeOf.unqual)
+zz_d03b_alignas_expr_var: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: x (unaccounted TypeView/TypeOf.unqual)
+zz_d03c_aligned_attr_typedef: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: AI (unaccounted TypeView/TypeOf.unqual)
+zz_d03d_alignas_member: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: S::m (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("S")]
+     seen but not expected: [Changed("S::m")]
+zz_d04_array_bound_nondep: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: a (unaccounted TypeView/TypeOf.unqual)
+zz_d05_enumerator: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: e (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("E")]
+     seen but not expected: [Changed("e")]
+zz_d06_if_constexpr: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: f() (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("f()")]
+zz_d07_default_fn_arg: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: f(int) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("f(int)")]
+zz_d08_noexcept_of_expr: B-indet-main=2 B-indet-ops=1 A-indet=1
+    Bi: h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+    Bi: f() (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("f()")]
+zz_d08b_noexcept_value_bitint: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("v")]
+     seen but not expected: []
+zz_d09_lambda_param: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: l (unaccounted TypeView/TypeOf.unqual)
+zz_d09b_lambda_param_in_fn: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: f() (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("f()")]
+zz_d09c_lambda_param_bitint: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("l")]
+     seen but not expected: []
+zz_d10_fn_type_param: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: fp (unaccounted TypeView/TypeOf.unqual)
+zz_d10b_fn_type_param_value: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("fp")]
+     seen but not expected: []
+zz_d11_concept_value_var: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: cb (unaccounted TypeView/TypeOf.unqual)
+zz_d11b_concept_requires_fn: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class> requires C<const typeof_unqual(_Atomic(int))> int f(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("template <class> requires C<const _Atomic(int)> int f(type-parameter-0-0)")]
+zz_d12_alias_template_drops: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: k (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: []
+     seen but not expected: [Changed("k")]
+zz_d12b_alias_template_drops_value: B-indet-main=1 B-indet-ops=2 A-indet=1
+    Bi: v (unaccounted TypeView/TypeOf.unqual)
+zz_d13_deduction_guide_value: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("G")]
+     seen but not expected: []
+zz_d13b_deduction_guide_used: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: G<_BitInt(8)> (unaccounted SpecInfo/args-unkept)
+    Bi: G<_BitInt(8)>::G(int) (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("g")]
+     seen but not expected: []
+zz_d20_spec_is_same_value: B-indet-main=4 B-indet-ops=1 A-indet=0
+    Bi: X<true>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<true> (unaccounted SpecInfo/args-unkept)
+    Bi: X<false> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<false>::v (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+zz_d21_spec_typedef_chain: B-indet-main=4 B-indet-ops=0 A-indet=2
+    Bi: X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<const _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<const int>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<const int> (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: []
+zz_d22_spec_decltype: B-indet-main=4 B-indet-ops=1 A-indet=3
+    Bi: X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<const _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<const int>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<const int> (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: []
+zz_d23_var_tmpl_spec_value: B-indet-main=2 B-indet-ops=1 A-indet=0
+    Bi: vt<true> (unaccounted SpecInfo/args-unkept)
+    Bi: vt<false> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("vt<false>")]
+zz_d24_spec_bitint_arg: B-indet-main=4 B-indet-ops=1 A-indet=0
+    Bi: X<_BitInt(9)>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<_BitInt(8)> (unaccounted SpecInfo/args-unkept)
+    Bi: X<_BitInt(8)>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<_BitInt(9)> (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("X<_BitInt(8)>"), Changed("X<_BitInt(8)>::v")]
+zz_d25_spec_is_same_std_like: B-indet-main=8 B-indet-ops=1 A-indet=0
+    Bi: is_same_v<type-parameter-0-0, type-parameter-0-0> (unaccounted SpecInfo/args-unkept)
+    Bi: X<true>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<true> (unaccounted SpecInfo/args-unkept)
+    Bi: X<false> (unaccounted TypeView/TypeOf.unqual)
+    Bi: is_same_v<const _Atomic(int), const int> (unaccounted SpecInfo/args-unkept)
+    Bi: is_same_v<const _Atomic(int), const int>::<value> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<false>::v (unaccounted SpecInfo/args-unkept)
+    Bi: is_same_v<const _Atomic(int), const int>::<definition> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("X<false>"), Changed("X<false>::v"), Changed("is_same_v<type-parameter-0-0, type-parameter-0-0>")]
+zz_d26_spec_noexcept_value: B-indet-main=5 B-indet-ops=1 A-indet=0
+    Bi: X<true>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<true> (unaccounted SpecInfo/args-unkept)
+    Bi: h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<false> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<false>::v (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+zz_d27_concept_id_in_spec: B-indet-main=4 B-indet-ops=1 A-indet=0
+    Bi: X<true>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<true> (unaccounted SpecInfo/args-unkept)
+    Bi: X<false> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<false>::v (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+zz_d28_fn_type_param_spec: B-indet-main=4 B-indet-ops=0 A-indet=2
+    Bi: FT<void (_Atomic(int))> (unaccounted TypeView/TypeOf.unqual)
+    Bi: FT<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+    Bi: FT<void (int)>::v (unaccounted SpecInfo/args-unkept)
+    Bi: FT<void (int)> (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("use")]
+     seen but not expected: []
+PROBESDONE

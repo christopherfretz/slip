@@ -1,0 +1,40 @@
+zz_e01_addrspace_number: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("p")]
+     seen but not expected: []
+zz_e02_bitint_return: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("f")]
+     seen but not expected: []
+zz_e03_bitint_member: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("S")]
+     seen but not expected: []
+zz_e04_bitint_in_template_pattern: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("P")]
+     seen but not expected: []
+zz_e05_bitint_cast_in_body: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("f")]
+     seen but not expected: []
+zz_e06_vector_var_attr: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("vv")]
+     seen but not expected: []
+zz_e07_bitint_via_macro_and_typedef_use: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("g")]
+     seen but not expected: []
+zz_e08_bitint_unsigned_static_assert_free: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("u")]
+     seen but not expected: []
+zz_q2b_only_dep_typeof_unqual: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: UQT (unaccounted TypeView/TypeOf.unqual)
+zz_q2c_both: B-indet-main=3 B-indet-ops=0 A-indet=3
+    Bi: UQT (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<int>::n (unaccounted SpecInfo/args-unkept)
+    Bi: X<int> (unaccounted SpecInfo/args-unkept)
+zz_q2e_libcxx_like_atomic_and_dep_typeof: B-indet-main=6 B-indet-ops=0 A-indet=6
+    Bi: UQT (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<int>::n (unaccounted SpecInfo/args-unkept)
+    Bi: AtomicBase<int> (unaccounted SpecInfo/args-unkept)
+    Bi: AtomicBase<int>::v (unaccounted SpecInfo/args-unkept)
+    Bi: X<int> (unaccounted SpecInfo/args-unkept)
+    Bi: AtomicBase<int>::AtomicBase() (unaccounted SpecInfo/args-unkept)
+zz_q2g_real_atomic_header: B-indet-main=0 B-indet-ops=0 A-indet=0
+zz_q2h_real_atomic_header_and_dep_typeof: B-indet-main=0 B-indet-ops=0 A-indet=0
+PROBESDONE

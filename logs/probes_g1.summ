@@ -1,0 +1,36 @@
+zz_k02_partial_dep_typeof_first_plain_second: B-indet-main=3 B-indet-ops=0 A-indet=0
+    Bi: Pa<type-parameter-0-0, const type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+    Bi: Pa<type-parameter-0-0, const type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+    Bi: Pa<type-parameter-0-0, const type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("Pa<type-parameter-0-0, const type-parameter-0-0>"), Changed("Pa<type-parameter-0-0, const type-parameter-0-0>::v")]
+zz_k03_fn_tmpl_redecl_dep_typeof: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class> int f(type-parameter-0-0 *, type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("template <class> int f(type-parameter-0-0 *, type-parameter-0-0)")]
+zz_m2_addrspace_k4: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: X<false>::f() (unaccounted SpecInfo/args-unkept)
+    Bi: X<false> (unaccounted SpecInfo/args-unkept)
+     expected but not seen: []
+     seen but not expected: [Changed("X<false>::f()")]
+zz_m5_pack_written_expr: B-indet-main=6 B-indet-ops=2 A-indet=0
+    Bi: H<int> (unaccounted SpecInfo/args-unkept)
+    Bi: H<int>::H() (unaccounted SpecInfo/args-unkept)
+    Bi: H<int>::m (unaccounted TypeView/TypeOf.unqual)
+    Bi: H::m (unaccounted TypeView/TypeOf.unqual)
+    Bi: V<false, false> (unaccounted SpecInfo/args-unkept)
+    Bi: V<false, false>::n (unaccounted SpecInfo/args-unkept)
+     expected but not seen: [Changed("H")]
+     seen but not expected: [Changed("H::m")]
+zz_m5b_pack_written_expr_fn: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>) (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Added("template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>)"), Removed("template <class...> void f(V<false, (sizeof(T) == 0)...>)")]
+zz_q2i_real_atomic: B-indet-main=0 B-indet-ops=0 A-indet=0
+zz_q2j_real_atomic_dep_typeof: B-indet-main=0 B-indet-ops=0 A-indet=0
+zz_q2k_real_vector: B-indet-main=0 B-indet-ops=0 A-indet=0
+zz_q2l_libcxx_addressof_atomic: B-indet-main=2 B-indet-ops=0 A-indet=2
+    Bi: std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &)::<definition> (unaccounted SpecInfo/args-unkept)
+    Bi: std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &) (unaccounted SpecInfo/args-unkept)
+PROBESDONE

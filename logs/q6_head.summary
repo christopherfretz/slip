@@ -1,0 +1,9 @@
+head da0acf3f dirty=0
+slip_digest --lib rc=0 wall=67.3s test result: ok. 372 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 66.95s 
+slip_digest --test indeterminate rc=0 wall=3.6s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.22s 
+slip_digest --test tables rc=0 wall=1.5s test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s 
+slip_digest --test differ rc=0 wall=12.6s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.33s 
+slip_digest --test equal rc=0 wall=2.4s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s 
+slip_digest --test owned_lists rc=0 wall=2.4s test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s 
+slip_cli --test pitfalls rc=0 wall=44.2s test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.70s 
+Q6DONE

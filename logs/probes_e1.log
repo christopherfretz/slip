@@ -1,0 +1,88 @@
+    Finished `test` profile [unoptimized] target(s) in 0.45s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_: 16 of 2904 directories
+differ: 16 run, 0 skipped, 13 failed
+
+thread 'differ' (21043) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+13 of 16 failed:
+differ/_/zz_e01_addrspace_number: expected but not seen: [Changed("p")]
+seen but not expected: []
+
+differ/_/zz_e02_bitint_return: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_e03_bitint_member: expected but not seen: [Changed("S")]
+seen but not expected: []
+
+differ/_/zz_e04_bitint_in_template_pattern: expected but not seen: [Changed("P")]
+seen but not expected: []
+
+differ/_/zz_e05_bitint_cast_in_body: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_e06_vector_var_attr: expected but not seen: [Changed("vv")]
+seen but not expected: []
+
+differ/_/zz_e07_bitint_via_macro_and_typedef_use: expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_e08_bitint_unsigned_static_assert_free: expected but not seen: [Changed("u")]
+seen but not expected: []
+
+differ/_/zz_q2b_only_dep_typeof_unqual: side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_q2c_both: side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_q2e_libcxx_like_atomic_and_dep_typeof: side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side A: indeterminate AtomicBase<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate AtomicBase<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate AtomicBase<int>::AtomicBase() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side B: indeterminate AtomicBase<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate AtomicBase<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate AtomicBase<int>::AtomicBase() (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_q2g_real_atomic_header: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:2:10: fatal error: 'atomic' file not found
+    2 | #include <atomic>
+      |          ^
+
+
+differ/_/zz_q2h_real_atomic_header_and_dep_typeof: side A (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:2:10: fatal error: 'atomic' file not found
+    2 | #include <atomic>
+      |          ^
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+rc=101

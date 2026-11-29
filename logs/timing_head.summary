@@ -1,0 +1,10 @@
+tab run 1 rc=0      2298 ms  indeterminate/_/typedef-alignment-bound
+tab run 2 rc=0      2216 ms  indeterminate/_/typedef-alignment-bound
+tab run 3 rc=0      2291 ms  indeterminate/_/typedef-alignment-bound
+zz_stress_decltype_call run 1 rc=0       305 ms  equal/_/zz_stress_decltype_call equal: 1 run, 0 skipped, 0 failed test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s 
+zz_stress_decltype_call run 2 rc=0       306 ms  equal/_/zz_stress_decltype_call equal: 1 run, 0 skipped, 0 failed test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s 
+zz_stress_decltype_call run 3 rc=0       307 ms  equal/_/zz_stress_decltype_call equal: 1 run, 0 skipped, 0 failed test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s 
+zz_stress_decltype_call6k run 1 rc=0       174 ms  equal/_/zz_stress_decltype_call6k equal: 1 run, 0 skipped, 0 failed test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s 
+zz_stress_decltype_call6k run 2 rc=0       178 ms  equal/_/zz_stress_decltype_call6k equal: 1 run, 0 skipped, 0 failed test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s 
+zz_stress_decltype_call6k run 3 rc=0       175 ms  equal/_/zz_stress_decltype_call6k equal: 1 run, 0 skipped, 0 failed test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s 
+TIMINGDONE

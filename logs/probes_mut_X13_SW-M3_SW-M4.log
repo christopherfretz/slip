@@ -1,0 +1,2434 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 9.92s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_: 251 of 3139 directories
+
+thread 'walk' (86199) panicked at kiln/crates/kiln_ast/src/expr.rs:3259:9:
+PackIndexingExpr has no single operand
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'walk' (86255) panicked at kiln/crates/kiln_ast/src/expr.rs:3259:9:
+PackIndexingExpr has no single operand
+differ: 251 run, 0 skipped, 247 failed
+
+thread 'differ' (75809) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+247 of 251 failed:
+differ/_/zz_d01_bitint_width_nondep: expected but not seen: [Changed("v")]
+seen but not expected: []
+
+differ/_/zz_d01b_bitint_width_param: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_d01c_bitint_width_body: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_d02_vector_size: expected but not seen: [Changed("V")]
+seen but not expected: []
+
+differ/_/zz_d02b_ext_vector: expected but not seen: [Changed("V")]
+seen but not expected: []
+
+differ/_/zz_d03_alignas_expr_struct: side B: indeterminate SA (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d03b_alignas_expr_var: side B: indeterminate x (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d03c_aligned_attr_typedef: side B: indeterminate AI (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d03d_alignas_member: side B: indeterminate S::m (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("S")]
+seen but not expected: [Changed("S::m")]
+
+differ/_/zz_d04_array_bound_nondep: side B: indeterminate a (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d05_enumerator: side B: indeterminate e (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("E")]
+seen but not expected: [Changed("e")]
+
+differ/_/zz_d06_if_constexpr: side B: indeterminate f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f()")]
+
+differ/_/zz_d07_default_fn_arg: side B: indeterminate f(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f(int)")]
+
+differ/_/zz_d08_noexcept_of_expr: side A: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f()")]
+
+differ/_/zz_d08b_noexcept_value_bitint: side A: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("v")]
+seen but not expected: []
+
+differ/_/zz_d09_lambda_param: side B: indeterminate l (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d09b_lambda_param_in_fn: side B: indeterminate f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f()")]
+
+differ/_/zz_d09c_lambda_param_bitint: expected but not seen: [Changed("l")]
+seen but not expected: []
+
+differ/_/zz_d10_fn_type_param: side B: indeterminate fp (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d10b_fn_type_param_value: expected but not seen: [Changed("fp")]
+seen but not expected: []
+
+differ/_/zz_d11_concept_value_var: side B: indeterminate cb (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_d11b_concept_requires_fn: side B: indeterminate template <class> requires C<const typeof_unqual(_Atomic(int))> int f(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> requires C<const _Atomic(int)> int f(type-parameter-0-0)")]
+
+differ/_/zz_d12_alias_template_drops: side B: indeterminate k (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate k::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("k")]
+
+differ/_/zz_d12b_alias_template_drops_value: side A: indeterminate DropT::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate DropT::<operands> (unsupported kiln/bit-int-width)
+
+differ/_/zz_d13_deduction_guide_value: expected but not seen: [Changed("G")]
+seen but not expected: []
+
+differ/_/zz_d13b_deduction_guide_used: side B: indeterminate G<_BitInt(8)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate G<_BitInt(8)>::G(int) (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_d20_spec_is_same_value: side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+
+differ/_/zz_d21_spec_typedef_chain: side A: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<const _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<const int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const int> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_d22_spec_decltype: side A: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<const _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<const _Atomic(int)>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<const int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<const _Atomic(int)>::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_d23_var_tmpl_spec_value: side B: indeterminate vt<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate vt<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate vt<false> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("vt<false>")]
+
+differ/_/zz_d24_spec_bitint_arg: side B: indeterminate X<_BitInt(9)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(8)>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(8)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(8)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_BitInt(9)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<_BitInt(8)>"), Changed("X<_BitInt(8)>::v")]
+
+differ/_/zz_d25_spec_is_same_std_like: side B: indeterminate is_same_v<type-parameter-0-0, type-parameter-0-0> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate is_same_v<const _Atomic(int), const int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate is_same_v<const _Atomic(int), const int>::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate is_same_v<const _Atomic(int), const int>::<definition> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v"), Changed("is_same_v<type-parameter-0-0, type-parameter-0-0>")]
+
+differ/_/zz_d26_spec_noexcept_value: side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate h<_Atomic(int)>(_Atomic(int)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+
+differ/_/zz_d27_concept_id_in_spec: side B: indeterminate X<true>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::v")]
+
+differ/_/zz_d28_fn_type_param_spec: side A: indeterminate FT<void (_Atomic(int))> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate FT<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate FT<void (_Atomic(int))> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate FT<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate FT<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate FT<void (int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_e01_addrspace_number: expected but not seen: [Changed("p")]
+seen but not expected: []
+
+differ/_/zz_e02_bitint_return: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_e03_bitint_member: expected but not seen: [Changed("S")]
+seen but not expected: []
+
+differ/_/zz_e04_bitint_in_template_pattern: expected but not seen: [Changed("P")]
+seen but not expected: []
+
+differ/_/zz_e05_bitint_cast_in_body: expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_e06_vector_var_attr: expected but not seen: [Changed("vv")]
+seen but not expected: []
+
+differ/_/zz_e07_bitint_via_macro_and_typedef_use: expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_e08_bitint_unsigned_static_assert_free: expected but not seen: [Changed("u")]
+seen but not expected: []
+
+differ/_/zz_e09_enable_if_attr: side B: indeterminate f(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("f(int)")]
+
+differ/_/zz_e10_matrix_type: side A (`kiln -std=c++20 -fenable-matrix -fsyntax-only`): argument `-fenable-matrix`: Kiln's driver reports Unknown("-fenable-matrix")
+
+differ/_/zz_e11_decltype_of_bitint_cast: expected but not seen: [Changed("x")]
+seen but not expected: []
+
+differ/_/zz_k02_partial_dep_typeof_first_plain_second: side B: indeterminate Pa<type-parameter-0-0, const type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Pa<type-parameter-0-0, const type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Pa<type-parameter-0-0, const type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("Pa<type-parameter-0-0, const type-parameter-0-0>"), Changed("Pa<type-parameter-0-0, const type-parameter-0-0>::v")]
+
+differ/_/zz_k03_fn_tmpl_redecl_dep_typeof: side B: indeterminate template <class> int f(type-parameter-0-0 *, type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> int f(type-parameter-0-0 *, type-parameter-0-0)")]
+
+differ/_/zz_m2_addrspace_k4: side B: indeterminate X<false>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+expected but not seen: []
+seen but not expected: [Changed("X<false>::f()")]
+
+differ/_/zz_m5_pack_written_expr: side B: indeterminate H<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<int>::H() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<int>::m::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<int>::m (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H::m::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H::m (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate V<false, false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate V<false, false>::n (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("H")]
+seen but not expected: [Changed("H::m")]
+
+differ/_/zz_m5b_pack_written_expr_fn: side B: indeterminate template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Added("template <class...> void f(V<__is_same(typeof_unqual(_Atomic(int)), int), (sizeof(T) == 0)...>)"), Removed("template <class...> void f(V<false, (sizeof(T) == 0)...>)")]
+
+differ/_/zz_o6_include_order_sugar_second: side A: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+expected but not seen: [Changed("g1")]
+seen but not expected: [Changed("template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))"), Changed("template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))")]
+
+differ/_/zz_o7_include_order_sugar_first: side A: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side A: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g1")]
+seen but not expected: [Changed("template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))"), Changed("template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+
+differ/_/zz_o8_decl_order_noexcept_bitint: side A: indeterminate G::m::<operands> (unsupported kiln/bit-int-width)
+side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate G::m::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate G::m (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("G::m"), Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+
+differ/_/zz_o9_decl_order_memo: side A: indeterminate Y<const int>::a::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g1(XB<false>) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<const int>::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::a (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<const int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<const int>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<const int>::Y() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::Y() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::a::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate XB<true>::m (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g1(XB<false>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y::a (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate XB<true> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f1(X<int>, int (&)[1]) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate k1 (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int>::a::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate g1(XB<false>) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int>::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::a (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<const int>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<const int>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::a::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate XB<true>::m (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate g1(XB<false>)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y::a (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate XB<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f1(X<int>, int (&)[1]) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate k1 (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("<order>")]
+
+differ/_/zz_q2b_only_dep_typeof_unqual: side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_q2c_both: side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_q2e_libcxx_like_atomic_and_dep_typeof: side A: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side A: indeterminate AtomicBase<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate AtomicBase<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate AtomicBase<int>::AtomicBase() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::n (unaccounted SpecInfo/args-unkept)
+side B: indeterminate AtomicBase<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate AtomicBase<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate AtomicBase<int>::AtomicBase() (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_q2l_libcxx_addressof_atomic: side A: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &)::<definition> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &)::<definition> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate std::addressof<const volatile _Atomic(unsigned long)>(const volatile _Atomic(unsigned long) &) (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_r01_k1_explicit_spec_class: side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_r02_k1_explicit_spec_var: side A: indeterminate vt<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate vt<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate vt<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate vt<_Atomic(int)>::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate <order> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("<order>")]
+
+differ/_/zz_r03_k1_explicit_spec_fn: side A: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<_Atomic(int)>() (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_r04_k1_explicit_inst_class: side A: indeterminate Y<_Atomic(int)>::m (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::m (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_r05_k1_alignas_type_class: side B: indeterminate SA (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_r06_k1_alignas_type_member: side B: indeterminate SM::c (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("SM")]
+seen but not expected: [Changed("SM::c")]
+
+differ/_/zz_r07_k1_noexcept_nondep: side B: indeterminate nx()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate nx() (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_r08_k1_explicit_bool_nondep: side B: indeterminate E::E(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("E")]
+seen but not expected: [Changed("E::E(int)")]
+
+differ/_/zz_r09_k1_using_decl_nns: side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::<using Z<typeof_unqual(_Atomic(int))>::w> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("D::<using Z<_Atomic(int)>::w>"), Changed("Z<int>"), Changed("Z<int>::w")]
+
+differ/_/zz_r10_k1_conversion_name: side B: indeterminate Conv::operator _Atomic(int)() const (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Conv")]
+seen but not expected: [Changed("Conv::operator _Atomic(int)() const")]
+
+differ/_/zz_r11_k1_friend_spec: side A: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_r12_k3_using_decl_nns: side B: indeterminate DB (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate DB::<using Bs<typeof_unqual(T)>::foo> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("DB::<using Bs<T>::foo>")]
+
+differ/_/zz_r13_k3_deduction_guide: side B: indeterminate template <class> S<type-parameter-0-0> <deduction guide for S>(type-parameter-0-0 *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("S")]
+seen but not expected: [Changed("template <class> S<type-parameter-0-0> <deduction guide for S>(type-parameter-0-0 *)")]
+
+differ/_/zz_r14_k3_lambda_capture_sig: side A: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0) (undeclared_local)
+side A: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0)::<operands> (undeclared_local)
+side B: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0) (undeclared_local)
+side B: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0)::<operands> (undeclared_local)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_r15_k3_lambda_capture_body: side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_r16_k3_noexcept_plain_first: side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+
+differ/_/zz_r17_k3_fold_bitint: side A: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(Ts, int))))::<operands> (unaccounted spelling/bit-int)
+side A: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(Ts, int)))) (unaccounted spelling/bit-int)
+side B: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(typeof_unqual(Ts), int))))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(typeof_unqual(Ts), int)))) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_r18_k3_bitfield_width: side B: indeterminate BF::m (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("BF")]
+seen but not expected: [Changed("BF::m")]
+
+differ/_/zz_r19_k3_alias_template_use: side B: indeterminate AW (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("AW")]
+
+differ/_/zz_r20_k3_class_scope_spec: side A: indeterminate O::I<type-parameter-0-0> (unaccounted spelling/specialisation-arguments)
+side B: indeterminate O::I<type-parameter-0-0> (unaccounted spelling/specialisation-arguments)
+expected but not seen: [Changed("O")]
+seen but not expected: []
+
+differ/_/zz_r21_k3_friend_dep: side B: indeterminate PrivT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate PrivT::<friend FrT<type-parameter-0-0>> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("PrivT::<friend FrT<type-parameter-0-0>>")]
+
+differ/_/zz_r22_k3_designated_bitint: side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(T, int)}.n)) (unaccounted spelling/bit-int)
+side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(T, int)}.n))::<operands> (unaccounted spelling/bit-int)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(typeof_unqual(T), int)}.n)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(typeof_unqual(T), int)}.n))::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_r23_k3_stmtexpr_binding: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unsupported operands/dependent-body)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_r24_k3_nttp_ptr_type: side B: indeterminate template <class, type-parameter-0-0 *> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class, type-parameter-0-0 *> void g(type-parameter-0-0)")]
+
+differ/_/zz_r25_k1_explicit_inst_fn: side A: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<_Atomic(int)>() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_r26_k1_redecl_fn_second: side B: indeterminate h(const _Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("h")]
+seen but not expected: [Changed("h(const _Atomic(int) *)")]
+
+differ/_/zz_r27_k1_redecl_fn_def_second: side B: indeterminate h(const _Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("h")]
+seen but not expected: [Changed("h(const _Atomic(int) *)")]
+
+differ/_/zz_r28_k1_explicit_inst_decl_class: side A: indeterminate Y<_Atomic(int)>::m (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::m (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_r29_k1_member_spec_class: side A: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_r30_k3_member_spec_in_outer: side A: indeterminate O<int>::I<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate O<int>::I<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate O<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate O<int>::I<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate O<int>::I<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate O<int>::I (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("O")]
+seen but not expected: []
+
+differ/_/zz_r31_k1_explicit_spec_decl_then_def: side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_r33_k1_explicit_spec_plain_decl_sugar_def: side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u01_partial_spec_head: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<char, int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<char, int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<char, int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<char, int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u01i_partial_spec_head: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<char, int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<char, int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<char, int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<char, int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u01m_partial_spec_head: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<char, int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<char, int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<char, int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<char, int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u02_fn_spec_deduced: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<int>(int *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<int>(int *)::<definition> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>(int *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>(int *)::<definition> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u02i_fn_spec_deduced: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<int>(int *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<int>(int *)::<definition> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>(int *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>(int *)::<definition> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u02m_fn_spec_deduced: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<int>(int *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<int>(int *)::<definition> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>(int *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<int>(int *)::<definition> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u03_fn_inst_deduced: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u03b_fn_extern_inst: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u03bi_fn_extern_inst: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u03bm_fn_extern_inst: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate f<int>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u03i_fn_inst_deduced: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u03m_fn_inst_deduced: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04_ool_member_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04b_ool_member_sugared_head: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04bi_ool_member_sugared_head: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04bm_ool_member_sugared_head: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04c_member_spec_fn: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::X() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::X() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04ci_member_spec_fn: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::X() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::X() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04cm_member_spec_fn: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::X() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::X() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04d_ool_static_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04di_ool_static_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04dm_ool_static_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04e_member_class_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::I::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::I::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::I::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::I (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::I (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::I::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::I::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::I::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::I (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::I (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04ei_member_class_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::I::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::I::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::I::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::I (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::I (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::I::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::I::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::I::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::I (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::I (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04em_member_class_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::I::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::I::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::I::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::I (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::I (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::I::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::I::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::I::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::I (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::I (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04f_member_enum_ool: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::E::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::E::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::E::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::E::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04fi_member_enum_ool: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::E::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::E::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::E::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::E::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04fm_member_enum_ool: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::E::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::E::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::E::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::E::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04i_ool_member_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u04m_ool_member_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u05_base_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u05i_base_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u05m_base_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u06_friend_member_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::g() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend X<_Atomic(int)>::g()> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::g() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::g()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend X<_Atomic(int)>::g()> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::g()::<operands> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06b_friend_fn_tmpl_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>(_Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06bi_friend_fn_tmpl_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>(_Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06bm_friend_fn_tmpl_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate g<_Atomic(int)>(_Atomic(int) *) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend g<_Atomic(int)>(_Atomic(int) *)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>(_Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06c_friend_class_spec_elab: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06ci_friend_class_spec_elab: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06cm_friend_class_spec_elab: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06i_friend_member_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::g() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend X<_Atomic(int)>::g()> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::g() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::g()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend X<_Atomic(int)>::g()> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::g()::<operands> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u06m_friend_member_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::g() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend X<_Atomic(int)>::g()> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::g() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::g()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend X<_Atomic(int)>::g()> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::g()::<operands> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_u07_default_targ_class: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate D<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_u07b_default_targ_fn: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate g<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>()::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate use (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate template <class> int g() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g()"), Changed("use")]
+
+differ/_/zz_u07bi_default_targ_fn: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate g<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>()::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate use (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate template <class> int g() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g()"), Changed("use")]
+
+differ/_/zz_u07bm_default_targ_fn: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate g<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>()::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate use (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate g<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate template <class> int g() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g()"), Changed("use")]
+
+differ/_/zz_u07c_default_ttarg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<int, Z> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<int, Z>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z>::v::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("D")]
+seen but not expected: [Changed("D::v")]
+
+differ/_/zz_u07ci_default_ttarg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<int, Z> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<int, Z>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z>::v::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("D")]
+seen but not expected: [Changed("D::v")]
+
+differ/_/zz_u07cm_default_ttarg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<int, Z> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<int, Z>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z>::v::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<int, Z>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("D")]
+seen but not expected: [Changed("D::v")]
+
+differ/_/zz_u07i_default_targ_class: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate D<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_u07m_default_targ_class: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate D<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate D<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_u08_ttarg_alias: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate H<A>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate H<A> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<A>::v::<definition>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A>::v::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate A (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u08b_ttarg_spec_of_ttp: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate H<Z> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate H<Z>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<Z> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<Z>::v (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("H")]
+seen but not expected: []
+
+differ/_/zz_u08bi_ttarg_spec_of_ttp: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate H<Z> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate H<Z>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<Z> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<Z>::v (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("H")]
+seen but not expected: []
+
+differ/_/zz_u08bm_ttarg_spec_of_ttp: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate H<Z> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate H<Z>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<Z> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<Z>::v (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("H")]
+seen but not expected: []
+
+differ/_/zz_u08i_ttarg_alias: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate H<A>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate H<A> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<A>::v::<definition>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A>::v::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate A (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u08m_ttarg_alias: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate H<A>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate H<A> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate H<A>::v::<definition>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A>::v::<definition> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate A (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate H<A> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09_concept_id_requires: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> requires C<UQ> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> requires C<_Atomic(int)> int g(type-parameter-0-0)")]
+
+differ/_/zz_u09b_concept_def: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate C (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09bi_concept_def: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate C (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09bm_concept_def: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate C (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09c_requires_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S::h() requires C<UQ> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("S::h() requires C<_Atomic(int)>")]
+
+differ/_/zz_u09ci_requires_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S::h() requires C<UQ> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("S::h() requires C<_Atomic(int)>")]
+
+differ/_/zz_u09cm_requires_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S::h() requires C<UQ> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("S::h() requires C<_Atomic(int)>")]
+
+differ/_/zz_u09d_static_assert_concept: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate b (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09di_static_assert_concept: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate b (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09dm_static_assert_concept: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate b (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u09i_concept_id_requires: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> requires C<UQ> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> requires C<_Atomic(int)> int g(type-parameter-0-0)")]
+
+differ/_/zz_u09m_concept_id_requires: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> requires C<UQ> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> requires C<_Atomic(int)> int g(type-parameter-0-0)")]
+
+differ/_/zz_u10_deduction_guide: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S<_Atomic(int)>::S(int) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate s (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S<_Atomic(int)>::S(int) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate <deduction guide for S>(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("<deduction guide for S>(int)")]
+
+differ/_/zz_u10i_deduction_guide: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S<_Atomic(int)>::S(int) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate s (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S<_Atomic(int)>::S(int) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate <deduction guide for S>(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("<deduction guide for S>(int)")]
+
+differ/_/zz_u10m_deduction_guide: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S<_Atomic(int)>::S(int) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate s (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S<_Atomic(int)>::S(int) (unaccounted SpecInfo/args-unkept)
+side B: indeterminate <deduction guide for S>(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("<deduction guide for S>(int)")]
+
+differ/_/zz_u11_elaborated: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate p (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u11b_elaborated_typename: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::type (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate q (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::type (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_u11bi_elaborated_typename: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::type (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate q (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::type (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_u11bm_elaborated_typename: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::type (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate q (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::type (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+
+differ/_/zz_u11i_elaborated: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate p (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u11m_elaborated: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate p (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_u12_using_alias_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate A (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("pa")]
+
+differ/_/zz_u12b_alias_template_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate AT (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("pa")]
+
+differ/_/zz_u12bi_alias_template_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate AT (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("pa")]
+
+differ/_/zz_u12bm_alias_template_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate AT (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("pa")]
+
+differ/_/zz_u12c_using_decl_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::<using Z<UQ>::w> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("D::<using Z<_Atomic(int)>::w>")]
+
+differ/_/zz_u12ci_using_decl_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::<using Z<UQ>::w> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("D::<using Z<_Atomic(int)>::w>")]
+
+differ/_/zz_u12cm_using_decl_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<_Atomic(int)>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Z<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D::<using Z<UQ>::w> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int>::w (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Z<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("D::<using Z<_Atomic(int)>::w>")]
+
+differ/_/zz_u12i_using_alias_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate A (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("pa")]
+
+differ/_/zz_u12m_using_alias_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate pa (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate A (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("pa")]
+
+differ/_/zz_u13_nttp_type: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("NT::v")]
+
+differ/_/zz_u13b_nttp_type_spec_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Q<(_Atomic(int) *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Q<(int *)nullptr> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Q<(_Atomic(int) *)nullptr> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Q<(int *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(_Atomic(int) *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Q<(int *)nullptr> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Q<(_Atomic(int) *)nullptr> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(_Atomic(int) *)nullptr>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(int *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Q")]
+seen but not expected: []
+
+differ/_/zz_u13bi_nttp_type_spec_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Q<(_Atomic(int) *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Q<(int *)nullptr> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Q<(_Atomic(int) *)nullptr> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Q<(int *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(_Atomic(int) *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Q<(int *)nullptr> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Q<(_Atomic(int) *)nullptr> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(_Atomic(int) *)nullptr>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(int *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Q")]
+seen but not expected: []
+
+differ/_/zz_u13bm_nttp_type_spec_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Q<(_Atomic(int) *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Q<(int *)nullptr> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Q<(_Atomic(int) *)nullptr> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Q<(int *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(_Atomic(int) *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Q<(int *)nullptr> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Q<(_Atomic(int) *)nullptr> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(_Atomic(int) *)nullptr>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Q<(int *)nullptr>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Q")]
+seen but not expected: []
+
+differ/_/zz_u13i_nttp_type: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("NT::v")]
+
+differ/_/zz_u13m_nttp_type: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate NT::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("NT::v")]
+
+differ/_/zz_u14_extern_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<int>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<int>::Y() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14b_inst_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14bi_inst_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14bm_inst_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14c_inst_static_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14ci_inst_static_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14cm_inst_static_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14i_extern_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<int>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<int>::Y() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u14m_extern_member: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<int>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<int>::Y() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<int>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<_Atomic(int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<int>::Y() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_u15_class_spec_nested_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<W<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<W<int>>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<W<_Atomic(int)>>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<W<int>> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<int>>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<_Atomic(int)>>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<W<int>> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15b_class_spec_ptr_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int) *>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int *> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int *>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int) *> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int) *>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int *> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int *>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int) *> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15bi_class_spec_ptr_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int) *>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int *> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int *>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int) *> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int) *>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int *> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int *>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int) *> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15bm_class_spec_ptr_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int) *>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int *> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int *>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int) *> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int) *>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int *> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int *>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int) *> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15c_class_spec_fn_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<void (int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<void (_Atomic(int))> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (_Atomic(int))> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15ci_class_spec_fn_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<void (int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<void (_Atomic(int))> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (_Atomic(int))> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15cm_class_spec_fn_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<void (int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<void (_Atomic(int))> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<void (int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (_Atomic(int))> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<void (_Atomic(int))>::v (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15i_class_spec_nested_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<W<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<W<int>>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<W<_Atomic(int)>>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<W<int>> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<int>>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<_Atomic(int)>>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<W<int>> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u15m_class_spec_nested_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<W<_Atomic(int)>> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<W<int>>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<W<_Atomic(int)>>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<W<int>> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<int>>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<W<_Atomic(int)>>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<W<int>> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u16_var_spec_member_qual: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v<char> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::v<char> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v<char> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::v<char> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u16i_var_spec_member_qual: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v<char> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::v<char> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v<char> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::v<char> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u16m_var_spec_member_qual: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::v<char> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int>::v<char> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::v<char> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int>::v<char> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u17_class_spec_addrspace: side A: indeterminate X<__attribute__((address_space(1))) int>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<__attribute__((address_space(1))) int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<__attribute__((address_space(1))) int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<__attribute__((address_space(1))) int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<__attribute__((address_space(1))) int> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u17i_class_spec_addrspace: side A: indeterminate X<__attribute__((address_space(1))) int>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<__attribute__((address_space(1))) int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<__attribute__((address_space(1))) int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<__attribute__((address_space(1))) int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<__attribute__((address_space(1))) int> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_u17m_class_spec_addrspace: side A: indeterminate X<__attribute__((address_space(1))) int>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<__attribute__((address_space(1))) int>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<__attribute__((address_space(1))) int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQAS (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<__attribute__((address_space(1))) int>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<__attribute__((address_space(1))) int> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w01_friend_fn_spec_noparam: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate h<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend h<_Atomic(int)>()>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate h<int>() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend h<_Atomic(int)>()> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate h<_Atomic(int)>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend h<_Atomic(int)>()>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate h<int>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv::<friend h<_Atomic(int)>()> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_w02_friend_fn_spec_int_long: expected but not seen: []
+seen but not expected: [Added("Priv::<friend h<long>()>"), Removed("Priv::<friend h<int>()>")]
+
+differ/_/zz_w03_friend_member_int_long: expected but not seen: []
+seen but not expected: [Added("Priv::<friend X<long>::g()>"), Removed("Priv::<friend X<int>::g()>")]
+
+differ/_/zz_w04_typearg_nested_of_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Y<X<_Atomic(int)>::In> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<X<_Atomic(int)>::E>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::In (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::e (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<X<_Atomic(int)>::E> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Y<X<_Atomic(int)>::In>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<X<_Atomic(int)>::In> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Y<X<_Atomic(int)>::E>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::In (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::e (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::E (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<X<_Atomic(int)>::E> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Y<X<_Atomic(int)>::In>::b (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w05_redecl_spec_value_arg: side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::b (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::b")]
+
+differ/_/zz_w06_two_explicit_insts: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w07_partial_declared_plain_defined_sugar: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<type-parameter-0-0, _Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w08_var_tmpl_spec: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate v<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate <order> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("v")]
+seen but not expected: [Changed("<order>")]
+
+differ/_/zz_w09_fn_spec_addrspace: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<__attribute__((address_space(1))) int>()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate f<__attribute__((address_space(1))) int>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<__attribute__((address_space(1))) int>() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_w10_redecl_spec_type_arg: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w11_member_spec_value_qual: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false>::s::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::s::<operands> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w12_ool_member_value_qual: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<false>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<true>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::f()::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<true> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w13_friend_value_qual: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate Priv::<friend X<false>::g()> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false>::g() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend X<false>::g()>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate Priv::<friend X<false>::g()> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::g() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("Priv")]
+seen but not expected: []
+
+differ/_/zz_w14_fn_inst_value_redecl: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate f<false>() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate f<false>() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_w15_array_bound_redecl: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<int[1]>::b (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<int[1]> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<int[1]>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<int[1]> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_w16_spec_value_first_decl: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false>::b (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false>::b (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_x01_dep_cv_value_first: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: [Added("X<true>"), Added("X<true>::b"), Removed("X<false>"), Removed("X<false>::b")]
+
+differ/_/zz_x02_dep_cv_value_redecl: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: [Changed("X<false>"), Added("X<true>"), Added("X<true>::b"), Removed("X<false>::b")]
+
+differ/_/zz_x03_dep_atomic_value_redecl: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::b (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: [Changed("X<false>"), Changed("X<false>::b")]
+
+differ/_/zz_x04_dep_cv_plain_var: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_x05_inst_members_exist: side A: indeterminate X<_Atomic(long)>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(long)>::In (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(long)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(long)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(long)>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)>::In (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)>::<operands> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)>::s (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: [Added("X<_Atomic(unsigned int)>"), Added("X<_Atomic(unsigned int)>::In"), Added("X<_Atomic(unsigned int)>::f()"), Added("X<_Atomic(unsigned int)>::s"), Removed("X<_Atomic(long)>"), Removed("X<_Atomic(long)>::In"), Removed("X<_Atomic(long)>::f()"), Removed("X<_Atomic(long)>::s")]
+
+differ/_/zz_x06_inst_members_k1: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(unsigned int)> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(unsigned int)>::f() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(unsigned int)>::In (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(unsigned int)>::<operands> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(unsigned int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(unsigned int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(unsigned int)>::f() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)>::In (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(unsigned int)>::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(unsigned int)>::s (unaccounted SpecInfo/args-unkept)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_x07_implicit_value_k1: side A: indeterminate X<false>::m (unaccounted SpecInfo/args-unkept)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<false>::X() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::m (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<false> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<false>::X() (unaccounted SpecInfo/args-unkept)
+expected but not seen: [DerivedAdded("X<true>"), DerivedRemoved("X<false>")]
+seen but not expected: [DerivedAdded("v::<operands>")]
+
+differ/_/zz_x08_implicit_atomic_k1: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::X() (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::m (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::X() (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::m (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+expected but not seen: [DerivedAdded("X<int>"), DerivedRemoved("X<_Atomic(int)>")]
+seen but not expected: []
+
+differ/_/zz_x09_spec_members_k1: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)>::a (unaccounted SpecInfo/args-unkept)
+side A: indeterminate X<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<_Atomic(int)>::s (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)>::a (unaccounted SpecInfo/args-unkept)
+side B: indeterminate X<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_y02_k3_pack_index_expr: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: PackIndexingExpr has no single operand
+
+differ/_/zz_y02b_k3_pack_index_in_body: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, class...> int f(type-parameter-0-1...)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, class...> int f(type-parameter-0-1...) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class, class...> int f(type-parameter-0-1...)")]
+
+differ/_/zz_y02k_kiln_pack_index_name: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: PackIndexingExpr has no single operand
+
+differ/_/zz_y05_k3_local_struct_in_stmtexpr_bound: side A: indeterminate template <class> int f()::<operands> (unsupported operands/dependent-body)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> int f()")]
+
+differ/_/zz_y06_k3_lambda_return_in_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y08_k3_if_cond_in_lambda_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y11_k3_var_init_in_lambda_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y12_k3_bitfield_in_stmtexpr_bound: side A: indeterminate template <class> int f()::<operands> (unsupported operands/dependent-body)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> int f()")]
+
+differ/_/zz_y13_k3_local_base_in_stmtexpr_bound: side A: indeterminate template <class> int f()::<operands> (unaccounted spelling/full)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (unaccounted spelling/full)
+side B: indeterminate template <class> int f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y15_k3_lambda_tparam_default_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y17_k3_capture_init_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y30_k1_qualifier_in_noexcept: side A: indeterminate W<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate W<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate nx()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate W<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate W<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate nx() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("nx")]
+seen but not expected: [Changed("nx()")]
+
+differ/_/zz_y35_k1_typeof_unqual_expr_atomic: side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_y44_k1_array_bound_qualifier: side A: indeterminate W<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side A: indeterminate W<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate a::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate W<_Atomic(int)>::v (unaccounted SpecInfo/args-unkept)
+side B: indeterminate W<_Atomic(int)> (unaccounted SpecInfo/args-unkept)
+side B: indeterminate a (unaccounted TypeView/TypeOf.unqual)
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+rc=101
