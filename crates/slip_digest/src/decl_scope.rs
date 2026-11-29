@@ -187,11 +187,37 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         written_decl_type: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
+    let first = ast.first(d);
     // The chain of `d`'s declarations, the first first (§2.3).
-    let mut chain = w.redecls(ast.first(d));
+    let mut chain = w.redecls(first);
     chain.reverse();
     // lexical_ctx: ref? (rule under the table).
     lexical(w, s, d);
+    // Fast path when no declaration in the chain holds any cold-map row
+    // (90%+ of declarations, WP-210): skips 17 `ColdMap` lookups and writes
+    // the exact empty row bytes in one `s.raw` call.
+    if ast.decls.cold.init_fp.is_empty()
+        && ast.decls.cold.contracts.is_empty()
+        && ast.decls.get(d).kind() != DeclKind::CXXConstructor
+        && ((w.decl_flags_of(d) | w.decl_flags_of(first)) & crate::walk::DECL_COLD) == 0
+        && chain.iter().all(|&x| (w.decl_flags_of(x) & crate::walk::DECL_COLD) == 0)
+    {
+        if ast.decls.param(d).is_none() {
+            s.raw(&[0u8; 17]);
+            return;
+        }
+        s.raw(&[0u8; 16]);
+        match init_fp(w, d) {
+            Some(o) => {
+                s.opt(true);
+                crate::fp::fp_override(s, o);
+            }
+            None => {
+                s.opt(false);
+            }
+        }
+        return;
+    }
     // begin_loc: out.
     // delete_message, explicit_expr: child?, from the first declaration
     // of the chain that has one (Kiln puts the first on `f` and its first
@@ -338,6 +364,10 @@ fn from_chain<V: Copy>(map: &ColdMap<DeclId, V>, chain: &[DeclId]) -> Option<V> 
 /// `key*sorted`: each key encoded alone, sorted by its bytes, duplicates
 /// removed.
 fn write_keys_sorted(w: &mut Walk<'_>, s: &mut Stream, ds: &[DeclId]) {
+    if ds.is_empty() {
+        s.count(0);
+        return;
+    }
     let mut encoded: Vec<Vec<u8>> = Vec::with_capacity(ds.len());
     for &d in ds {
         let mut one = Stream::new();
@@ -381,17 +411,31 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         all.retain(|&x| definition != Some(x) || x == first);
         all
     } else if definition.is_some() {
-        vec![d]
+        crate::units::SmallDecls::one(d)
     } else {
         w.redecls(first)
     };
-    let mut encoded: Vec<Vec<u8>> = Vec::with_capacity(decls.len());
+    let mut encoded: Vec<Vec<u8>> = Vec::new();
     for x in decls {
         // A class declaration a friend declaration made (`friend struct
         // H;` finding no `H`): Kiln makes it only when no declaration is
         // found, so it would make the row depend on the order.
         let n = ast.decls.get(x);
         if ast.decls.record(x).is_some() && n.misc().friend() != FriendKind::None {
+            continue;
+        }
+        // Fast path (WP-210): when `x` has no `lexical_ctx` override, is not
+        // a local extern, and its direct `ctx()` is already a non-transparent
+        // scope (`Entity | Content | Root`), `written_scope == semantic_scope`.
+        if (w.decl_flags_of(x) & crate::walk::DECL_COLD) == 0
+            && !w.is_local_extern(x)
+            && n.ctx().is_none_or(|c| {
+                matches!(
+                    info(ast.decls.get(c).kind()).role,
+                    Role::Entity(_) | Role::Content(_) | Role::Root
+                )
+            })
+        {
             continue;
         }
         let written = written_scope(w, x);

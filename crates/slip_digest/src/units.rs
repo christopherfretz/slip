@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, SubstFailedKind, TemplLinkKind, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::{SpecKind, is_template_kind};
+use slip_kiln::kiln::ast::{Ast, RawId};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent};
@@ -19,6 +19,156 @@ use crate::walk::Walk;
 /// How many declarations of one entity are read; a longer chain is
 /// `Unaccounted("redecls/limit")`.
 pub(crate) const REDECL_LIMIT: usize = 1 << 20;
+
+/// Small inline-buffered declaration list (4 inline slots; WP-210): avoids
+/// heap `Vec<DeclId>` allocations on `Walk::chain` and `Walk::redecls` for
+/// the 95%+ of declarations with <= 4 redeclarations.
+#[derive(Clone, Debug)]
+pub(crate) struct SmallDecls {
+    inline: [DeclId; 4],
+    /// `0..=4` when inline; `u8::MAX` when spilled into `overflow`.
+    len: u8,
+    overflow: Vec<DeclId>,
+}
+
+impl SmallDecls {
+    const DUMMY: DeclId = DeclId::new(1);
+    const SPILLED: u8 = u8::MAX;
+
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self { inline: [Self::DUMMY; 4], len: 0, overflow: Vec::new() }
+    }
+
+    #[inline]
+    pub(crate) fn one(d: DeclId) -> Self {
+        Self { inline: [d, Self::DUMMY, Self::DUMMY, Self::DUMMY], len: 1, overflow: Vec::new() }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, d: DeclId) {
+        if self.len == Self::SPILLED {
+            self.overflow.push(d);
+        } else if (self.len as usize) < 4 {
+            self.inline[self.len as usize] = d;
+            self.len += 1;
+        } else {
+            self.overflow = Vec::with_capacity(8);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push(d);
+            self.len = Self::SPILLED;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn retain(&mut self, mut f: impl FnMut(&DeclId) -> bool) {
+        if self.len == Self::SPILLED {
+            self.overflow.retain(f);
+        } else {
+            let n = self.len as usize;
+            let mut w = 0usize;
+            for r in 0..n {
+                let d = self.inline[r];
+                if f(&d) {
+                    self.inline[w] = d;
+                    w += 1;
+                }
+            }
+            self.len = w as u8;
+        }
+    }
+}
+
+impl std::ops::Deref for SmallDecls {
+    type Target = [DeclId];
+
+    #[inline]
+    fn deref(&self) -> &[DeclId] {
+        if self.len == Self::SPILLED { &self.overflow } else { &self.inline[..self.len as usize] }
+    }
+}
+
+impl std::ops::DerefMut for SmallDecls {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [DeclId] {
+        if self.len == Self::SPILLED {
+            &mut self.overflow
+        } else {
+            &mut self.inline[..self.len as usize]
+        }
+    }
+}
+
+impl PartialEq<Vec<DeclId>> for SmallDecls {
+    fn eq(&self, other: &Vec<DeclId>) -> bool {
+        self.as_ref() == other.as_slice()
+    }
+}
+
+impl AsRef<[DeclId]> for SmallDecls {
+    #[inline]
+    fn as_ref(&self) -> &[DeclId] {
+        self
+    }
+}
+
+pub(crate) enum SmallDeclsIter {
+    Inline { data: [DeclId; 4], pos: u8, len: u8 },
+    Heap(std::vec::IntoIter<DeclId>),
+}
+
+impl Iterator for SmallDeclsIter {
+    type Item = DeclId;
+
+    #[inline]
+    fn next(&mut self) -> Option<DeclId> {
+        match self {
+            Self::Inline { data, pos, len } => {
+                if *pos < *len {
+                    let d = data[*pos as usize];
+                    *pos += 1;
+                    Some(d)
+                } else {
+                    None
+                }
+            }
+            Self::Heap(it) => it.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = match self {
+            Self::Inline { pos, len, .. } => (*len - *pos) as usize,
+            Self::Heap(it) => it.len(),
+        };
+        (n, Some(n))
+    }
+}
+
+impl IntoIterator for SmallDecls {
+    type Item = DeclId;
+    type IntoIter = SmallDeclsIter;
+
+    #[inline]
+    fn into_iter(self) -> SmallDeclsIter {
+        if self.len == Self::SPILLED {
+            SmallDeclsIter::Heap(self.overflow.into_iter())
+        } else {
+            SmallDeclsIter::Inline { data: self.inline, pos: 0, len: self.len }
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a SmallDecls {
+    type Item = &'a DeclId;
+    type IntoIter = std::slice::Iter<'a, DeclId>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
 
 /// How an entity is a unit (`spec/digest.md` §2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,14 +338,17 @@ impl Written {
 /// (`spec/digest-kinds.md` §5.2); `OnDemand` ones wait for a `Ref`.
 pub(crate) fn collect(w: &mut Walk<'_>) {
     let ast = w.ast;
-    // Entities already classified: each is classified once, not once per
-    // declaration.
-    let mut seen: crate::walk::FastSet<DeclId> = crate::walk::FastSet::default();
+    if w.unit_class_cache.len() < ast.decls.len() {
+        w.unit_class_cache.resize(ast.decls.len(), 0);
+    }
+    // `w.unit_class_cache[e] != 0` doubles as the seen-entity set (WP-210):
+    // each entity is classified once without a 130k-entry `HashSet`.
     for d in ast.decls.ids() {
+        let role = info(ast.decls.get(d).kind()).role;
         match failed_substitution(ast, d) {
             FailedSubst::Yes => continue,
             FailedSubst::DepthLimit => {
-                let scope = match info(ast.decls.get(d).kind()).role {
+                let scope = match role {
                     Role::Entity(_) | Role::Content(_) => Some(w.entity(d)),
                     Role::Nothing
                     | Role::Transparent
@@ -208,18 +361,25 @@ pub(crate) fn collect(w: &mut Walk<'_>) {
             }
             FailedSubst::No => {}
         }
-        if let Role::Unsupported(what) = info(ast.decls.get(d).kind()).role {
-            // No key kind at all: the nearest enclosing unit is made
-            // indeterminate instead (`spec/landed/digest/WP-024.md`).
-            let scope = enclosing_entity(w, d);
-            w.taints.push((scope, Cause::Unsupported(what)));
-            continue;
+        match role {
+            Role::Unsupported(what) => {
+                // No key kind at all: the nearest enclosing unit is made
+                // indeterminate instead (`spec/landed/digest/WP-024.md`).
+                let scope = enclosing_entity(w, d);
+                w.taints.push((scope, Cause::Unsupported(what)));
+                continue;
+            }
+            Role::Nothing | Role::Transparent | Role::Root | Role::Local | Role::InParent => {
+                continue;
+            }
+            Role::Entity(_) | Role::Content(_) => {}
         }
         let e = w.entity(d);
-        if !seen.insert(e) {
+        let idx = (e.raw() as usize).saturating_sub(1);
+        if w.unit_class_cache.get(idx).copied().unwrap_or(0) != 0 {
             continue;
         }
-        match unit_class(w, e) {
+        match unit_class_cached(w, e) {
             Some(class @ (UnitClass::Declared | UnitClass::Derived)) => w.enqueue(e, class),
             Some(UnitClass::OnDemand) | None => {}
         }
@@ -232,7 +392,7 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
     if w.queued.contains(&e) {
         return;
     }
-    if let Some(class) = unit_class(w, e) {
+    if let Some(class) = unit_class_cached(w, e) {
         w.enqueue(
             e,
             match class {
@@ -241,6 +401,33 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
             },
         );
     }
+}
+
+/// Memoised [`unit_class`] backed by `Walk::unit_class_cache` (WP-210):
+/// avoids recomputing `class_of` + `chain` in `holding_unit` (ledger build)
+/// and `demand`.
+pub(crate) fn unit_class_cached(w: &mut Walk<'_>, e: DeclId) -> Option<UnitClass> {
+    let idx = (e.raw() as usize).saturating_sub(1);
+    if let Some(&tag) = w.unit_class_cache.get(idx)
+        && tag != 0
+    {
+        return match tag {
+            2 => Some(UnitClass::Declared),
+            3 => Some(UnitClass::Derived),
+            4 => Some(UnitClass::OnDemand),
+            _ => None,
+        };
+    }
+    let res = unit_class(w, e);
+    if let Some(slot) = w.unit_class_cache.get_mut(idx) {
+        *slot = match res {
+            None => 1,
+            Some(UnitClass::Declared) => 2,
+            Some(UnitClass::Derived) => 3,
+            Some(UnitClass::OnDemand) => 4,
+        };
+    }
+    res
 }
 
 /// Whether, and how, the entity `e` (a first declaration) is a unit.
@@ -695,7 +882,7 @@ pub(crate) fn holding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
                 continue;
             }
             Role::Entity(_) | Role::Content(_) => {
-                if unit_class(w, x).is_some() {
+                if unit_class_cached(w, x).is_some() {
                     return Some(x);
                 }
             }
@@ -933,7 +1120,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let h = s.finish(UNIT_TAG);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
-        w.unit = saved;
+        w.restore_unit(saved);
         #[cfg(test)]
         tests::count_read(e);
         (w.hashed(h), emits, relaxed)
@@ -1312,12 +1499,12 @@ pub(crate) fn origin_file(w: &Walk<'_>, e: DeclId) -> Arc<[u8]> {
 /// digests are equal too. A run made only of parts (resolved or
 /// `default_argument` units, keyed under their owner's key) is left to
 /// [`mark_part_collisions`], which runs once every owner is marked.
-pub(crate) fn mark_collisions(written: &mut [Written]) -> u64 {
+pub(crate) fn mark_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u64 {
     let mut collisions = 0;
-    for run in multi_runs(written) {
-        if collides(written, &run) && !run.iter().all(|&k| is_part(written[k].kind)) {
+    for run in runs {
+        if collides(written, run) && !run.iter().all(|&k| is_part(written[k].kind)) {
             collisions += 1;
-            for &k in &run {
+            for &k in run {
                 collide(&mut written[k]);
             }
         }
@@ -1341,13 +1528,14 @@ pub(crate) fn collide(u: &mut Written) {
 /// by its owners' collision: the two parts are under one owner key, that
 /// key is marked `Collision`, and their owners are different entities.
 /// Returns how many part keys are counted.
-pub(crate) fn mark_part_collisions(written: &mut [Written]) -> u64 {
+pub(crate) fn mark_part_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u64 {
     follow_owners(written);
     let marked: std::collections::HashSet<Digest> =
         written.iter().filter(|u| u.collided).map(|u| u.key).collect();
     let mut collisions = 0;
-    for run in multi_runs(written) {
-        if !run.iter().all(|&k| is_part(written[k].kind)) || !collides(written, &run) {
+    let mut marked_any = false;
+    for run in runs {
+        if !run.iter().all(|&k| is_part(written[k].kind)) || !collides(written, run) {
             continue;
         }
         let explained = run.iter().enumerate().all(|(i, &a)| {
@@ -1362,17 +1550,25 @@ pub(crate) fn mark_part_collisions(written: &mut [Written]) -> u64 {
         if !explained {
             collisions += 1;
         }
-        for &k in &run {
+        for &k in run {
+            if !written[k].collided {
+                marked_any = true;
+            }
             collide(&mut written[k]);
         }
     }
-    follow_owners(written);
+    if marked_any {
+        follow_owners(written);
+    }
     collisions
 }
 
 /// Marks `Collision` every part whose owner key is marked, to a fixed
 /// point (a part may be keyed under a part).
 fn follow_owners(written: &mut [Written]) {
+    if !written.iter().any(|u| u.collided) {
+        return;
+    }
     loop {
         let marked: std::collections::HashSet<Digest> =
             written.iter().filter(|u| u.collided).map(|u| u.key).collect();
@@ -1393,10 +1589,11 @@ fn follow_owners(written: &mut [Written]) {
 }
 
 /// The indices of `written` grouped by key for keys that appear more than
-/// once, each run in index order (WP-210: skips allocating singleton `Vec`s).
-fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
+/// once, each run in index order (WP-210: skips allocating singleton `Vec`s,
+/// shared across `mark_collisions` and `mark_part_collisions`).
+pub(crate) fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..written.len()).collect();
-    order.sort_by(|&a, &b| written[a].key.cmp(&written[b].key).then(a.cmp(&b)));
+    order.sort_unstable_by(|&a, &b| written[a].key.cmp(&written[b].key).then(a.cmp(&b)));
     order
         .chunk_by(|&a, &b| written[a].key == written[b].key)
         .filter(|chunk| chunk.len() > 1)
@@ -1442,8 +1639,22 @@ impl Walk<'_> {
     /// (latest first); one element for a declaration that is not
     /// redeclarable. Declarations instantiated outside their class are
     /// left out unless every declaration is one (WP-032 rule 1).
-    pub(crate) fn redecls(&self, e: DeclId) -> Vec<DeclId> {
+    pub(crate) fn redecls(&self, e: DeclId) -> SmallDecls {
         let mut chain = self.chain(e);
+        // Fast path for single-declaration entities (85%+ of declarations,
+        // WP-210): `in_templated_body` and `pattern_friend` never drop the
+        // sole element; only `instantiated_out_of_line` can when
+        // `!self.unit.definition && !instantiated_outside_class`.
+        if chain.len() == 1 {
+            let d = chain[0];
+            if !self.unit.definition
+                && instantiated_out_of_line(self, d)
+                && !instantiated_outside_class(self, d)
+            {
+                return SmallDecls::new();
+            }
+            return chain;
+        }
         if chain.len() <= REDECL_LIMIT && chain.iter().any(|&d| !in_templated_body(self, d)) {
             chain.retain(|&d| !in_templated_body(self, d));
         }
@@ -1472,6 +1683,15 @@ impl Walk<'_> {
     /// last only if another one is left); `e` itself for an entity that
     /// has none.
     pub(crate) fn representative(&self, e: DeclId) -> DeclId {
+        if self.ast.decls.redecl(e).is_none()
+            && self
+                .ast
+                .template_info(e)
+                .and_then(|i| i.pattern)
+                .is_none_or(|p| self.ast.decls.redecl(p).is_none())
+        {
+            return e;
+        }
         let mut chain = self.chain(e);
         chain.reverse();
         self.first_read(&chain, |_| true).unwrap_or(e)
@@ -1499,7 +1719,7 @@ impl Walk<'_> {
     /// is not redeclarable itself: Kiln keeps its declarations as those
     /// of its pattern (`Ast::first`, `template_redecl`), so its chain is
     /// the templates its pattern's declarations describe.
-    pub(crate) fn chain(&self, e: DeclId) -> Vec<DeclId> {
+    pub(crate) fn chain(&self, e: DeclId) -> SmallDecls {
         let ast = self.ast;
         let pattern = ast.template_info(e).and_then(|i| i.pattern);
         let (start, template) = match pattern {
@@ -1507,9 +1727,9 @@ impl Walk<'_> {
             Some(_) | None => (e, false),
         };
         if ast.decls.redecl(start).is_none() {
-            return vec![e];
+            return SmallDecls::one(e);
         }
-        let mut out: Vec<DeclId> = Vec::new();
+        let mut out = SmallDecls::new();
         for d in ast.redecls_of(start) {
             let d = if template {
                 match ast.described_template(d) {

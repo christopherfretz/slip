@@ -86,7 +86,7 @@ impl Walk<'_> {
         self.keys_in_progress = keys;
         self.in_key = in_key;
         self.restore_types(types);
-        self.unit = saved;
+        self.restore_unit(saved);
         let h = self.hashed(h);
         self.content_in_progress.remove(&e);
         if self.aborts == aborts {

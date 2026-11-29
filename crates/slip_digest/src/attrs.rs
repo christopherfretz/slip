@@ -662,6 +662,10 @@ pub(crate) fn decl_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         entity_attrs(w, s, &chain, def, moved);
     }
     // AnnotArena `of_base`: a list per base-specifier of the definition.
+    if ast.decls.record(d).is_none() {
+        s.count(0);
+        return;
+    }
     let bases = match ast.definition(d) {
         Some(def) => ast.decls.bases(def, &ast.lists).count(),
         None => 0,
@@ -772,6 +776,22 @@ fn entity_attrs(
     def: Option<DeclId>,
     moved: Option<Moved>,
 ) {
+    let ast = w.ast;
+    // Fast path when no declaration in the chain carries attributes or
+    // annotations (95%+ of declarations; WP-210): zero heap allocations.
+    if chain
+        .iter()
+        .all(|&x| ast.attrs.of_decl(x) == ListId::EMPTY && ast.annots.of_decl(x) == ListId::EMPTY)
+    {
+        if def.is_some_and(|x| chain.contains(&x)) {
+            // before=0, has_def=true, def_list=0, after=0, anns=0
+            s.raw(&[0, 1, 0, 0, 0]);
+        } else {
+            // before=0, has_def=false, after=0, anns=0
+            s.raw(&[0, 0, 0, 0]);
+        }
+        return;
+    }
     let made: Vec<bool> = chain
         .iter()
         .map(|&x| moved.is_some() && crate::templ::made_by_instantiation(w, x))
@@ -845,6 +865,22 @@ fn param_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) -> bool {
         s.indeterminate(PARAM_CHAIN_UNACCOUNTED);
     }
     let def = defining(w, f, &decls);
+    // Fast path for single-declaration functions whose parameter carries
+    // no attributes or annotations (95%+ of parameters; WP-210).
+    if decls.len() == 1
+        && decls[0] == f
+        && ast.attrs.of_decl(d) == ListId::EMPTY
+        && ast.annots.of_decl(d) == ListId::EMPTY
+    {
+        if def == Some(f) {
+            // has_def=true, def_list=0, others=0, anns=0
+            s.raw(&[1, 0, 0, 0]);
+        } else {
+            // has_def=false, others=0, anns=0
+            s.raw(&[0, 0, 0]);
+        }
+        return true;
+    }
     // Parameter i of each declaration; C++ gives every declaration of a
     // function the same number of parameters.
     let params: Vec<(DeclId, DeclId)> = decls

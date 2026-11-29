@@ -1456,8 +1456,11 @@ impl Walk<'_> {
         let scope = ast.decls.get(e).ctx()?;
         let scope = self.entity(scope);
         if self.ordinal_scopes.insert(scope) {
-            let mut holders: Vec<DeclId> =
-                if ast.decls.redecl(scope).is_some() { self.redecls(scope) } else { vec![scope] };
+            let mut holders = if ast.decls.redecl(scope).is_some() {
+                self.redecls(scope)
+            } else {
+                crate::units::SmallDecls::one(scope)
+            };
             holders.reverse();
             let (mut types, mut nfields) = (0u64, 0u64);
             let mut stack: Vec<DeclId> = Vec::new();

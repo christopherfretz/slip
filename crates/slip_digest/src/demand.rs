@@ -218,7 +218,7 @@ fn write_part(
     let finished = stream.finish(UNIT_TAG);
     // Its operand unit, in its state (`operands.rs`, S6).
     let operands = crate::operands::finish(w);
-    w.unit = saved;
+    w.restore_unit(saved);
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
     let emitted = crate::emitted::written(w, e, emits);
     let h = w.hashed(finished);

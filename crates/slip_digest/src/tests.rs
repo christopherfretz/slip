@@ -271,8 +271,9 @@ fn part_collisions() {
         // A part of a non-colliding owner, alone: not marked.
         part(21, 10, 2, 3),
     ];
-    assert_eq!(mark_collisions(&mut w), 1);
-    assert_eq!(mark_part_collisions(&mut w), 2);
+    let runs = crate::units::multi_runs(&w);
+    assert_eq!(mark_collisions(&mut w, &runs), 1);
+    assert_eq!(mark_part_collisions(&mut w, &runs), 2);
     let marked: Vec<bool> = w.iter().map(|u| u.cause() == Some(Cause::Collision)).collect();
     assert_eq!(
         marked,
@@ -296,7 +297,8 @@ fn collisions() {
         written(4, 7, KeyKind::Function),
         written(5, 1, KeyKind::Variable),
     ];
-    assert_eq!(mark_collisions(&mut w), 2);
+    let runs = crate::units::multi_runs(&w);
+    assert_eq!(mark_collisions(&mut w, &runs), 2);
     let causes: Vec<_> = w.iter().map(Written::cause).collect();
     let c = Some(Cause::Collision);
     assert_eq!(causes, vec![c, c, None, None, None, None, c, c, None]);

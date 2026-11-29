@@ -466,8 +466,18 @@ impl Stream {
     }
 
     /// The bytes written so far.
+    #[inline]
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.enc.as_bytes()
+    }
+
+    /// Resets encoded bytes, cause and node count so a scratch `Stream` can
+    /// be reused across entries without returning to `STREAM_POOL` (WP-210).
+    #[inline]
+    pub(crate) fn clear_reuse(&mut self) {
+        self.enc.clear();
+        self.cause = None;
+        self.nodes = 0;
     }
 
     /// `H(tag, bytes)`. A traced stream an armed module made is kept

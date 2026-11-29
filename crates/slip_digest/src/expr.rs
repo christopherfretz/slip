@@ -113,6 +113,9 @@ pub(crate) enum Item {
     /// The end of an instantiation-dependent node's items
     /// (`UnitState::dependent`).
     LeaveDependent,
+    /// `n` consecutive zero bytes (`<= 32`, WP-210): fast path for empty
+    /// `ColdExprData` and `TemplateTables::expr_maps`.
+    ZeroBytes(u8),
 }
 
 /// The words of a node, read once.
@@ -350,6 +353,10 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
             Item::LeaveDependent => {
                 w.unit.expr.dependent -= 1;
             }
+            Item::ZeroBytes(n) => {
+                const ZEROS: [u8; 32] = [0; 32];
+                s.raw(&ZEROS[..usize::from(n)]);
+            }
         }
     }
     w.leave_node();
@@ -464,8 +471,24 @@ fn write_node(
     if let Some(start) = string_start {
         out.push(Item::EndStringCandidate(e, decayed, start));
     }
-    cold(w, e, &n, tail, out);
-    out.push(Item::Exec(crate::templ::expr_maps, e));
+    let ef = w.expr_flags_of(e);
+    let cold_empty = (ef & crate::walk::EXPR_COLD) == 0 && tail != Tail::Member;
+    let templ_empty = (ef & crate::walk::EXPR_TEMPL) == 0
+        && (ast.templates.oper_lookups.is_empty() || ast.templates.oper_lookups.of(e).is_none());
+    if cold_empty && templ_empty {
+        out.push(Item::ZeroBytes(23));
+    } else {
+        if cold_empty {
+            out.push(Item::ZeroBytes(15));
+        } else {
+            cold(w, e, &n, tail, out);
+        }
+        if templ_empty {
+            out.push(Item::ZeroBytes(8));
+        } else {
+            out.push(Item::Exec(crate::templ::expr_maps, e));
+        }
+    }
     #[cfg(test)]
     if tests::NEST.with(std::cell::Cell::get) {
         out.push(Item::Exec(tests::nest, e));

@@ -439,7 +439,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         return Ledger::default();
     }
     let ctad = ctad_set(ast);
-    let mut friends = FriendHeads::default();
+    let mut friends = FriendHeads::new(ast.decls.len());
     // Dense cache keyed by `DeclId` index (`u32::MAX` = uncomputed, `0` =
     // `None`, else `DeclId::raw()`): replaces a TU-wide `HashMap` (WP-210).
     let decl_count = ast.decls.len();
@@ -505,17 +505,23 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         }
     }
     drop(ctad);
-    rows.sort_unstable_by_key(|r| (r.unit, r.entry, r.spec));
+    rows.sort_unstable_by_key(|r| (r.unit.map_or(0, RawId::raw), r.entry, r.spec));
     rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
     rows.shrink_to_fit();
     let (order_end, by_unit) = index_units(&rows);
     let (ranges, gap, head_gap) = holder_ranges(ast, &with_rows);
     drop(with_rows);
     let mut gaps = FastMap::default();
-    for (set, cause) in [(&gap, super::PLACEHOLDER_CONSTRAINT), (&head_gap, super::TEMPLATE_HEAD)] {
-        for d in instances(ast, set) {
+    if !gap.is_empty() || !head_gap.is_empty() {
+        let (gap_insts, head_insts) = instances_pair(ast, &gap, &head_gap);
+        for d in gap_insts {
             if let Some(u) = unit_of(w, d) {
-                gaps.entry(u).or_insert(cause);
+                gaps.entry(u).or_insert(super::PLACEHOLDER_CONSTRAINT);
+            }
+        }
+        for d in head_insts {
+            if let Some(u) = unit_of(w, d) {
+                gaps.entry(u).or_insert(super::TEMPLATE_HEAD);
             }
         }
     }
@@ -593,9 +599,13 @@ fn index_units(rows: &[Row]) -> (u32, FastMap<DeclId, UnitSlice>) {
 /// K4) and the class holds the names of both forms.
 #[derive(Debug, Default)]
 struct FriendHeads {
+    /// Dense fast-path cache per `DeclId` (WP-210): `0` = unknown, `1` = no
+    /// redeclaring friend and no friend head spans (99.9% of holders),
+    /// `2` = check `redecl` / `spans`.
+    state: Vec<u8>,
     /// A holder that is a friend's own class template redeclaration, or
     /// its pattern: the friend.
-    redecl: FastMap<DeclId, Option<DeclId>>,
+    redecl: FastMap<DeclId, DeclId>,
     /// A class: the heads of its resolved friend class templates of
     /// namespace scope written with a row (the first head's `template`
     /// through the befriended name, in file locations: [`file_span`]),
@@ -604,24 +614,57 @@ struct FriendHeads {
 }
 
 impl FriendHeads {
+    fn new(decl_count: usize) -> Self {
+        Self { state: vec![0; decl_count], redecl: FastMap::default(), spans: FastMap::default() }
+    }
+
     /// The friend whose unit takes an entry at `lo` held by `d`, if any:
     /// the one friend whose head's span holds `lo`'s file location. One
     /// macro invocation that writes two such friends gives them one span:
     /// an entry there stays with `d` (written where no stream meets it,
     /// never met by the wrong friend's stream: a mark is a location and an
     /// entity).
+    #[inline]
     fn friend_of(&mut self, sm: &SourceManager, ast: &Ast, d: DeclId, lo: Loc) -> Option<DeclId> {
-        let kind = ast.decls.get(d).kind();
-        if (kind == DeclKind::ClassTemplate || ast.described_template(d).is_some())
-            && let Some(f) = *self.redecl.entry(d).or_insert_with(|| redeclaring_friend(ast, d))
-        {
-            return Some(f);
-        }
-        ast.decls.record(d)?;
-        let spans = self.spans.entry(d).or_insert_with(|| friend_head_spans(sm, ast, d));
-        if spans.is_empty() {
+        let idx = (d.raw() as usize).saturating_sub(1);
+        let st = self.state.get(idx).copied().unwrap_or(0);
+        if st == 1 {
             return None;
         }
+        if st == 0 {
+            let kind = ast.decls.get(d).kind();
+            if (kind == DeclKind::ClassTemplate || ast.described_template(d).is_some())
+                && let Some(f) = redeclaring_friend(ast, d)
+            {
+                self.redecl.insert(d, f);
+                if let Some(slot) = self.state.get_mut(idx) {
+                    *slot = 2;
+                }
+                return Some(f);
+            }
+            if ast.decls.record(d).is_some() {
+                let sp = friend_head_spans(sm, ast, d);
+                if !sp.is_empty() {
+                    self.spans.insert(d, sp);
+                    if let Some(slot) = self.state.get_mut(idx) {
+                        *slot = 2;
+                    }
+                    return self.match_span(sm, d, lo);
+                }
+            }
+            if let Some(slot) = self.state.get_mut(idx) {
+                *slot = 1;
+            }
+            return None;
+        }
+        if let Some(&f) = self.redecl.get(&d) {
+            return Some(f);
+        }
+        self.match_span(sm, d, lo)
+    }
+
+    fn match_span(&self, sm: &SourceManager, d: DeclId, lo: Loc) -> Option<DeclId> {
+        let spans = self.spans.get(&d)?;
         let at = sm.expansion_loc(lo);
         if at == Loc::INVALID {
             return None;
@@ -850,11 +893,8 @@ fn deduced_holder(ast: &Ast, h: DeclId) -> bool {
 /// declaration whose pattern (Kiln `instantiated_from`: a specialisation,
 /// a member of a class specialisation, a parameter) is one of them. One
 /// pass over the declarations, none when `gap` is empty.
-fn instances(ast: &Ast, gap: &FastSet<DeclId>) -> Vec<DeclId> {
-    let mut out = Vec::new();
-    if gap.is_empty() {
-        return out;
-    }
+/// Expands a gap set with its enclosing non-class/non-namespace contexts.
+fn expand_gap(ast: &Ast, gap: &FastSet<DeclId>) -> FastSet<DeclId> {
     let mut of: FastSet<DeclId> = FastSet::default();
     for &h in gap {
         of.insert(h);
@@ -877,24 +917,55 @@ fn instances(ast: &Ast, gap: &FastSet<DeclId>) -> Vec<DeclId> {
             x = ast.decls.get(c).ctx();
         }
     }
-    for d in ast.decls.ids() {
-        let mut x = d;
-        for _ in 0..crate::operands::MAX_DEPTH {
-            let Some(p) = ast.instantiated_from(x) else { break };
-            if of.contains(&p) {
-                out.push(d);
-                break;
+    of
+}
+
+/// Computes `instances` for both `gap` and `head_gap` in a single pass over
+/// `ast.decls.ids()` (WP-210).
+fn instances_pair(
+    ast: &Ast,
+    gap: &FastSet<DeclId>,
+    head_gap: &FastSet<DeclId>,
+) -> (Vec<DeclId>, Vec<DeclId>) {
+    let mut of_a = expand_gap(ast, gap);
+    let mut of_b = expand_gap(ast, head_gap);
+    let mut out_a = Vec::new();
+    let mut out_b = Vec::new();
+    if !of_a.is_empty() || !of_b.is_empty() {
+        for d in ast.decls.ids() {
+            let mut x = d;
+            let mut hit_a = false;
+            let mut hit_b = false;
+            for _ in 0..crate::operands::MAX_DEPTH {
+                let Some(p) = ast.instantiated_from(x) else { break };
+                if !hit_a && of_a.contains(&p) {
+                    out_a.push(d);
+                    hit_a = true;
+                }
+                if !hit_b && of_b.contains(&p) {
+                    out_b.push(d);
+                    hit_b = true;
+                }
+                if (hit_a || of_a.is_empty()) && (hit_b || of_b.is_empty()) {
+                    break;
+                }
+                x = p;
             }
-            x = p;
+        }
+        of_a.extend(out_a.iter().copied());
+        for &p in &of_a {
+            if let Some(t) = ast.described_template(p) {
+                out_a.extend(ast.templates.specs_of(t).iter().copied());
+            }
+        }
+        of_b.extend(out_b.iter().copied());
+        for &p in &of_b {
+            if let Some(t) = ast.described_template(p) {
+                out_b.extend(ast.templates.specs_of(t).iter().copied());
+            }
         }
     }
-    of.extend(out.iter().copied());
-    for &p in &of {
-        if let Some(t) = ast.described_template(p) {
-            out.extend(ast.templates.specs_of(t).iter().copied());
-        }
-    }
-    out
+    (out_a, out_b)
 }
 
 /// The declaration of class specialisation `spec` that holds what the

@@ -502,6 +502,12 @@ fn is_pattern_local(w: &Walk<'_>, p: DeclId) -> bool {
 pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let ast = w.ast;
     let tables = &ast.templates;
+    if (w.expr_flags_of(e) & crate::walk::EXPR_TEMPL) == 0
+        && (tables.oper_lookups.is_empty() || tables.oper_lookups.of(e).is_none())
+    {
+        s.raw(&[0u8; 8]);
+        return;
+    }
     // expr_targs: enum ArgView*?
     let targs = tables.expr_targs.get(e).copied();
     s.opt(targs.is_some());
@@ -608,6 +614,15 @@ pub(crate) fn param_object(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let templates = &ast.templates;
+    if ((w.decl_flags_of(d) | w.decl_flags_of(ast.first(d))) & crate::walk::DECL_TEMPL_MAPS) == 0 {
+        // defaults=None, trailing_requires=None, ttp_owner=None, member_like_friend=None
+        s.raw(&[0u8; 4]);
+        let from = templates
+            .instantiated_from_map(d)
+            .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
+        write_pattern_ref_opt(w, s, from);
+        return;
+    }
     // defaults: enum ArgView?
     let default = default_of(w, d);
     s.opt(default.is_some());

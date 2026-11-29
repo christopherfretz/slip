@@ -194,6 +194,31 @@ pub(crate) struct UnitLocals {
     pub detached: bool,
 }
 
+impl UnitLocals {
+    /// Resets all fields for reuse in `Walk::unit_pool` (WP-210).
+    pub(crate) fn clear_for_pool(&mut self) {
+        self.holder = None;
+        self.content = None;
+        if self.written.capacity() > 64 {
+            self.written = crate::walk::FastSet::default();
+        } else {
+            self.written.clear();
+        }
+        if self.next.capacity() > 64 {
+            self.next = crate::walk::FastMap::default();
+        } else {
+            self.next.clear();
+        }
+        if self.scopes.capacity() > 64 {
+            self.scopes = Vec::new();
+        } else {
+            self.scopes.clear();
+        }
+        self.generic = 0;
+        self.detached = false;
+    }
+}
+
 /// The numbering mode is on: what the mode skips returns at once.
 pub(crate) fn numbering_mode(w: &Walk<'_>) -> bool {
     w.local.record.owner.is_some()

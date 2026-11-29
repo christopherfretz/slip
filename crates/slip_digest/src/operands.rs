@@ -242,6 +242,16 @@ impl SmallCovered {
         }
         self.overflow.contains(&d)
     }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+        if self.overflow.capacity() > 16 {
+            self.overflow = Vec::new();
+        } else {
+            self.overflow.clear();
+        }
+    }
 }
 
 /// The operand state of the unit being written (`UnitState::operands`).
@@ -299,6 +309,46 @@ pub(crate) struct State {
     /// location of every expression they wrote, which a row that names
     /// nothing ([`ledger::Bare`]) meets.
     marks: Vec<(Loc, Option<DeclId>)>,
+}
+
+impl State {
+    /// Resets all fields while keeping modest `Vec` capacities for reuse in
+    /// `Walk::unit_pool` (WP-210).
+    pub(crate) fn clear_for_pool(&mut self) {
+        self.on = false;
+        self.covered.clear();
+        if self.ops.capacity() > 64 {
+            self.ops = Vec::new();
+        } else {
+            self.ops.clear();
+        }
+        if self.group_slices.capacity() > 16 {
+            self.group_slices = Vec::new();
+        } else {
+            self.group_slices.clear();
+        }
+        self.own_pos = 0;
+        if self.own_ops.capacity() > 64 {
+            self.own_ops = Vec::new();
+        } else {
+            self.own_ops.clear();
+        }
+        self.nested = None;
+        self.writing = 0;
+        self.folded = false;
+        self.news = false;
+        self.numbering = false;
+        self.need_marks = false;
+        self.need_bare_marks = false;
+        self.entity = None;
+        self.from = None;
+        self.part = None;
+        if self.marks.capacity() > 256 {
+            self.marks = Vec::new();
+        } else {
+            self.marks.clear();
+        }
+    }
 }
 
 /// Why a site-9 entry was written (compact key for [`Counts`]; WP-210).
@@ -467,11 +517,19 @@ fn counting(w: &Walk<'_>) -> bool {
 /// stream meets.
 pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
     let ast = w.ast;
-    let mut covered = SmallCovered::default();
+    // Reuse the pooled `State` buffers instead of dropping and reallocating
+    // `marks`/`ops`/`own_ops` on every unit (WP-210).
+    let mut covered = std::mem::take(&mut w.unit.operands.covered);
+    covered.clear();
     covered.insert(ast.first(e));
-    let mut ops = Vec::new();
-    let mut group_slices = Vec::new();
-    let mut own_ops = Vec::new();
+    let mut ops = std::mem::take(&mut w.unit.operands.ops);
+    ops.clear();
+    let mut group_slices = std::mem::take(&mut w.unit.operands.group_slices);
+    group_slices.clear();
+    let mut own_ops = std::mem::take(&mut w.unit.operands.own_ops);
+    own_ops.clear();
+    let mut marks = std::mem::take(&mut w.unit.operands.marks);
+    marks.clear();
     let mut own_pos: Option<u32> = None;
     // L4's T3 and T4 marks read while the signatures are built belong to
     // this unit (the state they are set on is the one replaced below).
@@ -559,7 +617,7 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
         entity: Some(entity),
         from,
         part: None,
-        marks: Vec::new(),
+        marks,
     };
 }
 
@@ -1019,6 +1077,12 @@ fn param(w: &mut Walk<'_>, p: DeclId, out: &mut Vec<Op>) {
     }
 }
 
+/// Bit flags stored in `Walk::op_clean_types` (1 byte per `TypeId`, WP-210).
+const SCAN_CLEAN: u8 = 1;
+const SCAN_DIRTY: u8 = 2;
+const FN_CLEAN: u8 = 4;
+const FN_DIRTY: u8 = 8;
+
 /// The type `q` of function declaration `d` as written: its return type,
 /// `noexcept(e)` and the types of a dynamic exception specification (not
 /// its parameters, read from their declarations, S7); nothing when the type
@@ -1026,9 +1090,69 @@ fn param(w: &mut Walk<'_>, p: DeclId, out: &mut Vec<Op>) {
 #[allow(clippy::match_same_arms, reason = "the parameters apart from what is not written here")]
 fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, depth: u32) {
     if depth > MAX_DEPTH {
+        w.op_scan_limited = true;
+        return;
+    }
+    let idx = (q.ty().raw() as usize).saturating_sub(1);
+    let cached = w.op_clean_types.get(idx).copied().unwrap_or(0);
+    if (cached & FN_CLEAN) != 0 {
         return;
     }
     let ast = w.ast;
+    if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) {
+        if w.op_clean_types.is_empty() {
+            w.op_clean_types.resize(ast.types.len(), 0);
+        }
+        let len0 = out.len();
+        let dep0 = w.op_counts.dependent;
+        let fold0 = w.unit.operands.folded;
+        let lim0 = w.op_scan_limited;
+        w.unit.operands.folded = false;
+        w.op_scan_limited = false;
+        let mut decl_dep = false;
+        slots(&ast.types, q, &mut |s| match s {
+            Slot::Type(x, Part::Inner) => function_type(w, d, x, out, depth + 1),
+            Slot::Type(r, Part::Result) => scan(w, r, out, depth + 1),
+            Slot::Type(_, Part::Param) => {}
+            Slot::Type(t, Part::Thrown) => {
+                decl_dep = true;
+                if w.is_local(d) || !crate::demand::deferrable(w, d) {
+                    scan(w, t, out, depth + 1);
+                }
+            }
+            Slot::Operand(NOEXCEPT, expr) => {
+                decl_dep = true;
+                if w.is_local(d) {
+                    push(w, Op::Expr(NOEXCEPT, expr), out, depth);
+                } else if !crate::demand::deferrable(w, d) {
+                    push_own(w, Op::Expr(NOEXCEPT, expr), out);
+                }
+            }
+            Slot::Operand(..)
+            | Slot::Bound(_)
+            | Slot::Args(_)
+            | Slot::AliasArgs(_)
+            | Slot::Nns(_)
+            | Slot::Folded(_)
+            | Slot::Splice
+            | Slot::Unkept(_)
+            | Slot::Denotes(_)
+            | Slot::Plain(_) => {}
+        });
+        let hit_fold = w.unit.operands.folded;
+        let hit_lim = w.op_scan_limited;
+        w.unit.operands.folded = fold0 || hit_fold;
+        w.op_scan_limited = lim0 || hit_lim;
+        if !hit_lim && let Some(slot) = w.op_clean_types.get_mut(idx) {
+            *slot |= if !decl_dep && out.len() == len0 && w.op_counts.dependent == dep0 && !hit_fold
+            {
+                FN_CLEAN
+            } else {
+                FN_DIRTY
+            };
+        }
+        return;
+    }
     slots(&ast.types, q, &mut |s| match s {
         // Sugar around the function type (`Paren`, `Attributed`).
         Slot::Type(x, Part::Inner) => function_type(w, d, x, out, depth + 1),
@@ -1192,11 +1316,11 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
     }
     let idx = (q.ty().raw() as usize).saturating_sub(1);
     let cached = w.op_clean_types.get(idx).copied().unwrap_or(0);
-    if cached == 1 {
+    if (cached & SCAN_CLEAN) != 0 {
         return;
     }
     let ast = w.ast;
-    if cached == 0 && depth <= 64 && counting(w) {
+    if (cached & SCAN_DIRTY) == 0 && depth <= 64 && counting(w) {
         if w.op_clean_types.is_empty() {
             w.op_clean_types.resize(ast.types.len(), 0);
         }
@@ -1212,8 +1336,11 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         w.unit.operands.folded = fold0 || hit_fold;
         w.op_scan_limited = lim0 || hit_lim;
         if !hit_lim && let Some(slot) = w.op_clean_types.get_mut(idx) {
-            *slot =
-                if out.len() == len0 && w.op_counts.dependent == dep0 && !hit_fold { 1 } else { 2 };
+            *slot |= if out.len() == len0 && w.op_counts.dependent == dep0 && !hit_fold {
+                SCAN_CLEAN
+            } else {
+                SCAN_DIRTY
+            };
         }
         return;
     }
@@ -1325,6 +1452,49 @@ fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
     let ast = w.ast;
     let x = &ast.exprs;
     let n = *x.get(e);
+    let ef = w.expr_flags_of(e);
+    let has_side = (ef & crate::walk::EXPR_OP_SIDE) != 0;
+    // Fast exit for common expression kinds that hold no written type and
+    // have no `expr_nns`/`expr_targs` side-table entry (70%+ of expressions;
+    // WP-210).
+    if !has_side
+        && matches!(
+            n.kind(),
+            K::ImplicitCastExpr
+                | K::IntegerLiteral
+                | K::BinaryOperator
+                | K::UnaryOperator
+                | K::CallExpr
+                | K::CXXMemberCallExpr
+                | K::CXXOperatorCallExpr
+                | K::CXXConstructExpr
+                | K::MaterializeTemporaryExpr
+                | K::ExprWithCleanups
+                | K::CXXBindTemporaryExpr
+                | K::InitListExpr
+                | K::CXXThisExpr
+                | K::StringLiteral
+                | K::CXXBoolLiteralExpr
+                | K::CXXNullPtrLiteralExpr
+                | K::ParenExpr
+                | K::CharacterLiteral
+                | K::FloatingLiteral
+                | K::ArraySubscriptExpr
+                | K::ConditionalOperator
+                | K::CompoundAssignOperator
+                | K::CXXDefaultArgExpr
+                | K::CXXDefaultInitExpr
+                | K::ImplicitValueInitExpr
+                | K::SubstNonTypeTemplateParmExpr
+                | K::ConstantExpr
+                | K::CXXNoexceptExpr
+                | K::CXXDeleteExpr
+                | K::LambdaExpr
+                | K::OpaqueValueExpr
+        )
+    {
+        return;
+    }
     // The written qualifier and arguments Kiln keeps beside any
     // expression (`TemplateTables` `expr_nns`, `expr_targs`: an unresolved
     // or dependent name's, a concept-id's), each once (stack arrays, at
@@ -1345,15 +1515,13 @@ fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
             n_lists += 1;
         }
     };
-    if !ast.templates.expr_nns.is_empty()
-        && let Some(q) = ast.templates.expr_nns.get(e).copied()
-    {
-        push_qual(q);
-    }
-    if !ast.templates.expr_targs.is_empty()
-        && let Some(l) = ast.templates.expr_targs.get(e).copied()
-    {
-        push_list(l);
+    if has_side {
+        if let Some(q) = ast.templates.expr_nns.get(e).copied() {
+            push_qual(q);
+        }
+        if let Some(l) = ast.templates.expr_targs.get(e).copied() {
+            push_list(l);
+        }
     }
     match n.kind() {
         K::DeclRefExpr | K::MemberExpr => {
@@ -1365,7 +1533,9 @@ fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
                     push_list(l);
                 }
             }
-            if let Some(m) = x.cold.member_overload.get(e) {
+            if (ef & crate::walk::EXPR_COLD) != 0
+                && let Some(m) = x.cold.member_overload.get(e)
+            {
                 if let Some(q) = m.qualifier {
                     push_qual(q);
                 }
@@ -1669,6 +1839,56 @@ pub(crate) fn of_function(w: &Walk<'_>, d: DeclId) -> bool {
     w.ast.decls.get(d).ctx().is_some_and(|c| w.ast.decls.function(c).is_some())
 }
 
+/// Writes a site-9 (`Op::Name` / `Op::Bare`) or `Op::Unkept` entry
+/// directly into `gs` using a reused scratch `Stream` (WP-210): avoids
+/// allocating two `Stream`s, a `Vec<Op>`, and an `Encoder` on every entry.
+fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op: Op) -> bool {
+    match op {
+        Op::Name(d, r, held) => {
+            w.unit.operands.writing += 1;
+            scratch.clear_reuse();
+            w.write_ref(scratch, d);
+            w.unit.operands.writing -= 1;
+            if scratch.cause() == Some(Cause::UndeclaredLocal) {
+                if self_contained(w.ast, d, r, held) {
+                    if counting(w) {
+                        w.op_counts.self_contained += 1;
+                    }
+                    return false;
+                }
+                gs.uv(u64::from(NAME)).indeterminate(UNWALKED_LOCAL);
+            } else {
+                gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb(scratch.cause());
+            }
+            if counting(w) {
+                w.op_counts.sites[usize::from(NAME)] += 1;
+            }
+            true
+        }
+        Op::Bare(_, bare) => {
+            gs.uv(u64::from(NAME)).uv(crate::refs::REF_NONE).uv(bare as u64);
+            if counting(w) {
+                w.op_counts.sites[usize::from(NAME)] += 1;
+            }
+            true
+        }
+        Op::Unkept(cause) => {
+            gs.uv(u64::from(UNKEPT)).indeterminate(cause);
+            if counting(w) {
+                w.op_counts.unkept += 1;
+            }
+            true
+        }
+        Op::Expr(..) | Op::Alias(_) => {
+            let (es, written, _) = entry(w, op);
+            if written {
+                gs.raw(es.as_bytes()).absorb(es.cause());
+            }
+            written
+        }
+    }
+}
+
 /// Fast path of [`finish`] when no signature or stream operands were
 /// collected (WP-210): decides ledger rows directly without taking
 /// `facts`/`emits` or constructing a `Stream` unless site-9 names exist.
@@ -1684,6 +1904,7 @@ fn finish_names_only(w: &mut Walk<'_>) -> Option<Hashed> {
     let emits = std::mem::take(&mut w.unit.emits);
     let mut s = Stream::new();
     let mut gs = Stream::new();
+    let mut scratch = Stream::new();
     let mut count = 0usize;
     let mut entries = 0usize;
     let mut at = Vec::new();
@@ -1694,15 +1915,13 @@ fn finish_names_only(w: &mut Walk<'_>) -> Option<Hashed> {
             break;
         }
         let ahead = gs.as_bytes().len();
-        let (es, written, _) = entry(w, op);
-        if !written {
+        if !write_name_entry(w, &mut gs, &mut scratch, op) {
             continue;
         }
         count += 1;
         if let Some(r) = op.named_entry() {
             at.push((ahead, w.ast.written_refs.name_lo(r)));
         }
-        gs.raw(es.as_bytes()).absorb(es.cause());
     }
     w.unit.operands.on = false;
     let h = if count > 0 {
@@ -1790,6 +2009,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
     settle(w, &mut names);
     if !names.is_empty() {
         let mut gs = Stream::new();
+        let mut scratch = Stream::new();
         let mut count = 0usize;
         let mut at = Vec::new();
         for op in names {
@@ -1799,17 +2019,15 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
                 break;
             }
             let ahead = gs.as_bytes().len();
-            let (es, written, _) = entry(w, op);
             // A name of an entity declared in the same unwalked
             // expression is not written ([`self_contained`]).
-            if !written {
+            if !write_name_entry(w, &mut gs, &mut scratch, op) {
                 continue;
             }
             count += 1;
             if let Some(r) = op.named_entry() {
                 at.push((ahead, w.ast.written_refs.name_lo(r)));
             }
-            gs.raw(es.as_bytes()).absorb(es.cause());
         }
         if count > 0 {
             s.count(count);
@@ -2489,9 +2707,7 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
     }
     let mine = std::mem::replace(&mut w.names, outer_names);
     if written && let (Some(outer), Some(mine)) = (w.names.as_mut(), mine) {
-        for &b in mine.as_bytes() {
-            outer.u8(b);
-        }
+        outer.raw(mine.as_bytes());
     }
     if counting(w) {
         if skip {

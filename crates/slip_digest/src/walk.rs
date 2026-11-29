@@ -155,6 +155,22 @@ impl NodeMemo {
         self.current.is_none() && self.others.is_empty()
     }
 
+    fn clear_for_pool(&mut self) {
+        self.current = None;
+        if self.others.capacity() > 16 {
+            self.others = HashMap::default();
+        } else {
+            self.others.clear();
+        }
+        for m in &mut self.maps {
+            if m.capacity() > 256 {
+                *m = HashMap::default();
+            } else {
+                m.clear();
+            }
+        }
+    }
+
     /// The maps of stream `id`, made the current ones.
     fn maps(&mut self, id: u64) -> &mut StateMaps {
         if self.current != Some(id) {
@@ -187,14 +203,78 @@ impl Hasher for NodeHasher {
         }
     }
 
+    fn write_u8(&mut self, v: u8) {
+        self.write_u64(u64::from(v));
+    }
+
     fn write_u32(&mut self, v: u32) {
         self.write_u64(u64::from(v));
+    }
+
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
     }
 
     fn write_u64(&mut self, v: u64) {
         self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
 }
+
+impl UnitState {
+    fn clear_for_pool(&mut self) {
+        if self.locals.capacity() > 256 {
+            self.locals = FastMap::default();
+        } else {
+            self.locals.clear();
+        }
+        self.next_local = 0;
+        self.local_uses = 0;
+        if self.types.capacity() > 256 {
+            self.types = FastMap::default();
+        } else {
+            self.types.clear();
+        }
+        if self.expr.opaques.capacity() > 64 {
+            self.expr.opaques = FastMap::default();
+        } else {
+            self.expr.opaques.clear();
+        }
+        self.expr.next_opaque = 0;
+        self.expr.dependent = 0;
+        self.expr.imms = None;
+        self.expr.profile = None;
+        self.expr.nodes.clear_for_pool();
+        if self.facts.capacity() > 64 {
+            self.facts = Vec::new();
+        } else {
+            self.facts.clear();
+        }
+        self.facts_due = false;
+        self.roots = 0;
+        self.definition = false;
+        if self.emits.capacity() > 64 {
+            self.emits = Vec::new();
+        } else {
+            self.emits.clear();
+        }
+        self.local.clear_for_pool();
+        self.operands.clear_for_pool();
+        self.relax = None;
+    }
+}
+
+/// Bitmask flags on [`Walk::expr_flags`] (1 byte per `ExprId`, WP-210):
+/// lets the expression walk and operand scanner skip empty `ColdMap`
+/// lookups in O(1).
+pub(crate) const EXPR_COLD: u8 = 1;
+pub(crate) const EXPR_TEMPL: u8 = 2;
+pub(crate) const EXPR_OP_SIDE: u8 = 4;
+
+/// Bitmask flags on [`Walk::decl_flags`] (1 byte per `DeclId`, WP-210):
+/// lets `decl_scope::cold` and `templ::decl_maps` skip empty `ColdMap`
+/// lookups in O(1).
+pub(crate) const DECL_TEMPL_MAPS: u8 = 1;
+pub(crate) const DECL_COLD: u8 = 2;
 
 /// The bits of a memo's state index (`Walk::back_ref`).
 const KEY_STMT: usize = 1;
@@ -420,9 +500,8 @@ pub(crate) struct Walk<'a> {
     /// `<order>`'s site-9 entries (`operands::order_names`): their count
     /// and stream, written by `operands::order`.
     pub order_names: Option<crate::operands::Names>,
-    /// Per-`TypeId` scan cache for `operands::scan` (WP-210): `0` = unknown,
-    /// `1` = clean (produces no `Op`, no `folded`, no `dependent` count),
-    /// `2` = dirty.
+    /// Per-`TypeId` scan cache for `operands::scan` and `operands::function_type`
+    /// (WP-210): bit flags `SCAN_CLEAN | SCAN_DIRTY | FN_CLEAN | FN_DIRTY`.
     pub op_clean_types: Vec<u8>,
     /// Set by `operands::scan` / `args` / `scan_nns` when `MAX_DEPTH` is hit
     /// so a truncated scan is never cached as clean.
@@ -433,6 +512,18 @@ pub(crate) struct Walk<'a> {
     file_cache: RefCell<FastMap<slip_kiln::kiln::source::FileId, Arc<[u8]>>>,
     /// Scratch encoder reused across [`Walk::key_id`] calls (WP-210).
     key_enc: Encoder,
+    /// Per-`ExprId` presence flags for `ColdExprData` and `TemplateTables`
+    /// expression maps (`EXPR_COLD | EXPR_TEMPL | EXPR_OP_SIDE`; WP-210).
+    pub expr_flags: Vec<u8>,
+    /// Per-`DeclId` presence flags for `TemplateTables` and `ColdDeclData`
+    /// maps (`DECL_TEMPL_MAPS | DECL_COLD`; WP-210).
+    pub decl_flags: Vec<u8>,
+    /// Per-`DeclId` memoised [`crate::units::unit_class`] (`0 = unknown`,
+    /// `1 = None`, `2 = Declared`, `3 = Derived`, `4 = OnDemand`; WP-210).
+    pub unit_class_cache: Vec<u8>,
+    /// Small pool of cleared [`UnitState`]s reused across units to avoid
+    /// allocating/freeing `NodeMemo` + `locals` + `marks` per unit (WP-210).
+    unit_pool: Vec<UnitState>,
     /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
     pub relax: Option<crate::relax::RelaxState<'a>>,
     /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
@@ -564,6 +655,10 @@ impl<'a> Walk<'a> {
             op_scan_limited: false,
             file_cache: RefCell::new(FastMap::default()),
             key_enc: Encoder::with_capacity(256),
+            expr_flags: Vec::new(),
+            decl_flags: Vec::new(),
+            unit_class_cache: Vec::new(),
+            unit_pool: Vec::new(),
             relax: None,
             content_relaxed: FastMap::default(),
         }
@@ -711,11 +806,47 @@ impl<'a> Walk<'a> {
         self.node_depth -= 1;
     }
 
+    /// Builds the per-`ExprId` and per-`DeclId` sparse-map presence masks
+    /// once per TU (WP-210), so hot expression and declaration walks skip
+    /// empty `ColdMap` hash lookups in O(1).
+    pub(crate) fn init_presence(&mut self) {
+        self.expr_flags = build_expr_presence(self.ast);
+        self.decl_flags = build_decl_presence(self.ast);
+    }
+
+    #[inline]
+    pub(crate) fn expr_flags_of(&self, e: slip_kiln::kiln::ast::ExprId) -> u8 {
+        if self.expr_flags.is_empty() {
+            return EXPR_COLD | EXPR_TEMPL | EXPR_OP_SIDE;
+        }
+        self.expr_flags.get((e.raw() as usize).saturating_sub(1)).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub(crate) fn decl_flags_of(&self, d: DeclId) -> u8 {
+        if self.decl_flags.is_empty() {
+            return DECL_TEMPL_MAPS | DECL_COLD;
+        }
+        self.decl_flags.get((d.raw() as usize).saturating_sub(1)).copied().unwrap_or(0)
+    }
+
     /// The unit's state, put aside for a computation that must not depend
     /// on the unit that asks for it (a key, a content digest, a unit),
-    /// leaving a fresh one; the caller puts it back.
+    /// leaving a fresh one (reused from [`Walk::unit_pool`] when available);
+    /// the caller puts it back with [`Walk::restore_unit`].
     pub(crate) fn take_unit(&mut self) -> UnitState {
-        std::mem::take(&mut self.unit)
+        let fresh = self.unit_pool.pop().unwrap_or_default();
+        std::mem::replace(&mut self.unit, fresh)
+    }
+
+    /// Restores `saved` as `self.unit` and recycles the finished `UnitState`
+    /// into [`Walk::unit_pool`] (bounded to 4 states, WP-210).
+    pub(crate) fn restore_unit(&mut self, saved: UnitState) {
+        let mut finished = std::mem::replace(&mut self.unit, saved);
+        if self.unit_pool.len() < 4 {
+            finished.clear_for_pool();
+            self.unit_pool.push(finished);
+        }
     }
 
     /// The type digests' state, put aside for a key or a content digest
@@ -1020,6 +1151,7 @@ fn run_inner<R>(
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
         w.owned_state.record_parents = true;
     }
+    w.init_presence();
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
@@ -1032,12 +1164,16 @@ fn run_inner<R>(
     let mut order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
-    // Free the ledger and operand type-scan cache once `<order>`'s operand
-    // unit is finished, unless a caller (`trace.rs`) keeps `w` for replay
-    // (WP-210).
+    // Free the ledger, operand type-scan cache, and presence masks once
+    // `<order>`'s operand unit is finished, unless a caller (`trace.rs`)
+    // keeps `w` for replay (WP-210).
     if !keep_ledger {
         w.ledger = None;
         w.op_clean_types = Vec::new();
+        w.expr_flags = Vec::new();
+        w.decl_flags = Vec::new();
+        w.unit_class_cache = Vec::new();
+        w.unit_pool = Vec::new();
     }
     // What Kiln instantiated that no unit holds (`demand::unheld`,
     // WP-158): counted always, and `<order>` fails closed for it (WP-156
@@ -1052,9 +1188,10 @@ fn run_inner<R>(
     written.extend(order_operands);
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);
-    let collisions = crate::units::mark_collisions(&mut written)
+    let runs = crate::units::multi_runs(&written);
+    let collisions = crate::units::mark_collisions(&mut written, &runs)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
-    let collisions = collisions + crate::units::mark_part_collisions(&mut written);
+    let collisions = collisions + crate::units::mark_part_collisions(&mut written, &runs);
     // Before the alternates, so an indeterminate unit never gets one.
     crate::operands::inherit_causes(&mut written);
     crate::ns_refs::alternates(&mut w, &mut written);
@@ -1064,7 +1201,7 @@ fn run_inner<R>(
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let causes = causes(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
-    extra_counters(&mut w, &mut counters);
+    extra_counters(&mut w, unheld, &mut counters);
     crate::operands::counters(&w, &mut counters);
     // Sorted by name (`spec/model.md` §8.1) whether or not `Relax` is on:
     // the operand counters come after the others.
@@ -1188,18 +1325,16 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
     }
 }
 
-fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+fn extra_counters(w: &mut Walk<'_>, unheld: u64, counters: &mut Vec<slip_model::Counter>) {
     // Rule 3 of the second fix round of WP-155: what neither way of the
     // mark placed, always counted (`emitted::unplaced`).
     let unplaced = crate::emitted::unplaced(w);
     counters
         .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
     // What Kiln instantiated that no unit holds (`demand::unheld`,
-    // WP-158), always counted.
-    counters.push(slip_model::Counter {
-        name: "digest.instantiated.unheld".to_owned(),
-        value: crate::demand::unheld(w),
-    });
+    // WP-158), already computed for `<order>` above (WP-210).
+    counters
+        .push(slip_model::Counter { name: "digest.instantiated.unheld".to_owned(), value: unheld });
     // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
     // invalid declarations without Kiln's `subst_failed` mark. Must be 0
     // in an observer with no error diagnostic.
@@ -1317,4 +1452,76 @@ fn causes(written: &[Written]) -> Vec<(Digest, Cause)> {
     out.sort();
     out.dedup_by(|b, a| a.0 == b.0);
     out.into_iter().map(|(k, _, c)| (k, c)).collect()
+}
+
+fn mark_ids<K: RawId + Eq + std::hash::Hash, V>(
+    flags: &mut [u8],
+    map: &slip_kiln::kiln::ast::slot::ColdMap<K, V>,
+    bit: u8,
+) {
+    for (id, _) in map.iter() {
+        let i = (id.raw() as usize).saturating_sub(1);
+        if let Some(slot) = flags.get_mut(i) {
+            *slot |= bit;
+        }
+    }
+}
+
+fn build_expr_presence(ast: &Ast) -> Vec<u8> {
+    let mut ef = vec![0u8; ast.exprs.len()];
+    let ec = &ast.exprs.cold;
+    mark_ids(&mut ef, &ec.member_extra, EXPR_COLD);
+    mark_ids(&mut ef, &ec.member_overload, EXPR_COLD);
+    mark_ids(&mut ef, &ec.designators, EXPR_COLD);
+    mark_ids(&mut ef, &ec.syntactic_list, EXPR_COLD);
+    mark_ids(&mut ef, &ec.array_trait, EXPR_COLD);
+    mark_ids(&mut ef, &ec.default_imm, EXPR_COLD);
+    mark_ids(&mut ef, &ec.union_field, EXPR_COLD);
+    mark_ids(&mut ef, &ec.cast_written, EXPR_COLD);
+    mark_ids(&mut ef, &ec.offsetof_pattern, EXPR_COLD);
+    mark_ids(&mut ef, &ec.offsetof_layout, EXPR_COLD);
+    mark_ids(&mut ef, &ec.offsetof_designator, EXPR_COLD);
+    mark_ids(&mut ef, &ec.splice_args, EXPR_COLD);
+    mark_ids(&mut ef, &ec.default_arg_rewritten, EXPR_COLD);
+    mark_ids(&mut ef, &ec.fp_round, EXPR_COLD);
+    let tt = &ast.templates;
+    mark_ids(&mut ef, &tt.expr_targs, EXPR_TEMPL | EXPR_OP_SIDE);
+    mark_ids(&mut ef, &tt.expr_nns, EXPR_TEMPL | EXPR_OP_SIDE);
+    mark_ids(&mut ef, &tt.size_of_pack_origin, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.size_of_pack_partial, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.pack_index_origin, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.pseudo_dtor_name, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.pseudo_dtor_first, EXPR_TEMPL);
+    ef
+}
+
+fn build_decl_presence(ast: &Ast) -> Vec<u8> {
+    let mut df = vec![0u8; ast.decls.len()];
+    let tt = &ast.templates;
+    mark_ids(&mut df, &tt.defaults, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.inherited_defaults, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.trailing_requires, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.ttp_owner, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.member_like_friend, DECL_TEMPL_MAPS);
+    let dc = &ast.decls.cold;
+    mark_ids(&mut df, &dc.lexical_ctx, DECL_COLD);
+    mark_ids(&mut df, &dc.delete_message, DECL_COLD);
+    mark_ids(&mut df, &dc.explicit_expr, DECL_COLD);
+    mark_ids(&mut df, &dc.ctor_inits, DECL_COLD);
+    mark_ids(&mut df, &dc.overrides, DECL_COLD);
+    mark_ids(&mut df, &dc.friends, DECL_COLD);
+    mark_ids(&mut df, &dc.record_pack, DECL_COLD);
+    mark_ids(&mut df, &dc.contracts, DECL_COLD);
+    mark_ids(&mut df, &dc.asm_label, DECL_COLD);
+    mark_ids(&mut df, &dc.alignment, DECL_COLD);
+    mark_ids(&mut df, &dc.deprecation, DECL_COLD);
+    mark_ids(&mut df, &dc.gnu_lib_twin, DECL_COLD);
+    mark_ids(&mut df, &dc.decomp_bindings, DECL_COLD);
+    mark_ids(&mut df, &dc.binding_expr, DECL_COLD);
+    mark_ids(&mut df, &dc.binding_var, DECL_COLD);
+    mark_ids(&mut df, &dc.ctor_shadow_nominated, DECL_COLD);
+    mark_ids(&mut df, &dc.hidden_shadow, DECL_COLD);
+    mark_ids(&mut df, &dc.compound_literal, DECL_COLD);
+    mark_ids(&mut df, &dc.init_fp, DECL_COLD);
+    df
 }
