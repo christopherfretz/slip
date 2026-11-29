@@ -1,0 +1,80 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 7.93s
+     Running tests/relocate_fold.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_fold-8a877055403e8bbb)
+
+running 33 tests
+test fold_adversarial_w3_variants ... FAILED
+test facts_blob_written_once ... ok
+test fold_declared_only ... ok
+test fold_existing_two_classes ... ok
+test fold_adversarial_w2_variants ... FAILED
+test fold_existing_excludes_readonly_dep_entities ... ok
+test fold_kept_excludes_spec_of_dependency_template_and_readonly_decls ... ok
+test fold_members_disposition_all_stayers ... ok
+test fold_members_all_stayers_with_skipped_group_is_mixed ... ok
+test fold_members_disposition_all_movers ... ok
+test fold_adversarial_w1_variants ... FAILED
+test fold_members_disposition_mixed ... ok
+test fold_members_out_of_line_dependency_member ... ok
+test fold_adversarial_w4_variants ... ok
+test fold_policy_change_no_new_facts ... ok
+test fold_ownership_two_observers ... ok
+test fold_policy_entry_names_nothing ... ok
+test fold_members_nested_stayer ... ok
+test fold_policy_stay ... ok
+test fold_policy_wildcard_and_normalised_signature_cxx ... ok
+test fold_s1_deduction_guide_of_dependency_template ... ok
+test fold_runs_by_file_bytes ... ok
+test fold_s7_primary_stays ... ok
+test fold_sf2_cxx_observer_with_errors_fails ... ok
+test fold_s2_class_members_cxx_rules ... ok
+test mf2_perf_benchmark_std_headers_and_openings ... ignored, MF2 performance benchmark; run in --release with --ignored --nocapture
+test fold_w3_unnamed_nested_namespace_and_ro_internal_s1 ... FAILED
+test fold_adversarial_sf2_and_order_variants ... ok
+test fold_s4_cxx_kills_o2_o3_o5_o6_o7 ... ok
+test fold_w4_class_template_instantiation_units ... ok
+test fold_w2_n3_macro_openings_and_braces ... ok
+test fold_w1_n2_member_level_includes ... ok
+test fold_mf2_openings_linear_ratio_10_vs_1600 ... ok
+
+failures:
+
+---- fold_adversarial_w3_variants stdout ----
+
+thread 'fold_adversarial_w3_variants' (39296) panicked at crates/slip_refactor/tests/relocate_fold.rs:2059:5:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fold_adversarial_w2_variants stdout ----
+
+thread 'fold_adversarial_w2_variants' (39295) panicked at crates/slip_refactor/tests/relocate_fold.rs:1979:5:
+assertion `left == right` failed
+  left: AllMovers
+ right: Mixed
+
+---- fold_adversarial_w1_variants stdout ----
+
+thread 'fold_adversarial_w1_variants' (39294) panicked at crates/slip_refactor/tests/relocate_fold.rs:1858:5:
+assertion `left == right` failed
+  left: AllMovers
+ right: Mixed
+
+---- fold_w3_unnamed_nested_namespace_and_ro_internal_s1 stdout ----
+
+thread 'fold_w3_unnamed_nested_namespace_and_ro_internal_s1' (39568) panicked at crates/slip_refactor/tests/relocate_fold.rs:1332:5:
+assertion `left == right` failed: outer legacy and nested unnamed namespace
+  left: 1
+ right: 2
+
+
+failures:
+    fold_adversarial_w1_variants
+    fold_adversarial_w2_variants
+    fold_adversarial_w3_variants
+    fold_w3_unnamed_nested_namespace_and_ro_internal_s1
+
+test result: FAILED. 28 passed; 4 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.77s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_fold`
