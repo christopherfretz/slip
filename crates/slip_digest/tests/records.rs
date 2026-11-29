@@ -31,7 +31,7 @@ fn with_input<R: Send>(
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> Result<(R, u32), String> {
     let snippet = slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std };
-    let extra = slip_kiln::snippet::Extra { args, target: None };
+    let extra = slip_kiln::snippet::Extra { args, target: None, ..Default::default() };
     slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -42,7 +42,7 @@ fn with_input<R: Send>(
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             f(&input)
         });
         (r, p.errors)
@@ -347,7 +347,7 @@ fn wp144_record_local_no_buffer_and_empty_path_clears_files() {
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (recs, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -356,12 +356,12 @@ fn wp144_record_local_no_buffer_and_empty_path_clears_files() {
                     Some(s) => s.as_bytes().to_vec(),
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let recs = common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[])
         });
         (recs, p.errors)
@@ -431,13 +431,19 @@ fn sweep_side_with<R: Send>(
     let main = files.iter().position(|(n, _)| *n == "main.cpp").unwrap();
     files.swap(0, main);
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
+    let defines: Vec<&str> = head.defines.iter().map(String::as_str).collect();
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
         main: "main.cpp",
         include: &[""],
         std: &head.std,
     };
-    let extra = slip_kiln::snippet::Extra { args: &args, target: head.target.as_deref() };
+    let extra = slip_kiln::snippet::Extra {
+        args: &args,
+        target: head.target.as_deref(),
+        defines: &defines,
+        undefines: &[],
+    };
     let got = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -448,7 +454,7 @@ fn sweep_side_with<R: Send>(
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             f(&input)
         })
     });

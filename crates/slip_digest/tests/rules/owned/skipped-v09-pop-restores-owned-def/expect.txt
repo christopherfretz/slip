@@ -1,0 +1,5 @@
+# WP-180 fix round 3 variant (pop_macro restores an owned definition after an owned #undef of the read-only one): refused, cause
+# ownership/skipped-group-reads-owned-macro (spec/verify.md §2.1 rule (2)).
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

@@ -2270,7 +2270,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         name: Name::Operands,
         disc: None,
     };
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     w.bytes += key.to_bytes().len() as u64;
     w.op_counts.units += 1;
     let file = match parent.class {
@@ -2435,13 +2435,18 @@ mod tests {
             &snippet,
             &slip_kiln::snippet::Extra::default(),
             |p| {
-                let (ast, sm) = (p.ast, p.sm);
+                let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
                 std::thread::scope(|s| {
                     std::thread::Builder::new()
                         .stack_size(crate::STACK_SIZE)
                         .spawn_scoped(s, || {
                             let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
-                            let input = crate::Input { ast, sm, subject_path: &path };
+                            let input = crate::Input {
+                                ast,
+                                sm,
+                                subject_path: &path,
+                                inclusions: Some(inclusions),
+                            };
                             let options = crate::Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,

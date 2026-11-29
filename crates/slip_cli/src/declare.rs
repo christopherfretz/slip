@@ -1412,7 +1412,7 @@ impl InProcess {
         // guessed. O2 holds by construction here (`spec/exec.md` §8.8).
         let (shard, records) = if side == Side::Post && !self.image.is_identity() {
             let (shard, looked) =
-                self.image.parse_looking(o, side, Phase::Map, 0, walk).map_err(fail)?;
+                self.image.parse_looking_pp(o, side, Phase::Map, 0, true, walk).map_err(fail)?;
             if let Some((_, lookups)) = &looked {
                 let inputs = shard.inputs.as_deref().unwrap_or_default();
                 let mut resolver = self.image.resolver();
@@ -1428,7 +1428,7 @@ impl InProcess {
             }
             (shard, looked.map(|(records, _)| records))
         } else {
-            self.image.parse(o, side, Phase::Map, 0, walk).map_err(fail)?
+            self.image.parse_pp(o, side, Phase::Map, 0, true, walk).map_err(fail)?
         };
         match records {
             Some(Ok(records)) => Ok(Some(records)),

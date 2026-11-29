@@ -827,13 +827,13 @@ fn with_input<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> 
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -842,6 +842,7 @@ fn with_input<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> 
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     })
                 })
                 .expect("a thread for the walk")
@@ -1751,7 +1752,7 @@ fn with_files<R: Send>(
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> R {
     let snippet = slip_kiln::snippet::Snippet { files, main, include: &[""], std: "c++20" };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     // With the written-reference table, as every digested parse (WP-156):
     // without it `<order>::<operands>` is `kiln/written-refs-not-recorded`.
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
@@ -1760,7 +1761,7 @@ fn with_files<R: Send>(
             .file_ids()
             .map(|f| p.path(f).map(|s: &str| format!("/case/{s}").into_bytes()).unwrap_or_default())
             .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -1769,6 +1770,7 @@ fn with_files<R: Send>(
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     })
                 })
                 .expect("a thread for the walk")

@@ -270,7 +270,12 @@ impl KilnSubject<'_> {
     /// The key server's loop (module documentation).
     fn serve(&self, asked: &Receiver<Ask>, answer: &Sender<Answer>) {
         let path = |f: FileId| self.path(f).map(<[u8]>::to_vec).unwrap_or_default();
-        let input = slip_digest::Input { ast: self.ast, sm: self.sm, subject_path: &path };
+        let input = slip_digest::Input {
+            ast: self.ast,
+            sm: self.sm,
+            subject_path: &path,
+            inclusions: None,
+        };
         let mut keys: Option<Keys<'_>> = None;
         while let Ok(q) = asked.recv() {
             let k = keys.get_or_insert_with(|| Keys::new(&input));

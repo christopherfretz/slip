@@ -1,0 +1,3 @@
+# WP-180 fix round 3 variant (only owned definitions were ever ended): determinate.
+use 1 via 1 direct 0
+made acme::CondY

@@ -748,7 +748,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |_| Vec::new();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let rules = RuleTable::empty();
                 let mut w = Walk::new(&input, &rules);
                 let mut book = build(&mut w);
@@ -787,7 +792,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |_| Vec::new();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let rules = RuleTable::empty();
                 let mut w = Walk::new(&input, &rules);
                 let parent = crate::units::order_unit(&mut w);

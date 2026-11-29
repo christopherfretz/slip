@@ -101,7 +101,8 @@ fn with_unit<R>(
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
         let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         f(p.unit(), &input)
     };
     let r = if tables {
@@ -1291,7 +1292,7 @@ fn f3_a_recoded_file_on_disk_is_not_seen() {
         let path = |f: FileId| -> Vec<u8> {
             if sm.file_name(f).ends_with("main.cpp") { b"main.cpp".to_vec() } else { Vec::new() }
         };
-        let input = Input { ast: unit.ast(), sm, subject_path: &path };
+        let input = Input { ast: unit.ast(), sm, subject_path: &path, inclusions: None };
         let mut keys = Keys::new(&input);
         let g = entity(&keys, &input, "g(int)");
         let f = entity(&keys, &input, "f");

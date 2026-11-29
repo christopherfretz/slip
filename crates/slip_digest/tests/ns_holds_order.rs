@@ -64,7 +64,8 @@ fn digest(dep: &str, body: &str) -> Output {
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
         let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let o = Ownership {
             owned: vec![ROOT.as_bytes().to_vec()],
             readonly: vec![format!("{ROOT}/dep.h").into_bytes()],
@@ -180,7 +181,12 @@ fn wp144_mutual_using_declarations_order_independent() {
                     .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                     .collect();
             let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             // Resolve the unruled keys of the two existing using-declarations
             // and the existing members so both orders list the exact same entries.
             let plain = slip_digest::records::records(
