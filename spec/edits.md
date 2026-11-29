@@ -641,7 +641,14 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   parse, so it takes such a cut for that split). A
   directive is a logical line whose first token is `#`, `%:` or `??=`
   (trigraphs on), or an `import`, `export import`, `module` or
-  `export module` line ([cpp.pre]). Pure `replace` groups
+  `export module` line ([cpp.pre]). It ends before its line's line
+  ending, `\n` or `\r\n` alike. An `after` insertion bound to a
+  directive's last token (the closing `>` of an `#include <…>` wrapped
+  as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
+  `at` at that line's end: the run would be written inside the
+  directive, and apply refuses it (§7.1, *Context*). Producers bind such
+  an insertion at the next line's start, `at` just after the line
+  ending, with the line ending in its gap. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
 - `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
@@ -1572,7 +1579,15 @@ readings, and refuses the set as `Invalid` when a run would land:
   continuation lines included;
 - strictly inside a comment, a literal (raw string literals and
   prefixed literals included) or a token, except right after one of a
-  punctuator's leading `>`s (Kiln's split, §4.2);
+  punctuator's leading `>`s (Kiln's split, §4.2) of a punctuator whose
+  bytes were all written from one contiguous source text: one piece
+  (the file's own text where the run is written, or one copy), its
+  bytes in their source order. Kiln splits a `>>` it reads in a
+  source. When the edit forms the punctuator (a literal, a copy or
+  spelled text on either side of the cut, two copies, adjacent in the
+  source or not), no source has split it, and the set is refused. A
+  copy edge at the cut is such a piece boundary too, even for an
+  identity copy;
 - at the end of a comment, a literal or a directive that holds the
   bound token of one of its `after` insertions (a `//` comment, an
   unterminated literal, a directive at its line's end; a block comment
@@ -1628,10 +1643,16 @@ around every insertion; no shape is an exception. A copy of exactly
 the bytes it replaces (an identity copy, at any depth, cut anywhere)
 writes the same bytes as the root, or the set is refused at the root
 too, or the copy's range or offset clamps an insertion across more than
-spaces and tabs (the clamp rule above). A copy that rearranges the file
-writes what the root writes on the file rearranged: each carried
-insertion moved with its bound token, clamped to the copy's edges, in
-the order above. A shape where a copy could not write those bytes is
+spaces and tabs (the clamp rule above), or a copy edge lies at a run
+inside a `>>`, `>=` or `>>=` (the context rule above: a piece boundary
+at a Kiln split, refused where the root is not). A copy that rearranges
+the file writes what the root writes on the file rearranged, up to
+indentation and line endings: each carried insertion moved with its
+bound token, clamped to the copy's edges, in the order above. The
+tokens are the same; the white space may not be, because a carried
+insertion keeps the indentation and line ending of its bound token's
+line in the source (*Lines* above), where the rearranged root would
+take those of the line the token is on after the rearrangement. A shape where a copy could not write those bytes is
 refused (the clamp rule and the context rule above). Apart from the
 directive and context rules above, no shape is refused for its line
 structure.

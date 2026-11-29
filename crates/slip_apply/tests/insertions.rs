@@ -4507,9 +4507,9 @@ fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
 /// images are the same but for the line endings; clang reads each. The
 /// pinned outcomes: an `after` insertion bound to a directive's last
 /// token, at the line's end, is refused (it would be in the directive;
-/// producers bind it at the next line start, `spec/edits.md` §4.2); a
-/// `before` insertion there is accepted (the re-check's
-/// `dle-crlf-before-at-eol`).
+/// producers bind it at the next line start, `spec/edits.md` §4.2, which
+/// is accepted, with CRLF too: the review's `#include` wrap); a `before`
+/// insertion there is accepted (the re-check's `dle-crlf-before-at-eol`).
 #[test]
 fn fr6_crlf_line_ends_read_as_lf() {
     let a: &[u8] = b"/src/a.cc";
@@ -4549,6 +4549,23 @@ fn fr6_crlf_line_ends_read_as_lf() {
             ("1 //", 1),
             false,
         ),
+        ("dir-next-bol-after", "#define M 1\nint y = M;\n", "int y", Side::After, ("1\n", 1), true),
+        (
+            "include-next-bol-after",
+            "namespace legacy {\n#include \"h.h\"\n}\n",
+            "}\n",
+            Side::After,
+            ("\"h.h\"", 5),
+            true,
+        ),
+        (
+            "include-eol-after",
+            "namespace legacy {\n#include \"h.h\"\n}\n",
+            "\n}",
+            Side::After,
+            ("\"h.h\"", 5),
+            false,
+        ),
         (
             "splice-before-bs",
             "int a = 1 + \\\n2;\nint b;\n",
@@ -4583,7 +4600,7 @@ fn fr6_crlf_line_ends_read_as_lf() {
             match (got, copy) {
                 (Ok((img, _)), Ok((c, _))) => {
                     assert_eq!(c, img, "{name} {eol:?}: the copy differs from the root");
-                    fr3_clang(name, &[("a.cc", &img)], &["-std=c++20"]);
+                    fr3_clang(name, &[("a.cc", &img), ("h.h", b"int h;\n")], &["-std=c++20"]);
                     images.push(Some(String::from_utf8(img).unwrap().replace("\r\n", "\n")));
                 }
                 (Err(ApplyError::Invalid(_)), Err(ApplyError::Invalid(_))) => images.push(None),
