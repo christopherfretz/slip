@@ -138,11 +138,11 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
 
   These three kinds are all there are (WP-178 ruling 4: revision 1's
   `allow-overload` is withdrawn; S5 says why). A line of any other
-  kind is an error of the run (`policy: <line>: unknown entry`), found
-  before round 0.
+  kind is an input error of the run (status 3, `slip: policy: <line>:
+  unknown entry`), found before round 0.
 
   An entry that names nothing in any observer is an error of the run
-  (`policy: <entry> names no entity`), found in round 0.
+  (status 3, `slip: policy: <entry> names no entity`), found in round 0.
 - Subcommands: `slip migrate survey` (round 0 alone), `slip migrate
   plan` (to the edit set and the report), `slip migrate apply`, `slip
   migrate verify`. `slip migrate` with none runs them in order and
@@ -297,7 +297,7 @@ Everything else that is owned under the rule root moves.
 | | Stays | From |
 |---|---|---|
 | S1 | **A dependency entity in any observer.** The definition is `spec/verify.md` §2.1, used as it is: declared in a read-only file (per inclusion); named by a token spelled in a read-only macro body; an explicit or partial specialisation, or a deduction guide, of a dependency's template; an entity with C linkage declared in a rebuilt file. The fold of `fixed` makes it true in every observer once it is true in one. | ownership fact |
-| S2 | **A function or variable with external linkage that owned code declares and no observer defines**, and that is not a builtin, deleted, defaulted or pure virtual. Its definition is in a binary Slip does not see, or nowhere. Moving it would change a symbol nobody rebuilds. (O4.) | declared-only fact |
+| S2 | **A function or variable with external linkage that owned code declares and no observer defines**, and that is not a builtin, deleted, defaulted or pure virtual. Its definition is in a binary Slip does not see, or nowhere. Moving it would change a symbol nobody rebuilds. (O4.) **A class member** (WP-175 review, SF2) is not a unit: S2 on a member holds **its class's unit** (§2) iff the member is virtual (the class's vtable names it), or some observer **uses** it: a reference, a call, its address, or an implicit call (a copy, a conversion, a destructor). A non-virtual member that no observer uses is a symbol nobody needs, so it stays out of the stay set: the C++03 idiom `private: C(const C &);` does not pin `C`. A static data member follows the same rule. A unit whose use record is incomplete for that member counts as using it. | declared-only fact; for a member, the used-declared-only fact |
 | S3 | **The user's list.** | policy |
 | S4 | **An owned function that ADL would lose.** For an owned non-member function `f` in namespace `n` under the rule root, and a set `A` of classes and enumerations under the rule root, ADL finds `f` post-image through `A` iff some `a` in `A` has `home(a)` equal to `f`'s post-image namespace (**the namespace of an associated entity**, inline namespaces counted with their parent; "on the same side" is not enough: review 1, `s10`). `A` **holds** `f` iff moving `f` would leave no such `a` and staying leaves one. `f` **stays** iff one of: **(a) by signature:** `f` is an operator function or literal operator, or a function named in the policy's `adl-hook` list (default `begin`, `end`, `get`, `swap`, `hash_value`, `to_string`, `size`, `data`: names looked up with no written reference), and it is held by the `A` that ADL associates with its parameter types (the language's rule: the type itself; through pointers, references, arrays and function types; its template arguments; its bases and enclosing class; for a specialisation of a **dependency's template**, that template's namespace, which stays); **(b) by use** (WP-178 ruling 1): `f` has a recorded use found by `Adl` alone (per-specialisation rows of a dependency's templates included, R1) and is held by **that use's** associated classes and enumerations. The use's set and not the signature's, because ADL searches what the arguments associate ([basic.lookup.argdep]/3), and a parameter can name less: `template <class T> int hook(const T &)` has an empty signature set, and so has `f(int)` called with an enumeration. One holding use is enough. The other uses of an `f` that stays are then R6a's: qualified where they can be edited, refused where they cannot (R1). If both would find it, or neither (`operator<<(std::ostream &, int)`: ordinary lookup only), it moves, and a use it then loses is R6b's refusal. A **hidden friend** needs no rule: it stays or moves with its class. | signatures and adl-uses facts; iterated to a fixed point with the stay set |
 | S5 | **A mover that collides** with what the destination already declares in some observer (a dependency's entity, or a resident). **A function is matched by key against functions** (name and signature as 03 §2 keys them, the mover's key taken under the rule and the stay set: another overload of the same name is not a collision; review 1, MF4) **and by name against whatever is not a function** (an object, a type, a class template, an alias: `acme::f` the object and a moved `f()` are "redefinition as a different kind of symbol"); everything else by name; a namespace never collides (namespaces merge). **A unit collides by every name it declares in its namespace, the hidden friends of its classes included**: a friend function is a member of the namespace although lookup does not see it there. Reported as `collides`. WP-144 says a collision between an existing and a moved entity across observers is not verified, so the plan must not make one. **No policy entry overrides S5** (WP-178 ruling 4; `allow-overload` is withdrawn). The key is what the language lets coexist ([basic.scope.scope]/4): two function templates that differ in their head, a constraint or the return type have different keys and were never a collision, so the entry had nothing to allow there. What S5 does report is one entity declared twice: a redefinition where one translation unit sees both, a breach of the one-definition rule where two do, and in neither case something the trusted base verifies. The mover stays and its uses are requalified to `legacy`; the other repair is a rename by hand before the run. | root-entities and names facts |
@@ -394,7 +394,7 @@ its attribute would be a finding.
 | `mixed_declaration` | one declaration with several declarators declares a stayer and a mover | the movers it declares |
 | `conditional_split` | the two insertion points of a wrap are in different conditional groups, or a `#if`, `#else` or `#endif` lies between a run's members and the brace M4 would rely on (under M4's byte reading that brace is never relied on across a directive; the clause is the guard that an implementation which decides M4 otherwise must refuse rather than write a half-wrap) | the movers of the block |
 | `inline_reopening` | the block reopens an inline namespace without the keyword, and the first opening of that namespace in some observer is in a read-only file: the movers' view would not be inline | the movers of the block |
-| `inline_mismatch` | the moved namespace is inline and the destination's namespace of that name is declared non-inline in some observer, or the reverse (the post-image is ill-formed: "cannot be reopened as inline") | the movers of that namespace |
+| `inline_mismatch` | the moved namespace is inline and the destination's namespace of that name is declared non-inline in some observer, or the reverse. Forward, the post-image is ill-formed ("cannot be reopened as inline"); in the reverse it is well-formed, clang only warns, but the inline namespace's members become reachable through the destination, which changes lookup (WP-177 review) | the movers of that namespace |
 | `include_split` | an owned or rebuilt file included at member level declares a stayer and a mover there | the movers it declares |
 | `linkage_block` | the stayer is inside a `extern "C" { … }` block that also holds movers, inside the namespace | the movers in the linkage block |
 
@@ -719,7 +719,7 @@ definition nobody expanded unable to slip through an edit).
 | Shape | Rule |
 |---|---|
 | `#define BEGIN_NS namespace legacy {` in an owned file | the body token `legacy` is the block name of every expansion. Each expansion votes M1's rename unless **its** block is all stayers in every observer (then it votes `keep`). Unanimous rename: the definition is edited, and **the stayers of each expanded block are wrapped at tier 0 in the expanding file**, with the full wrap (M4's omissions need a brace in the file): `s13` shows the form is well-formed, and one stayer no longer pins every block the macro opens (review 1, MF6). The wrap's halves spell the chain the expansion opened, from the block's Kiln row. Not unanimous (some block is all stayers): those blocks are wrapped whole instead and vote rename, so the vote is always unanimous unless an expansion's block cannot be wrapped (§5.3), which is that block's refusal. |
-| the same in a read-only file | every member of such a block is a dependency entity by S1 (its namespace's name token is not the member's name token, so this is **not** automatic): the block cannot be renamed, so its movers are pinned with reason `macro_body`. The libc++ case. |
+| the same in a read-only file | the block's name token is in a read-only body, so the block cannot be renamed. Its members are still owned (S1 reads the member's own tokens, which are in the expanding file), but none can leave the block: its movers are pinned with reason `macro_body`. The libc++ case. |
 | `#define QUAL(x) legacy::x` in an owned file | **`crossing`** (R12, §9.2 item 5; WP-178 ruling 5, replacing revision 1's "tier 2 references; unanimous iff …"): the qualifier is in the body and the identifier in an argument, so no claim covers the name. An expansion whose referent stays (`QUAL(dep)`) needs no edit and is silent. One whose referent moves is `refuse(crossing)`, pin set `{E}`, whether or not every other expansion's referent moves too. By hand: pass the whole name (`#define QUAL(x) x`, `QUAL(legacy::mine)`), which is tier 1. A body that spells the **whole** name (`#define GET() legacy::mine`) is §9.2's tier 2. |
 | `#define DECLARE(T) template <> struct legacy::Traits<T> { … }` | body tokens name a dependency's template: no edit wanted by any expansion; the arguments are tier 1. |
 | an owned macro whose body is a whole stayer or mover declaration | wrapped as a unit by its invocation (§5.3). |
@@ -751,6 +751,11 @@ reported by file range, with, inside each range and by raw token
 And beside the ranges: **owned files that no observer reads** (a
 header nothing includes, a source file not in the database): they are
 not edited at all.
+
+They make the run's state `verified_with_residue` at best: each
+affected token is residue `not_compiled`, or `not_planned` for a file no
+observer read, exactly as `spec/edits.md` §8.4 gives for rename (WP-178
+review, Q-3).
 
 They are closed by adding a configuration (a
 second `--db`), which adds observers and nothing else: claims from an
@@ -847,6 +852,29 @@ far the codebase is from migratable.
 `--format json` gives the same as a document under `spec/`'s report
 conventions; the text form is for a person.
 
+**The lines the fixtures check** (WP-177 and WP-178 reviews). Beside
+the groups, the text form prints one line for the run's state and one
+per rejected site, and these lines are normative:
+
+- `state <state>`: the state of `spec/edits.md` §8.5;
+- `refuse(<reason>) <file>:<line>:<column> pin <e1>, <e2>, …` or
+  `… pin none`, for each refused, `divergent` or `contested` site.
+
+`<reason>` is §11.3's name. **The anchor** is the first token of the
+construct the reason names:
+- for a reference (R1 to R12, U1 to U4, `operator_*`, `adl_only`,
+  `dependent*`, `crossing`), the reference's token: the operator token
+  for an operator, and the first identifier of a qualified name;
+- for a declaration or a block (§5.3, a friend's first declaration),
+  the declaration's or the opening's first token;
+- for a site in a macro expansion, the outermost invocation in the
+  expanding file, as §4.2 places it.
+
+**Pin entries** are qualified names. A function is written with its
+parameter types (`legacy::helper(legacy::Mine)`); any other entity is
+written bare. They are listed in the order of the entities' first
+declarations.
+
 ### 11.3 Repair
 
 A refused site leaves the run in one of two states, by `--on-refusal`:
@@ -907,6 +935,7 @@ How each kind of refusal is repaired:
 | `dependent*` | qualify by hand, then re-run: the name is then qualified and R3 applies | after G-dep, none needed for the unsplit case |
 | `conditional_split`, `crossing`, `mixed_*` | split the declaration or move the `#if`; for a name split between a macro's body and its argument (§9.3), pass the whole name | re-run; for the macro form, `pin` of the entity named |
 | `divergent` | the two configurations see different code at one place; edit so they agree | re-run |
+| `contested` | one configuration's claim is `replace` and another's `keep` (R2(0) in one, R4 in the other: `spec/edits.md` §5.4); edit so they agree | re-run; `pin none` (WP-178 review, W-1) |
 | finding after verify at an arrival (R11) | `stay` for the arriving function | re-run from the plan round |
 
 A hand edit is ordinary source change: the next run parses the new
@@ -1408,7 +1437,7 @@ path**; shared #3)
 - Does: `tests/transform/migrate/<case>/` with pre-image, policy,
   expected edit set or refusal, expected verify verdict, **written from
   this document before the transform exists**: §4 and §5 (about 40
-  cases), review 2's eleven shapes with their `static_assert`s, and the
+  cases), review 2's ten shapes (all but `b3_memset` and `xf_bool_to_enum`) with their `static_assert`s, and the
   runner (skips cases whose package has not landed; fails on an
   unexpected pass).
 - Needs: nothing. Each expected post-image is checked with
@@ -1517,7 +1546,8 @@ shared #6)
 - Needs: M4-F2, M4-R3a.
 - Tests (H1b): `…-r2-local-scope-kept` (`s11`, both halves),
   `…-r2a-kept`, `…-r2b-both-move`, `…-r2c-directive`, `…-r3-two-views`,
-  `…-r3-leading-colons-kept`, `…-r3-alias-component`,
+  `…-r3-leading-colons-kept` (R3's alias component is tested by
+  M4-R4's `alias-mixed-uses-respelled`),
   `…-r4-target-stays`, `…-r4-context-stays`, `…-r4-template-id-cxx17`,
   `…-r4-unnamed-namespace-omitted`, `…-r4-inline-namespace-omitted`,
   `…-r1-readonly-user-refused`, `…-r12-crossing`, `…-keep-vote-written`,
@@ -1621,7 +1651,8 @@ shared #6)
   `operator-builtin-greedy-refused` (`r6b_builtin_enum`),
   `operator-arrival-nontemplate-kept-and-verified`,
   `operator-unknown-operand-refused`, `operator-rewritten-comparison`,
-  `udl-through-directive`, `range-for-adl-begin-split-refused`,
+  `udl-through-directive` (also needs M4-R4: U1 retargets the
+  directive), `range-for-adl-begin-split-refused`,
   `range-for-member-kept`, `rangefor_begin` (the hook stays),
   `binding-get-split-refused`, `implicit-conversion-kept`,
   `s4-assoc-namespace-not-side` (`s10`), `s4-pointer-parameter`,
@@ -1631,8 +1662,9 @@ shared #6)
   `requalify-r1-readonly-template-adl-split-refused` (the callee
   stays), `readonly-template-adl-split-refused` (an owned function
   template held by one use and parted from another),
-  `operator-dependent-uninstantiated-not-refused`,
-  `operator-udir-unknown-refused` (until the pin has Kiln WP-3722).
+  `operator-dependent-uninstantiated-not-refused` (also needs M4-V2a:
+  the residue is G-pat's), `operator-udir-unknown-refused` (verified
+  once the pin has Kiln WP-3722, which WP-191 brings).
 - Mutations: "same side" used for "namespace of an associated entity";
   an ADL call left unqualified when a non-function of its name is on
   the new chain; a built-in operator expression not examined; a
@@ -1652,7 +1684,8 @@ shared #6)
   review 2's `udir_qualified` and `udir_in_namespace` (both
   `unpaired`), `using-decl-respelled`, `using-decl-split`,
   `using-decl-captured-refused` (`s03`), `using-decl-class-scope`,
-  `alias-retargeted`, `alias-kept`, `alias-mixed-uses-respelled`,
+  `alias-retargeted`, `alias-kept`, `alias-mixed-uses-respelled` (also
+  R3's alias component),
   `alias-in-moved-block-respelled-from-root` (`s04`),
   `friend-qualified`, `friend-unqualified-redeclares`,
   `friend-hidden-moves-with-class`.
@@ -1689,7 +1722,8 @@ shared #6)
   `dependent-split-refused`, `dependent-split-context-moves-refused`,
   `dependent-adl-at-instantiation-refused`,
   `dependent-uninstantiated-witness`, `dependent-no-edit-empty-set-kept`
-  (`s08`), `dependent-operator-pattern-accepted` (`s12` (a)).
+  (`s08`), `dependent-operator-pattern-accepted` (`s12` (a); also needs
+  M4-V2a).
 - Mutations: a dependent call qualified though an instantiation found
   its callee by ADL alone; a kept dependent name refused for an empty
   found set.
