@@ -752,6 +752,10 @@ moves a key away from the pre-image's (a finding):
 7. Enumeration at scale: listing every owned pre-image member of a shared
    namespace across 10^5 observers requires map-phase enumeration or a
    full parse (a separate package).
+8. A local existing entity whose file is renamed in the same run: its
+   `Declared.existing_local` entry carries the pre-image subject path, so
+   the post-image's new path does not match and the entity is keyed as
+   moved (fails closed).
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -849,13 +853,20 @@ rules:
 A line whose entity is not a namespace and is a dependency entity in a
 selected observer is `DependencyEntity` (a named namespace opened by both
 a dependency and owned code may be listed whole to list its owned part,
-§2.1). A named namespace matched by a `relocate` line's rule
-(mapping its parent chain through the file's rules: listing the target
-itself whole would say nothing moves), an unnamed namespace, a local
-entity with a declaration in no file (or a non-canonical path), and any
-`existing` line in a file without a namespace rule (`existing without a
-namespace rule`) are `Refused`. A second `existing` line for one entity is
-`Duplicate`. Line order between `existing` and `relocate` does not matter.
+§2.1). A named namespace matched by a `relocate` line's rule (mapping its
+parent chain through the file's rules) or enclosing (or equal to) a rule's
+target parent chain (where moved entities arrive; a rule whose matched
+entity merely lies under the listed namespace and moves elsewhere is
+accepted, because the rule still applies to that entity and the
+namespace's remaining members are existing), an unnamed namespace, a
+non-namespace entity whose key's parent is not a namespace (a class
+member, an enumerator, a global-scope entity, a C-linkage entity, or a
+builtin: the walk never asks `existing` about them), an entity that is
+local in some pre-images and program-wide in others, a local entity with a
+declaration in no file (or a non-canonical path), and any `existing` line
+in a file without a namespace rule (`existing without a namespace rule`)
+are `Refused`. A second `existing` line for one entity is `Duplicate`.
+Line order between `existing` and `relocate` does not matter.
 
 **The rule of a `relocate` line.** Let `K = (parent, kind, name, disc)` be
 the `Key` of `<entity>`, and `P'` the new parent: `root` for an empty
@@ -978,7 +989,7 @@ lists) the file gives:
 | `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key. Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule, an unnamed namespace, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -1347,33 +1358,26 @@ which says what is compared instead
 pins the first two refusals and the `differ` pair the third, so a change
 to them is made on purpose).
 
-**Named limit (WP-156 fix round 7, the sixth review's WA-2 and its
-should-fix 3; closed in part by WP-207).** The other way round, a wrong
-transform is verified: a member of a class specialisation both images
-have whose signature is changed by the transform (`g(typename T::X *)`
-in `VS<n::S>`, once `T::X` finds `Base::X`) has a different key on each
-side, so each side's member is a derived unit on that side only, its
-operand unit goes with it (above), and the pair is counted in
-`verify.derived.only_pre` and `only_post`, no finding. An instantiated
-class's `<definition>` lists no derived members (`digest-kinds.md`), so
-no unit both images have differs.
-
-- **Virtual** (WA-2): the member overrides a virtual function on one
-  side only (`VS<n::S>::g(Base::X *)` overrides `I::g(Base::X *)`), so a
-  call through the base dispatches to another function and the program
-  changes (`call(vs)` is 1, then 2), without the member's name at the
-  call. WP-207 writes into the instantiated class's `<definition>` each
-  virtual member and what it overrides, which closes it; its pair is
-  `crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`
-  (pending until WP-207).
-- **Not virtual** (should-fix 3): a member nothing names whose
-  signature changes on one side only (a conversion function's type, a
-  member function's parameter type, `conv-value`, `conversion-op`,
-  `member-fn-unused-sig` in the review). Only dispatch reaches a
-  member without a reference to it: a use, named or implicit (a
-  conversion), refers to its key, so the using unit, which both sides
-  have, differs. It stays a limit after WP-207, harmless while nothing
-  uses the member.
+**Named limit (WP-156 fix round 7, should-fix 3; the virtual half WA-2
+is closed by WP-207).** A wrong transform can still verify for a
+non-virtual member of a class specialisation both images have when
+nothing uses that member: if the transform changes its signature (a
+conversion function's type, a member function's parameter type:
+`conv-value`, `conversion-op`, `member-fn-unused-sig` in the sixth
+review), its key differs between the sides, so each side's member is a
+derived unit on that side only, its operand unit goes with it (above),
+and the pair is counted in `verify.derived.only_pre` and `only_post`,
+no finding. An instantiated class's `<definition>` lists no non-virtual
+derived members other than member templates (`digest-kinds.md` §5.5),
+so no unit both images have differs. Only virtual dispatch reaches a
+member without a reference to it, and WP-207 closes the virtual half
+(WA-2) by writing every virtual member and what it directly overrides
+into the class's `<definition>` (`digest-kinds.md` §5.5, §11.9;
+`crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`).
+Any use of a non-virtual member, named or implicit (a conversion),
+refers to its key, so the using unit, which both sides have, differs;
+this remaining non-virtual limit is harmless while nothing uses the
+member.
 
 ### 4.1 Through groups
 
@@ -3187,10 +3191,10 @@ Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
 `rule_use` (29) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
-The section is folded over this run's `verified` and `mismatch` shards
-(checked only on `unverifiable`, as `rule_use.kept` is); entries no
-folded observer matched are listed in the report like a `kept` key with 0
-observers and change no verdict (§9.2, §9.4).
+Every `ok` shard's section is bounds-checked against `Declared`, and only
+`verified` and `mismatch` shards are folded (as `rule_use.kept` is);
+entries no folded observer matched are listed in the report like a `kept`
+key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
 `surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
@@ -4402,7 +4406,7 @@ operators, internal errors, and macros in dropped extents are ALWAYS
   its unit) would let it be declared with a namespace rule; until then it
   fails closed.
 - **Limits of `existing` and enumeration at scale** (§2.1 "Entities that
-  were already there", WP-144). The seven stated limits fail closed: an
+  were already there", WP-144). The eight stated limits fail closed: an
   existing entity renamed or relocated in the same run, or a rule on a
   member of an existing entity (whose parent is written in mapped terms
   without the existing lists: `rules/existing/member-of-existing-renamed`);
@@ -4413,10 +4417,12 @@ operators, internal errors, and macros in dropped extents are ALWAYS
   (`rules/existing/local-one-file-both`); a typedef or alias of one name
   under both roots in headers no observer includes together; a C-linkage
   declaration in an existing opening of a namespace not listed whole; a
-  reference from existing code that now names more (WP-143); and
-  enumerating every owned pre-image member of a shared namespace across
-  10^5 observers (needs map-phase candidate emission + reducer union or a
-  full parse, a package of its own before the first real run).
+  reference from existing code that now names more (WP-143); enumerating
+  every owned pre-image member of a shared namespace across 10^5 observers
+  (needs map-phase candidate emission + reducer union or a full parse, a
+  package of its own before the first real run); and a local existing
+  entity whose file is renamed in the same run (its `existing_local` entry
+  carries the pre-image subject path, so the post-image path misses).
 - **References to a namespace that two views key** (WP-140; §2.1,
   "A dependency that itself opens `acme`"; `digest.md` §3.4). A
   namespace with a unit in each view keeps **one** key wherever it is
