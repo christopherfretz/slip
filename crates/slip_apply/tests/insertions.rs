@@ -4413,3 +4413,184 @@ fn fr6_kiln_split_accepted_from_one_text() {
         fr4_refused(&format!("split-include-cut-{side:?}"), files, halves, inss, 1, FR6_POST);
     }
 }
+
+/// FR6 SF-1 (the re-check's survivors H2, H4, H6).
+///
+/// - H2: the post-image is lexed under the trigraphs-off reading too. A
+///   run that is inside a character literal, or a `#define`, only when
+///   trigraphs are off (`??'` is `^`, `??/` then a line ending a splice,
+///   when they are on) is refused.
+/// - H6: a tab is white space of a source gap. `int v = t\t\t\tu;` (and
+///   ` \t `) with `before u` and `after t` in one gap is written in the
+///   claims' order through every copy layout, as at the root.
+/// - H4: a copy or edit in an `after` insertion's gap is measured by what
+///   it writes. A comment there shrunk to `/**/` (by a literal or by two
+///   copies), before a `//` comment or at the line's end, with the run at
+///   the line end, is accepted.
+#[test]
+fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
+    let a: &[u8] = b"/src/a.cc";
+    // H2.
+    let int0 = vec![ins(0, Side::Before, 0, (0, 3), lit("int s = 0;"))];
+    for (name, pre, needle) in [
+        ("h2-char", "int x = 1;\nint v = 1 ??' Q ' ;\n", FR6_POST),
+        ("h2-define", "int x = 1;\nint v = 1; ??/\n#define D Q\n", FR5_DIR),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let q = fr3_find(pre, "Q");
+        let copy = vec![rep(q, q + 1, vec![fr5_cp(0, 0, 10)])];
+        fr4_refused(name, f, copy, int0.clone(), 0, needle);
+    }
+    // H6.
+    for gap in ["\t\t\t", " \t "] {
+        let pre = format!("int v = t{gap}u;\n");
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let inss = vec![
+            ins(9, Side::Before, 0, (12, 13), lit("/*before_u*/")),
+            ins(12, Side::After, 0, (8, 9), lit("/*after_t*/")),
+        ];
+        let want = |g: &str| format!("int v = t\n/*before_u*/\n/*after_t*/\n{g}u;\n");
+        let layouts: Vec<(Vec<Edit>, String)> = vec![
+            (vec![], want(gap)),
+            (
+                vec![rep(8, 13, vec![fr5_cp(0, 8, 10), fr5_lit(" "), fr5_cp(0, 11, 13)])],
+                want(&format!("{} {}", &gap[..1], &gap[2..])),
+            ),
+            (vec![rep(8, 13, vec![fr5_cp(0, 8, 10), fr5_cp(0, 10, 13)])], want(gap)),
+            (fr3_nest(0, &[(8, 10), (10, 13)]), want(gap)),
+        ];
+        for (k, (edits, want)) in layouts.into_iter().enumerate() {
+            let (img, _) = fr3_image(f, edits, inss.clone(), 0).unwrap();
+            assert_eq!(String::from_utf8_lossy(&img), want, "h6 {gap:?} layout {k}");
+            fr3_clang("h6", &[("a.cc", &img)], &["-std=c++20", "-Dt=1", "-Du=+1"]);
+        }
+    }
+    // H4.
+    for (name, pre, semi) in [
+        ("h4-before-line-comment", "int a; /* a long comment here */ // d\nint b;\n", "; /*"),
+        ("h4-at-line-end", "int a = 1 ; /* a long comment here */\nint b;\n", "; /*"),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let semi = fr3_find(pre, semi);
+        let (c, ce) = (fr3_find(pre, "/* a"), fr3_find(pre, "here */") + 7);
+        let nl = fr3_find(pre, "\n");
+        let inss = vec![ins(nl, Side::After, 0, (semi, semi + 1), lit("int s = 0;"))];
+        let want = |comment: &str| {
+            format!(
+                "{}{comment}{}\nint s = 0;\nint b;\n",
+                &pre[..c as usize],
+                &pre[ce as usize..nl as usize]
+            )
+        };
+        for (edits, comment) in [
+            (vec![], "/* a long comment here */"),
+            (vec![rep(c, ce, lit("/**/"))], "/**/"),
+            (vec![rep(c, ce, vec![fr5_cp(0, c, c + 2), fr5_cp(0, ce - 2, ce)])], "/**/"),
+            (
+                vec![rep(c, ce, lit("/* a much much much longer comment here */"))],
+                "/* a much much much longer comment here */",
+            ),
+        ] {
+            let (img, _) = fr3_image(f, edits, inss.clone(), 0)
+                .unwrap_or_else(|e| panic!("{name} {comment:?}: {e:?}"));
+            assert_eq!(String::from_utf8_lossy(&img), want(comment), "{name} {comment:?}");
+            fr3_clang(name, &[("a.cc", &img)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR6 SF-2 (the bug class: a line-end reading that treats `\r\n`
+/// differently from `\n`). Every shape is built with LF and with CRLF:
+/// `before` and `after`, at a code line's end, at a directive's end (with
+/// and without a `//` comment) and at a line splice (before it, and after
+/// it). Each is accepted with CRLF exactly when it is with LF, and the
+/// images are the same but for the line endings; clang reads each. The
+/// pinned outcomes: an `after` insertion bound to a directive's last
+/// token, at the line's end, is refused (it would be in the directive;
+/// producers bind it at the next line start, `spec/edits.md` §4.2); a
+/// `before` insertion there is accepted (the re-check's
+/// `dle-crlf-before-at-eol`).
+#[test]
+fn fr6_crlf_line_ends_read_as_lf() {
+    let a: &[u8] = b"/src/a.cc";
+    // (name, pre with `\n`, offset, side, bound token, accepted)
+    let cases: &[(&str, &str, &str, Side, (&str, usize), bool)] = &[
+        (
+            "code-eol-before",
+            "int a = 1;\nint b = 2;\n",
+            "\nint b",
+            Side::Before,
+            ("int b", 3),
+            true,
+        ),
+        ("code-eol-after", "int a = 1;\nint b = 2;\n", "\nint b", Side::After, (";\n", 1), true),
+        (
+            "dir-eol-before",
+            "#define M 1\nint y = M;\n",
+            "\nint y",
+            Side::Before,
+            ("int y", 3),
+            true,
+        ),
+        ("dir-eol-after", "#define M 1\nint y = M;\n", "\nint y", Side::After, ("1\n", 1), false),
+        (
+            "dir-comment-before",
+            "#define M 1 // c\nint y = M;\n",
+            "\nint y",
+            Side::Before,
+            ("int y", 3),
+            true,
+        ),
+        (
+            "dir-comment-after",
+            "#define M 1 // c\nint y = M;\n",
+            "\nint y",
+            Side::After,
+            ("1 //", 1),
+            false,
+        ),
+        (
+            "splice-before-bs",
+            "int a = 1 + \\\n2;\nint b;\n",
+            "\\\n2",
+            Side::Before,
+            ("2;", 1),
+            true,
+        ),
+        (
+            "splice-after-bs",
+            "int a = 1 + \\\n2;\nint b;\n",
+            "\\\n2",
+            Side::After,
+            ("+ \\", 1),
+            true,
+        ),
+        ("splice-before-next", "int a = 1 + \\\n2;\nint b;\n", "2;", Side::Before, ("2;", 1), true),
+        ("splice-after-next", "int a = 1 + \\\n2;\nint b;\n", "2;", Side::After, ("+ \\", 1), true),
+    ];
+    for &(name, lf, at, side, (tok, len), accepted) in cases {
+        let mut images = Vec::new();
+        for eol in ["\n", "\r\n"] {
+            let pre = lf.replace('\n', eol);
+            let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+            let at = fr3_find(&pre, &at.replace('\n', eol));
+            let t = fr3_find(&pre, &tok.replace('\n', eol));
+            // Mid-expression at a splice: text that is code there.
+            let text = if name.starts_with("splice") { "0 +" } else { "int s = 0;" };
+            let ie = ins(at, side, 0, (t, t + len as u64), lit(text));
+            let got = fr3_image(f, vec![], vec![ie.clone()], 0);
+            let copy = fr3_image(f, fr3_nest(0, &[(0, pre.len() as u64 - 1)]), vec![ie], 0);
+            match (got, copy) {
+                (Ok((img, _)), Ok((c, _))) => {
+                    assert_eq!(c, img, "{name} {eol:?}: the copy differs from the root");
+                    fr3_clang(name, &[("a.cc", &img)], &["-std=c++20"]);
+                    images.push(Some(String::from_utf8(img).unwrap().replace("\r\n", "\n")));
+                }
+                (Err(ApplyError::Invalid(_)), Err(ApplyError::Invalid(_))) => images.push(None),
+                (r, c) => panic!("{name} {eol:?}: root {r:?}, copy {c:?}"),
+            }
+        }
+        assert_eq!(images[0], images[1], "{name}: LF and CRLF differ");
+        assert_eq!(images[0].is_some(), accepted, "{name}: {:?}", images[0]);
+    }
+}

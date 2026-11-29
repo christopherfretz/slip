@@ -1699,9 +1699,10 @@ fn starts_directive(bytes: &[u8], i: usize) -> bool {
     })
 }
 
-/// The end of the directive starting at `i`: the next `\n` (a lone `\r`
-/// is taken not to end it, which only widens it), read through splices,
-/// comments and quotes.
+/// The end of the directive starting at `i`: its line ending, `\n` or
+/// `\r\n` (one line ending, as `\n` is: fix round 6, SF-2), read through
+/// splices, comments and quotes. A lone `\r` is taken not to end it,
+/// which only widens it.
 fn directive_end(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
     while i < bytes.len() {
         let sl = splice_len(bytes, i, trigraphs);
@@ -1711,6 +1712,7 @@ fn directive_end(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
         }
         match bytes[i] {
             b'\n' => break,
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => break,
             b'/' => i = comment_at(bytes, i, trigraphs).map_or(i + 1, |c| c.0),
             b'"' | b'\'' => i = quoted_end(bytes, i, trigraphs),
             _ => i += 1,
