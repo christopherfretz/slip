@@ -1,0 +1,5 @@
+exact derived
+changed S
+added S::operator new(unsigned long, int)
+derived-changed h<S>()::<definition>
+derived-changed h<S>()::<definition>::<operands>

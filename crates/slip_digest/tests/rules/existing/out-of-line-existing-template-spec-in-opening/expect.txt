@@ -1,0 +1,2 @@
+# WP-209: out-of-line members of partial and explicit specialisations of an existing template stay in unmapped view (kills M3).
+use 1 via 1 direct 0

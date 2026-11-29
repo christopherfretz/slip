@@ -1,0 +1,8 @@
+# WP-172 F2 (review-probes/wp172c zz_c_r2_moved_first): reverse order of guard-friend-of-existing-and-moved-template (kills R2).
+use 1 via 1 direct 0
+exact derived
+derived-added acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+derived-changed acme::S<int>::<definition>
+derived-changed legacy::f(acme::S<int>, legacy::R<int>)
+derived-removed acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+derived-removed acme::f(acme::S<int>, legacy::R<int>)

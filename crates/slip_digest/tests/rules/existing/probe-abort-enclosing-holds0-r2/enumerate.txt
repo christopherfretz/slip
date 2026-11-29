@@ -1,0 +1,3 @@
+differs: dummy non-target other::y() in existing.txt and chained rule acme => modern moves acme::m()
++wide acme::m()
+-wide other::y()

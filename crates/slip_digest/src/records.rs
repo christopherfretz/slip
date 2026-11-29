@@ -661,6 +661,7 @@ mod tests {
             relax_missing: Vec::new(),
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
+            owned_causes: Vec::new(),
         }
     }
 
@@ -734,6 +735,7 @@ mod tests {
                     rule_use: Vec::new(),
                     owned_lists: Vec::new(),
                     owned_unkeyed: 0,
+                    owned_causes: Vec::new(),
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
