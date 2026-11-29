@@ -1,0 +1,2 @@
+# WP-207: non-overriding virtual member's key changes in `VS<n::S>::<definition>`.
+derived-changed VS<n::S>::<definition>

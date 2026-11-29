@@ -1,0 +1,5 @@
+# WP-207: uninstantiated class template `Uninst` writes declaration-level overrides.
+changed I
+changed I::f() const
+changed Uninst
+changed Uninst::f() const

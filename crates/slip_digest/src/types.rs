@@ -3066,6 +3066,9 @@ mod tests {
             .values()
             .filter(|(_, c)| *c == Some(Cause::Unaccounted("TypeView/TypeOf.unqual")))
             .count();
-        assert_eq!(gen_indet, 4, "all 4 typeof_unqual _Generic units must be indeterminate; clean_first stays determinate");
+        assert_eq!(
+            gen_indet, 4,
+            "all 4 typeof_unqual _Generic units must be indeterminate; clean_first stays determinate"
+        );
     }
 }

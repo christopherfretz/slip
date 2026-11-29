@@ -809,17 +809,7 @@ fn cold(w: &Walk<'_>, e: ExprId, n: &Node, tail: Tail, out: &mut Vec<Item>) {
         let member = DeclId::try_new(n.b);
         out.push(Item::Bool(qualifier.is_some() && member.is_some_and(|m| virtual_fn(w, m))));
         crate::expr_core::decl_ref_extra(w, member, template_args, out);
-        if let Some(q) = qualifier
-            && let Some(c) = crate::types::lost_sugar_nns_cause(ast, q)
-        {
-            out.push(Item::Cause(c));
-        }
-        if let Some(l) = template_args
-            && !member.is_some_and(|m| crate::expr_core::names_template(w, m))
-            && let Some(c) = crate::types::lost_sugar_args_cause(ast, l)
-        {
-            out.push(Item::Cause(c));
-        }
+        crate::expr_core::decl_ref_extra_lost_sugar(w, member, qualifier, template_args, out);
         out.push(Item::Exec(crate::own_spelling::name_parts, e));
     } else {
         out.push(Item::Bool(false));
