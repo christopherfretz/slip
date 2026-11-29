@@ -1,2 +1,0 @@
-indeterminate S
-indeterminate S::<friend template <class> A::X::X(type-parameter-1-0)>

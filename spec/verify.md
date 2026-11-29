@@ -701,12 +701,12 @@ moves a key away from the pre-image's (a finding):
   an entry for one matches nothing and is reported unused, §9.2). Unless
   a namespace around it is listed (below), it is **existing iff, for
   every declaration of it, the class that declaration was instantiated
-  in is existing**: climbing from the
-  declaration's lexical class, out of each class specialisation to its
-  template and out of each member class to the class around it, the
-  first class or class template keyed directly under a namespace
-  (`Walk::instantiating_class`: `S` for `S<int>`; `Outer` for
-  `Outer<int>::Inner` and `Outer<int>::Inner<long>`; `C` for
+  in is existing**: starting from the declaration's lexical class and
+  climbing semantic contexts (`ctx()`), out of each class specialisation
+  to its template and out of each member class to its semantically
+  enclosing class, the first class or class template keyed directly
+  under a namespace (`Walk::instantiating_class`: `S` for `S<int>`;
+  `Outer` for `Outer<int>::Inner` and `Outer<int>::Inner<long>`; `C` for
   `C::N<int>`). Its members are keyed under its key at any depth, so a
   rule reaches the class it was instantiated in only through that
   class, and the friend is in that class's namespace. A friend of a moved
@@ -751,6 +751,18 @@ moves a key away from the pre-image's (a finding):
   members also exist in it, it gets a view unit in the mapped view,
   named `legacy (the moved part of acme)` (`digest.md` §3.4; provisional
   wording).
+- **Enclosing-namespace rows follow the entity's view** (WP-209). Any
+  row of a unit's stream that writes an enclosing namespace scope
+  (`ColdDeclData::lexical_ctx`, for an out-of-line definition written
+  inside a namespace opening) writes that namespace in the same view —
+  mapped or unmapped — as the entity's semantic parent chain uses for
+  its enclosing namespaces (`Walk::key_namespace_view`), never in the
+  namespace's own view. When a moved class defines a member inside an
+  opening of a staying namespace (`acme` holding an existing entity),
+  `lexical_ctx` writes the mapped view (`legacy`), matching the
+  pre-image; when an existing or dependency class does, it writes the
+  unmapped view (`acme`); any real lexical change (moving to file scope,
+  to another opening, or into an unmoved namespace) still differs.
 - **Who may write stays `owned`.** `mapped(e) := owned(e) && !existing(e)`
   governs rule 1, rule 2, `ns_table`'s member view, and R1's `route`.
   Everything about who may write (`decide_owned`, `only_by_inclusion`,

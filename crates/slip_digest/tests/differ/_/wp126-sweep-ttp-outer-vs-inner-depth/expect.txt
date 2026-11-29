@@ -1,0 +1,6 @@
+changed Outer::Mid
+changed Outer::Mid::Inner
+added Outer::Mid::Target
+added Outer::Mid::Inner::<friend Outer::Mid::Target>
+removed Outer::Mid::Target
+removed Outer::Mid::Inner::<friend Outer::Mid::Target>
