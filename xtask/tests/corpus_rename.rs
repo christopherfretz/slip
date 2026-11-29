@@ -239,6 +239,7 @@ fn edit_set(plan: Digest, counters: Vec<Counter>) -> EditSet {
         counters,
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 
@@ -519,6 +520,7 @@ impl World {
                             token_use: None,
                             watched_rows: None,
                             relaxed: None,
+                            owned_lists: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -682,6 +684,7 @@ impl World {
                 token_use: None,
                 watched_rows: None,
                 relaxed: None,
+                owned_lists: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -1791,6 +1794,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             token_use: None,
             watched_rows: None,
             relaxed: None,
+            owned_lists: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2092,6 +2096,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         token_use: None,
         watched_rows: None,
         relaxed: None,
+        owned_lists: None,
     }
 }
 

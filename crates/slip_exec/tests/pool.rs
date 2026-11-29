@@ -479,8 +479,13 @@ fn s5_2_job_extra_reaches_the_worker() {
         (Phase::Map, JobExtra::default(), named(&[("fake.jobs", 1)])),
         (
             Phase::Map,
-            JobExtra { transform: Some(Digest([0x31; 32])), post: None },
+            JobExtra { transform: Some(Digest([0x31; 32])), post: None, files: None },
             named(&[("fake.jobs", 1), ("fake.transform", 0x31)]),
+        ),
+        (
+            Phase::Map,
+            JobExtra { transform: None, post: None, files: Some(Digest([0x34; 32])) },
+            named(&[("fake.files", 0x34), ("fake.jobs", 1)]),
         ),
         (
             Phase::Verify,
@@ -494,6 +499,7 @@ fn s5_2_job_extra_reaches_the_worker() {
                         (b"/c".to_vec(), b"/d".to_vec()),
                     ]),
                 }),
+                files: None,
             },
             named(&[
                 ("fake.jobs", 1),
@@ -512,6 +518,7 @@ fn s5_2_job_extra_reaches_the_worker() {
                     declared: Digest([0x32; 32]),
                     image: PostImage::Overlay(Digest([0x33; 32])),
                 }),
+                files: None,
             },
             named(&[
                 ("fake.jobs", 1),
@@ -547,11 +554,21 @@ fn s5_2_run_with_refuses_what_the_task_refuses() {
     let sampler = FakeSampler::new(Mode::Real);
     let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
     let cases = [
-        (Phase::Map, JobExtra { transform: None, post: Some(post.clone()) }, "a post"),
+        (Phase::Map, JobExtra { transform: None, post: Some(post.clone()), files: None }, "a post"),
+        (
+            Phase::Map,
+            JobExtra { transform: Some(Digest([2; 32])), post: None, files: Some(Digest([3; 32])) },
+            "both files and a transform",
+        ),
         (
             Phase::Verify,
-            JobExtra { transform: Some(Digest([2; 32])), post: Some(post) },
+            JobExtra { transform: Some(Digest([2; 32])), post: Some(post.clone()), files: None },
             "a transform",
+        ),
+        (
+            Phase::Verify,
+            JobExtra { transform: None, post: Some(post), files: Some(Digest([3; 32])) },
+            "files",
         ),
         (Phase::Verify, JobExtra::default(), "no post"),
     ];
@@ -624,7 +641,7 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 1, not 2",
+            "protocol violation: Ready for protocol 1, not 3",
         ),
         (
             WorkerCommand {

@@ -585,8 +585,50 @@ in that key are one claim (§4.3). A `replace` claim is an **edit**, and
 its identity is `(file path, lo, hi, pieces)`, with the file of a copy
 piece taken as its path: this is the edit of `api.md` §7.6.
 
-- A `replace` claim has `lo < hi` (insertion is not in version 0), tiers
-  0 and 1 only, and is in an owned file. Its `pieces` may be empty.
+- A `replace` claim has `lo < hi`, tiers 0 and 1 only, and is in an
+  owned file. Its `pieces` may be empty.
+- **Insertion claims** (WP-174; `docs/design/09-namespace-migration.md`
+  §5.4) insert text at a file byte offset (`lo = hi = at`) without
+  replacing bytes, at tier 0 in an owned file. They are carried in
+  optional critical shard section **38 (`insertions`)** alongside
+  section 32 (`edits`), omitted when empty so shards without insertions
+  keep their exact bytes and content ids (`spec/model.md` §2, §8):
+
+```
+Insertions   := claims: list<InsertClaim>
+                groups: list<list<GroupMember>>    atomic groups with >= 1 insertion (§4.4)
+
+InsertClaim  := file:     uv                       index into `edits.files`
+                at:       uv                       file byte offset (at <= file.size)
+                side:     Side
+                rank:     uv                       u32: order at one (file, at, side)
+                stance:   InsertStance
+                token:    opt<TokenRange>          bound token in `file`; present iff stance = insert
+                pieces:   list<Piece>              non-empty for insert; empty for other stances
+                subjects: list<KeyId>              sorted, no two equal; non-empty for insert
+                reason:   Reason                   `none` unless stance = refuse
+                tiers:    uv                       tier 0 alone (1) unless stance = refuse
+                macro:    opt<MacroSite>           absent if `tiers` is bit 0 alone
+                votes:    uv                       at least 1
+                notes:    list<bytes>              sorted, no two equal
+
+Side         := after = 0 | before = 1
+InsertStance := insert = 0 | keep = 1 | refuse = 2 | unresolved = 3
+TokenRange   := lo: uv, hi: uv                     lo < hi <= file.size; before => at <= lo, after => hi <= at
+GroupMember  := replace = 0: uv                    index into `edits.claims` (a `replace` claim)
+              | insert  = 1: uv                    index into `insertions.claims` (an `insert` claim)
+```
+
+  An insertion's **site key** is `(file path, at, side, rank)`. Insertion
+  claims are sorted by `(file, at, side, rank, stance, token, pieces)`;
+  equal derivations join as in §4.3. An `insert` claim's identity across
+  shards is `(file path, at, side, rank, token, pieces)` under its own
+  domain tag (`slip.reduce.insert.v1`), leaving `replace` edit identities
+  unchanged. Map-side rule (checked by `slip_apply` / `slip check` where
+  source bytes are read): no preprocessing directive may lie between `at`
+  and the bound token, nor strictly contain `at`. Pure `replace` groups
+  stay in `edits.groups`; groups containing at least one insertion are in
+  `insertions.groups`.
 - `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
   is a token's file range (§2.3).
 - A `refuse` claim's range is where a person must look: for `macro_body`
@@ -771,6 +813,12 @@ the job.
 | `renamed` strictly ascending by the bytes of the encoded `(parent, kind, name, disc)` | that rule's first byte | `sections.edits.renamed[i]` |
 | `instances` strictly ascending; a place within its file and not empty | that instance's first byte | `sections.edits.instances[i]` |
 | an instance's `subjects` strictly ascending | the `subjects` field | `sections.edits.instances[i].subjects` |
+| `insertions` (section 38): only with `edits` (section 32), not empty, `failure` absent | the section's first byte | `sections.insertions` |
+| an insertion claim's `file` is an index of `edits.files`; `at <= size`; `rank <= u32::MAX` | the claim's first byte (or `rank`) | `sections.insertions.claims[i]` |
+| `token` present iff `stance = insert`; `lo < hi <= size`; `before => at <= lo`; `after => hi <= at` | the `token` field | `sections.insertions.claims[i].token` |
+| `pieces` non-empty for `insert`, empty otherwise; piece rules as above | the `pieces` field or piece | `sections.insertions.claims[i].pieces[j]` |
+| `reason` is `none` iff `stance != refuse`; `subjects` non-empty for `insert` and strictly ascending; `notes` strictly ascending; `tiers` is tier 0 alone unless `refuse` (valid bits, no macro at tier 0 alone); `votes >= 1`; `claims` strictly ascending in sort key | the field or claim | `sections.insertions.claims[i].*` |
+| an insertion group has >= 2 strictly ascending `GroupMember`s, at least one `insert`, every member a valid `replace`/`insert` claim, no member in two groups (including `edits.groups`), `groups` strictly ascending | that group's first byte | `sections.insertions.groups[i]` |
 
 Checked in this order, the claim rules for each claim in turn. That a
 subject of a claim or a link names a subject of the shard, that a
@@ -912,7 +960,10 @@ meant"; it is not in this specification, and it would need the trusted
 base's agreement (`verify.md` §10) and `api.md` §7.6 to say so.
 
 The join is associative and commutative, so the collapsed claims do not
-depend on the order or the grouping in which shards are read. Reports,
+depend on the order or the grouping in which shards are read. Insertion
+claims collapse the same way by `(file path, at, side, rank)` and within
+a site by `(stance, token, pieces)` (WP-174); two insertions of different
+`side` or `rank` at the same offset are distinct sites. Reports,
 `changed` entries are joined the same way, each by its whole record with
 places by path, and failures by `(kind, message, place)` (§6; `rendered`
 and `refusal` are the first observer's), to a record with `observers` and
@@ -967,6 +1018,23 @@ well-founded. An edit
 within a copied range and an edit that contains one are not conflicts;
 §7.1 says what they mean. An edit of exactly a copied range is not
 applied to the copy (`api.md` §7.1 rule 3).
+
+**Insertion sites** (WP-174) follow the same outcome table by `(file path,
+at, side, rank)`: unanimity on `(token, pieces)` makes a live insertion;
+two distinct `(token, pieces)` give `divergent`; `refuse` wins as
+`site_refused`; `keep` contests as `contested`. An insertion in a file
+the request does not own is an `Input` error in pass 1 (§5.1). In
+geometry: a `keep` or `unresolved` range strictly containing `at`
+(`lo < at < hi`) rejects the insertion with `contested`; an insertion's
+`copy` piece participates in `overlap`, `cyclic` (draws on every replace
+properly inside the copy and every insertion whose bound token is within
+the copy), and `file_differs`. In §5.5's effect fixpoint, an insertion
+strictly inside a claimed replace range (`e.lo < at < e.hi`) is effective
+only if carried by an effective copy whose range contains its bound token
+with no replace member properly inside that copy strictly containing `at`;
+otherwise both the insertion and its innermost containing replace edit are
+rejected with `contested`. An insertion at the boundary of a replaced
+range (`at == e.lo` or `at == e.hi`) is not contested.
 
 **File agreement.** For every file named by a live site or copied by a
 live edit, every `ok` shard that has the path in `inputs` or in `files`
@@ -1139,7 +1207,9 @@ the store by `slip_cli` and over a vector by tests.
 ## 6. The edit set
 
 Kind `EDTS`, version 3 or 4, deterministic. One required section `set`
-(id 1). The **edit set id** is the container's content id.
+(id 1), and one optional critical section `insertions` (id 2, WP-174;
+omitted when empty so edit sets without insertions keep their exact
+bytes and content ids). The **edit set id** is the container's content id.
 
 ```
 EditSet := scheme:     uv                    1
@@ -1300,6 +1370,7 @@ row's rules and messages).
 | `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
+| `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and
@@ -1339,11 +1410,19 @@ refused one has none.
   it has rules).
 - **`tokens`** (WP-154 §5.2): each landing of a `dependent` piece of the
   set's accepted edits in the post-image, computed from the edit set
-  alone by `slip_model::landings::landings` (the same layout calculation
-  apply uses for spelling obligations, §7.1): `(file, lo, hi, was, now)`
-  sorted by `(file, lo)`. `set.instances` is never read to derive
-  `tokens`. When no edit has a `dependent` piece, `tokens` is empty and
-  `Declared` keeps its earlier version.
+  alone by `slip_model::landings::dependent_landings` (the same layout
+  calculation apply uses for spelling obligations when there are no
+  insertions, §7.1): `(file, lo, hi, was, now)` sorted by `(file, lo)`.
+  `set.instances` is never read to derive `tokens`. When no edit or
+  insertion has a `dependent` piece, `tokens` is empty and `Declared`
+  keeps its earlier version. With insertions (WP-174), post-image
+  offsets depend on file bytes (indentation and line endings of each
+  bound token's line), so landings are no longer a function of the edit
+  set alone; `slip_model::landings` (`layout`, `landings`,
+  `dependent_landings`) and `slip_reduce::declared` fail closed
+  (`LayoutError::DependentWithInsertions`) whenever an edit set has both
+  any insertion and any `dependent` piece (whether in a replace edit or
+  inside an insertion).
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
@@ -1406,14 +1485,37 @@ identifier or dependent piece's `text`; for a copy, the text of the
 copied range. The **post-image** of a file is its bytes in which each
 outermost edit (§5.5) is replaced by its expansion. The layout of
 expansions and where spelled and dependent pieces land in the post-image
-depend on the edit set alone (not on file bytes) and live in one shared
-implementation, `slip_model::landings` (WP-154 §5.2), used by both apply
-(step 5) and `slip_reduce::declared` (§6.2).
+depend on the edit set alone (not on file bytes) when the edit set has no
+insertions, and live in one shared implementation, `slip_model::landings`
+(WP-154 §5.2), used by both apply (step 5) and `slip_reduce::declared`
+(§6.2). With insertions, indentation and line endings come from the
+file's bytes: apply records spelling obligations during composition, and
+edit sets that combine insertions with `dependent` pieces fail closed
+(§6.2).
 
 So an edit properly inside a copied range is applied to the copy; an
 edit of exactly the copied range is not, which is what lets two ranges be
 exchanged; and an edit inside another edit's range is not applied at its
 own place: it appears wherever a copy carries it.
+
+**Insertions** (WP-174). Before composing a file with insertions, apply
+checks that no preprocessing directive lies between any insertion's offset
+and its bound token (nor strictly contains the offset), refusing the set
+as `Invalid` if one does. An insertion travels with every copy whose range
+contains its bound token (unless a replace edit properly inside that copy
+strictly contains its offset, or a replace edit properly inside that copy
+covers the bound token and has a copy of its own within its range that
+contains the whole bound token); if a root replace edit covers its bound
+token and a copy carries the insertion, it is emitted only in the copy
+and does not remain at the old offset. At one offset, insertions are
+written in `(side, rank)` order — `after` before `before`, ascending
+`rank` — each on a line of its own with the leading `[ \t]*` indentation
+and line ending of the line of its bound token (breaking the line after
+code or a preceding backslash-newline line splice, and moving leading
+`[ \t]*` indentation after the insertion identically on root and copy
+paths). Every `spelled` piece (or keyed `identifier` piece) inside an
+insertion produces an `Obligation` in `Overlay.spellings` at its exact
+post-image byte range, identical to one in a replacement (`verify.md` §10).
 
 1. Read every file that has an edit or is copied from, at its real path.
    If one cannot be read, or its size or content digest is not the
@@ -3080,7 +3182,7 @@ shard directory exists (§8).
 | Not in M2 | Where |
 |---|---|
 | Running a transform written in C++: the host, the subject over Kiln, the map task with a script | M3 (`api.md`, `docs/wp/WP-080.md` to `WP-096.md`). The formats and steps of this file already carry what it produces |
-| Insertion (an empty range); created and removed files; inserted declarations; `created` and `removed` | later versions of `api.md` |
+| Created and removed files; inserted declarations; `created` and `removed`; exposing insertions in `api.md` | later versions of `api.md` (insertion claims in `SHRD`/`EDTS`/reduce/apply/overlay landed in WP-174) |
 | Edits in macro bodies; accepting a changed stringised argument; coverage by byte range | M4 (`spec/macros.md`, KR4) |
 | Requalifying a name that would resolve differently; spelling candidates | M4 |
 | Repair rounds | M4 |
