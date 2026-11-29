@@ -1,0 +1,11 @@
+N1 rc=101 test result: FAILED. 49 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.13s FAILED: wp177_fr1_migrate_expect_bless_no_clang_and_stderr wp178_fr2_variant_both_orders 
+N4 rc=101 test result: FAILED. 49 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s FAILED: wp177_fr1_migrate_expect_bless_no_clang_and_stderr wp178_fr2_variant_both_orders 
+X1 rc=101 test result: FAILED. 50 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.62s FAILED: wp178_fr2_variant_both_orders 
+X2 rc=101 test result: FAILED. 49 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s FAILED: wp177_fr1_migrate_expect_bless_no_clang_and_stderr wp178_fr2_variant_both_orders 
+X5 rc=101 test result: FAILED. 49 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.17s FAILED: wp177_fr1_migrate_expect_bless_no_clang_and_stderr wp178_fr2_variant_both_orders 
+ALL-DONE
+B0 (none, REQUIRE_ALL=0) rc=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.86s | SKIP s6_4_clang_lint: no clang++ ($SLIP_CLANG, clang++-19, or clang++) 
+B1 (none, REQUIRE_ALL=1) rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.06s | thread 's6_4_clang_lint' (86250) panicked at xtask/tests/transform.rs:3878:9: 
+X3 (X3, REQUIRE_ALL=1) rc=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.72s | SKIP s6_4_clang_lint: no clang++ ($SLIP_CLANG, clang++-19, or clang++) 
+X4 (X4, REQUIRE_ALL=0) rc=101 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.03s | thread 's6_4_clang_lint' (95138) panicked at xtask/tests/transform.rs:3859:5: 
+NC-DONE

@@ -1,0 +1,125 @@
+CAUGHT(compile) adl-both-kept-by-context [qualify legacy::fn] default: no member named 'fn' in namespace 'legacy'; did you mean simply 'fn'?
+CAUGHT(compile) adl-callee-moves-arg-stays-qualified [fn(d) left unqualified] default: use of undeclared identifier 'fn'; did you mean 'acme::fn'?
+CAUGHT(compile) adl-greedy-elsewhere-qualified [process(d) left unqualified] default: static assertion failed due to requirement 'acme::g() == 1'
+CAUGHT(compile) adl-greedy-in-home-refused [plain move] default: static assertion failed due to requirement 'call() == 1'
+CAUGHT(compile) adl-greedy-in-home-refused [qualify acme::process(v)] default: static assertion failed due to requirement 'call() == 1'
+CAUGHT(compile) adl-hidden-friend-greedy-kept [qualify acme::to_string] default: static assertion failed due to requirement 'acme::to_string(acme::Mine{}) == 1'
+CAUGHT(compile) adl-hidden-friend-refused [move g with the block] default: static assertion failed due to requirement 'acme::sub::g() == 4'
+CAUGHT(compile) adl-home-is-associated-kept [qualify legacy::hook] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) adl-suppressed-by-object [tag(d) left unqualified] default: static assertion failed due to requirement 'acme::g() == 1'
+CAUGHT(compile) alias-in-moved-block-respelled-from-root [alias kept as bytes] default: static assertion failed due to requirement 'acme::g() == 11'
+CAUGHT(compile) alias-kept [retarget] default: no namespace named 'sub' in namespace 'acme'; did you mean 'legacy::sub'?
+CAUGHT(compile) alias-mixed-uses-respelled [retarget] default: no member named 'Dep' in namespace 'acme::sub'; did you mean 'legacy::sub::Dep'?
+CAUGHT(compile) alias-mixed-uses-respelled [keep L::Mine] default: no member named 'Mine' in namespace 'legacy::sub'; did you mean 'acme::sub::Mine'?
+CAUGHT(compile) alias-retargeted [keep] default: use of undeclared identifier 'legacy'
+UNNOTICED alias-u3-none-reached-stayer-view [retarget L] 
+CAUGHT(compile) binding-get-kept [S4 not applied: get moves] default: use of undeclared identifier 'get'
+CAUGHT(compile) binding-get-split-refused [plain move] default: use of undeclared identifier 'get'
+CAUGHT(compile) dependency-keeps-old-root [Status left unqualified in moved Service] default: unknown type name 'Status'; did you mean 'legacy::Status'?
+CAUGHT(compile) dependency-keeps-old-root [ok(2) left unqualified] default: use of undeclared identifier 'ok'; did you mean 'legacy::ok'?
+CAUGHT(compile) dependent-adl-at-instantiation-refused [qualify legacy::helper] default: no viable conversion from 'ext::Ext' to 'Dep'
+UNNOTICED dependent-adl-at-instantiation-refused [no edit] 
+CAUGHT(compile) dependent-found-set-stays-interim-refused [no edit (unqualified)] default: use of undeclared identifier 'helper'
+UNNOTICED dependent-split-context-moves-refused [no edit (everything moves)] 
+CAUGHT(compile) dependent-split-context-moves-refused [qualify legacy::helper] default: no viable conversion from 'acme::Mine' to 'Dep'
+CAUGHT(compile) dependent-split-context-moves-refused [qualify acme::helper] default: no viable conversion from 'legacy::Dep' to 'Mine'
+UNNOTICED dependent-split-refused [no edit (Mine block moves, call stays)] 
+CAUGHT(compile) dependent-split-refused [qualify legacy::helper] default: no viable conversion from 'acme::Mine' to 'Dep'
+CAUGHT(compile) dependent-split-refused [qualify acme::helper] default: no viable conversion from 'legacy::Dep' to 'Mine'
+UNNOTICED dependent-uninstantiated-witness-interim-refused [no edit] 
+CAUGHT(compile) directive-block-scope-reach [pair at file scope] default: reference to 'x' is ambiguous
+CAUGHT(compile) directive-captured-in-own-file-respelled [pair, helper() not respelled] default: call to 'helper' is ambiguous
+CAUGHT(compile) directive-destination-undeclared-qualifies [pair before acme is declared] default: expected namespace name
+UNNOTICED directive-none-moves-untouched [pair anyway] 
+CAUGHT(compile) directive-paired [no pair] default: use of undeclared identifier 'mine'; did you mean 'acme::mine'?
+CAUGHT(compile) directive-paired [retarget instead of pair] default: use of undeclared identifier 'dep'; did you mean 'legacy::dep'?
+CAUGHT(compile) directive-retargeted [directive kept] default: expected namespace name
+CAUGHT(compile) friend-first-declaration-refused [plain move, friend unqualified] default: 'secret' is a private member of 'acme::Box'
+CAUGHT(compile) friend-first-declaration-refused [plain move, friend qualified legacy::probe] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) friend-hidden-moves-with-class [qualify the friend] default: friend declaration of 'peek' does not match any declaration in namespace 'acme'
+CAUGHT(compile) friend-qualified [keep legacy::] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) friend-unqualified-redeclares [keep unqualified] default: 'secret' is a private member of 'acme::Box'
+CAUGHT(compile) hazard-03-adl-moved-callee-staying-arg [op(d) left unqualified] default: use of undeclared identifier 'op'; did you mean 'acme::op'?
+CAUGHT(compile) hazard-04-adl-staying-callee-moved-arg [dep_fn(m) left unqualified] default: use of undeclared identifier 'dep_fn'; did you mean 'legacy::dep_fn'?
+CAUGHT(compile) hazard-05-adl-operator-split [plain move] default: invalid operands to binary expression ('acme::Val' and 'acme::Val')
+CAUGHT(compile) hazard-06-dep-template-customisation-point [S4 not applied] default: use of undeclared identifier 'hash_value'
+UNNOTICED hazard-06-dep-template-customisation-point-uninstantiated [S4 not applied, call respelled] 
+CAUGHT(compile) hazard-06-dep-template-customisation-point-uninstantiated [S4 not applied, call left legacy::] default: no member named 'hash_value' in namespace 'legacy'; did you mean 'acme::hash_value'?
+CAUGHT(compile) hazard-09-destination-collision-and-capture [Clash moves (S5 off)] default: no member named 'g' in namespace 'acme'; did you mean 'legacy::g'?
+CAUGHT(compile) hazard-09-destination-collision-and-capture [helper() kept] default: static assertion failed due to requirement 'acme::g() == 1'
+CAUGHT(compile) hazard-10-friend-and-elaborated-spec [friend fixed, elaborated specifier left] default: cannot initialize a parameter of type 'struct DepFriend *' with an rvalue of type 'legacy::DepFriend *'
+CAUGHT(compile) hazard-10-friend-and-elaborated-spec [friend left] default: 'secret' is a private member of 'acme::Host'
+CAUGHT(compile) hazard-13-readonly-macro-body-refused [plain move] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) macro-pasted-refused [plain move] default: use of undeclared identifier 'dep_val'; did you mean 'legacy::dep_val'?
+CAUGHT(compile) new-root-already-used [moved(): helper() not ::-qualified] default: static assertion failed due to requirement 'acme::moved() == 3'
+CAUGHT(compile) new-root-already-used [resident(): shared_val() not ::-qualified] default: static assertion failed due to requirement 'acme::resident() == 111'
+CAUGHT(compile) new-root-already-used [clash moves (S5 off)] default: redefinition of 'clash'
+CAUGHT(compile) operator-builtin-greedy-refused [plain move] default: static assertion failed due to requirement 'acme::g() == 3'
+CAUGHT(compile) operator-hidden-by-nearer-namespace-refused [plain move] default: invalid operands to binary expression ('N::P' and 'N::P')
+UNNOTICED operator-r6b-u6-unknown-refused [plain move] 
+CAUGHT(compile) operator-r6b-unknown-ordinary-refused [operator<< moves, caller stays (M4 wrap)] default: reference to overloaded function could not be resolved; did you mean to call it?
+CAUGHT(compile) operator-r6c-conversion-kept [omit legacy:: in Mine(Dep)] default: unknown type name 'Dep'; did you mean 'legacy::Dep'?
+CAUGHT(compile) operator-r6c-coroutine [S4 not applied: operator co_await moves] default: no member named 'await_ready' in 'legacy::DepAwaitable'
+CAUGHT(compile) operator-r6c-defaulted-comparison [S4 not applied: operator== moves] default: object of type 'GW' cannot be compared because its 'operator==' is implicitly deleted
+CAUGHT(compile) operator-s4-stays-kept [S4 not applied: operator+ moves with caller] default: invalid operands to binary expression ('legacy::Dep' and 'legacy::Dep')
+CAUGHT(compile) operator-split-refused [move operator<<, caller stays (M4 wrap)] default: invalid operands to binary expression ('other::Stream' and 'int')
+UNNOTICED operator-udir-unknown-refused [plain move] 
+UNNOTICED operator-unknown-operand-refused [plain move, operand respelled] 
+CAUGHT(compile) planted-cpo [cpo_fn(d) left unqualified] default: static assertion failed due to requirement 'acme::g() == 1'
+CAUGHT(compile) planted-greedy-operator-template [plain move] default: static assertion failed due to requirement 'acme::sum() == 3'
+CAUGHT(compile) planted-hash-value-template [plain move] default: static assertion failed due to requirement 'g() == 1'
+CAUGHT(compile) planted-swap-template [plain move] default: static assertion failed due to requirement 'g() == 1'
+CAUGHT(compile) planted-to-string-template [plain move] default: static assertion failed due to requirement 'g() == 1'
+CAUGHT(compile) range-for-adl-begin-split-refused [plain move] default: invalid range expression of type 'acme::Range'; no viable 'begin' function available
+CAUGHT(compile) rangefor_begin [S4 not applied: begin/end move] default: invalid range expression of type 'legacy::DepRange'; no viable 'begin' function available
+CAUGHT(compile) readonly-template-adl-split-refused [hook and Mine both move] default: use of undeclared identifier 'hook'
+CAUGHT(compile) readonly-template-adl-split-refused [Mine moves, hook stays (wrap)] default: use of undeclared identifier 'hook'
+CAUGHT(referent) requalify-keep-vote-two-configurations [keep as silence: legacy::X in both configurations] [[(('own', 'ROOT::g', 'FunctionDecl', 'int ()'), 'DeclRefExpr', ('dep', 'dep/dep.h', 3, 15, 'X')), (('own', 'ROOT::g', 'FunctionDecl', 'int ()'), 'DeclRefExpr', ('own', 'ROOT::X', 'VarDecl', 'const int'))]]
+CAUGHT(compile) requalify-keep-vote-two-configurations [keep in both configurations (X unqualified)] default: use of undeclared identifier 'X'; did you mean 'legacy::X'?
+CAUGHT(compile) requalify-r1-readonly-template-adl-split-refused [rename block (Mine moves)] default: use of undeclared identifier 'hook'
+CAUGHT(compile) requalify-r1-readonly-user-refused [rename block, dep untouched] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) requalify-r10-root-shadowed [no leading ::] default: static assertion failed due to requirement 'acme::g() == 1'
+CAUGHT(compile) requalify-r11-arrival-owned [helper() kept] default: static assertion failed due to requirement 'acme::resident() == 1'
+CAUGHT(compile) requalify-r11-arrival-readonly-refused [move helper] default: static assertion failed due to requirement 'acme::dep_user() == 1'
+CAUGHT(compile) requalify-r12-crossing [edit the body (#define NS acme::)] default: no member named 'dep' in namespace 'acme'; did you mean 'legacy::dep'?
+CAUGHT(compile) requalify-r12-crossing-readonly-refused [plain move] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) requalify-r12-macro-no-edit [edit the body (#define NS acme::)] default: no member named 'dep' in namespace 'acme'; did you mean 'legacy::dep'?
+CAUGHT(compile) requalify-r2-local-scope-kept [qualify f()] default: static assertion failed due to requirement 'Leaf{}.via() == 4'
+UNNOTICED requalify-r2c-directive [pair anyway] 
+CAUGHT(compile) requalify-r5-captured [helper() kept] default: static assertion failed due to requirement 'acme::g() == 1'
+CAUGHT(compile) s4-assoc-namespace-not-side [S4 by same side: operator<< moves] default: invalid operands to binary expression ('Stream' and 'acme::sub::Mine')
+UNNOTICED s4-dependency-template [S4 not applied, call respelled] 
+CAUGHT(compile) s4-dependency-template [S4 not applied, call left legacy::] default: no member named 'hash_value' in namespace 'legacy'; did you mean 'acme::hash_value'?
+CAUGHT(compile) s4-no-root-parameter-moves [S4 pins operator<< (stays)] default: invalid operands to binary expression ('other::Stream' and 'int')
+UNNOTICED s4-pointer-parameter [S4 not applied, call respelled] 
+CAUGHT(compile) s4-pointer-parameter [S4 not applied, call left legacy::] default: no member named 'hash_value' in namespace 'legacy'; did you mean 'acme::hash_value'?
+UNNOTICED s4-template-argument [S4 not applied, call respelled] 
+CAUGHT(compile) s4-template-argument [S4 not applied, call left legacy::] default: no member named 'hash_value' in namespace 'legacy'; did you mean 'acme::hash_value'?
+CAUGHT(compile) s4-use-holds-callee [S4 (b) not applied] default: use of undeclared identifier 'hook'
+CAUGHT(compile) s4-use-holds-function-template [S4 (b) not applied] default: use of undeclared identifier 'hook'
+CAUGHT(compile) s5-class-by-name [Widget moves] default: redefinition of 'Widget'
+CAUGHT(compile) s5-function-against-object-pinned [f moves] default: redefinition of 'f' as different kind of symbol
+CAUGHT(compile) s5-function-template-same-key-pinned [pick moves] default: redefinition of 'pick'
+CAUGHT(compile) s5-hidden-friend-against-object-pins-class [C moves] default: redefinition of 'describe' as different kind of symbol
+CAUGHT(compile) s5-same-signature-pinned [compute moves] default: redefinition of 'compute'
+CAUGHT(compile) shape-s01-vector-targ-arrival [qualify acme::process(v) (s01 POST)] default: static assertion failed due to requirement 'call() == 1'
+CAUGHT(compile) shape-s05-externc-udl [directive kept] default: no namespace named 'literals' in namespace 'legacy'; did you mean 'acme::literals'?
+UNNOTICED shape-s07-default-arg [qualify pick] 
+CAUGHT(compile) shape-s09-macro-both [edit the body (#define QUAL(x) acme::x)] default: use of undeclared identifier 'acme'
+CAUGHT(compile) shape-s12-dep-operator-pattern [plain move] default: invalid operands to binary expression ('N::P' and 'N::P')
+CAUGHT(compile) two-view [respell legacy::sub::Dep to acme::sub::Dep] default: no member named 'Dep' in namespace 'acme::sub'
+CAUGHT(compile) two-view [Dep left unqualified in moved Mine] default: unknown type name 'Dep'
+CAUGHT(compile) two-view [dep_val(d.v) left unqualified in moved combine] default: use of undeclared identifier 'dep_val'; did you mean 'legacy::sub::dep_val'?
+CAUGHT(compile) two-view [b.cpp dep_val respelled acme::sub::dep_val] default: no member named 'dep_val' in namespace 'acme::sub'; did you mean 'legacy::sub::dep_val'?
+CAUGHT(compile) two-view [const Dep& left unqualified in combine] default: unknown type name 'Dep'
+CAUGHT(compile) udl-through-directive [directive kept] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) using-decl-captured-refused [split the using-declaration] default: static assertion failed due to requirement 'user::g() == 1'
+CAUGHT(compile) using-decl-class-scope [keep using] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) using-decl-respelled [keep] default: use of undeclared identifier 'legacy'
+CAUGHT(compile) using-decl-split [respell alone] default: no matching function for call to 'f'
+CAUGHT(compile) using-decl-split [keep] default: no matching function for call to 'f'
+CAUGHT(compile) using-decl-u2-other-side [helper() left unqualified] default: use of undeclared identifier 'helper'; did you mean 'ext::helper'?
+UNNOTICED using-decl-u2-same-side-kept [over-qualify ext::helper()] 
+CAUGHT(compile) using-decl-u2-same-side-kept [using-declaration left in legacy] default: use of undeclared identifier 'helper'; did you mean 'ext::helper'?
+CAUGHT(compile) using-decl-u2-same-side-kept [using-declaration respelled acme::helper] default: no member named 'helper' in namespace 'acme'; did you mean 'ext::helper'?
+WRONG-DONE

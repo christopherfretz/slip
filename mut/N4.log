@@ -1,0 +1,82 @@
+   Compiling xtask v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-178b/xtask)
+    Finished `test` profile [unoptimized] target(s) in 7.56s
+     Running tests/transform.rs (/build/slip-helper/target-rev-178b/debug/deps/transform-21419a539af49589)
+
+running 51 tests
+test s11_5_work_base ... ok
+test s6_2_post_errors ... ok
+test s6_2_parse_malformed ... ok
+test s6_2_require_case_insensitive ... ok
+test s6_2_parse_every_directive ... ok
+test s6_2_parse_defaults ... ok
+test s6_2_migrate_area_why_and_policy ... ok
+test s6_3_discovery ... ok
+test s6_3_normalisation ... ok
+test s6_3_output_structure ... ok
+test s6_3_directives_reach_the_command_lines ... ok
+test s6_3_missing_command_xfail ... ok
+test s6_3_permission_table ... ok
+test s11_5_work_directories_under_slip_test_root ... ok
+test s6_2_symlink_directive ... ok
+test s6_3_a_run_that_writes_nothing ... ok
+test s6_3_usage ... ok
+test s6_3_passing_test_and_its_command_lines ... ok
+test s6_3_usage_and_input ... ok
+test s6_3_work_directory ... ok
+test s6_3_write_without_permission ... ok
+test s6_3_each_difference_fails ... ok
+test s6_3_writes_outside_the_tree ... ok
+test s6_3_the_records_are_of_the_tree ... ok
+test s6_3_bless ... ok
+test s6_4_find_clang ... ok
+test s6_4_clang_tmp_isolated_and_crash_reported ... ok
+test s6_3_the_store_is_the_output ... ok
+test s6_3_the_command ... ok
+test s6_4_mutation_sample ... ok
+test s6_4_mutation_shapes ... ok
+test s6_4_back ... ok
+test s6_4_mutation_passes ... ok
+test s6_killed ... ok
+test s6_4_determinism ... ok
+test s6_4_clang ... ok
+test s6_4_mutation_single_edit ... ok
+test s6_4_mutation_runs_for_verified_results_only ... ok
+test s6_xfail ... ok
+test wp177_fr1_migrate_expect_bless_no_clang_and_stderr ... FAILED
+test s6_4_verify ... ok
+test wp178_fr2_variant_both_orders ... FAILED
+test s6_timeout_without_a_kill_program ... ok
+test wp178_fr2_variant_nesting_multifile_and_dirs ... ok
+test wp178_fr2_variant_macro_expansion ... ok
+test wp178_fr2_variant_template_instantiation ... ok
+test s6_4_clang_lint ... ok
+test wp178_fr2_variant_include_header_readonly_and_missing ... ok
+test wp178_fr2_variant_unnamed_and_inline_namespace ... ok
+test s6_timeout ... ok
+test s6_4_mutation_failures ... ok
+
+failures:
+
+---- wp177_fr1_migrate_expect_bless_no_clang_and_stderr stdout ----
+
+thread 'wp177_fr1_migrate_expect_bless_no_clang_and_stderr' (15899) panicked at xtask/tests/transform.rs:4175:5:
+assertion `left == right` failed
+  left: Fail("stderr: expected line `policy: stay legacy::missing names no entity` not found in stderr")
+ right: Pass
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp178_fr2_variant_both_orders stdout ----
+
+thread 'wp178_fr2_variant_both_orders' (15951) panicked at xtask/tests/transform.rs:4962:9:
+assertion `left == right` failed
+  left: Fail("stderr: expected line `second input error` not found in stderr")
+ right: Pass
+
+
+failures:
+    wp177_fr1_migrate_expect_bless_no_clang_and_stderr
+    wp178_fr2_variant_both_orders
+
+test result: FAILED. 49 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+
+error: test failed, to rerun pass `-p xtask --test transform`

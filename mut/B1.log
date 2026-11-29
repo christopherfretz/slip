@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized] target(s) in 0.49s
+     Running tests/transform.rs (/build/slip-helper/target-rev-178b/debug/deps/transform-21419a539af49589)
+
+running 1 test
+
+thread 's6_4_clang_lint' (86250) panicked at xtask/tests/transform.rs:3878:9:
+s6_4_clang_lint: required by SLIP_REQUIRE_ALL=1 but cannot run: no clang++ ($SLIP_CLANG, clang++-19, or clang++)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test s6_4_clang_lint ... FAILED
+
+failures:
+
+failures:
+    s6_4_clang_lint
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p xtask --test transform`

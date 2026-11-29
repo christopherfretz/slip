@@ -1,0 +1,1042 @@
+################ adl-hidden-friend-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct C {
+4:  int v;
+5:  friend constexpr int describe(C c) { return c.v; }
+6:};
+7:namespace sub {
+8:constexpr int g() { return describe(C{4}); }
+9:}
+10:}
+11:static_assert(legacy::sub::g() == 4);
+== dep/dep.h
+2:namespace acme {
+3:namespace sub {
+4:struct DescribeObj {
+5:  template <class T>
+6:  constexpr int operator()(T) const {
+7:    return 99;
+8:  }
+9:};
+10:inline constexpr DescribeObj describe{};
+11:}
+12:}
+-- expect: refuse(adl_only) a.cpp:8:28 pin legacy::sub::g()
+################ adl-greedy-in-home-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct T {};
+4:constexpr int process(const lib::Vec<T> &) { return 1; }
+5:}
+6:constexpr int call() {
+7:  lib::Vec<legacy::T> v{};
+8:  return process(v);
+9:}
+10:static_assert(call() == 1);
+== dep/dep.h
+2:namespace lib {
+3:template <class T>
+4:struct Vec {};
+5:}
+6:namespace acme {
+7:template <class C>
+8:constexpr int process(C &) {
+9:  return 2;
+10:}
+11:}
+-- expect: refuse(adl_captured) a.cpp:8:10 pin legacy::process(const lib::Vec<legacy::T> &)
+################ dependent-adl-at-instantiation-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R6;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:template <class T>
+4:constexpr int call(T x) {
+5:  return helper(x);
+6:}
+7:}
+8:static_assert(legacy::call(legacy::Dep{1}) == 1);
+9:static_assert(legacy::call(ext::Ext{2}) == 12);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:constexpr int helper(Dep d) { return d.v; }
+7:}
+8:namespace ext {
+9:struct Ext {
+10:  int v;
+11:};
+12:constexpr int helper(Ext e) { return e.v + 10; }
+13:}
+-- expect: refuse(dependent_adl) a.cpp:5:10 pin legacy::call
+################ dependent-adl-at-instantiation-interim-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:template <class T>
+4:constexpr int call(T x) {
+5:  return helper(x);
+6:}
+7:}
+8:static_assert(legacy::call(legacy::Dep{1}) == 1);
+9:static_assert(legacy::call(ext::Ext{2}) == 12);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:constexpr int helper(Dep d) { return d.v; }
+7:}
+8:namespace ext {
+9:struct Ext {
+10:  int v;
+11:};
+12:constexpr int helper(Ext e) { return e.v + 10; }
+13:}
+-- expect: refuse(dependent) a.cpp:5:10 pin legacy::call
+################ dependent-split-context-moves-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R6;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:constexpr int helper(Mine m) { return m.v + 1; }
+7:}
+8:namespace legacy {
+9:template <class T>
+10:constexpr int call(T x) {
+11:  return helper(x);
+12:}
+13:}
+14:static_assert(legacy::call(legacy::Dep{2}) == 2);
+15:static_assert(legacy::call(legacy::Mine{2}) == 3);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:constexpr int helper(Dep d) { return d.v; }
+7:}
+-- expect: refuse(dependent_split) a.cpp:11:10 pin legacy::helper(legacy::Mine)
+################ binding-get-split-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Pair {
+4:  int x;
+5:  int y;
+6:};
+7:}
+8:namespace std {
+9:template <>
+10:struct tuple_size<legacy::Pair> {
+11:  static constexpr size_t value = 2;
+12:};
+13:template <size_t I>
+14:struct tuple_element<I, legacy::Pair> {
+15:  using type = int;
+16:};
+17:}
+18:constexpr int sum() {
+19:  legacy::Pair p{2, 3};
+20:  auto [a, b] = p;
+21:  return a + b;
+22:}
+23:static_assert(sum() == 5);
+== dep/dep.h
+2:namespace std {
+3:using size_t = decltype(sizeof(0));
+4:template <class T>
+5:struct tuple_size;
+6:template <size_t I, class T>
+7:struct tuple_element;
+8:}
+9:namespace legacy {
+10:template <std::size_t I, class T>
+11:constexpr int get(const T &p) {
+12:  if constexpr (I == 0) {
+13:    return p.x;
+14:  } else {
+15:    return p.y;
+16:  }
+17:}
+18:}
+-- expect: refuse(implicit_split) a.cpp:20:3 pin legacy::Pair
+################ dependent-split-context-moves-interim-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:constexpr int helper(Mine m) { return m.v + 1; }
+7:}
+8:namespace legacy {
+9:template <class T>
+10:constexpr int call(T x) {
+11:  return helper(x);
+12:}
+13:}
+14:static_assert(legacy::call(legacy::Dep{2}) == 2);
+15:static_assert(legacy::call(legacy::Mine{2}) == 3);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:constexpr int helper(Dep d) { return d.v; }
+7:}
+-- expect: refuse(dependent) a.cpp:11:10 pin legacy::helper(legacy::Mine), legacy::call
+################ dependent-found-set-stays-interim-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:template <class T>
+7:constexpr int call(T x) {
+8:  return helper(x);
+9:}
+10:}
+11:static_assert(legacy::call(legacy::Mine{5}) == 5);
+== dep/dep.h
+2:namespace legacy {
+3:template <class T>
+4:constexpr int helper(T x) {
+5:  return x.v;
+6:}
+7:}
+-- expect: refuse(dependent) a.cpp:8:10 pin legacy::call
+################ friend-first-declaration-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R4;
+== box.h
+2:namespace legacy {
+3:class Box {
+4:  static constexpr int secret = 4;
+5:  friend constexpr int probe(int);
+6:public:
+7:  static constexpr int v = 1;
+8:};
+9:}
+== dep/dep.h
+2:namespace legacy {
+3:constexpr int probe(int x);
+4:}
+== obs1.cpp
+1:#include "box.h"
+2:static_assert(legacy::Box::v == 1);
+== obs2.cpp
+1:#include "dep/dep.h"
+2:#include "box.h"
+3:namespace legacy {
+4:constexpr int probe(int x) { return Box::secret + x; }
+5:}
+6:static_assert(legacy::probe(0) == 4);
+-- expect: refuse(friend_first_declaration) box.h:5:3 pin legacy::Box
+################ dependent-split-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-R6;
+-- policy:
+stay legacy::call
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:constexpr int helper(Mine m) { return m.v + 1; }
+7:}
+8:namespace legacy {
+9:template <class T>
+10:constexpr int call(T x) {
+11:  return helper(x);
+12:}
+13:}
+14:static_assert(legacy::call(legacy::Dep{2}) == 2);
+15:static_assert(legacy::call(legacy::Mine{2}) == 3);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:constexpr int helper(Dep d) { return d.v; }
+7:}
+-- expect: refuse(dependent_split) a.cpp:11:10 pin legacy::helper(legacy::Mine)
+################ dependent-uninstantiated-witness-interim-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:template <class T>
+4:constexpr int call(T x) {
+5:  return helper(x);
+6:}
+7:}
+== dep/dep.h
+2:namespace legacy {
+3:template <class T>
+4:constexpr int helper(T x) {
+5:  return x.v;
+6:}
+7:}
+-- expect: refuse(dependent) a.cpp:5:10 pin legacy::call
+################ hazard-05-adl-operator-split
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Val {
+4:  int v;
+5:};
+6:}
+7:static_assert(legacy::Val{3} == legacy::Val{3});
+== dep/dep.h
+2:namespace legacy {
+3:template <class T>
+4:constexpr bool operator==(const T &a, const T &b) {
+5:  return a.v == b.v;
+6:}
+7:}
+-- expect: refuse(operator_split) a.cpp:7:30 pin legacy::Val
+################ macro-pasted-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R5;
+== a.cpp
+1:#include "dep/dep.h"
+2:#define PASTE(A, B) A##B
+3:namespace legacy {
+4:constexpr int g() { return PASTE(dep, _val); }
+5:}
+6:static_assert(legacy::g() == 7);
+== dep/dep.h
+2:namespace legacy {
+3:constexpr int dep_val = 7;
+4:}
+-- expect: refuse(pasted) a.cpp:4:28 pin legacy::g()
+################ hazard-13-readonly-macro-body-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R5;
+== a.cpp
+1:namespace legacy {
+2:constexpr int mine = 5;
+3:}
+4:#include "dep/macro.h"
+5:constexpr int g() { return USE_MINE(); }
+6:static_assert(g() == 5);
+== dep/macro.h
+2:#define USE_MINE() legacy::mine
+-- expect: refuse(macro_body) a.cpp:5:28 pin legacy::mine
+################ move-inline-mismatch-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-M1b;
+== a.cpp
+1:#include "dep/acme_inline.h"
+2:namespace legacy {
+3:namespace v1 {
+4:struct S {
+5:  static constexpr int v = 1;
+6:};
+7:}
+8:}
+9:static_assert(legacy::v1::S::v == 1);
+== dep/acme_inline.h
+2:namespace acme {
+3:inline namespace v1 {
+4:struct Other {};
+5:}
+6:}
+-- expect: refuse(inline_mismatch) a.cpp:3:1 pin legacy::v1::S
+################ move-braces-from-macro-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-M1a;
+== a.cpp
+1:#include "dep/ns.h"
+2:DEP_BEGIN_NS
+3:constexpr int mover() { return 1; }
+4:DEP_END_NS
+5:static_assert(legacy::mover() == 1);
+== dep/ns.h
+2:#define DEP_BEGIN_NS namespace legacy {
+3:#define DEP_END_NS }
+-- expect: refuse(macro_body) a.cpp:2:1 pin legacy::mover()
+################ move-linkage-block-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-M1b;
+-- policy:
+stay legacy::c_stayer()
+== a.cpp
+1:namespace legacy {
+2:extern "C" {
+3:int c_stayer() { return 1; }
+4:int c_mover() { return 2; }
+5:}
+6:int outside_mover() { return 3; }
+7:}
+-- expect: refuse(linkage_block) a.cpp:2:1 pin legacy::c_mover()
+################ move-conditional-split-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-M1b;
+-- policy:
+stay legacy::s()
+== a.cpp
+1:#define FLAG 1
+2:namespace legacy {
+3:constexpr int m1() { return 0; }
+4:constexpr int s() {
+5:#if FLAG
+6:  return 1;
+7:}
+8:#else
+9:  return 2;
+10:}
+11:#endif
+12:constexpr int m2() { return 3; }
+13:}
+14:static_assert(legacy::m1() == 0);
+15:static_assert(legacy::s() == 1);
+16:static_assert(legacy::m2() == 3);
+-- expect: refuse(conditional_split) a.cpp:4:1 pin legacy::m1(), legacy::m2()
+################ move-inline-reopening-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-M1b;
+== a.cpp
+1:#include "dep/inline_ns.h"
+2:namespace legacy {
+3:namespace v1 {
+4:constexpr int mover() { return 2; }
+5:}
+6:}
+7:static_assert(legacy::mover() == 2);
+== dep/inline_ns.h
+2:namespace legacy {
+3:inline namespace v1 {
+4:constexpr int dep_val() { return 1; }
+5:}
+6:}
+-- expect: refuse(inline_reopening) a.cpp:3:1 pin legacy::v1::mover()
+################ move-include-split-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-M1b;
+-- policy:
+stay legacy::inc_stayer
+== a.cpp
+1:namespace legacy {
+2:#include "mixed.inc"
+3:}
+4:static_assert(legacy::inc_stayer == 1);
+5:static_assert(legacy::inc_mover == 2);
+== mixed.inc
+1:constexpr int inc_stayer = 1;
+2:constexpr int inc_mover = 2;
+-- expect: refuse(include_split) a.cpp:2:1 pin legacy::inc_mover
+################ move-mixed-declaration-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-M1b;
+-- policy:
+stay legacy::stayer
+== a.cpp
+1:namespace legacy {
+2:constexpr int stayer = 1, mover = 2;
+3:}
+4:static_assert(legacy::stayer == 1);
+5:static_assert(legacy::mover == 2);
+-- expect: refuse(mixed_declaration) a.cpp:2:1 pin legacy::mover
+################ move-mixed-expansion-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-M1b;
+-- policy:
+stay legacy::stayer()
+== a.cpp
+1:#define DEFINE_BOTH(S, M) constexpr int S() { return 1; } constexpr int M() { return 2; }
+2:namespace legacy {
+3:DEFINE_BOTH(stayer, mover)
+4:}
+5:static_assert(legacy::stayer() == 1);
+6:static_assert(legacy::mover() == 2);
+-- expect: refuse(mixed_expansion) a.cpp:3:1 pin legacy::mover()
+################ operator-hidden-by-nearer-namespace-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:template <class T>
+4:constexpr bool same(T a, T b) {
+5:  return a == b;
+6:}
+7:}
+8:static_assert(legacy::same(N::P{1}, N::P{1}));
+== dep/dep.h
+2:namespace N {
+3:struct P {
+4:  int v;
+5:};
+6:}
+7:constexpr bool operator==(N::P a, N::P b) { return a.v == b.v; }
+8:namespace acme {
+9:struct Q {};
+10:constexpr bool operator==(Q, Q) { return true; }
+11:}
+-- expect: refuse(operator_split) a.cpp:5:12 pin legacy::same
+################ operator-split-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-R2;
+-- policy:
+stay legacy::caller()
+== a.cpp
+1:namespace other {
+2:struct Stream {
+3:  int n;
+4:};
+5:}
+6:namespace legacy {
+7:constexpr int operator<<(other::Stream s, int x) { return s.n + x; }
+8:constexpr int caller() { return other::Stream{1} << 2; }
+9:}
+10:static_assert(legacy::caller() == 3);
+-- expect: refuse(operator_split) a.cpp:8:50 pin legacy::operator<<(other::Stream, int)
+################ operator-unknown-operand-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:namespace other {
+2:struct Out {
+3:  int n;
+4:};
+5:}
+6:namespace legacy {
+7:struct Tag {
+8:  int v;
+9:};
+10:constexpr int manip(Tag t) { return t.v; }
+11:constexpr int manip(Tag t, int k) { return t.v + k; }
+12:constexpr int operator<<(other::Out o, int (*fn)(Tag)) {
+13:  return o.n + fn(Tag{2});
+14:}
+15:}
+16:constexpr int g() { return other::Out{1} << legacy::manip; }
+17:static_assert(g() == 3);
+-- expect: refuse(operator_unknown) a.cpp:16:42 pin none
+################ operator-r6b-unknown-ordinary-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-R2;
+-- policy:
+stay legacy::caller()
+== a.cpp
+1:namespace other {
+2:struct Out {
+3:  int n;
+4:};
+5:constexpr int manip(int x) { return x + 1; }
+6:constexpr int manip(long x) { return static_cast<int>(x) + 2; }
+7:}
+8:namespace legacy {
+9:constexpr int operator<<(other::Out o, int (*fn)(int)) {
+10:  return o.n + fn(2);
+11:}
+12:constexpr int caller() {
+13:  return other::Out{1} << other::manip;
+14:}
+15:}
+16:static_assert(legacy::caller() == 4);
+-- expect: refuse(operator_unknown) a.cpp:13:24 pin legacy::operator<<(other::Out, int (*)(int))
+################ operator-udir-unknown-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:namespace other {
+2:struct P {
+3:  int v;
+4:};
+5:}
+6:namespace legacy {
+7:namespace ops {
+8:constexpr bool operator==(other::P a, other::P b) { return a.v == b.v; }
+9:}
+10:using namespace ops;
+11:struct Box {
+12:  int k;
+13:  constexpr bool operator==(const Box &o) const { return k == o.k; }
+14:  constexpr bool check(other::P a, other::P b) const { return a == b; }
+15:};
+16:}
+17:static_assert(legacy::Box{1}.check(other::P{3}, other::P{3}));
+18:static_assert(legacy::Box{1} == legacy::Box{1});
+-- expect: refuse(operator_unknown) a.cpp:14:65 pin none
+################ range-for-adl-begin-split-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Range {
+4:  int data[2];
+5:};
+6:}
+7:constexpr int sum() {
+8:  legacy::Range r{{1, 2}};
+9:  int s = 0;
+10:  for (int x : r) {
+11:    s += x;
+12:  }
+13:  return s;
+14:}
+15:static_assert(sum() == 3);
+== dep/dep.h
+2:namespace legacy {
+3:template <class T>
+4:constexpr const int *begin(const T &x) {
+5:  return x.data;
+6:}
+7:template <class T>
+8:constexpr const int *end(const T &x) {
+9:  return x.data + 2;
+10:}
+11:}
+-- expect: refuse(implicit_split) a.cpp:10:3 pin legacy::Range
+################ readonly-template-adl-split-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:template <class T>
+7:constexpr int hook(const T &x) {
+8:  return x.v + 1;
+9:}
+10:}
+11:static_assert(dep::call(legacy::Dep{6}) == 7);
+12:static_assert(dep::call(legacy::Mine{8}) == 9);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:}
+7:namespace dep {
+8:template <class T>
+9:constexpr int call(const T &x) {
+10:  return hook(x);
+11:}
+12:}
+-- expect: refuse(not_owned) dep/dep.h:10:10 pin legacy::Mine
+################ requalify-r1-readonly-template-adl-split-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:}
+7:static_assert(dep::call(legacy::Mine{7}) == 7);
+== dep/dep.h
+2:namespace legacy {
+3:template <class T>
+4:constexpr int hook(const T &x) {
+5:  return x.v;
+6:}
+7:}
+8:namespace dep {
+9:template <class T>
+10:constexpr int call(const T &x) {
+11:  return hook(x);
+12:}
+13:}
+-- expect: refuse(not_owned) dep/dep.h:11:10 pin legacy::Mine
+################ planted-to-string-template
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/planted.h"
+2:namespace legacy {
+3:struct Item {
+4:  int v;
+5:};
+6:constexpr int to_string(const Item &x) { return x.v; }
+7:}
+8:constexpr int g() {
+9:  legacy::Item x{1};
+10:  return to_string(x);
+11:}
+12:static_assert(g() == 1);
+== dep/planted.h
+2:namespace acme {
+3:template <class T>
+4:constexpr int to_string(T &) {
+5:  return 2;
+6:}
+7:}
+-- expect: refuse(adl_captured) a.cpp:10:10 pin legacy::to_string(const legacy::Item &)
+################ planted-swap-template
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/planted.h"
+2:namespace legacy {
+3:struct Base {
+4:  int v;
+5:};
+6:struct Derived : Base {};
+7:constexpr int swap(Base &a, Base &b) {
+8:  int t = a.v;
+9:  a.v = b.v;
+10:  b.v = t;
+11:  return 1;
+12:}
+13:}
+14:constexpr int g() {
+15:  legacy::Derived a{{1}};
+16:  legacy::Derived b{{2}};
+17:  return swap(a, b);
+18:}
+19:static_assert(g() == 1);
+== dep/planted.h
+2:namespace acme {
+3:template <class T>
+4:constexpr int swap(T &, T &) {
+5:  return 2;
+6:}
+7:}
+-- expect: refuse(adl_captured) a.cpp:17:10 pin legacy::swap(legacy::Base &, legacy::Base &)
+################ planted-hash-value-template
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/planted.h"
+2:namespace legacy {
+3:struct Key {
+4:  int v;
+5:};
+6:constexpr int hash_value(const Key &k) { return k.v; }
+7:}
+8:constexpr int g() {
+9:  legacy::Key k{1};
+10:  return hash_value(k);
+11:}
+12:static_assert(g() == 1);
+== dep/planted.h
+2:namespace acme {
+3:template <class T>
+4:constexpr int hash_value(T &) {
+5:  return 2;
+6:}
+7:}
+-- expect: refuse(adl_captured) a.cpp:10:10 pin legacy::hash_value(const legacy::Key &)
+################ requalify-keep-vote-two-configurations
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+-- cdb:
+kiln -std=c++20 -DLOCAL_X -I@ROOT@ -I@ROOT@/dep -c @ROOT@/a.cpp
+kiln -std=c++20 -I@ROOT@ -I@ROOT@/dep -c @ROOT@/a.cpp
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:constexpr int g() {
+4:#ifdef LOCAL_X
+5:  constexpr int X = 1;
+6:#endif
+7:  return X;
+8:}
+9:}
+10:static_assert(legacy::g() == 1);
+== dep/dep.h
+2:namespace legacy {
+3:constexpr int X = 1;
+4:}
+-- expect: refuse(contested) a.cpp:7:10 pin none
+################ requalify-r1-readonly-user-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:namespace legacy {
+2:constexpr int mine = 7;
+3:}
+4:#include "dep/user.h"
+5:static_assert(ro_use() == 7);
+== dep/user.h
+2:constexpr int ro_use() { return legacy::mine; }
+-- expect: refuse(not_owned) dep/user.h:2:33 pin legacy::mine
+################ operator-builtin-greedy-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:enum Bits { R = 1, W = 2 };
+4:constexpr int g() { return R | W; }
+5:}
+6:static_assert(legacy::g() == 3);
+== dep/dep.h
+2:namespace acme {
+3:template <class E>
+4:constexpr int operator|(E, E) {
+5:  return 11;
+6:}
+7:}
+-- expect: refuse(operator_captured) a.cpp:4:30 pin legacy::Bits, legacy::g()
+################ requalify-r12-crossing
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:#include "dep/dep.h"
+2:#define NS legacy::
+3:namespace legacy {
+4:constexpr int mine = 1;
+5:}
+6:constexpr int g() { return NS mine + NS dep; }
+7:static_assert(g() == 3);
+== dep/dep.h
+2:namespace legacy {
+3:constexpr int dep = 2;
+4:}
+-- expect: refuse(crossing) a.cpp:6:28 pin legacy::mine
+################ requalify-r12-crossing-readonly-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1a;
+== a.cpp
+1:namespace legacy {
+2:constexpr int mine = 4;
+3:}
+4:#include "dep/ro.h"
+5:static_assert(ro_use() == 4);
+== dep/ro.h
+2:#include "qual.h"
+3:constexpr int ro_use() { return QUAL(mine); }
+== qual.h
+2:#define QUAL(x) legacy::x
+-- expect: refuse(not_owned) dep/ro.h:3:33 pin legacy::mine
+################ requalify-r11-arrival-readonly-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R1b;
+== a.cpp
+1:constexpr int helper() { return 1; }
+2:namespace legacy {
+3:constexpr int helper() { return 2; }
+4:}
+5:#include "dep/acme_user.h"
+6:static_assert(acme::dep_user() == 1);
+== dep/acme_user.h
+2:namespace acme {
+3:constexpr int dep_user() { return helper(); }
+4:}
+-- expect: refuse(not_owned) dep/acme_user.h:3:35 pin legacy::helper()
+################ shape-r6b_builtin_enum
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/acme_op.h"
+2:namespace legacy {
+3:enum Bits { r = 1, w = 2 };
+4:constexpr int g() { return r | w; }
+5:}
+6:using legacy::g;
+7:static_assert(g() == 3);
+== dep/acme_op.h
+2:namespace acme {
+3:template <class E>
+4:constexpr E operator|(E a, E b) {
+5:  return E(int(a) | int(b) | 8);
+6:}
+7:}
+-- expect: refuse(operator_captured) a.cpp:4:30 pin legacy::Bits, legacy::g()
+################ shape-s01-vector-targ-arrival
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct T {};
+4:constexpr int process(const lib::vector<T> &) { return 1; }
+5:}
+6:constexpr int call() {
+7:  lib::vector<legacy::T> v{};
+8:  return process(v);
+9:}
+10:static_assert(call() == 1);
+== dep/dep.h
+2:namespace lib {
+3:template <class T>
+4:struct vector {};
+5:}
+6:namespace acme {
+7:template <class C>
+8:constexpr int process(C &) {
+9:  return 2;
+10:}
+11:}
+-- expect: refuse(adl_captured) a.cpp:8:10 pin legacy::process(const lib::vector<legacy::T> &)
+################ shape-inline_ns
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-M1b;
+== a.cpp
+1:#include "dep/acme_v1.h"
+2:namespace legacy {
+3:inline namespace v1 {
+4:struct S {};
+5:}
+6:}
+== dep/acme_v1.h
+2:namespace acme {
+3:namespace v1 {
+4:struct Other {};
+5:}
+6:}
+-- expect: refuse(inline_mismatch) a.cpp:3:1 pin legacy::v1::S
+################ shape-s09-macro-both
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R5;
+== a.cpp
+1:#include "qual.h"
+2:#include "dep/dep.h"
+3:namespace legacy {
+4:constexpr int mine = 2;
+5:}
+6:constexpr int owned_user() { return QUAL(mine); }
+7:static_assert(ro_user() + owned_user() == 3);
+== dep/dep.h
+2:#include "qual.h"
+3:namespace legacy {
+4:constexpr int dep = 1;
+5:}
+6:constexpr int ro_user() { return QUAL(dep); }
+== qual.h
+2:#define QUAL(x) legacy::x
+-- expect: refuse(crossing) a.cpp:6:37 pin legacy::mine
+################ shape-s12-dep-operator-pattern
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:template <class T>
+4:constexpr bool same(T a, T b) {
+5:  return a == b;
+6:}
+7:}
+8:static_assert(legacy::same(N::P{1}, N::P{1}));
+== dep/dep.h
+2:namespace N {
+3:struct P {
+4:  int v;
+5:};
+6:}
+7:constexpr bool operator==(N::P a, N::P b) { return a.v == b.v; }
+8:namespace acme {
+9:struct Q {};
+10:constexpr bool operator==(Q, Q) { return true; }
+11:}
+-- expect: refuse(operator_split) a.cpp:5:12 pin legacy::same
+################ using-decl-captured-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R4;
+== a.cpp
+1:#include "dep/dep.h"
+2:struct C {
+3:  constexpr operator legacy::A() const { return {}; }
+4:};
+5:namespace legacy {
+6:struct B {};
+7:constexpr int f(B) { return 2; }
+8:}
+9:namespace user {
+10:using legacy::f;
+11:constexpr int g() { return f(C{}); }
+12:}
+13:static_assert(user::g() == 1);
+== dep/dep.h
+2:namespace legacy {
+3:struct A {};
+4:constexpr int f(A) { return 1; }
+5:}
+6:namespace acme {
+7:template <class T>
+8:constexpr int f(T) {
+9:  return 3;
+10:}
+11:}
+-- expect: refuse(using_captured) a.cpp:10:1 pin legacy::f(legacy::B)
+################ dependent-split-interim-refused
+run: migrate --from legacy --to acme;state: refused;policy: policy.txt;xfail: needs M4-R1a;
+-- policy:
+stay legacy::call
+== a.cpp
+1:#include "dep/dep.h"
+2:namespace legacy {
+3:struct Mine {
+4:  int v;
+5:};
+6:constexpr int helper(Mine m) { return m.v + 1; }
+7:}
+8:namespace legacy {
+9:template <class T>
+10:constexpr int call(T x) {
+11:  return helper(x);
+12:}
+13:}
+14:static_assert(legacy::call(legacy::Dep{2}) == 2);
+15:static_assert(legacy::call(legacy::Mine{2}) == 3);
+== dep/dep.h
+2:namespace legacy {
+3:struct Dep {
+4:  int v;
+5:};
+6:constexpr int helper(Dep d) { return d.v; }
+7:}
+-- expect: refuse(dependent) a.cpp:11:10 pin legacy::helper(legacy::Mine)
+################ planted-greedy-operator-template
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:#include "dep/planted.h"
+2:namespace legacy {
+3:enum Mode { A = 1, B = 2 };
+4:constexpr int sum() { return A + B; }
+5:}
+6:static_assert(legacy::sum() == 3);
+== dep/planted.h
+2:namespace acme {
+3:template <class T>
+4:constexpr int operator+(const T &, const T &) {
+5:  return 99;
+6:}
+7:}
+-- expect: refuse(operator_captured) a.cpp:4:32 pin legacy::Mode, legacy::sum()
+################ operator-r6b-u6-unknown-refused
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R2;
+== a.cpp
+1:namespace other {
+2:template <class T>
+3:struct Wrap {
+4:  int v;
+5:};
+6:template <int N, class T>
+7:struct Deep {
+8:  using type = typename Deep<N - 1, Wrap<T>>::type;
+9:};
+10:template <class T>
+11:struct Deep<0, T> {
+12:  using type = T;
+13:};
+14:}
+15:namespace legacy {
+16:struct Tag {};
+17:constexpr int operator+(other::Deep<66, Tag>::type a, int b) { return a.v + b; }
+18:}
+19:constexpr int g() {
+20:  other::Deep<66, legacy::Tag>::type x{2};
+21:  return x + 3;
+22:}
+23:static_assert(g() == 5);
+-- expect: refuse(operator_unknown) a.cpp:21:12 pin none
+################ shape-s03-using-split
+run: migrate --from legacy --to acme;state: refused;xfail: needs M4-R4;
+== a.cpp
+1:#include "dep/dep.h"
+2:struct C {
+3:  constexpr operator legacy::A() const { return {}; }
+4:};
+5:namespace legacy {
+6:struct B {};
+7:constexpr int f(B) { return 2; }
+8:}
+9:namespace user {
+10:using legacy::f;
+11:constexpr int g() { return f(C{}); }
+12:}
+13:static_assert(user::g() == 1);
+== dep/dep.h
+2:namespace legacy {
+3:struct A {};
+4:constexpr int f(A) { return 1; }
+5:}
+6:namespace acme {
+7:template <class T>
+8:constexpr int f(T) {
+9:  return 3;
+10:}
+11:}
+-- expect: refuse(using_captured) a.cpp:10:1 pin legacy::f(legacy::B)

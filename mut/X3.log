@@ -1,0 +1,10 @@
+   Compiling xtask v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-178b/xtask)
+    Finished `test` profile [unoptimized] target(s) in 2.76s
+     Running tests/transform.rs (/build/slip-helper/target-rev-178b/debug/deps/transform-21419a539af49589)
+
+running 1 test
+SKIP s6_4_clang_lint: no clang++ ($SLIP_CLANG, clang++-19, or clang++)
+test s6_4_clang_lint ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.72s
+
