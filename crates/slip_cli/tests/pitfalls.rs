@@ -2114,23 +2114,23 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Writes an executable shell script via temp-file -> close -> chmod -> atomic
-/// rename, then probes once with `--probe` retrying `ETXTBSY` (os error 26) so
-/// a concurrent fork in another test thread cannot leave the inode busy.
+/// Writes an executable shell script and probes once with `--probe`,
+/// retrying `ETXTBSY` (os error 26) for up to 2 s to wait out any sibling
+/// thread's forked child that transiently inherited the write descriptor
+/// before `exec`. Once one probe succeeds, no writer can return because our
+/// descriptor is closed and opened `O_CLOEXEC`.
 fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
 
     const ETXTBSY: i32 = 26;
-    let tmp = dir.join(format!(".{name}.tmp"));
     let final_path = dir.join(name);
     {
-        let mut f = std::fs::File::create(&tmp).unwrap();
+        let mut f = std::fs::File::create(&final_path).unwrap();
         f.write_all(b"#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n").unwrap();
         f.write_all(body.as_bytes()).unwrap();
     }
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::rename(&tmp, &final_path).unwrap();
+    std::fs::set_permissions(&final_path, std::fs::Permissions::from_mode(0o755)).unwrap();
     for _ in 0..200 {
         match Command::new(&final_path).arg("--probe").status() {
             Err(e) if e.raw_os_error() == Some(ETXTBSY) => {

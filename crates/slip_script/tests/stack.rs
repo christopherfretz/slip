@@ -190,10 +190,11 @@ fn s2_5_rule5_a_trip_in_a_run_is_a_host_failure_and_retires() {
     assert!(retired);
 }
 
-// H1 b: a trip while compiling the transform (here `<slip/meta.h>` itself
-// under a 1 MiB guard equal to `RED_ZONE`, which trips during load under both
-// `opt-level = 0` and optimised Kiln profiles; `docs/wp/WP-206.md` STOP #2) is
-// the host's limit, `host-failure`, not `transform-compile`.
+// H1 b: a trip while compiling the transform is classified as the host's
+// limit (`host-failure`), not `transform-compile`. The 1 MiB guard equals
+// `RED_ZONE`, so the first stack-guard check during load trips regardless
+// of input under both `opt-level = 0` and optimised Kiln profiles
+// (`docs/wp/WP-206.md` STOP #2).
 #[test]
 fn s12_a_trip_at_load_is_the_hosts_limit() {
     let f = file("load_trip", &common::with_meta("consteval void transform() {}"));

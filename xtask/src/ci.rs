@@ -29,6 +29,8 @@
 
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
+use slip_exec::jobserver;
+use slip_exec::signals;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -201,13 +203,13 @@ fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> Step
             &[&["clippy"][..], &clippy_tail].concat(),
             out,
         )),
-        "test" => run_test_step(root, cargo, &[], out),
+        "test" => run_test_step("test", root, cargo, &[], out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
             if !cargo_ok(cargo, root, &clippy, out) {
                 return StepOutcome::failed();
             }
-            run_test_step(root, cargo, &kiln_packages, out)
+            run_test_step("kiln", root, cargo, KILN_CRATES, out)
         }
         // spec/harness.md §2: `cargo xtask transform` over the tests of
         // `tests/transform/`, and today's line while there are none.
@@ -230,25 +232,39 @@ fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> Step
 }
 
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
-/// runs the collected executables concurrently, writes `<target>/slip-ci-times.json`,
-/// and runs doc tests via `cargo test --doc`.
+/// verifies them against `cargo metadata`, runs the collected executables
+/// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
+/// `cargo test --doc`.
 fn run_test_step(
+    step_name: &str,
     root: &Path,
     cargo: &OsStr,
-    pkg_args: &[&str],
+    selected_packages: &[&str],
     out: &mut dyn Write,
 ) -> StepOutcome {
+    let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
     let build_args =
-        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], pkg_args].concat();
+        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &pkg_args].concat();
     let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, out) else {
         return StepOutcome::failed();
     };
 
-    let parsed = test_runner::parse_cargo_messages(&json_stdout);
-    let meta = if parsed.tests.is_empty() {
-        WorkspaceMeta::default()
-    } else {
-        query_metadata(cargo, root).unwrap_or_default()
+    let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return StepOutcome::failed();
+        }
+    };
+
+    let meta = match query_metadata(cargo, root) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return StepOutcome::failed();
+        }
     };
 
     let target_dir = meta
@@ -260,15 +276,47 @@ fn run_test_step(
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
-    let mut specs =
-        test_runner::build_specs(&parsed, &meta, cargo, root, &target_dir, &PAIR_TEST_VARS);
+    let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root, &PAIR_TEST_VARS);
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
 
-    let makeflags = std::env::var("MAKEFLAGS").ok();
-    let (pool, max_parallel) = test_runner::resolve_pool(makeflags.as_deref());
-    let runner = test_runner::resolve_runner(&|name| std::env::var_os(name));
-    let summary = test_runner::run_binaries(specs, &pool, max_parallel, runner.as_deref(), out);
+    let expected = match test_runner::verify_specs_match_metadata(&specs, &meta, selected_packages)
+    {
+        Ok(exp) => exp,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return StepOutcome::failed();
+        }
+    };
+
+    let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root) {
+        Ok(rt) => rt,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return StepOutcome::failed();
+        }
+    };
+
+    let header =
+        test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner.as_deref());
+    let _ = writeln!(out, "{header}");
+    let _ = out.flush();
+
+    let scratch_base = std::env::var_os("SLIP_TEST_ROOT")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| target_dir.clone(), PathBuf::from);
+    let mut run_opts = test_runner::RunOptions::new(max_parallel, runner.as_deref());
+    run_opts.scratch_base = Some(&scratch_base);
+    let summary = test_runner::run_binaries_with_options(specs, &pool, &run_opts, out);
+
+    let mut count_ok = true;
+    if let Err(e) = test_runner::verify_results_match_expected(&summary, &expected) {
+        let _ = writeln!(out, "error: {e}");
+        let _ = out.flush();
+        count_ok = false;
+    }
 
     if !summary.results.is_empty() && target_dir.is_dir() {
         let updates: BTreeMap<String, f64> = summary
@@ -279,7 +327,7 @@ fn run_test_step(
         test_runner::save_times(&times_path, &updates);
     }
 
-    let doc_args = [&["test", "--doc"][..], pkg_args].concat();
+    let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
     let doc_ok = cargo_ok(cargo, root, &doc_args, out);
     if !doc_ok {
         let _ = writeln!(out, "error: doc tests failed");
@@ -287,18 +335,55 @@ fn run_test_step(
     }
 
     StepOutcome {
-        ok: summary.ok && doc_ok,
+        ok: summary.ok && count_ok && doc_ok,
         test_stats: Some((summary.binaries_run, summary.longest)),
     }
 }
 
-fn query_metadata(cargo: &OsStr, root: &Path) -> Option<WorkspaceMeta> {
-    let mut cmd = cargo_command(cargo, root, &["metadata", "--no-deps", "--format-version", "1"]);
-    let output = cmd.output().ok()?;
+type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit, Option<Vec<OsString>>);
+
+fn resolve_step_runtime(root: &Path) -> Result<StepRuntime, String> {
+    let ci_jobs_var = std::env::var("SLIP_CI_JOBS").ok();
+    let rss_cap_var = std::env::var("SLIP_TEST_RSS_CAP_KB").ok();
+    let limit = test_runner::resolve_concurrency(
+        ci_jobs_var.as_deref(),
+        rss_cap_var.as_deref(),
+        test_runner::read_cgroup_memory_max(),
+        jobserver::available_cores(),
+    )?;
+    let makeflags = std::env::var("MAKEFLAGS").ok();
+    let (pool, max_parallel) = test_runner::resolve_pool(makeflags.as_deref(), limit.max_parallel);
+
+    let env_vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let cargo_home =
+        std::env::var_os("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cargo"))
+        });
+    let runner = test_runner::resolve_runner(root, cargo_home.as_deref(), &env_vars)?;
+    Ok((pool, max_parallel, limit, runner))
+}
+
+fn query_metadata(cargo: &OsStr, root: &Path) -> Result<WorkspaceMeta, String> {
+    let args = ["metadata", "--no-deps", "--format-version", "1"];
+    let mut cmd = cargo_command(cargo, root, &args);
+    let output = cmd
+        .output()
+        .map_err(|e| format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" ")))?;
     if !output.status.success() {
-        return None;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return Err(format!(
+            "`{} {}` failed ({}){detail}",
+            cargo.to_string_lossy(),
+            args.join(" "),
+            output.status
+        ));
     }
-    let text = String::from_utf8(output.stdout).ok()?;
+    let text = String::from_utf8(output.stdout)
+        .map_err(|e| format!("non-UTF-8 stdout from cargo metadata: {e}"))?;
     test_runner::parse_metadata(&text)
 }
 
@@ -352,7 +437,7 @@ fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> b
 
 /// Runs `cargo` with inherited stderr (so compiler progress and rendered
 /// diagnostics stream normally) and captures stdout, returning `Some(stdout)`
-/// only on exit status 0.
+/// only on exit status 0 with valid UTF-8 and no pipe-read error.
 fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> Option<String> {
     let _ = out.flush();
     let mut cmd = cargo_command(cargo, root, args);
@@ -366,8 +451,17 @@ fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) 
         }
     };
     let mut buf = Vec::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_end(&mut buf);
+    let read_err = child.stdout.take().and_then(|mut stdout| stdout.read_to_end(&mut buf).err());
+    if let Some(e) = read_err {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = writeln!(
+            out,
+            "error reading stdout from `{} {}`: {e}",
+            cargo.to_string_lossy(),
+            args.join(" ")
+        );
+        return None;
     }
     let status = match child.wait() {
         Ok(s) => s,
@@ -384,18 +478,32 @@ fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) 
     if !status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&buf).into_owned())
+    match String::from_utf8(buf) {
+        Ok(text) => Some(text),
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "non-UTF-8 stdout from `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
+            None
+        }
+    }
 }
 
 /// `cargo xtask ci …`.
 pub fn main(root: &Path, args: &[String]) -> ExitCode {
+    test_runner::install_signal_handlers();
     let opts = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("xtask ci: {e}\n{USAGE}");
-            return ExitCode::from(2);
+            return signals::finish(ExitCode::from(2));
         }
     };
     let mut stdout = std::io::stdout();
-    if run(&opts, root, &cargo(), &mut stdout) { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    let code =
+        if run(&opts, root, &cargo(), &mut stdout) { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    signals::finish(code)
 }
