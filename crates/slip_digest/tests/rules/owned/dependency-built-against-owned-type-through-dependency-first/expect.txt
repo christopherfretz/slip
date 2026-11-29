@@ -10,3 +10,5 @@ removed legacy::UserData
 removed legacy::UserData::v
 removed legacy::consume(legacy::UserData *)
 removed user(legacy::UserData *)
+# WP-180 fix round 2 (WA1-WA3): interim indeterminate <order> from #ifdef POST/#ifdef B reading owned macro.
+indeterminate <order>

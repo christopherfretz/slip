@@ -5,3 +5,5 @@
 added <using_directive acme>
 removed <using_directive legacy>
 use 1 via 1 direct 0
+# WP-180 fix round 2 (WA1-WA3): interim indeterminate <order> from #ifdef POST/#ifdef B reading owned macro.
+indeterminate <order>

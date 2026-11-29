@@ -191,7 +191,10 @@ pub fn take(
         .map(|(k, c)| {
             let text = match (c, &skipped_group_opener) {
                 (
-                    slip_digest::Cause::Unsupported("ownership/skipped-group-in-tainted-file"),
+                    slip_digest::Cause::Unsupported(
+                        "ownership/skipped-group-in-tainted-file"
+                        | "ownership/skipped-group-reads-owned-macro",
+                    ),
                     Some((file, line, _)),
                 ) => format!("{c} ({}:{line})", String::from_utf8_lossy(file)),
                 _ => c.to_string(),
@@ -329,7 +332,9 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
                 let cause = s.cause(key);
                 cause.clone_into(&mut site.what);
                 if site.file.is_empty()
-                    && cause.starts_with("unsupported ownership/skipped-group-in-tainted-file")
+                    && (cause.starts_with("unsupported ownership/skipped-group-in-tainted-file")
+                        || cause
+                            .starts_with("unsupported ownership/skipped-group-reads-owned-macro"))
                     && let Some((file, line, col)) = &s.skipped_group_opener
                 {
                     site.file.clone_from(file);

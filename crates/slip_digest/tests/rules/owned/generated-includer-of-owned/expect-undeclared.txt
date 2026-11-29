@@ -11,3 +11,5 @@ removed legacy::Mine
 removed legacy::Mine::v
 removed legacy::f(legacy::Mine *)
 removed user(legacy::Mine *)
+# WP-180 fix round 2 (WA1-WA3): interim indeterminate <order> from #ifdef POST/#ifdef B reading owned macro.
+indeterminate <order>

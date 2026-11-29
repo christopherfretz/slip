@@ -1,0 +1,12 @@
+# WP-180 fix round 2 (q12c control): own non-MI guard plus tail;
+# skipped_by_own_macro taints own.h -> fixed M acme::T, determinate.
+added acme
+added acme::T
+added acme::T::v
+added u(acme::T *)
+removed legacy
+removed legacy::T
+removed legacy::T::v
+removed u(legacy::T *)
+use 1 via 0 direct 0
+fixed M acme::T

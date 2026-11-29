@@ -1149,13 +1149,78 @@ fn s17_guard_skipped_inclusion_today() {
 
 #[test]
 fn s17_through_dependency_first_stage3() {
-    // Both entries are in own/user_types.h: the finding names it and the
-    // two observers.
-    ownership_finding(
-        s17(true),
-        "merge",
-        "fresh::UserData",
-        &["own/user_types.h", "u0.cpp", "u1.cpp"],
+    // WP-180 closes S17 per observer, so both u0 (through-first) and u1
+    // (direct-first with dep/dep.h skipping own/user_types.h) now agree that
+    // own/user_types.h is read-only (`observer mismatch 2`, `conflicts 0`).
+    // To exercise a cross-TU ownership conflict where one observer does not
+    // include dep/dep.h at all, see `s17_cross_tu_skip_tainted_stage3`.
+    let out = run(s17(true));
+    assert_eq!(out.verdict, RunVerdict::NotVerified, "{}", out.text);
+    assert!(out.text.contains("observer mismatch 2"), "{}", out.text);
+    assert!(out.text.contains("ownership observers 2 of 2 conflicts 0"), "{}", out.text);
+}
+
+#[test]
+fn s17_cross_tu_skip_tainted_stage3() {
+    // WP-180 FR2 cross-TU probe (`zz_cross_tu`): u0 includes ONLY own/user_types.h
+    // (owned -> Verified, made fresh::UserData); u1 includes own/user_types.h
+    // directly first and then dep/dep.h (skip-tainted -> Mismatch, fixed M
+    // fresh::UserData). The run is NotVerified with a WP-150 Stage 3 ownership
+    // merge conflict naming own/user_types.h, u0.cpp, and u1.cpp.
+    let pre_types = "#pragma once\nnamespace old { struct UserData { int v; }; }\n\
+                     namespace old_cfg { typedef old::UserData data_t; }\n";
+    let post_types = "#pragma once\nnamespace fresh { struct UserData { int v; }; }\n\
+                      namespace old_cfg { typedef fresh::UserData data_t; }\n";
+    let dep =
+        "#include \"../own/user_types.h\"\nnamespace old { void consume(old_cfg::data_t*); }\n";
+    let u0_pre = "#include \"own/user_types.h\"\nint user0(old::UserData* p) { return p->v; }\n";
+    let u0_post = "#include \"own/user_types.h\"\nint user0(fresh::UserData* p) { return p->v; }\n";
+    let u1_pre = "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\n\
+                  void user1(old::UserData* p) { old::consume(p); }\n";
+    let u1_post = "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\n\
+                   void user1(fresh::UserData* p) { old::consume(p); }\n";
+    let shape = Shape {
+        name: "s17-cross-tu",
+        pre: &[
+            ("own/user_types.h", pre_types),
+            ("dep/dep.h", dep),
+            ("u0.cpp", u0_pre),
+            ("u1.cpp", u1_pre),
+        ],
+        post: &[("own/user_types.h", post_types), ("u0.cpp", u0_post), ("u1.cpp", u1_post)],
+        declared: None,
+        readonly: RO,
+        observers: U0_U1,
+    };
+    ownership_finding(shape, "merge", "fresh::UserData", &["own/user_types.h", "u0.cpp", "u1.cpp"]);
+
+    // With a skipped group in own/user_types.h: u0 stays Verified, while u1
+    // gets Mismatch plus [Indeterminate <order>], and the run is NotVerified.
+    let pre_types_cond = "#pragma once\n#if 0\n#include \"unused.h\"\n#endif\n\
+                          namespace old { struct UserData { int v; }; }\n\
+                          namespace old_cfg { typedef old::UserData data_t; }\n";
+    let post_types_cond = "#pragma once\n#if 0\n#include \"unused.h\"\n#endif\n\
+                           namespace fresh { struct UserData { int v; }; }\n\
+                           namespace old_cfg { typedef fresh::UserData data_t; }\n";
+    let shape_cond = Shape {
+        name: "s17-cross-tu-cond",
+        pre: &[
+            ("own/user_types.h", pre_types_cond),
+            ("dep/dep.h", dep),
+            ("u0.cpp", u0_pre),
+            ("u1.cpp", u1_pre),
+        ],
+        post: &[("own/user_types.h", post_types_cond), ("u0.cpp", u0_post), ("u1.cpp", u1_post)],
+        declared: None,
+        readonly: RO,
+        observers: U0_U1,
+    };
+    let out = run(shape_cond);
+    assert_eq!(out.verdict, RunVerdict::NotVerified, "{}", out.text);
+    assert!(
+        out.text.contains("ownership/skipped-group-in-tainted-file"),
+        "expected W1 cause in cross-TU skipped-group report:\n{}",
+        out.text
     );
 }
 

@@ -1423,3 +1423,34 @@ fn wp180_w1_located_cause_reports_opener_file_line() {
         ran.text
     );
 }
+
+/// WP-180 FR2 WA1 end-to-end: localized finding on `<order>` names both
+/// `ownership/skipped-group-reads-owned-macro` and the opener's `file:line`.
+#[test]
+fn wp180_fr2_wa1_located_cause_reports_opener_file_line() {
+    let y_pre = "#ifndef Y_H\n#define Y_H\nnamespace old { struct CondY { int v; }; }\n#endif\n";
+    let y_post = "#ifndef Y_H\n#define Y_H\nnamespace fresh { struct CondY { int v; }; }\n#endif\n";
+    let dep_h = "#ifndef Y_H\n#include \"y.h\"\n#endif\nnamespace dep_ns { void take(int); }\n";
+    let main_pre = "#include \"y.h\"\n#include \"dep.h\"\nint u(old::CondY* p) { return p->v; }\n";
+    let main_post =
+        "#include \"y.h\"\n#include \"dep.h\"\nint u(fresh::CondY* p) { return p->v; }\n";
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/d"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "s")];
+    let pre = [("s/y.h", y_pre), ("s/main.cpp", main_pre), ("d/dep.h", dep_h)];
+    let post = [("s/y.h", y_post), ("s/main.cpp", main_post)];
+    let t = Tree::new("wp180-fr2-wa1-locate", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&["d/dep.h"], &[]), &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    let dp = t.path("d/dep.h").display().to_string();
+    assert!(
+        ran.text.contains("ownership/skipped-group-reads-owned-macro"),
+        "expected WA1 cause in report:\n{}",
+        ran.text
+    );
+    assert!(
+        ran.text.contains(&format!("{dp}:1")),
+        "expected opener {dp}:1 in report:\n{}",
+        ran.text
+    );
+}

@@ -612,7 +612,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -698,7 +703,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -729,6 +739,7 @@ mod tests {
                     fixed: Vec::new(),
                     rebuilt: crate::RebuiltOutput::default(),
                     existing_use: slip_model::ExistingUse::default(),
+                    skipped_group_opener: None,
                     relaxed: Vec::new(),
                     relax_missing: Vec::new(),
                 };

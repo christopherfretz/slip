@@ -331,12 +331,21 @@ is a **dependency entity** if
   is read-only by its own path or entered through a read-only include
   chain holds an inclusion directive (`#include`, `#include_next`,
   `#import`, or header-unit `import`) resolving to `F` that was skipped
-  (`SkippedOnce`, `SkippedGuard`, `Imported`, `AfterDepthLimit`) — or
-  an `Entered` inclusion of `F` whose body was not read (a header with
-  a non-MI-optimized include guard such as `#if !defined(G) &&
-  !defined(H)` entered a second time with its body skipped) — or (b)
+  (`SkippedOnce`, `SkippedGuard`, `Imported`, `AfterDepthLimit`), was a
+  header-unit `import` (even when its row's outcome is `Entered`, since
+  a header unit's locations do not chain back to the import site; WP-180
+  fix round 2 MF2), or was an `Entered` inclusion of `F` whose body was
+  not read — defined as an entered instance of a file entered more than
+  once whose skipped conditional group (or an earlier branch of the same
+  conditional) read a macro defined in an earlier entered instance of
+  the same file (`skipped_by_own_macro`, as in a non-MI-optimized
+  include guard such as `#if !defined(G) && !defined(H)`) — or (b)
   **transitively**, a tainted file `X` holds an inclusion directive
-  (entered or skipped) resolving to `F`. Every declaration in a tainted
+  (entered or skipped) resolving to `F`. (Every other `Entered`
+  inclusion that is not a header-unit `import` has its body read and
+  affects only that inclusion, so `.def`/X-macro headers with default
+  `#ifndef DECL` guards stay per-inclusion; `skipped-xmacro-default-def-init`,
+  `skipped-xmacro-default-def-enum`.) Every declaration in a tainted
   file `F` (and any name token spelled in `F`) is read as lying in a
   read-only file in that translation unit, exactly as if the read-only
   inclusion had been the one entered; `Fixed.through` and WP-118's
@@ -355,20 +364,41 @@ is a **dependency entity** if
   file answers read-only (never owned by default) and the `<order>`
   unit is marked indeterminate (`owned/unmatched-skipped-inclusion`,
   `owned/incomplete-inclusions`, `owned/no-inclusions`). *Interim
-  fail-closed rule for conditional inclusions in tainted files* (WP-180
-  fix round 1, §9.2): if any tainted file's entered instance (whose
-  body was read) has any skipped conditional group (`NotTaken` or
-  `NotEvaluated` in `PpRecord::conds()`), `<order>` is marked
-  indeterminate with cause `ownership/skipped-group-in-tainted-file`
-  (naming `file:line` of the group's opener), without scanning bytes;
-  once Kiln records inclusion directives inside skipped groups, a later
-  package narrows this to groups that contain one
-  (`tests/rules/owned/skipped-group-in-tainted-file`). *Limit*: where a
-  skipped file's declarations cannot be known in the translation unit
-  that skipped it (for example, a guard macro defined before any entry
-  so the file body was never parsed), the walk does not parse the file
-  a second time; only the declarations present in the translation
-  unit's AST are read. The dependency was compiled against what it
+  fail-closed rules for skipped conditional groups* (WP-180 fix rounds 1
+  and 2, §9.2): without scanning source bytes, the walk checks
+  `PpRecord::conds()` (`NotTaken` and `NotEvaluated`, including
+  `IncContext::Imported` conditionals) in two cases: (1) if any tainted
+  file's instance (excluding only `skipped_by_own_macro` instances) or
+  an imported unit on a read-only chain has any skipped conditional
+  group, `<order>` is marked indeterminate with cause
+  `ownership/skipped-group-in-tainted-file` (naming `file:line` of the
+  group's opener; `tests/rules/owned/skipped-group-in-tainted-file`);
+  (2) in every instance whose site is on a read-only chain and in every
+  instance of a read-only file, if a skipped conditional group (excluding
+  a tainted file's own `reads_earlier_self` guard skip) has a condition
+  — or an earlier branch of the same conditional — that read a macro
+  definition located in a non-read-only file, `<order>` is marked
+  indeterminate with cause `ownership/skipped-group-reads-owned-macro`
+  (naming `file:line` of the group's opener;
+  `tests/rules/owned/skipped-external-guard-ro`,
+  `skipped-dispatch-no-decls`, `skipped-foreign-guard-tail-decl`). Once
+  Kiln records inclusion directives inside skipped groups, a later
+  package narrows both checks to groups that contain one. *Limits*:
+  (i) where a skipped file's declarations cannot be known in the
+  translation unit that skipped it (for example, a guard macro defined
+  before any entry so the file body was never parsed), the walk does
+  not parse the file a second time; only the declarations present in
+  the translation unit's AST are read; (ii) **interim over-refusal of
+  the classic non-MI form**: a tainted header guarded by `#ifndef G /
+  #define G / ... / #else / #endif` (`q14`) has a skipped `#else` arm
+  in its first entry and is therefore both `fixed M` and interim
+  indeterminate `<order>` until Kiln records directives inside skipped
+  groups; (iii) **a dependency built with different command-line flags
+  (`-DDEP_BUILD`)**: a skipped conditional group in a read-only file
+  whose condition reads a macro that the dependency's own build defines
+  on its command line (`-DDEP_BUILD`) and the observer's translation
+  unit never defines reads no owned macro definition in the observer's
+  translation unit and is not refused. The dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
   (`tests/rules/owned/dependency-built-against-owned-*`,
@@ -538,11 +568,18 @@ where a file entered directly first was later `#include`d by a read-only
 file and skipped by its include guard or `#pragma once` — is addressed
 per translation unit by WP-180 (`spec/landed/verify/WP-180.md`) using
 Kiln's preprocessing record inclusions table (`SkippedOnce`,
-`SkippedGuard`, and the transitive closure above), with fail-closed
-checks on skipped conditional groups (§9.2); both former pending cases
-(`dependency-built-against-owned-eh-direct-first`,
+`SkippedGuard`, `Imported`, `AfterDepthLimit`, header-unit `import`,
+own-macro non-MI guards, and the transitive closure above), together
+with two interim fail-closed checks on skipped conditional groups
+(`ownership/skipped-group-in-tainted-file` and
+`ownership/skipped-group-reads-owned-macro`, §9.2); both former pending
+cases (`dependency-built-against-owned-eh-direct-first`,
 `dependency-built-against-owned-type-direct-first`) now produce findings
-matching their `-through-dependency-first` pairs.
+matching their `-through-dependency-first` pairs. What remains outside
+these checks is named as a limit below (most notably, a skipped group in
+a read-only file conditioned on a macro the dependency's own build
+defines on its command line, `-DDEP_BUILD`, which the observer's TU
+never defines).
 
 - **A dependency header no observer includes (S15).** The dependency
   declares the entity only in a header that **no** observer of the run
@@ -3034,7 +3071,11 @@ empty message.
   DECL_INIT() void legacy_##init();`, invoked in owned code, S16), which
   is owned. WP-116's run-level check is to close the second only (§2.1).
   (A guard-skipped read-only inclusion of an owned header, S17
-  direct-first, is addressed per observer by §2.1, WP-180.)
+  direct-first, is addressed per observer by §2.1, WP-180, subject to
+  the named limits below: unparsed skipped bodies, interim over-refusal
+  of the classic `#ifndef ... #else ... #endif` non-MI form, and a
+  dependency built with different command-line flags such as
+  `-DDEP_BUILD` that the observer's TU never defines.)
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
@@ -3473,24 +3514,52 @@ has it at all. In an observer that has the entity both ways the two
 collide and both are indeterminate (§2.1), so that case was already a
 finding; the count catches the observer that has only the old one.
 
-**Interim fail-closed guard on skipped conditional groups in tainted
-files** (WP-180 fix round 1, §2.1). When a non-read-only file `X` is
-tainted by a skipped (or body-not-read) read-only inclusion, the
-transitive closure can only follow inclusion rows recorded when `X` was
-entered. At Kiln pin `040bc36bf`, Kiln's preprocessing record records
-every skipped conditional group (`PpRecord::conds()`, outcomes
-`NotTaken` and `NotEvaluated`) but not non-conditional directives inside
-a skipped group (`kiln/spec/pp.md`), so a macro defined at the
-read-only site could have activated an `#include` inside a group `X`'s
-owned entry skipped (`tests/rules/owned/skipped-group-in-tainted-file`).
-Rather than scanning source bytes or leaving a wrong-accept hole open,
-the walk fails closed: if any tainted file's entered instance (whose
-body was read) has any skipped conditional group, `<order>` is marked
-indeterminate with cause `ownership/skipped-group-in-tainted-file` and
-the opener's `file:line`. The hole is closed by failing closed, not
-listed among the open holes of §2.1; once Kiln records inclusion
-directives inside skipped groups, a later package narrows this check to
-skipped groups that contain one.
+**Interim fail-closed guards on skipped conditional groups** (WP-180
+fix rounds 1 and 2, §2.1). At Kiln pin `040bc36bf`, Kiln's
+preprocessing record records every skipped conditional group
+(`PpRecord::conds()`, outcomes `NotTaken` and `NotEvaluated`) but not
+non-conditional directives inside a skipped group (`kiln/spec/pp.md`).
+Rather than scanning source bytes or leaving hidden-inclusion shapes
+determinate, the walk applies two fail-closed checks (including
+`IncContext::Imported` conditionals):
+
+1. *Tainted files (`ownership/skipped-group-in-tainted-file`)*: when a
+   non-read-only file `X` is tainted by a skipped, header-unit `import`,
+   or `skipped_by_own_macro` read-only inclusion, if any instance of `X`
+   (excluding only `skipped_by_own_macro` instances) — or an imported
+   unit on a read-only chain — has any skipped conditional group,
+   `<order>` is marked indeterminate with cause
+   `ownership/skipped-group-in-tainted-file` and the opener's
+   `file:line` (`tests/rules/owned/skipped-group-in-tainted-file`,
+   `skipped-elif-not-evaluated`).
+2. *Read-only files and read-only chains reading an owned macro
+   (`ownership/skipped-group-reads-owned-macro`)*: in every instance
+   whose site is on a read-only chain, and in every instance of a
+   read-only file, if a skipped conditional group (excluding a tainted
+   file's own `reads_earlier_self` guard skip) has a condition — or an
+   earlier branch of the same conditional — that read a macro definition
+   located in a non-read-only file, `<order>` is marked indeterminate
+   with cause `ownership/skipped-group-reads-owned-macro` and the
+   opener's `file:line`. This refuses external Lakos guards in read-only
+   files (`tests/rules/owned/skipped-external-guard-ro`), unguarded
+   dispatch headers on read-only chains
+   (`tests/rules/owned/skipped-dispatch-no-decls`), and foreign-macro
+   guards with a non-MI tail
+   (`tests/rules/owned/skipped-foreign-guard-tail-decl`), while leaving
+   platform guards (`#ifdef _WIN32`) and read-only-defined X-macro
+   guards (`skipped-xmacro-default-def-init`,
+   `skipped-xmacro-default-def-enum`) determinate.
+
+Once Kiln records inclusion directives inside skipped groups, a later
+package narrows both checks to skipped groups that contain one. *Named
+limits*: (a) *classic non-MI over-refusal*: a tainted header using
+`#ifndef G / #define G / ... / #else / #endif` (`q14`) is both `fixed M`
+and interim indeterminate `<order>` because entry 0's `#else` arm is
+skipped; (b) *dependency built with different command-line flags*: a
+skipped conditional group in a read-only file conditioned on a macro
+defined only on the dependency's own build command line (`-DDEP_BUILD`)
+and never defined in the observer's translation unit reads no owned
+macro definition in the observer's TU and is not refused.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and

@@ -33,7 +33,12 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                 |p| {
                     assert_eq!(p.errors, 0, "{}", p.diagnostics);
                     let path = |_| Vec::new();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
                     let before = BACKREFS.with(std::cell::Cell::get);
                     let o = crate::digest(
                         &input,

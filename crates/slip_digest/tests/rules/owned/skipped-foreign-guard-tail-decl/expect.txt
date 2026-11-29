@@ -1,0 +1,6 @@
+# WP-180 fix round 2 (WA3, q12): foreign guard macro OWN_DONE defined in
+# main file plus non-MI tail in own.h; read-only entry's skipped group
+# reads owned OWN_DONE -> indeterminate <order>.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::T

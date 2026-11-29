@@ -383,9 +383,10 @@ pub struct Output {
     /// empty.
     pub existing_use: slip_model::ExistingUse,
     /// When `<order>` is indeterminate with
-    /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1),
-    /// the `(subject_path, line, column)` of the skipped group's opener;
-    /// `None` otherwise.
+    /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
+    /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,
+    /// WA1–WA3), the `(subject_path, line, column)` of the skipped group's
+    /// opener; `None` otherwise.
     pub skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
     /// Relaxed digest records of determinate units with at least one site
     /// in the groups this walk gives detail for (`spec/digest.md` §8;

@@ -2,3 +2,5 @@
 changed user()
 removed gen_start()
 added gen_init()
+# WP-180 fix round 2 (WA1-WA3): interim indeterminate <order> from #ifdef POST/#ifdef B reading owned macro.
+indeterminate <order>
