@@ -1,0 +1,336 @@
+## D_nodefer: non-zz dirs 0, zz dirs 0, tests ['a_rule_that_matches_nothing_changes_nothing', 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses', 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'wp180_fr3_shared_header_refuses_only_the_matching_tu', 'wp180_fr4_variant_read_only_chain', 'wp180_fr4_variant_two_witnesses', 'wp180_fr4_variant_where_the_macro_is_defined', 'wp180_fr4_variants_of_the_condition', 'wp180_fr4_x1_only_witness_matches_nothing', 'wp180_fr4_x1b_left_behind_entity_is_stale', 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group', 'zz_e_witness_unverifiable_still_carries']; killed137=False
+   t a_rule_that_matches_nothing_changes_nothing
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t wp180_fr3_shared_header_refuses_only_the_matching_tu
+   t wp180_fr4_variant_read_only_chain
+   t wp180_fr4_variant_two_witnesses
+   t wp180_fr4_variant_where_the_macro_is_defined
+   t wp180_fr4_variants_of_the_condition
+   t wp180_fr4_x1_only_witness_matches_nothing
+   t wp180_fr4_x1b_left_behind_entity_is_stale
+   t wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+   t zz_e_witness_unverifiable_still_carries
+## D_nodepnote: non-zz dirs 6, zz dirs 0, tests ['rules', 's17_cross_tu_skip_tainted_stage3', 'wp146_joins']; killed137=False
+   + rules/observers/s17-direct-first
+   + rules/owned/dependency-built-against-owned-eh-direct-first
+   + rules/owned/dependency-built-against-owned-type-direct-first
+   + rules/owned/generated-inc-after-direct
+   + rules/owned/skipped-else-own-guard-tail
+   + rules/owned/skipped-v15-tainted-self-guard-and-cleared-name
+   t rules
+   t s17_cross_tu_skip_tainted_stage3
+   t wp146_joins
+## D_nofallback: non-zz dirs 0, zz dirs 0, tests ['walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses']; killed137=False
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+## D_nolate: non-zz dirs 0, zz dirs 0, tests ['walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses']; killed137=False
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+## D_opener: non-zz dirs 0, zz dirs 0, tests ['walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'wp180_fr2_mf2_header_unit_import_probe_d', 'wp180_fr2_mf2_imported_context_skipped_conds', 'wp180_fr2_n9_tainted_no_decl_instance_not_excluded', 'wp180_fr2_sf1_e3_tainted_main_file', 'wp180_fr2_wa1_located_cause_reports_opener_file_line', 'wp180_fr2_wa1_wa2_wa3_cause_and_opener', 'wp180_sweep_axis1_transitive_files', 'wp180_sweep_axis2_macro_expansion', 'wp180_sweep_axis3_templates', 'wp180_sweep_axis4_unnamed_and_inline_scopes', 'wp180_sweep_axis5_nesting', 'wp180_sweep_axis6_both_orders_and_mf2', 'wp180_sweep_undef_located_cause_reports_opener_file_line', 'wp180_w1_located_cause_reports_opener_file_line', 'wp180_w1_skipped_group_in_tainted_file_cause_and_opener']; killed137=False
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t wp180_fr2_mf2_header_unit_import_probe_d
+   t wp180_fr2_mf2_imported_context_skipped_conds
+   t wp180_fr2_n9_tainted_no_decl_instance_not_excluded
+   t wp180_fr2_sf1_e3_tainted_main_file
+   t wp180_fr2_wa1_located_cause_reports_opener_file_line
+   t wp180_fr2_wa1_wa2_wa3_cause_and_opener
+   t wp180_sweep_axis1_transitive_files
+   t wp180_sweep_axis2_macro_expansion
+   t wp180_sweep_axis3_templates
+   t wp180_sweep_axis4_unnamed_and_inline_scopes
+   t wp180_sweep_axis5_nesting
+   t wp180_sweep_axis6_both_orders_and_mf2
+   t wp180_sweep_undef_located_cause_reports_opener_file_line
+## F4_m2_off: non-zz dirs 0, zz dirs 0, tests ['owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete']; killed137=False
+   t owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete
+## F4_nd4_shared: non-zz dirs 0, zz dirs 0, tests ['walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses', 'walk::late_tests::tests::wp180_fr4_a_nested_walk_keeps_its_own_late_state']; killed137=False
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+   t walk::late_tests::tests::wp180_fr4_a_nested_walk_keeps_its_own_late_state
+## F4_pending_unread: non-zz dirs 0, zz dirs 0, tests ['wp180_fr4_variant_read_only_chain', 'wp180_fr4_variant_two_witnesses', 'wp180_fr4_variant_where_the_macro_is_defined', 'wp180_fr4_variants_of_the_condition', 'wp180_fr4_x1_only_witness_matches_nothing', 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group', 'zz_e_q2_mixed_d_and_owned_define', 'zz_e_tainted2_w1_dropped_and_carried']; killed137=False
+   t wp180_fr4_variant_read_only_chain
+   t wp180_fr4_variant_two_witnesses
+   t wp180_fr4_variant_where_the_macro_is_defined
+   t wp180_fr4_variants_of_the_condition
+   t wp180_fr4_x1_only_witness_matches_nothing
+   t wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+   t zz_e_q2_mixed_d_and_owned_define
+   t zz_e_tainted2_w1_dropped_and_carried
+## F4_pending_unset: non-zz dirs 0, zz dirs 0, tests ['walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'wp180_fr3_shared_header_refuses_only_the_matching_tu', 'wp180_fr4_variant_read_only_chain', 'wp180_fr4_variant_two_witnesses', 'wp180_fr4_variant_where_the_macro_is_defined', 'wp180_fr4_variants_of_the_condition', 'wp180_fr4_x1_only_witness_matches_nothing', 'wp180_fr4_x1b_left_behind_entity_is_stale', 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group', 'zz_e_q2_mixed_d_and_owned_define', 'zz_e_tainted2_w1_dropped_and_carried', 'zz_e_witness_unverifiable_still_carries']; killed137=False
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t wp180_fr3_shared_header_refuses_only_the_matching_tu
+   t wp180_fr4_variant_read_only_chain
+   t wp180_fr4_variant_two_witnesses
+   t wp180_fr4_variant_where_the_macro_is_defined
+   t wp180_fr4_variants_of_the_condition
+   t wp180_fr4_x1_only_witness_matches_nothing
+   t wp180_fr4_x1b_left_behind_entity_is_stale
+   t wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+   t zz_e_q2_mixed_d_and_owned_define
+   t zz_e_tainted2_w1_dropped_and_carried
+   t zz_e_witness_unverifiable_still_carries
+## F4_sfd1_off: non-zz dirs 2, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-w01-pragma-push-in-macro-arg
+   + rules/owned/skipped-w01b-pragma-push-in-va-opt
+   t rules
+## F4_sfd2_off: non-zz dirs 0, zz dirs 0, tests []; killed137=False
+   SURVIVED
+## F4_sfd3_empty: non-zz dirs 0, zz dirs 0, tests ['wp172_map_unit_owned_non_input_buffer_without_decl_succeeds']; killed137=False
+   t wp172_map_unit_owned_non_input_buffer_without_decl_succeeds
+## F4_sfd5_off: non-zz dirs 0, zz dirs 0, tests ['inclusions::fr4_tests::the_unknown_slot_is_unordered_by_its_stack_and_undef_events']; killed137=False
+   t inclusions::fr4_tests::the_unknown_slot_is_unordered_by_its_stack_and_undef_events
+## F_compound: non-zz dirs 1, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v15-tainted-self-guard-and-cleared-name
+   t rules
+## F_earlier: non-zz dirs 3, zz dirs 0, tests ['rules', 'wp180_fr2_wa1_wa2_wa3_cause_and_opener', 'wp180_fr4_variants_of_the_condition', 'wp180_sweep_axis1_transitive_files', 'wp180_sweep_axis2_macro_expansion', 'wp180_sweep_axis4_unnamed_and_inline_scopes', 'wp180_sweep_axis5_nesting', 'wp180_sweep_axis6_both_orders_and_mf2']; killed137=False
+   + rules/owned/skipped-r03-owned-def-via-ro
+   + rules/owned/skipped-r06b-else-after-elif
+   + rules/owned/skipped-s04-compound-three
+   t rules
+   t wp180_fr2_wa1_wa2_wa3_cause_and_opener
+   t wp180_fr4_variants_of_the_condition
+   t wp180_sweep_axis1_transitive_files
+   t wp180_sweep_axis2_macro_expansion
+   t wp180_sweep_axis4_unnamed_and_inline_scopes
+   t wp180_sweep_axis5_nesting
+   t wp180_sweep_axis6_both_orders_and_mf2
+## F_mf2seed: non-zz dirs 0, zz dirs 0, tests ['wp180_fr2_mf2_header_unit_import_probe_d', 'wp180_sweep_axis6_both_orders_and_mf2']; killed137=False
+   t wp180_fr2_mf2_header_unit_import_probe_d
+   t wp180_sweep_axis6_both_orders_and_mf2
+## F_tainted_import: non-zz dirs 0, zz dirs 0, tests ['wp180_sweep_axis6_mf2_tainted_import_site']; killed137=False
+   t wp180_sweep_axis6_mf2_tainted_import_site
+## F_undef: non-zz dirs 11, zz dirs 0, tests ['rules', 'wp180_fr3_command_line_macros_are_a_named_limit', 'wp180_sweep_axis2_macro_expansion', 'wp180_sweep_undef_located_cause_reports_opener_file_line']; killed137=False
+   + rules/owned/skipped-r07c-launder-cond-undef
+   + rules/owned/skipped-s01b-undef-define-undef
+   + rules/owned/skipped-s02b-undef-push-define-pop
+   + rules/owned/skipped-s02c-push-undef-push-pop
+   + rules/owned/skipped-s02d-define-push-undef-pop
+   + rules/owned/skipped-v09-pop-restores-owned-def
+   + rules/owned/skipped-v10b-three-files-owned-last
+   + rules/owned/skipped-v12b-expansion-cleared
+   + rules/owned/skipped-v15-tainted-self-guard-and-cleared-name
+   + rules/owned/skipped-v16-ro-undef-keeps-cleared
+   + rules/owned/skipped-w01e-undef-in-macro-arg
+   t rules
+   t wp180_fr3_command_line_macros_are_a_named_limit
+   t wp180_sweep_axis2_macro_expansion
+   t wp180_sweep_undef_located_cause_reports_opener_file_line
+## F_wa1drop: non-zz dirs 49, zz dirs 0, tests ['owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete', 'rules', 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses', 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine', 'wp180_fr2_mf2_imported_context_skipped_conds', 'wp180_fr2_wa1_located_cause_reports_opener_file_line', 'wp180_fr2_wa1_wa2_wa3_cause_and_opener', 'wp180_fr3_command_line_macros_are_a_named_limit', 'wp180_fr3_cross_tu_external_guard_and_launder', 'wp180_fr3_read_only_main_file_reads_owned_guard_u2', 'wp180_fr3_shared_header_refuses_only_the_matching_tu', 'wp180_fr4_variant_read_only_chain', 'wp180_fr4_variant_two_witnesses', 'wp180_fr4_variant_where_the_macro_is_defined', 'wp180_fr4_variant_witness_matches_elsewhere', 'wp180_fr4_variants_of_the_condition', 'wp180_fr4_x1_only_witness_matches_nothing', 'wp180_fr4_x1b_left_behind_entity_is_stale', 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group', 'wp180_sweep_axis1_transitive_files', 'wp180_sweep_axis2_macro_expansion', 'wp180_sweep_axis3_templates', 'wp180_sweep_axis4_unnamed_and_inline_scopes', 'wp180_sweep_axis5_nesting', 'wp180_sweep_axis6_both_orders_and_mf2', 'wp180_sweep_undef_located_cause_reports_opener_file_line', 'zz_e_q2_mixed_d_and_owned_define', 'zz_e_two_witnesses_one_resolved', 'zz_e_witness_unverifiable_still_carries']; killed137=False
+   + rules/owned/skipped-d04-guarded-infl-first
+   + rules/owned/skipped-d04c-once-infl-first
+   + rules/owned/skipped-dispatch-no-decls
+   + rules/owned/skipped-external-guard-ro
+   + rules/owned/skipped-foreign-guard-tail-decl
+   + rules/owned/skipped-r01-through-macro
+   + rules/owned/skipped-r01b-expansion-to-defined
+   + rules/owned/skipped-r02-has-include-and-guard
+   + rules/owned/skipped-r03-owned-def-via-ro
+   + rules/owned/skipped-r04c-ro-cond-redef
+   + rules/owned/skipped-r06-elif-reads-owned
+   + rules/owned/skipped-r06b-else-after-elif
+   t owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete
+   t rules
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine
+   t wp180_fr2_mf2_imported_context_skipped_conds
+   t wp180_fr2_wa1_located_cause_reports_opener_file_line
+   t wp180_fr2_wa1_wa2_wa3_cause_and_opener
+   t wp180_fr3_command_line_macros_are_a_named_limit
+   t wp180_fr3_cross_tu_external_guard_and_launder
+   t wp180_fr3_read_only_main_file_reads_owned_guard_u2
+   t wp180_fr3_shared_header_refuses_only_the_matching_tu
+   t wp180_fr4_variant_read_only_chain
+   t wp180_fr4_variant_two_witnesses
+## M_infl_def: non-zz dirs 12, zz dirs 0, tests ['owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete', 'rules', 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses', 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine', 'wp180_fr3_cross_tu_external_guard_and_launder', 'wp180_fr3_shared_header_refuses_only_the_matching_tu']; killed137=False
+   + rules/owned/skipped-d04-guarded-infl-first
+   + rules/owned/skipped-d04c-once-infl-first
+   + rules/owned/skipped-r07-launder-cond-define
+   + rules/owned/skipped-r07b-launder-cond-include
+   + rules/owned/skipped-v01-two-level-derivation
+   + rules/owned/skipped-v02-influenced-include-chain
+   + rules/owned/skipped-v03-derived-in-included-header
+   + rules/owned/skipped-v04-influence-through-elif
+   + rules/owned/skipped-v12-expansion-launder
+   + rules/owned/skipped-v12c-expansion-two-level
+   + rules/owned/skipped-v14-ro-reentry-influenced-own-guard
+   + rules/owned/skipped-w01d-define-in-macro-arg
+   t owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete
+   t rules
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine
+   t wp180_fr3_cross_tu_external_guard_and_launder
+   t wp180_fr3_shared_header_refuses_only_the_matching_tu
+## M_mapkey_note: non-zz dirs 0, zz dirs 0, tests []; killed137=False
+   SURVIVED
+## M_pp: non-zz dirs 0, zz dirs 0, tests ['wp172_map_task_files_errors_and_cache', 'wp172_parse_owned_inert_and_section_43']; killed137=False
+   t wp172_map_task_files_errors_and_cache
+   t wp172_parse_owned_inert_and_section_43
+## M_push_nonro: non-zz dirs 3, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v06-influenced-push
+   + rules/owned/skipped-v09b-pop-restores-owned-def-control
+   + rules/owned/skipped-v12d-expansion-influenced-push
+   t rules
+## M_stolen: non-zz dirs 1, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-w02-ro-push-owned-pop-unmatched-ro-pop
+   t rules
+## M_taint_read: non-zz dirs 4, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v06-influenced-push
+   + rules/owned/skipped-v07-influenced-pop
+   + rules/owned/skipped-v12d-expansion-influenced-push
+   + rules/owned/skipped-w02-ro-push-owned-pop-unmatched-ro-pop
+   t rules
+## M_unmapped_note: non-zz dirs 56, zz dirs 0, tests ['rules', 's17_cross_tu_skip_tainted_stage3', 'wp118_a7_one_key', 'wp146_joins', 'wp146_list_entries']; killed137=False
+   + rules/observers/f1-rename-y
+   + rules/observers/f1-root-y
+   + rules/observers/s10-own-key-u0
+   + rules/observers/s10-u0
+   + rules/observers/s17-direct-first
+   + rules/observers/s17-through-first
+   + rules/observers/s9-u0
+   + rules/observers/wp118-a7-unity
+   + rules/owned/builtin-declarations-read-only
+   + rules/owned/c-linkage-redeclared-in-rebuilt
+   + rules/owned/dependency-built-against-owned-eh-direct-first
+   + rules/owned/dependency-built-against-owned-eh-through-dependency-first
+   t rules
+   t s17_cross_tu_skip_tainted_stage3
+   t wp118_a7_one_key
+   t wp146_joins
+   t wp146_list_entries
+## R_sfc1: non-zz dirs 28, zz dirs 0, tests ['rules', 'wp180_fr3_command_line_macros_are_a_named_limit', 'wp180_fr4_variant_where_the_macro_is_defined', 'wp180_sweep_axis2_macro_expansion']; killed137=False
+   + rules/observers/s17-through-first
+   + rules/observers/s9-u0
+   + rules/observers/wp118-a7-unity
+   + rules/owned/c-linkage-redeclared-in-rebuilt
+   + rules/owned/dependency-built-against-owned-eh-through-dependency-first
+   + rules/owned/dependency-built-against-owned-two-levels
+   + rules/owned/dependency-built-against-owned-type-through-dependency-first
+   + rules/owned/dependency-includes-rebuilt
+   + rules/owned/dependency-macro-invoked-in-rebuilt
+   + rules/owned/generated-inc-includer-of-owned
+   + rules/owned/generated-includer-of-owned
+   + rules/owned/main-file-read-only
+   t rules
+   t wp180_fr3_command_line_macros_are_a_named_limit
+   t wp180_fr4_variant_where_the_macro_is_defined
+   t wp180_sweep_axis2_macro_expansion
+## R_sfc3: non-zz dirs 0, zz dirs 0, tests ['wp180_fr3_header_unit_known_wrong_behind_imports_h2']; killed137=False
+   t wp180_fr3_header_unit_known_wrong_behind_imports_h2
+## R_wac1: non-zz dirs 17, zz dirs 0, tests ['owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete', 'rules', 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses', 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine', 'wp180_fr3_cross_tu_external_guard_and_launder', 'wp180_fr3_shared_header_refuses_only_the_matching_tu']; killed137=False
+   + rules/owned/skipped-d04-guarded-infl-first
+   + rules/owned/skipped-d04c-once-infl-first
+   + rules/owned/skipped-r07-launder-cond-define
+   + rules/owned/skipped-r07b-launder-cond-include
+   + rules/owned/skipped-r07c-launder-cond-undef
+   + rules/owned/skipped-v01-two-level-derivation
+   + rules/owned/skipped-v02-influenced-include-chain
+   + rules/owned/skipped-v03-derived-in-included-header
+   + rules/owned/skipped-v04-influence-through-elif
+   + rules/owned/skipped-v06-influenced-push
+   + rules/owned/skipped-v07-influenced-pop
+   + rules/owned/skipped-v12-expansion-launder
+   t owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete
+   t rules
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine
+   t wp180_fr3_cross_tu_external_guard_and_launder
+   t wp180_fr3_shared_header_refuses_only_the_matching_tu
+## R_wac1_ctx: non-zz dirs 1, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v13-owned-group-ro-include
+   t rules
+## R_wac1_elif: non-zz dirs 1, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v04-influence-through-elif
+   t rules
+## R_wac1_inc: non-zz dirs 4, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-d04-guarded-infl-first
+   + rules/owned/skipped-d04c-once-infl-first
+   + rules/owned/skipped-r07b-launder-cond-include
+   + rules/owned/skipped-v02-influenced-include-chain
+   t rules
+## R_wac2_owndef: non-zz dirs 4, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-s01b-undef-define-undef
+   + rules/owned/skipped-s02d-define-push-undef-pop
+   + rules/owned/skipped-v09-pop-restores-owned-def
+   + rules/owned/skipped-v12b-expansion-cleared
+   t rules
+## R_wac2_pop: non-zz dirs 4, zz dirs 0, tests ['rules', 'wp180_sweep_axis2_macro_expansion']; killed137=False
+   + rules/owned/skipped-v06-influenced-push
+   + rules/owned/skipped-v07-influenced-pop
+   + rules/owned/skipped-v12d-expansion-influenced-push
+   + rules/owned/skipped-w02-ro-push-owned-pop-unmatched-ro-pop
+   t rules
+   t wp180_sweep_axis2_macro_expansion
+## R_wac2_roundef: non-zz dirs 1, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v16-ro-undef-keeps-cleared
+   t rules
+## c1: non-zz dirs 1, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-v14-ro-reentry-influenced-own-guard
+   t rules
+## c2: non-zz dirs 1, zz dirs 0, tests ['rules', 'wp180_sweep_axis2_macro_expansion']; killed137=False
+   + rules/owned/skipped-v09b-pop-restores-owned-def-control
+   t rules
+   t wp180_sweep_axis2_macro_expansion
+## c3u: non-zz dirs 2, zz dirs 0, tests ['rules']; killed137=False
+   + rules/owned/skipped-w01-pragma-push-in-macro-arg
+   + rules/owned/skipped-w01b-pragma-push-in-va-opt
+   t rules
+## c4: non-zz dirs 46, zz dirs 0, tests ['owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete', 'rules', 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses', 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match', 'walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine', 'wp180_fr2_wa1_located_cause_reports_opener_file_line', 'wp180_fr2_wa1_wa2_wa3_cause_and_opener', 'wp180_fr3_command_line_macros_are_a_named_limit', 'wp180_fr3_cross_tu_external_guard_and_launder', 'wp180_fr3_shared_header_refuses_only_the_matching_tu', 'wp180_fr4_variant_two_witnesses', 'wp180_fr4_variant_where_the_macro_is_defined', 'wp180_fr4_variant_witness_matches_elsewhere', 'wp180_fr4_variants_of_the_condition', 'wp180_fr4_x1_only_witness_matches_nothing', 'wp180_fr4_x1b_left_behind_entity_is_stale', 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group', 'wp180_sweep_axis1_transitive_files', 'wp180_sweep_axis2_macro_expansion', 'wp180_sweep_axis3_templates', 'wp180_sweep_axis4_unnamed_and_inline_scopes', 'wp180_sweep_axis5_nesting', 'wp180_sweep_axis6_both_orders_and_mf2', 'wp180_sweep_undef_located_cause_reports_opener_file_line', 'zz_e_q2_mixed_d_and_owned_define', 'zz_e_two_witnesses_one_resolved', 'zz_e_witness_unverifiable_still_carries']; killed137=False
+   + rules/owned/skipped-d04-guarded-infl-first
+   + rules/owned/skipped-d04c-once-infl-first
+   + rules/owned/skipped-external-guard-ro
+   + rules/owned/skipped-r01-through-macro
+   + rules/owned/skipped-r01b-expansion-to-defined
+   + rules/owned/skipped-r02-has-include-and-guard
+   + rules/owned/skipped-r03-owned-def-via-ro
+   + rules/owned/skipped-r04c-ro-cond-redef
+   + rules/owned/skipped-r06-elif-reads-owned
+   + rules/owned/skipped-r06b-else-after-elif
+   + rules/owned/skipped-r06c-nested-inner
+   + rules/owned/skipped-r06d-nested-outer
+   t owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete
+   t rules
+   t walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+   t walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+   t walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine
+   t wp180_fr2_wa1_located_cause_reports_opener_file_line
+   t wp180_fr2_wa1_wa2_wa3_cause_and_opener
+   t wp180_fr3_command_line_macros_are_a_named_limit
+   t wp180_fr3_cross_tu_external_guard_and_launder
+   t wp180_fr3_shared_header_refuses_only_the_matching_tu
+   t wp180_fr4_variant_two_witnesses
+   t wp180_fr4_variant_where_the_macro_is_defined
+   t wp180_fr4_variant_witness_matches_elsewhere
+   t wp180_fr4_variants_of_the_condition
+## c5: non-zz dirs 3, zz dirs 0, tests ['rules', 'wp180_fr2_wa1_wa2_wa3_cause_and_opener', 'wp180_sweep_axis1_transitive_files', 'wp180_sweep_axis5_nesting']; killed137=False
+   + rules/owned/skipped-dispatch-no-decls
+   + rules/owned/skipped-foreign-guard-tail-decl
+   + rules/owned/skipped-v15-tainted-self-guard-and-cleared-name
+   t rules
+   t wp180_fr2_wa1_wa2_wa3_cause_and_opener
+   t wp180_sweep_axis1_transitive_files
+   t wp180_sweep_axis5_nesting
+## c6: non-zz dirs 0, zz dirs 0, tests ['wp180_fr3_read_only_main_file_reads_owned_guard_u2']; killed137=False
+   t wp180_fr3_read_only_main_file_reads_owned_guard_u2
+## c7: non-zz dirs 0, zz dirs 0, tests []; killed137=False
+   SURVIVED
+## c8: non-zz dirs 0, zz dirs 0, tests ['wp180_sweep_axis2_macro_expansion']; killed137=False
+   t wp180_sweep_axis2_macro_expansion
+## n1: non-zz dirs 0, zz dirs 0, tests ['wp180_fr2_sf1_e3_tainted_main_file']; killed137=False
+   t wp180_fr2_sf1_e3_tainted_main_file
+## n7: non-zz dirs 1, zz dirs 0, tests ['rules', 'wp180_sweep_axis2_macro_expansion']; killed137=False
+   + rules/owned/skipped-elif-not-evaluated
+   t rules
+   t wp180_sweep_axis2_macro_expansion
+## n8: non-zz dirs 3, zz dirs 0, tests ['rules', 'wp180_fr2_wa1_wa2_wa3_cause_and_opener', 'wp180_fr4_variants_of_the_condition', 'wp180_sweep_axis1_transitive_files', 'wp180_sweep_axis2_macro_expansion', 'wp180_sweep_axis4_unnamed_and_inline_scopes', 'wp180_sweep_axis5_nesting', 'wp180_sweep_axis6_both_orders_and_mf2']; killed137=False
+   + rules/owned/skipped-r03-owned-def-via-ro
+   + rules/owned/skipped-r06b-else-after-elif
+   + rules/owned/skipped-s04-compound-three
+   t rules
+   t wp180_fr2_wa1_wa2_wa3_cause_and_opener
+   t wp180_fr4_variants_of_the_condition
+   t wp180_sweep_axis1_transitive_files
+   t wp180_sweep_axis2_macro_expansion
+   t wp180_sweep_axis4_unnamed_and_inline_scopes
+   t wp180_sweep_axis5_nesting
+   t wp180_sweep_axis6_both_orders_and_mf2

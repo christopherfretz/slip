@@ -1,0 +1,556 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.33s
+     Running tests/inert.rs (/build/slip-helper/target-rev-180d/debug/deps/inert-f47cda9c534b03b1)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing ... FAILED
+
+failures:
+
+---- a_rule_that_matches_nothing_changes_nothing stdout ----
+inert: 4450 directories, 21 failed, 30101 ms
+
+thread 'a_rule_that_matches_nothing_changes_nothing' (55070) panicked at crates/slip_digest/tests/inert.rs:408:5:
+21 of 4450 differ:
+equal/_/wp126-fr3-var-include-every-shape: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(8c913121c214ea211cb4be8e5549d669e599947914ae665b8928d403aacb510e), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-foreign-guard-tail-decl: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-s01-undef-then-redefine: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-s01b-undef-define-undef: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-s02b-undef-push-define-pop: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-s02c-push-undef-push-pop: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-s02d-define-push-undef-pop: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-s04-compound-three: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-t01-ro-def-owned-xmacro: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-t02-owned-feature-macro: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-v09-pop-restores-owned-def: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-v12b-expansion-cleared: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-v12c-expansion-two-level: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-v15-tainted-self-guard-and-cleared-name: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-v16-ro-undef-keeps-cleared: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-w01-pragma-push-in-macro-arg: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-w01b-pragma-push-in-va-opt: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-w01c-cond-around-and-inside: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-w02-ro-push-owned-pop-unmatched-ro-pop: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-xmacro-default-def-enum: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+rules/owned/skipped-xmacro-default-def-init: side A: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: namespace rule, headers read-only: causes differ
+side A: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: a rule of each kind, headers read-only: causes differ
+side A: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side A: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side A: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side A: declared parent, headers read-only: causes differ
+side B: namespace rule, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: namespace rule, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: namespace rule, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: namespace rule, headers read-only: causes differ
+side B: a rule of each kind, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: a rule of each kind, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: a rule of each kind, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: a rule of each kind, headers read-only: causes differ
+side B: declared parent, headers read-only: changed <order>: [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 0, name: "<order>", cause: None }] -> [UnitInfo { class: Tu, digest: Digest(0f53e20dc5780f76cfa749309305a430ef006075c37127fb1410d576a7b999e7), flags: 1, name: "<order>", cause: Some(Unsupported("ownership/skipped-group-reads-owned-macro")) }]
+side B: declared parent, headers read-only: counter digest.indeterminate: 1 (without rules Some(0))
+side B: declared parent, headers read-only: counter digest.indeterminate.unsupported: 1 (without rules None)
+side B: declared parent, headers read-only: causes differ
+
+
+failures:
+    a_rule_that_matches_nothing_changes_nothing
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.05s
+
+error: test failed, to rerun pass `-p slip_digest --test inert`
+error: 1 target failed:
+    `-p slip_digest --test inert`
+EXIT 101

@@ -1,0 +1,59 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180d/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 5.02s
+     Running tests/zz_gstr180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_gstr180e-913a786e85f00616)
+
+running 2 tests
+test zz_e_q3_overlay_with_relaxed_site ... ZZQ3 spelled=true has_spans=true markable=1
+ZZQ3 spelled=true a: Some(Verified) relaxed=Some(1) pending=None
+ZZQ3 spelled=true u2: Some(Verified) pending=Some(Pending { causes: ["unsupported ownership/skipped-group-reads-owned-macro"], file: [47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 56, 48, 101, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 122, 122, 95, 103, 115, 116, 114, 49, 56, 48, 101, 46, 49, 50, 50, 52, 57, 46, 49, 56, 101, 99, 57, 57, 100, 50, 101, 102, 53, 102, 55, 51, 101, 56, 47, 119, 112, 49, 56, 56, 45, 122, 122, 45, 113, 51, 45, 114, 101, 108, 97, 120, 45, 49, 50, 50, 52, 57, 45, 48, 47, 115, 47, 100, 101, 112, 47, 100, 101, 112, 46, 104], line: 1, column: 1 })
+ZZQ3 spelled=true run: NotVerified
+plan 1818181818181818181818181818181818181818181818181818181818181818
+round 1
+declared a4201ac58fbddc1621677352f04930c3dd634d995503e20e831aeaf51ef31f73 rules 26f1542748fd7be2fe78dd6c2a73a017f0c19fafce3ec6f08219ea06e3ae1cf4
+image overlay 886d5f519871e770b12fca300fc398f28a0420452e60e7c9b3306a48422c5dab
+selected 2 of 2
+observer verified 2
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+note: stringised argument changed /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-relax-12249-0/s/a.cpp check() (1)
+agreement rules 1 stale 0 unused 0
+ownership pending unsupported ownership/skipped-group-reads-owned-macro at /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-relax-12249-0/s/dep/dep.h:1:1 (no rule matched a key of /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-relax-12249-0/s/u2.cpp; a dependency's own build may enter the group)
+spelling obligations 1 passed 1 failed 0
+
+ok
+test zz_e_q3_overlay_without_relaxed_site ... ZZQ3 spelled=false has_spans=true markable=0
+ZZQ3 spelled=false a: Some(Mismatch) relaxed=None pending=None
+ZZQ3 spelled=false u2: Some(Verified) pending=Some(Pending { causes: ["unsupported ownership/skipped-group-reads-owned-macro"], file: [47, 98, 117, 105, 108, 100, 47, 115, 108, 105, 112, 45, 104, 101, 108, 112, 101, 114, 47, 122, 122, 45, 49, 56, 48, 101, 47, 115, 108, 105, 112, 95, 99, 108, 105, 47, 122, 122, 95, 103, 115, 116, 114, 49, 56, 48, 101, 46, 49, 50, 50, 52, 57, 46, 49, 56, 101, 99, 57, 57, 100, 50, 101, 102, 53, 102, 55, 51, 101, 56, 47, 119, 112, 49, 56, 56, 45, 122, 122, 45, 113, 51, 45, 112, 108, 97, 105, 110, 45, 49, 50, 50, 52, 57, 45, 49, 47, 115, 47, 100, 101, 112, 47, 100, 101, 112, 46, 104], line: 1, column: 1 })
+ZZQ3 spelled=false run: NotVerified
+plan 1818181818181818181818181818181818181818181818181818181818181818
+round 1
+declared 34b72f1538168b010cbb8d38371e7a4875b8981096c559f155c695af15660c42 rules d328f49c57ce18a14f1db73e2846114614e2607f556073b6384226cef4f47baa
+image overlay a692a568f76163f6bc43b1a16c1623bad949ab6a203888611af92282df1da55f
+selected 2 of 2
+observer verified 1
+observer unchanged 0
+observer mismatch 1
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+finding changed 0ce370c4623be55b observers 1 check()
+  first /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-plain-12249-1/s/a.cpp
+  pre  /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-plain-12249-1/s/a.cpp:5:5 StringLiteral
+  post /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-plain-12249-1/s/a.cpp:5:5 StringLiteral
+findings 1 total, 1 listed, 1 group(s)
+agreement rules 1 stale 0 unused 0
+ownership pending unsupported ownership/skipped-group-reads-owned-macro at /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-plain-12249-1/s/dep/dep.h:1:1 (no rule matched a key of /build/slip-helper/zz-180e/slip_cli/zz_gstr180e.12249.18ec99d2ef5f73e8/wp188-zz-q3-plain-12249-1/s/u2.cpp; a dependency's own build may enter the group)
+
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.39s
+
+=== DONE EXIT 0

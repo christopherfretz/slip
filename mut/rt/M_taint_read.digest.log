@@ -1,0 +1,127 @@
+    Finished `test` profile [unoptimized] target(s) in 0.23s
+     Running tests/map.rs (/build/slip-helper/target-rev-180d/debug/deps/map-4008692e3ac38551)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test s8_5_cause_counters ... ok
+test s8_5_cause_word ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... ok
+test s8_5_subject_maps_a_root ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test s8_5_too_little_stack_is_err ... ok
+test s8_5_cause_word_on_every_cause_text ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.45s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-963ee6275d9bcbd3)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-180d/debug/deps/rules-a4dc3969f1103edb)
+
+running 46 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test rules_txt_forms ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test skipped_unmatched_indeterminate ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp180_fr2_m1_q14_and_e1_e2_probes ... ok
+test wp180_fr2_mf2_header_unit_import_probe_d ... ok
+test wp180_fr2_mf2_imported_context_skipped_conds ... ok
+test wp180_fr2_n9_tainted_no_decl_instance_not_excluded ... ok
+test wp180_fr2_sf1_e3_tainted_main_file ... ok
+test wp180_fr2_w1_probes_q02_to_q08 ... ok
+test wp150_fixed_unkeyable ... ok
+test wp180_fr2_wa1_wa2_wa3_cause_and_opener ... ok
+test wp180_fr3_command_line_macros_are_a_named_limit ... ok
+test wp180_fr3_header_unit_known_wrong_behind_imports_h2 ... ok
+test wp180_fr3_read_only_main_file_reads_owned_guard_u2 ... ok
+test wp180_m1_zz_p13_xmacro_both_orders ... ok
+test wp180_s2_fixed_through_skip_tainted ... ok
+test wp180_sweep_axis1_transitive_files ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp180_sweep_axis2_macro_expansion ... ok
+test wp180_sweep_axis3_templates ... ok
+test wp180_sweep_axis4_unnamed_and_inline_scopes ... ok
+test wp180_sweep_axis5_nesting ... ok
+test wp180_sweep_axis6_both_orders_and_mf2 ... ok
+test wp180_sweep_axis6_mf2_tainted_import_site ... ok
+test wp180_w1_skipped_group_in_tainted_file_cause_and_opener ... ok
+test wp180_symlink_and_path_spelling_match ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp180_fr3_from_record_is_not_quadratic_g2_g3 ... ok
+test wp146_joins ... ok
+test wp172_item9_enumerate_existing_fixtures ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 834 run, 3 skipped, 4 failed
+
+thread 'rules' (31610) panicked at crates/slip_digest/tests/common/mod.rs:1136:13:
+4 of 834 failed:
+rules/owned/skipped-v06-influenced-push: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/skipped-v07-influenced-pop: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/skipped-v12d-expansion-influenced-push: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/skipped-w02-ro-push-owned-pop-unmatched-ro-pop: [expect.txt, Listed(["dep.h", "dep_pop.h", "dep_push.h", "dep_redef.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 45 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.76s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 1 target failed:
+    `-p slip_digest --test rules`
+EXIT 101

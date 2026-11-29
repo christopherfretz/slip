@@ -1,0 +1,118 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.08s
+     Running tests/map.rs (/build/slip-helper/target-rev-180d/debug/deps/map-4008692e3ac38551)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test s8_5_cause_counters ... ok
+test s8_5_cause_word ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test s8_5_subject_maps_a_root ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_too_little_stack_is_err ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... FAILED
+test s8_5_cause_word_on_every_cause_text ... ok
+
+failures:
+
+---- wp172_map_unit_owned_non_input_buffer_without_decl_succeeds stdout ----
+
+thread 'kiln-front-end' (62542) panicked at crates/slip_digest/tests/map.rs:775:13:
+assertion `left == right` failed
+  left: Some(Ok(Output { digests: Digests { scheme: 3, tu: Digest(76a5a0526e5aa56aa0076b2b78e3476a54037ba38b8cc8c4afcdb0f862024739), groups: [Group { class: Declared, file: [47, 116, 109, 112, 47, 115, 108, 105, 112, 45, 100, 105, 103, 101, 115, 116, 45, 109, 97, 112, 45, 54, 50, 52, 57, 50, 45, 111, 119, 110, 101, 100, 45, 110, 111, 110, 45, 105, 110, 112, 117, 116, 47, 104, 111, 115, 116, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(17673e5530c38767e9ca5b048d2ed767199de89c8d90361d85735e4d97e50aa7), units: None }, Group { class: Derived, file: [], count: 1, indeterminate: 1, digest: Digest(d5cc26a323250d4f13259a240a02a2b2ab52dda6eff30d910d45e1871218e745), units: None }, Group { class: Tu, file: [], count: 1, indeterminate: 0, digest: Digest(b0a15d6c4cdb41cc5e5b2fe67a098be400e1daf4abd58f27980ee60559fab871), units: None }], alt: None }, counters: [Counter { name: "digest.bytes", value: 232 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 3 }, Counter { name: "digest.indeterminate", value: 1 }, Counter { name: "digest.indeterminate.unsupported", value: 1 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.operands.units", value: 1 }, Counter { name: "digest.operands.unkept", value: 1 }, Counter { name: "digest.units", value: 3 }, Counter { name: "digest.units.derived", value: 1 }, Counter { name: "digest.units.derived.emitted", value: 0 }], causes: [(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))], names: [], rule_use: [], kept: [], name_strings: [], namespace_parts: [], namespace_openings: [], namespace_surplus: [], made: [], fixed: [], rebuilt: RebuiltOutput { relied: [], declares: [], cutters: [] }, existing_use: ExistingUse { existing: [], local: [] }, skipped_group_opener: None, relaxed: [], relax_missing: [], owned_lists: [], owned_unkeyed: 0, owned_causes: [], ownership_pending: None }))
+ right: Some(Err("the owned lists need the unit's preprocessing record, which it does not have"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'wp172_map_unit_owned_non_input_buffer_without_decl_succeeds' (62540) panicked at crates/slip_digest/tests/map.rs:817:10:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed\n  left: Some(Ok(Output { digests: Digests { scheme: 3, tu: Digest(76a5a0526e5aa56aa0076b2b78e3476a54037ba38b8cc8c4afcdb0f862024739), groups: [Group { class: Declared, file: [47, 116, 109, 112, 47, 115, 108, 105, 112, 45, 100, 105, 103, 101, 115, 116, 45, 109, 97, 112, 45, 54, 50, 52, 57, 50, 45, 111, 119, 110, 101, 100, 45, 110, 111, 110, 45, 105, 110, 112, 117, 116, 47, 104, 111, 115, 116, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(17673e5530c38767e9ca5b048d2ed767199de89c8d90361d85735e4d97e50aa7), units: None }, Group { class: Derived, file: [], count: 1, indeterminate: 1, digest: Digest(d5cc26a323250d4f13259a240a02a2b2ab52dda6eff30d910d45e1871218e745), units: None }, Group { class: Tu, file: [], count: 1, indeterminate: 0, digest: Digest(b0a15d6c4cdb41cc5e5b2fe67a098be400e1daf4abd58f27980ee60559fab871), units: None }], alt: None }, counters: [Counter { name: \"digest.bytes\", value: 232 }, Counter { name: \"digest.collisions\", value: 0 }, Counter { name: \"digest.emitted.unplaced\", value: 0 }, Counter { name: \"digest.groups\", value: 3 }, Counter { name: \"digest.indeterminate\", value: 1 }, Counter { name: \"digest.indeterminate.unsupported\", value: 1 }, Counter { name: \"digest.instantiated.unheld\", value: 0 }, Counter { name: \"digest.invalid.unmarked\", value: 0 }, Counter { name: \"digest.operands.names.unclaimed\", value: 0 }, Counter { name: \"digest.operands.units\", value: 1 }, Counter { name: \"digest.operands.unkept\", value: 1 }, Counter { name: \"digest.units\", value: 3 }, Counter { name: \"digest.units.derived\", value: 1 }, Counter { name: \"digest.units.derived.emitted\", value: 0 }], causes: [(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported(\"kiln/written-refs-not-recorded\"))], names: [], rule_use: [], kept: [], name_strings: [], namespace_parts: [], namespace_openings: [], namespace_surplus: [], made: [], fixed: [], rebuilt: RebuiltOutput { relied: [], declares: [], cutters: [] }, existing_use: ExistingUse { existing: [], local: [] }, skipped_group_opener: None, relaxed: [], relax_missing: [], owned_lists: [], owned_unkeyed: 0, owned_causes: [], ownership_pending: None }))\n right: Some(Err(\"the owned lists need the unit's preprocessing record, which it does not have\"))"
+
+
+failures:
+    wp172_map_unit_owned_non_input_buffer_without_decl_succeeds
+
+test result: FAILED. 20 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.15s
+
+error: test failed, to rerun pass `-p slip_digest --test map`
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-963ee6275d9bcbd3)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-180d/debug/deps/rules-a4dc3969f1103edb)
+
+running 46 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test skipped_unmatched_indeterminate ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp180_fr2_m1_q14_and_e1_e2_probes ... ok
+test wp180_fr2_mf2_header_unit_import_probe_d ... ok
+test wp180_fr2_mf2_imported_context_skipped_conds ... ok
+test wp180_fr2_n9_tainted_no_decl_instance_not_excluded ... ok
+test wp180_fr2_sf1_e3_tainted_main_file ... ok
+test wp150_fixed_unkeyable ... ok
+test wp180_fr2_w1_probes_q02_to_q08 ... ok
+test wp180_fr2_wa1_wa2_wa3_cause_and_opener ... ok
+test wp180_fr3_command_line_macros_are_a_named_limit ... ok
+test wp180_fr3_header_unit_known_wrong_behind_imports_h2 ... ok
+test wp180_fr3_read_only_main_file_reads_owned_guard_u2 ... ok
+test wp180_m1_zz_p13_xmacro_both_orders ... ok
+test wp180_s2_fixed_through_skip_tainted ... ok
+test wp180_sweep_axis1_transitive_files ... ok
+test wp180_sweep_axis2_macro_expansion ... ok
+test wp180_sweep_axis3_templates ... ok
+test wp180_sweep_axis4_unnamed_and_inline_scopes ... ok
+test wp180_sweep_axis5_nesting ... ok
+test wp180_sweep_axis6_both_orders_and_mf2 ... ok
+test wp180_sweep_axis6_mf2_tainted_import_site ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp180_w1_skipped_group_in_tainted_file_cause_and_opener ... ok
+test wp180_symlink_and_path_spelling_match ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp180_fr3_from_record_is_not_quadratic_g2_g3 ... ok
+test wp146_joins ... ok
+test wp172_item9_enumerate_existing_fixtures ... ok
+test rules ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.45s
+
+error: 1 target failed:
+    `-p slip_digest --test map`
+EXIT 101

@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized] target(s) in 0.53s
+     Running tests/inert.rs (/build/slip-helper/target-rev-180d/debug/deps/inert-f47cda9c534b03b1)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.36s
+
+EXIT 0

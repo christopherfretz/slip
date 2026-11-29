@@ -1,0 +1,54 @@
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180d/debug/deps/slip_digest-390313c6fb8ae802)
+
+running 9 tests
+test owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes ... ok
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+test walk::late_tests::tests::wp180_fr4_a_first_match_after_the_decision_fails_closed - should panic ... ok
+test walk::late_tests::tests::wp180_fr4_a_nested_walk_keeps_its_own_late_state ... ok
+test walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses ... FAILED
+test walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match ... FAILED
+test walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine ... FAILED
+test owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete ... FAILED
+
+failures:
+
+---- walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses stdout ----
+
+thread 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses' (86763) panicked at crates/slip_digest/src/late_tests.rs:265:9:
+assertion `left == right` failed: the late match makes the walk run again
+  left: 0
+ right: 1
+
+---- walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match stdout ----
+
+thread 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match' (86764) panicked at crates/slip_digest/src/late_tests.rs:164:9:
+a matching rule refuses: [(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))]
+
+---- walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine stdout ----
+
+thread 'walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine' (86766) panicked at crates/slip_digest/src/late_tests.rs:228:13:
+assertion failed: refused(&o)
+
+thread 'walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine' (86766) panicked at crates/slip_digest/src/late_tests.rs:121:10:
+the snippet parses: "the callback panicked: assertion failed: refused(&o)"
+
+---- owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete stdout ----
+
+thread 'owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete' (86761) panicked at crates/slip_digest/src/owned_lists.rs:716:9:
+[]
+
+
+failures:
+    owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete
+    walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+    walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+    walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine
+
+test result: FAILED. 5 passed; 4 failed; 0 ignored; 0 measured; 369 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+error: 1 target failed:
+    `-p slip_digest --lib`
+EXIT 101

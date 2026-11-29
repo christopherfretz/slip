@@ -1,0 +1,3321 @@
+    Finished `test` profile [unoptimized] target(s) in 0.35s
+     Running tests/args.rs (/build/slip-helper/target-rev-180d/debug/deps/args-f3b838e3a91f7a38)
+
+running 22 tests
+test s10_1_dependent_on_map_and_rename ... ok
+test s10_1_dependent_values ... ok
+test s8_2_parse_ownership_options ... ok
+test s8_7_verify_options ... ok
+test s8_10_resource ... ok
+test s8_4_worker_options ... ok
+test s8_2_plan_or_db ... ok
+test s8_7_verify_usage_errors ... ok
+test s8_8_declare_options ... ok
+test s8_9_units_options ... ok
+test s8_byte_strings ... ok
+test s8_commands ... ok
+test s8_database_names ... ok
+test s8_db_split_rule ... ok
+test s8_malformed_numbers_and_sizes ... ok
+test s8_option_spellings ... ok
+test s8_parse_size ... ok
+test s8_repetition ... ok
+test s8_unpaired_root_and_post ... ok
+test s8_usage_errors ... ok
+test s8_usage_text ... ok
+test s8_values_and_double_dash ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-180d/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_staleness_guard ... FAILED
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... FAILED
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... FAILED
+test wp172_item10_v_gt_1_and_determinism ... FAILED
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... FAILED
+test wp172_item10_null_move_and_adversarial_cpp_variants ... FAILED
+test wp172_item10_wp144_static_twin_is_verified ... FAILED
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+failures:
+
+---- wp172_item10_staleness_guard stdout ----
+
+thread 'wp172_item10_staleness_guard' (12805) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify 1: expected exit 0, got Some(4)
+stdout:
+plan 7550eb571c1d058da29f744934ab11131d15d775442c306d2e86060d840890bc
+round 0
+declared 195d6f00e64cb6c45b25cd88403e4b3f9cfb6c2537c5ac2671d1ae48a600dea0 rules 5b11f8884445ca04392f6428a4dedd7d9dd12dd18a397b78cff6dac5469a3086
+image /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-5-stale/pre => /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-5-stale/post
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 46a0f3dcaac6a692 observers 0
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+wall 0.097
+peak_rss 27246592 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-5-stale/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-5-stale/store/runs/7550eb571c1d058da29f744934ab11131d15d775442c306d2e86060d840890bc/verify.0.1795980033293610889.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-5-stale/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp172_item10_shared_detail_beside_newlib_and_members_amendment stdout ----
+
+thread 'wp172_item10_shared_detail_beside_newlib_and_members_amendment' (12804) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify default: expected exit 0, got Some(4)
+stdout:
+plan 4f25db74eda595fc10981147bbbb06798585251710f310d5a79ec9c87a07251a
+round 0
+declared fe6374c81eb1c77caa0161544d1973834d7f1d361e60f28d87e5f260285bdf04 rules 172b4240555d3522629c10f1834d2353be07f4ebdb6b2ee6e0482a7d045ca9fd
+image /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-4-shared-newlib/pre => /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-4-shared-newlib/post
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 95a06da5a274975a observers 0
+exemption existing a951c0e25a9ace5f observers 0
+exemption existing_local a6a0f69a0c312be4 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-4-shared-newlib/pre/a.cpp
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+wall 0.091
+peak_rss 28426240 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-4-shared-newlib/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-4-shared-newlib/store/runs/4f25db74eda595fc10981147bbbb06798585251710f310d5a79ec9c87a07251a/verify.0.1795980033318894597.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-4-shared-newlib/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+---- wp172_item10_amendments_unlisted_and_skipped_shards stdout ----
+
+thread 'wp172_item10_amendments_unlisted_and_skipped_shards' (12800) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify without unlisted must fail: expected exit 1, got Some(4)
+stdout:
+plan 03215912ba480a0793d4c566c33402dcb616edf1033ddc046106779de188bf33
+round 0
+declared 735c8ba3ae57d7e7d8555b2fd74a290bf9cc4310e143acf1634bee7159892856 rules f4c3c4b46d0df8cba1d211574acbff6ec4aad5f327754690c34623f3b79db352
+image /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-0-amend/pre => /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-0-amend/post
+selected 1 of 3
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption created d1167571f68cc4a9 observers 0
+exemption removed 46a0f3dcaac6a692 observers 0
+exemption removed a9b466bfb7bacc5f observers 0
+exemption removed ad861c71bb820d5b observers 0
+exemption removed b7182ccf19ecc8d1 observers 0
+exemption removed e296b40abfb7745d observers 0
+exemption existing 358bed9ae4c68cad observers 0
+exemption existing 46a0f3dcaac6a692 observers 0
+exemption existing a951c0e25a9ace5f observers 0
+exemption existing ad861c71bb820d5b observers 0
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+wall 0.066
+peak_rss 28708864 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-0-amend/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-0-amend/store/runs/03215912ba480a0793d4c566c33402dcb616edf1033ddc046106779de188bf33/verify.0.1795980033371721139.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-0-amend/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(1)
+
+---- wp172_item10_v_gt_1_and_determinism stdout ----
+
+thread 'wp172_item10_v_gt_1_and_determinism' (12806) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify fwd_j1_j1: expected exit 0, got Some(4)
+stdout:
+plan 35750c6f0db52c391e61019a4c79c65444e6917f44150d102825012762628bc0
+round 0
+declared 6e8c05dca2781d4d6995c38c695471b8dd4a1dd7b103c6665d9f53974552c1cd rules 1079ee8052d1125c5072030bbd48ddafe9b928036b59b3a2c0dea9d45c9df48e
+image /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre => /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/post
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 13a8cd10fbf4014a observers 0
+exemption existing 4b4ef561f89de2b1 observers 0
+exemption existing 9f7249244bafbfba observers 0
+exemption existing d6845e086315a6ee observers 0
+exemption existing_local 9bf8582f56e7a571 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre/shared.h
+exemption existing_local 9c74dbc4d37b9c68 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre/shared.h
+exemption existing_local c7105276ec08624b observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre/shared.h
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+wall 0.152
+peak_rss 28585984 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre/b.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/store_fwd_j1_j1/runs/35750c6f0db52c391e61019a4c79c65444e6917f44150d102825012762628bc0/verify.0.1795980033338631597.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre/b.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-6-determinism/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+---- wp172_item10_wp144_collision_across_observers_is_not_verified stdout ----
+
+thread 'wp172_item10_wp144_collision_across_observers_is_not_verified' (12807) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify must report NotVerified: expected exit 1, got Some(4)
+stdout:
+plan 2cc11f95b91723bbd6ad53011a72ccdc844691611563bf8a05aa0352021c5fd9
+round 0
+declared 36fa1be6113d3f3cfb8ca65e886fa26794b4caf5c587174d4df3d30cceb9346b rules 46637d1cecf796b8a49390da59d9f774c154fcf501d22584759556381ef2372c
+image /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-7-collide/pre => /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-7-collide/post
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 46a0f3dcaac6a692 observers 0
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+wall 0.148
+peak_rss 27373568 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-7-collide/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-7-collide/store/runs/2cc11f95b91723bbd6ad53011a72ccdc844691611563bf8a05aa0352021c5fd9/verify.0.1795980033362484514.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-7-collide/pre/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-7-collide/pre/b.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(1)
+
+---- wp172_item10_null_move_and_adversarial_cpp_variants stdout ----
+
+thread 'wp172_item10_null_move_and_adversarial_cpp_variants' (12803) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: null-move verify (default): expected exit 0, got Some(4)
+stdout:
+plan 63c94fd67d6ca6220a5f19e182e2de31dd0f81ef7768e4cd662947ee4e1af094
+round 0
+declared 2d32988c0f6d90e69da069c1d751a9ce0f334511421f669c3ebe1b148d1f45ac rules 56d003d181f4595ee00f9573538a2be69afe190fcf096470d0b1029d04f8b904
+image identity
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 3668c32583009448 observers 0
+exemption existing 377abb2080826978 observers 0
+exemption existing 4894f2d7bad35137 observers 0
+exemption existing 7aec0be0cf58d6b1 observers 0
+exemption existing 814c42ccc6ebe34f observers 0
+exemption existing 842a6bf7e1e4f184 observers 0
+exemption existing 89442fe36f006cee observers 0
+exemption existing d1e043f21429afbe observers 0
+exemption existing_local 2a727ee68885a79a observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/common.h
+exemption existing_local 2d05eeba5e0fcd73 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/a.cpp
+exemption existing_local 2de85b31f136d1ce observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/common.h
+exemption existing_local 56f68f7a58b7551f observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/common.h
+exemption existing_local b7f7da59f486fc5c observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/common.h
+exemption existing_local ba81d0ec6725d794 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/common.h
+exemption existing_local c400e8dba2286ea1 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/common.h
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/gen
+wall 0.201
+peak_rss 29364224 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/store/runs/63c94fd67d6ca6220a5f19e182e2de31dd0f81ef7768e4cd662947ee4e1af094/verify.0.1795980033342721680.run
+report /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/report_default.json
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-3-null-move/src/b.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+---- wp172_item10_wp144_static_twin_is_verified stdout ----
+
+thread 'wp172_item10_wp144_static_twin_is_verified' (13568) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify: expected exit 0, got Some(4)
+stdout:
+plan c73f03472b375be8013db893a2d29b2ae6ea384579b9a92f827a05b62fb8170c
+round 0
+declared b0789af3d12d04ef11cf880f16172b799f745e4994d827011d0b024bf6d3b6c5 rules bfcf34fd7729f915599b62a99efa636ed73edc840b4bd5c5a416bd020a0f8093
+image /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/pre => /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/post
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing_local 46a0f3dcaac6a692 observers 0 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/pre/a.cpp
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+wall 0.102
+peak_rss 28483584 /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/pre/b.cpp
+run /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/store/runs/c73f03472b375be8013db893a2d29b2ae6ea384579b9a92f827a05b62fb8170c/verify.0.1795980033551767597.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/pre/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/enumerate.12791.18ec9a531d5b0585/slip-cli-wp172-s2-12791-8-static-twin/pre/b.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+
+failures:
+    wp172_item10_amendments_unlisted_and_skipped_shards
+    wp172_item10_null_move_and_adversarial_cpp_variants
+    wp172_item10_shared_detail_beside_newlib_and_members_amendment
+    wp172_item10_staleness_guard
+    wp172_item10_v_gt_1_and_determinism
+    wp172_item10_wp144_collision_across_observers_is_not_verified
+    wp172_item10_wp144_static_twin_is_verified
+
+test result: FAILED. 2 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`
+     Running tests/gstr.rs (/build/slip-helper/target-rev-180d/debug/deps/gstr-c744f0316b5795ea)
+
+running 23 tests
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_double_expansion ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_expect_eq_both ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_never_substituted ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_obligation_fails ... ok
+test gstr_outside_range ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_mf2_alignment_line_splice_and_ucn ... ok
+test gstr_n4_fail_closed_shapes ... ok
+test gstr_adversarial_matrix ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... FAILED
+test gstr_stop_condition_probe ... ok
+test gstr_whitespace_outside ... ok
+test gstr_sf1_kills_r1_r2_r3_r7 ... ok
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+test gstr_kg5_corpus_alignment_count ... ok
+test gstr_wa1_separator_beside_marked_run_variants ... ok
+
+failures:
+
+---- gstr_tree_form_no_ns_rule_and_insertion stdout ----
+
+thread 'gstr_tree_form_no_ns_rule_and_insertion' (17139) panicked at crates/slip_cli/tests/gstr.rs:1110:9:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    gstr_tree_form_no_ns_rule_and_insertion
+
+test result: FAILED. 22 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s
+
+error: test failed, to rerun pass `-p slip_cli --test gstr`
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-547db49a22973b1c)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/ownership_fold.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_fold-135f7a0da51467ef)
+
+running 9 tests
+test fail_closed_bad_blobs ... ok
+test non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded ... ok
+test bounded_memory_spillover_and_cleanup ... ok
+test f1_rename_as_you_move_beside_dependency_verified ... FAILED
+test item9_anonymous_namespace_alias_not_program_wide ... FAILED
+test item9_class_member_post_both_orders ... FAILED
+test item9_unkeyable_made_and_fixed_forbid_verified ... FAILED
+test broad_rule_fixed_gt_zero_end_to_end ... FAILED
+test cli_verify_only_selection_and_apply_write_refusal ... FAILED
+
+failures:
+
+---- f1_rename_as_you_move_beside_dependency_verified stdout ----
+
+thread 'f1_rename_as_you_move_beside_dependency_verified' (24361) panicked at crates/slip_cli/tests/ownership_fold.rs:316:5:
+assertion failed: counter_value(&s1, "verify.ownership.made").unwrap_or(0) >= 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- item9_anonymous_namespace_alias_not_program_wide stdout ----
+
+thread 'item9_anonymous_namespace_alias_not_program_wide' (24363) panicked at crates/slip_cli/tests/ownership_fold.rs:1525:5:
+assertion `left == right` failed: only ok() is made, not local_t
+  left: Some(0)
+ right: Some(1)
+
+---- item9_class_member_post_both_orders stdout ----
+
+thread 'item9_class_member_post_both_orders' (24364) panicked at crates/slip_cli/tests/ownership_fold.rs:584:9:
+assertion `left == right` failed: 
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 3796e438546f71eb9ba2bd4af643fb2cfe715c3dd79f6940336b7677db4ac036 rules 54083fb66280582320f258bd6186910a6b18b98a96c2bb8f39597dec1e721cb7
+image /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-item9-class-a-24344-6/s => /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-item9-class-a-24344-6/post-tree
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+
+  left: Incomplete
+ right: NotVerified
+
+---- item9_unkeyable_made_and_fixed_forbid_verified stdout ----
+
+thread 'item9_unkeyable_made_and_fixed_forbid_verified' (24365) panicked at crates/slip_cli/tests/ownership_fold.rs:720:5:
+assertion `left == right` failed: 
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 25b6be62e216a3f29d346c5df5acd90cf0f1cccefcfd97e00afdee7b9a7053bf rules c0104652366dcc9aa70750af2281fe0d435a71866d8f27e0b15d4bca961fd551
+image /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-unkeyable-made-24344-4/s => /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-unkeyable-made-24344-4/post-tree
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+
+  left: Incomplete
+ right: NotVerified
+
+---- broad_rule_fixed_gt_zero_end_to_end stdout ----
+
+thread 'broad_rule_fixed_gt_zero_end_to_end' (24358) panicked at crates/slip_cli/tests/ownership_fold.rs:493:5:
+assertion `left == right` failed
+  left: Some(0)
+ right: Some(1)
+
+---- cli_verify_only_selection_and_apply_write_refusal stdout ----
+
+thread 'cli_verify_only_selection_and_apply_write_refusal' (24359) panicked at crates/slip_cli/tests/ownership_fold.rs:1376:5:
+assertion `left == right` failed: Out {
+    status: ExitStatus(
+        unix_wait_status(
+            1024,
+        ),
+    ),
+    stdout: "plan b43288f60d7f5d3064919ddc49d6d07cdb3f2fa870060d9ee64c88416c0cf048\nround 1\ndeclared 31bbd429de4b7da03370245d20ef3f2a34a0353f8d6c577d28fb1539c266ea41 rules 1746275a91361c5233711bb74bd74cb0365fe5e69ea7cfcaa417bc6c102b1a38\nimage /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-cli-verify-24344-5/s => /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-cli-verify-24344-5/post-tree\nselected 2 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 2\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 2 observers: rule use of 2 unverifiable not read\nownership observers 0 of 2 conflicts 0 unkeyable 0\nwall 0.096\npeak_rss 27512832 /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-cli-verify-24344-5/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-cli-verify-24344-5/store/runs/b43288f60d7f5d3064919ddc49d6d07cdb3f2fa870060d9ee64c88416c0cf048/verify.1.1795980037802477335.run\nreport report-all.json\nverdict incomplete\n",
+    stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-cli-verify-24344-5/s/u1.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/ownership_fold.24344.18ec9a54273f5832/wp150-s3-cli-verify-24344-5/s/u0.cpp: post-image: changed during the job\n",
+}
+  left: Some(4)
+ right: Some(1)
+
+
+failures:
+    broad_rule_fixed_gt_zero_end_to_end
+    cli_verify_only_selection_and_apply_write_refusal
+    f1_rename_as_you_move_beside_dependency_verified
+    item9_anonymous_namespace_alias_not_program_wide
+    item9_class_member_post_both_orders
+    item9_unkeyable_made_and_fixed_forbid_verified
+
+test result: FAILED. 3 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p slip_cli --test ownership_fold`
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-920b7c2855455137)
+
+running 53 tests
+test s15_no_observer_includes_the_header_today ... FAILED
+test s14_dependency_declares_not_moved_today ... FAILED
+test s10_mirror_today ... FAILED
+test s13_two_view_namespace_today ... FAILED
+test s11_hook_kept_today ... FAILED
+test s10_mirror_stage3 ... FAILED
+test s12_third_observer_today ... FAILED
+test s16_pasted_name_today ... FAILED
+test s18_name_token_both_ways_stage3 ... FAILED
+test s17_through_dependency_first_stage3 ... FAILED
+test s12_third_observer_stage3 ... FAILED
+test s17_cross_tu_skip_tainted_stage3 ... FAILED
+test s17_guard_skipped_inclusion_today ... FAILED
+test s19_internal_linkage_today ... FAILED
+test s18_name_token_both_ways_today ... FAILED
+test s1_hook_pair_today ... FAILED
+test s21_alias_stage3 ... FAILED
+test s20_extern_c_today ... FAILED
+test s1_hook_pair_stage3 ... FAILED
+test s22_friend_of_class_template_stage3 ... FAILED
+test s21_alias_today ... FAILED
+test s22_friend_of_class_template_today ... FAILED
+test s3_extern_variable_stage3 ... FAILED
+test s23_own_key_rule_pair_today ... FAILED
+test s23_own_key_rule_pair_stage3 ... FAILED
+test s2_class_forward_declared_stage3 ... FAILED
+test s2_class_forward_declared_today ... FAILED
+test s3_extern_variable_today ... FAILED
+test s4_function_template_stage3 ... FAILED
+test s4_function_template_today ... FAILED
+test s6_inline_function_today ... FAILED
+test s5_namespace_today ... FAILED
+test s6_inline_function_stage3 ... FAILED
+test s7_specialisation_stage3 ... FAILED
+test s8_friend_of_dependency_class_today ... FAILED
+test s9_owned_header_both_ways_stage3 ... FAILED
+test s8_friend_of_dependency_class_stage3 ... FAILED
+test s7_specialisation_today ... FAILED
+test wp180_fr4_variant_empty_table ... ok
+test s9_owned_header_both_ways_today ... FAILED
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... FAILED
+test wp180_fr3_cross_tu_external_guard_and_launder ... FAILED
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... FAILED
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr4_variant_read_only_chain ... FAILED
+test wp180_fr4_variant_where_the_macro_is_defined ... FAILED
+test wp180_fr4_variant_witness_matches_elsewhere ... FAILED
+test wp180_fr4_variants_of_the_condition ... FAILED
+test wp180_fr4_variant_two_witnesses ... FAILED
+test wp180_fr4_x1b_left_behind_entity_is_stale ... FAILED
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... FAILED
+test wp180_fr4_x1_only_witness_matches_nothing ... FAILED
+
+failures:
+
+---- s15_no_observer_includes_the_header_today stdout ----
+
+thread 's15_no_observer_includes_the_header_today' (25016) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s14_dependency_declares_not_moved_today stdout ----
+
+thread 's14_dependency_declares_not_moved_today' (25006) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- s10_mirror_today stdout ----
+
+thread 's10_mirror_today' (25000) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s13_two_view_namespace_today stdout ----
+
+thread 's13_two_view_namespace_today' (25005) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s11_hook_kept_today stdout ----
+
+thread 's11_hook_kept_today' (25001) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+
+---- s10_mirror_stage3 stdout ----
+
+thread 's10_mirror_stage3' (24999) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s12_third_observer_today stdout ----
+
+thread 's12_third_observer_today' (25004) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: NotVerified stale 0 unused 0\n"
+
+---- s16_pasted_name_today stdout ----
+
+thread 's16_pasted_name_today' (25456) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s18_name_token_both_ways_stage3 stdout ----
+
+thread 's18_name_token_both_ways_stage3' (25569) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u.cpp: Unverifiable (post-image: changed during the job)
+u.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s17_through_dependency_first_stage3 stdout ----
+
+thread 's17_through_dependency_first_stage3' (25559) panicked at crates/slip_cli/tests/ownership_observers.rs:1169:5:
+assertion `left == right` failed: plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared a2f3a8efb5f34036e8fb45f86cff6ce5517ecb38a05b99c4902a8fb33564ba62 rules 97de55a077bb51c08b7b528eea1401f3a8b77ee0120c744c338c208f1548c452
+image /build/slip-helper/zz-180e/slip_cli/ownership_observers.24987.18ec9a5438e0ddf2/wp146-s17-24987-11/s => /build/slip-helper/zz-180e/slip_cli/ownership_observers.24987.18ec9a5438e0ddf2/wp146-s17-24987-11/post-tree
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+
+  left: Incomplete
+ right: NotVerified
+
+---- s12_third_observer_stage3 stdout ----
+
+thread 's12_third_observer_stage3' (25003) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s17_cross_tu_skip_tainted_stage3 stdout ----
+
+thread 's17_cross_tu_skip_tainted_stage3' (25513) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s17_guard_skipped_inclusion_today stdout ----
+
+thread 's17_guard_skipped_inclusion_today' (25548) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] [Removed old::UserData] [Removed old::UserData::v] [Removed user0(old::UserData *)] [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] [Added fresh::UserData] [Added user0(fresh::UserData *)]\nu1.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] [Removed old::UserData] [Removed old::UserData::v] [Removed user1(old::UserData *)] [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] [Added fresh::UserData] [Added user1(fresh::UserData *)]\nrun: NotVerified stale 0 unused 1\n"
+
+---- s19_internal_linkage_today stdout ----
+
+thread 's19_internal_linkage_today' (26015) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s18_name_token_both_ways_today stdout ----
+
+thread 's18_name_token_both_ways_today' (25713) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u.cpp: Unverifiable (post-image: changed during the job)
+u.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u.cpp: Unverifiable (post-image: changed during the job)\nu.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u.cpp: Mismatch [Changed a] [Removed old::Thing::v] [Removed old::Thing] [Added fresh (the dependency's part of fresh)] [Added fresh::Thing::v] [Added fresh::Thing] use 0 via 1 direct 0 kept_via 0\nu.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s1_hook_pair_today stdout ----
+
+thread 's1_hook_pair_today' (26068) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s21_alias_stage3 stdout ----
+
+thread 's21_alias_stage3' (26096) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s20_extern_c_today stdout ----
+
+thread 's20_extern_c_today' (26091) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s1_hook_pair_stage3 stdout ----
+
+thread 's1_hook_pair_stage3' (26025) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s22_friend_of_class_template_stage3 stdout ----
+
+thread 's22_friend_of_class_template_stage3' (26111) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s21_alias_today stdout ----
+
+thread 's21_alias_today' (26101) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s22_friend_of_class_template_today stdout ----
+
+thread 's22_friend_of_class_template_today' (26213) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s3_extern_variable_stage3 stdout ----
+
+thread 's3_extern_variable_stage3' (26290) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s23_own_key_rule_pair_today stdout ----
+
+thread 's23_own_key_rule_pair_today' (26254) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 0 direct 1 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- s23_own_key_rule_pair_stage3 stdout ----
+
+thread 's23_own_key_rule_pair_stage3' (26237) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s2_class_forward_declared_stage3 stdout ----
+
+thread 's2_class_forward_declared_stage3' (26278) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s2_class_forward_declared_today stdout ----
+
+thread 's2_class_forward_declared_today' (26282) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s3_extern_variable_today stdout ----
+
+thread 's3_extern_variable_today' (26316) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s4_function_template_stage3 stdout ----
+
+thread 's4_function_template_stage3' (26347) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s4_function_template_today stdout ----
+
+thread 's4_function_template_today' (26440) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s6_inline_function_today stdout ----
+
+thread 's6_inline_function_today' (26502) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s5_namespace_today stdout ----
+
+thread 's5_namespace_today' (26492) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s6_inline_function_stage3 stdout ----
+
+thread 's6_inline_function_stage3' (26494) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s7_specialisation_stage3 stdout ----
+
+thread 's7_specialisation_stage3' (26527) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s8_friend_of_dependency_class_today stdout ----
+
+thread 's8_friend_of_dependency_class_today' (26560) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s9_owned_header_both_ways_stage3 stdout ----
+
+thread 's9_owned_header_both_ways_stage3' (26613) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s8_friend_of_dependency_class_stage3 stdout ----
+
+thread 's8_friend_of_dependency_class_stage3' (26549) panicked at crates/slip_cli/tests/ownership_observers.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s7_specialisation_today stdout ----
+
+thread 's7_specialisation_today' (26531) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s9_owned_header_both_ways_today stdout ----
+
+thread 's9_owned_header_both_ways_today' (26667) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Mismatch [Changed r] [Removed old] [Removed old::g(int)] [Added fresh] [Added fresh::g(int)]\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp150_stage2_blobs_and_counters_end_to_end stdout ----
+
+thread 'wp150_stage2_blobs_and_counters_end_to_end' (26682) panicked at crates/slip_cli/tests/ownership_observers.rs:1512:5:
+assertion failed: l1.fixed.is_empty()
+
+---- wp180_fr3_cross_tu_external_guard_and_launder stdout ----
+
+thread 'wp180_fr3_cross_tu_external_guard_and_launder' (26758) panicked at crates/slip_cli/tests/ownership_observers.rs:1764:13:
+assertion `left == right` failed: u0u1 ext=true
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr3_shared_header_refuses_only_the_matching_tu stdout ----
+
+thread 'wp180_fr3_shared_header_refuses_only_the_matching_tu' (26783) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u1.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u1.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:4:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_variant_read_only_chain stdout ----
+
+thread 'wp180_fr4_variant_read_only_chain' (26810) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_chain:
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_variant_where_the_macro_is_defined stdout ----
+
+thread 'wp180_fr4_variant_where_the_macro_is_defined' (26880) panicked at crates/slip_cli/tests/ownership_observers.rs:2115:9:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: Verified
+
+---- wp180_fr4_variant_witness_matches_elsewhere stdout ----
+
+thread 'wp180_fr4_variant_witness_matches_elsewhere' (26885) panicked at crates/slip_cli/tests/ownership_observers.rs:2054:9:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_variants_of_the_condition stdout ----
+
+thread 'wp180_fr4_variants_of_the_condition' (26889) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_x1_ifdef:
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_variant_two_witnesses stdout ----
+
+thread 'wp180_fr4_variant_two_witnesses' (26852) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_two:
+u2.cpp: Unverifiable (post-image: changed during the job)
+u0.cpp: Unverifiable (post-image: changed during the job)
+u3.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_x1b_left_behind_entity_is_stale stdout ----
+
+thread 'wp180_fr4_x1b_left_behind_entity_is_stale' (26971) panicked at crates/slip_cli/tests/ownership_observers.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1] use 0 via 0 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- wp180_fr4_x1c_dependency_signature_in_the_skipped_group stdout ----
+
+thread 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group' (27003) panicked at crates/slip_cli/tests/ownership_observers.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_x1_only_witness_matches_nothing stdout ----
+
+thread 'wp180_fr4_x1_only_witness_matches_nothing' (26953) panicked at crates/slip_cli/tests/ownership_observers.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+
+failures:
+    s10_mirror_stage3
+    s10_mirror_today
+    s11_hook_kept_today
+    s12_third_observer_stage3
+    s12_third_observer_today
+    s13_two_view_namespace_today
+    s14_dependency_declares_not_moved_today
+    s15_no_observer_includes_the_header_today
+    s16_pasted_name_today
+    s17_cross_tu_skip_tainted_stage3
+    s17_guard_skipped_inclusion_today
+    s17_through_dependency_first_stage3
+    s18_name_token_both_ways_stage3
+    s18_name_token_both_ways_today
+    s19_internal_linkage_today
+    s1_hook_pair_stage3
+    s1_hook_pair_today
+    s20_extern_c_today
+    s21_alias_stage3
+    s21_alias_today
+    s22_friend_of_class_template_stage3
+    s22_friend_of_class_template_today
+    s23_own_key_rule_pair_stage3
+    s23_own_key_rule_pair_today
+    s2_class_forward_declared_stage3
+    s2_class_forward_declared_today
+    s3_extern_variable_stage3
+    s3_extern_variable_today
+    s4_function_template_stage3
+    s4_function_template_today
+    s5_namespace_today
+    s6_inline_function_stage3
+    s6_inline_function_today
+    s7_specialisation_stage3
+    s7_specialisation_today
+    s8_friend_of_dependency_class_stage3
+    s8_friend_of_dependency_class_today
+    s9_owned_header_both_ways_stage3
+    s9_owned_header_both_ways_today
+    wp150_stage2_blobs_and_counters_end_to_end
+    wp180_fr3_cross_tu_external_guard_and_launder
+    wp180_fr3_shared_header_refuses_only_the_matching_tu
+    wp180_fr4_variant_read_only_chain
+    wp180_fr4_variant_two_witnesses
+    wp180_fr4_variant_where_the_macro_is_defined
+    wp180_fr4_variant_witness_matches_elsewhere
+    wp180_fr4_variants_of_the_condition
+    wp180_fr4_x1_only_witness_matches_nothing
+    wp180_fr4_x1b_left_behind_entity_is_stale
+    wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+
+test result: FAILED. 3 passed; 50 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+
+error: test failed, to rerun pass `-p slip_cli --test ownership_observers`
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-92d5e2dc9251ec5f)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test a7_precompiled_header_observer ... FAILED
+test t_cli_1_tree_form_with_a_build_root ... FAILED
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... FAILED
+test t_cli_3_identity_form_has_no_rb ... FAILED
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... FAILED
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_7_the_command_line ... ok
+test t_cli_5_the_hint ... FAILED
+test t_cli_6_a2_link_under_a_rebuilt_directory ... FAILED
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... FAILED
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... FAILED
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... FAILED
+test wp180_m13_hints_and_relied_on_skipped_chains ... FAILED
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... FAILED
+test wp180_w1_located_cause_reports_opener_file_line ... FAILED
+
+failures:
+
+---- a7_precompiled_header_observer stdout ----
+
+thread 'a7_precompiled_header_observer' (27211) panicked at crates/slip_cli/tests/rebuilt.rs:877:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job"), (Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 8f541f3f0e2d8903bebccea86d5e9cdfc23df5d1132b36a6705aa7179478eabb rules d8595564a07ea8189fac4dd6d15a85f4c5e39434b39a8940982325ff4ad16472
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-a7-pch-27206-0/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-a7-pch-27206-0/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-a7-pch-27206-0/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-a7-pch-27206-0/ps
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-a7-pch-27206-0/b/pch.h
+
+  left: Unverifiable
+ right: Verified
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- t_cli_1_tree_form_with_a_build_root stdout ----
+
+thread 't_cli_1_tree_form_with_a_build_root' (27215) panicked at crates/slip_cli/tests/rebuilt.rs:413:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 6031e99c81932cd384e355ebf2cdb506bbe0cbd6ff7e78e393553040a276814b rules 6bde2b55554d9457443f5ab6ca09b7e57f6567bcc7d7ddc7ddc4f704dcfd8e5c
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t1-27206-1/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t1-27206-1/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t1-27206-1/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t1-27206-1/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t1-27206-1/b/gen.h
+
+  left: Unverifiable
+ right: Verified
+
+---- t_cli_2_not_regenerated_and_regenerated_differently stdout ----
+
+thread 't_cli_2_not_regenerated_and_regenerated_differently' (27216) panicked at crates/slip_cli/tests/rebuilt.rs:446:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+  left: Unverifiable
+ right: Verified
+
+---- t_cli_3_identity_form_has_no_rb stdout ----
+
+thread 't_cli_3_identity_form_has_no_rb' (27217) panicked at crates/slip_cli/tests/rebuilt.rs:605:5:
+assertion `left != right` failed: [(Unverifiable, "pre-image: /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t3-identity-27206-3/s/lib.h changed since the map phase")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 423f9ba12f6e19a8bd2e308639216d9b4a72579e4b6198d1660197201a7d32b1 rules 46bd650605a36146287063775bc6c0606fd1b26815a99e39be88cbd8a625aedb
+image identity
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t3-identity-27206-3/b/gen.h
+
+  left: Unverifiable
+ right: Unverifiable
+
+---- t_cli_3c_tree_form_build_directory_under_no_root stdout ----
+
+thread 't_cli_3c_tree_form_build_directory_under_no_root' (27461) panicked at crates/slip_cli/tests/rebuilt.rs:621:5:
+assertion `left == right` failed
+  left: "post-image: changed during the job"
+ right: "post-image: /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t3c-27206-8/b/gen.h is rebuilt, is under no root of the image, and still declares an entity under the name rule 0 says was left; give its directory as a root (--root <dir> --post <regenerated dir>)"
+
+---- t_cli_5_the_hint stdout ----
+
+thread 't_cli_5_the_hint' (27876) panicked at crates/slip_cli/tests/rebuilt.rs:718:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared a549cf1a7da1ccfbbd932f9eea8080a3b6625c0ea8da63baebf758c2902bd690 rules 7cc83c81260e8a02ae6f314b9480bfea3df449e086032555d0335bd62d70311c
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t5-27206-12/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t5-27206-12/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t5-27206-12/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t5-27206-12/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+
+  left: Unverifiable
+ right: Mismatch
+
+---- t_cli_6_a2_link_under_a_rebuilt_directory stdout ----
+
+thread 't_cli_6_a2_link_under_a_rebuilt_directory' (27939) panicked at crates/slip_cli/tests/rebuilt.rs:788:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared e9280b0691ef28aeb22cac6ae916c83de8842d0cf1c6e21bde4269fafe09ec48 rules 9c569036c1a06ff6f11c21f616b7df0e56ad68d3d0eb3374d244e51d753e4948
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a2-27206-13/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a2-27206-13/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a2-27206-13/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a2-27206-13/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a2-27206-13/b/gen
+
+  left: Unverifiable
+ right: Verified
+
+---- t_cli_6_a6_dependency_includes_the_rebuilt_file stdout ----
+
+thread 't_cli_6_a6_dependency_includes_the_rebuilt_file' (27952) panicked at crates/slip_cli/tests/rebuilt.rs:808:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job"), (Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 451e059f72fceda4013a580658c7c7ca0ae7d3fa499789817d06e82ddd2a5cce rules cf4ad71842595cda5923e891cb87aee66c8741d1bb00ccf943d846527ce2fa30
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6-27206-14/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6-27206-14/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6-27206-14/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6-27206-14/ps
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6-27206-14/b/gen.h
+
+  left: Unverifiable
+ right: Verified
+
+---- t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule stdout ----
+
+thread 't_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule' (27962) panicked at crates/slip_cli/tests/rebuilt.rs:844:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job"), (Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 31781cb3d2c68e118cb685aa55d80e7e826f2326db8dd8bdf3f6ab303f0e5d31 rules da6e93cd4c71f063723ae496d96a0d8301b78b29550448941d2ac005f8e1bb59
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6b-27206-15/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6b-27206-15/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6b-27206-15/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6b-27206-15/ps
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-t6-a6b-27206-15/b/gen.h
+
+  left: Unverifiable
+ right: Verified
+
+---- wp180_fr2_wa1_located_cause_reports_opener_file_line stdout ----
+
+thread 'wp180_fr2_wa1_located_cause_reports_opener_file_line' (28117) panicked at crates/slip_cli/tests/rebuilt.rs:1449:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 9ca9aeb0fb9c5b97dacce2ba2b3add4d842bd7eb43ee34c76ee2cdcca17247d8 rules 2869d7c2bbdfa264f7ab7b4649f333cef1cd28a384469e45b230eebfb8acf422
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-fr2-wa1-locate-27206-16/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-fr2-wa1-locate-27206-16/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+
+  left: Unverifiable
+ right: Mismatch
+
+---- wp180_m13_hints_and_relied_on_skipped_chains stdout ----
+
+thread 'wp180_m13_hints_and_relied_on_skipped_chains' (28177) panicked at crates/slip_cli/tests/rebuilt.rs:1345:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 8f5676a5a254a6ad1490ffa720c45ca813c02d15bc88bf7ada9d956ebb41b422 rules 52f145797a05a4914a5d80c1b9476dd1a202b11ccf396d68cca079dfb86e433c
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-m13-direct-hint-27206-17/b => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-m13-direct-hint-27206-17/pb
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-m13-direct-hint-27206-17/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-m13-direct-hint-27206-17/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+
+  left: Unverifiable
+ right: Mismatch
+
+---- wp180_sweep_undef_located_cause_reports_opener_file_line stdout ----
+
+thread 'wp180_sweep_undef_located_cause_reports_opener_file_line' (28315) panicked at crates/slip_cli/tests/rebuilt.rs:1489:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 937a401f12cd668c7cf85efe9d09372e7f49a3fbf54f83606e34f64d13712497 rules 0ce4b842c000f74a2dcb42ed4d4cf9214ae1821b5f1e7b9a3e810998c147096f
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-sweep-undef-locate-27206-18/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-sweep-undef-locate-27206-18/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+
+  left: Unverifiable
+ right: Mismatch
+
+---- wp180_w1_located_cause_reports_opener_file_line stdout ----
+
+thread 'wp180_w1_located_cause_reports_opener_file_line' (28371) panicked at crates/slip_cli/tests/rebuilt.rs:1418:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 9b967d5e3ff8bbcfe116b3bebbd0a80d8afc0a297d0f4fd94c93f246f7ee89fc rules 5ca035874033d0922df7db2ec2a42c2a9da622bef18fe291ffa531c605eaab82
+image /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-w1-locate-27206-19/s => /build/slip-helper/zz-180e/slip_cli/rebuilt.27206.18ec9a547bc14ea2/wp118-wp180-w1-locate-27206-19/ps
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+
+  left: Unverifiable
+ right: Mismatch
+
+
+failures:
+    a7_precompiled_header_observer
+    t_cli_1_tree_form_with_a_build_root
+    t_cli_2_not_regenerated_and_regenerated_differently
+    t_cli_3_identity_form_has_no_rb
+    t_cli_3c_tree_form_build_directory_under_no_root
+    t_cli_5_the_hint
+    t_cli_6_a2_link_under_a_rebuilt_directory
+    t_cli_6_a6_dependency_includes_the_rebuilt_file
+    t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule
+    wp180_fr2_wa1_located_cause_reports_opener_file_line
+    wp180_m13_hints_and_relied_on_skipped_chains
+    wp180_sweep_undef_located_cause_reports_opener_file_line
+    wp180_w1_located_cause_reports_opener_file_line
+
+test result: FAILED. 13 passed; 13 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.12s
+
+error: test failed, to rerun pass `-p slip_cli --test rebuilt`
+     Running tests/rename.rs (/build/slip-helper/target-rev-180d/debug/deps/rename-66c9a743d20d918b)
+
+running 48 tests
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_map_alone ... ok
+test s10_1_rename_dependent_offer_edits_an_instance ... ok
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... ok
+test s10_2_check_without_an_edit_is_stale ... ok
+test s10_5_rename_with_db_prints_the_plan_lines_first ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... ok
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_changes_nothing_but_the_store ... ok
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_6_the_run_records ... ok
+test s10_usage_errors ... ok
+test s10_rename_patch ... ok
+test s10_2_the_stages_give_renames_ids ... ok
+test s10_rename_write ... ok
+test s5_4_a_contested_name ... ok
+test s8_1_a_refused_run ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s10_6_rename_interrupted_in_map ... ok
+test s2_1_rename_relative_to_through_symlink ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s1_determinism_of_the_threads ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... ok
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... ok
+test s8_4_a_mention ... ok
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... ok
+test s8_1_one_file_under_two_spellings_in_the_set ... ok
+test s8_5_the_published_result ... ok
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test s9_2_a_second_declaration_missed ... ok
+test s8_5_check_of_a_partial_round ... ok
+test s8_5_a_partial_result ... ok
+test s8_5_an_observer_that_does_not_parse ... ok
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.06s
+
+     Running tests/stages.rs (/build/slip-helper/target-rev-180d/debug/deps/stages-0d07890cfb451c83)
+
+running 43 tests
+test s10_5_reduce_contested_site ... ok
+test s10_5_reduce_groups_line_of_a_divisible_request ... ok
+test s10_5_mixed_follower_refusal_prints_display ... ok
+test s10_5_reduce_instance_lines ... ok
+test s10_5_apply_unknown_result ... ok
+test s10_2_reduce_round_of_parse ... ok
+test s11_5_folding_root ... ok
+test s10_5_reduce_shard_of_another_request ... ok
+test s10_5_journal_refused_by_reduce_and_apply ... ok
+test s10_5_reduce_offset_when_the_file_changed ... ok
+test s10_5_reduce_two_observers_agree ... ok
+test s10_5_reduce_report_lines_and_the_cut ... ok
+test s2_1_a_forged_entry_through_a_link_is_refused_by_apply ... ok
+test s2_1_declared_changes_under_another_id_are_refused ... ok
+test s2_1_the_volume_of_the_tests ... ok
+test s10_5_apply_result_prefix_of_two ... ok
+test s2_2_reduce_reads_the_selected_observers_only ... ok
+test s2_1_a_plan_under_another_id_is_refused ... ok
+test s2_1_a_request_entry_that_does_not_exist ... ok
+test s2_an_earlier_store_with_an_unfinished_write ... ok
+test s5_3_reduce_is_deterministic_across_j ... ok
+test s7_2_patch_refuses_a_file_not_owned ... ok
+test s2_1_a_file_name_in_another_case_refused ... ok
+test s7_1_apply_not_owned_and_unchanged_entries ... ok
+test s7_2_apply_verified_patch ... ok
+test s7_2_patch_reports_a_temporary_left_by_another_run ... ok
+test s2_1_a_forged_entry_in_another_case_is_refused_by_apply ... ok
+test s7_3_apply_stale_file_refused ... ok
+test s7_3_recover_refuses_a_journal_not_of_its_overlay ... ok
+test s7_3_recover_refused_until_the_entry_exists_again ... ok
+test s7_3_apply_verified_write ... ok
+test s7_3_recover_refuses_a_journal_not_owned ... ok
+test s2_1_two_spellings_of_one_file_refused_before_staging ... ok
+test s7_3_recover_reports_and_keeps_the_journal ... ok
+test s8_help_lists_reduce_and_apply ... ok
+test s7_3_recover_restores_a_half_written_tree ... ok
+test s2_1_another_case_of_a_readonly_directory_refused ... ok
+test s7_3_recover_removes_an_interrupted_journal ... ok
+test s7_2_relative_to_in_another_case ... ok
+test s8_usage_errors ... ok
+test s7_3_recover_refuses_a_path_not_spelled_as_on_disk ... ok
+test s2_1_a_request_entry_not_spelled_on_disk ... ok
+test s8_5_apply_permits_table ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.97s
+
+     Running tests/verify.rs (/build/slip-helper/target-rev-180d/debug/deps/verify-d4394c2709015948)
+
+running 49 tests
+test s11_5_work_root ... ok
+test s2_1_refused_rule_is_an_input_error ... ok
+test g6_link_in_subject_directory_in_post_end_to_end ... ok
+test s2_1_readonly_in_another_case_is_read_only ... ok
+test s2_1_read_only_file_through_a_link_under_the_owned_root ... FAILED
+test g6_route_leaving_the_root_end_to_end ... ok
+test s2_3_declare_one_way_to_each_key ... ok
+test s2_1_rule_naming_a_dependency_entity_matches_nothing ... FAILED
+test s2_2_created_resolved_under_the_rules_and_files ... FAILED
+test s4_4_names_note_for_a_respelled_template_parameter ... ok
+test s2_2_exemption_through_the_whole_path ... ok
+test s5_1_a_job_whose_roots_are_in_another_case_is_refused ... ok
+test s2_1_declared_files_spelled_on_disk ... FAILED
+test s2_3_declare_errors ... ok
+test s2_relocation_through_the_whole_path ... FAILED
+test s2_3_relocate_into_a_parent_of_the_post_image ... FAILED
+test s7_1_strict_names_on_the_command_line ... FAILED
+test s7_changed_callee_mismatch_localised ... ok
+test s2_3_dependency_entity_through_a_link_each_way ... ok
+test s7_failed_by_the_memory_cap ... ok
+test s5_1_report_names_the_roots_as_on_disk ... ok
+test s7_identity_verified_one_parse_each ... ok
+test s7_never_parsed_is_incomplete ... ok
+test s5_1_roots_in_another_case ... ok
+test s8_7_empty_selection_is_incomplete ... ok
+test s7_not_parsed ... ok
+test s7_unverifiable_without_a_map_shard ... ok
+test s8_7_findings_and_locate ... ok
+test s8_7_a_round_run_again ... ok
+test s8_8_declare_output ... ok
+test s8_8_declare_owned_entry_that_covers_nothing ... ok
+test s8_7_input_errors ... ok
+test s8_8_declare_files ... ok
+test s8_9_units_flags_and_warning ... ok
+test s8_7_report_replaced_whole ... ok
+test s8_9_units ... ok
+test s8_8_declare_warning_for_an_image_that_does_not_parse ... ok
+test s9_2_unused_rule_declared ... FAILED
+test wp140_empty_opening_moved_is_a_declared_removal ... FAILED
+test s9_2_rename_declared_with_a_stale_observer ... FAILED
+test s9_3_relocation_declared_and_verified ... FAILED
+test wp140_redirected_references_declared ... FAILED
+test wp143_c7_through_g_and_d1_beside_d2 ... FAILED
+test wp140_a_view_unit_is_named_by_its_key_and_its_namespace ... FAILED
+test wp143_f3_opening_note_and_part_note_in_report ... FAILED
+test wp144_declare_existing_threaded_into_post_mapped ... FAILED
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... ok
+test wp144_declare_existing_and_verify_end_to_end ... FAILED
+test s8_8_declare_input_errors ... ok
+
+failures:
+
+---- s2_1_read_only_file_through_a_link_under_the_owned_root stdout ----
+
+thread 's2_1_read_only_file_through_a_link_under_the_owned_root' (44793) panicked at crates/slip_cli/tests/verify.rs:1958:13:
+assertion `left == right` failed: readonly true, /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-link-readonly-44772-2/s/u0.cpp: []
+  left: Unverifiable
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s2_1_rule_naming_a_dependency_entity_matches_nothing stdout ----
+
+thread 's2_1_rule_naming_a_dependency_entity_matches_nothing' (44798) panicked at crates/slip_cli/tests/verify.rs:1444:9:
+assertion `left == right` failed: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-dependency-entity-44772-3/s/u0.cpp
+  left: Unverifiable
+ right: Mismatch
+
+---- s2_2_created_resolved_under_the_rules_and_files stdout ----
+
+thread 's2_2_created_resolved_under_the_rules_and_files' (44809) panicked at crates/slip_cli/tests/verify.rs:1917:9:
+assertion `left == right` failed: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-created-rules-44772-5/s/u0.cpp: []
+  left: Unverifiable
+ right: Verified
+
+---- s2_1_declared_files_spelled_on_disk stdout ----
+
+thread 's2_1_declared_files_spelled_on_disk' (44792) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan dd969835eea518dddb578d5f3e77d67f659880cb984e296b70a251025c118df5\nround 0\ndeclared 3461afaae1e24e3f3a83875e15b58078a6daae48d02fa08e5351720248d1a0e4 rules 81f8b728fa7a118facd4100fbc010067eba934850c2f910883902d8a3a6db1d6\nimage /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-declared-files-spelling-44772-7/s => /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-declared-files-spelling-44772-7/post\nselected 2 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 2\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 2 observers: rule use of 2 unverifiable not read\nownership observers 0 of 2 conflicts 0 unkeyable 0\nwall 0.304\npeak_rss 28454912 /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-declared-files-spelling-44772-7/s/u1.cpp\nrun /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-declared-files-spelling-44772-7/store/runs/dd969835eea518dddb578d5f3e77d67f659880cb984e296b70a251025c118df5/verify.0.1795980045686426172.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-declared-files-spelling-44772-7/s/u0.cpp: post-image: changed during the job\nslip: unverifiable: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-declared-files-spelling-44772-7/s/u1.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- s2_relocation_through_the_whole_path stdout ----
+
+thread 's2_relocation_through_the_whole_path' (46610) panicked at crates/slip_cli/tests/verify.rs:653:9:
+assertion `left == right` failed: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-relocation-44772-14/s/u0.cpp: []
+  left: Unverifiable
+ right: Verified
+
+---- s2_3_relocate_into_a_parent_of_the_post_image stdout ----
+
+thread 's2_3_relocate_into_a_parent_of_the_post_image' (46550) panicked at crates/slip_cli/tests/verify.rs:806:13:
+assertion `left == right` failed: relocate old => :: fresh
+relocate old::S => fresh :: T
+/build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-parent-44772-13/s/u0.cpp: []
+  left: Unverifiable
+ right: Verified
+
+---- s7_1_strict_names_on_the_command_line stdout ----
+
+thread 's7_1_strict_names_on_the_command_line' (47139) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 290e8025096c63c3ba6ed3cb3dd8a481a3a0e40916c0a1e1e53a9ab2d4b0f603\nround 0\ndeclared f2e48f6eeff5af3d0412389dc8eaaf11bdbe78c25770d02ffe679b1cfd9ac092 rules 0e9dec318f5918c962dc5717ab0daa5997f8d5f0dbaca3bf45ad0e2359f15618\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-strict-names-44772-19/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-strict-names-44772-19/post\nselected 1 of 1\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.137\npeak_rss 27521024 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-strict-names-44772-19/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-strict-names-44772-19/store/runs/290e8025096c63c3ba6ed3cb3dd8a481a3a0e40916c0a1e1e53a9ab2d4b0f603/verify.0.1795980046176213880.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-strict-names-44772-19/s/u0.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- s9_2_unused_rule_declared stdout ----
+
+thread 's9_2_unused_rule_declared' (49959) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 307f571f8746cd4508a22e378a87e4b13f47aeae3e22a1bf4957425ca8498c8f\nround 0\ndeclared 142588a396ffbaa51afd894bdaa54f14c6fcc698405ed4ea235668ca53d41707 rules d98a85e133152ca332532df84aeef064421e0cc206b3e6cfe2fb2fb911cf3858\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-unused-rule-44772-41/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-unused-rule-44772-41/post\nselected 1 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 2 stale 0 unused 2\nunused rule 0\nunused rule 1\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.072\npeak_rss 28053504 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-unused-rule-44772-41/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-unused-rule-44772-41/store/runs/307f571f8746cd4508a22e378a87e4b13f47aeae3e22a1bf4957425ca8498c8f/verify.0.1795980047097291881.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-unused-rule-44772-41/s/u0.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- wp140_empty_opening_moved_is_a_declared_removal stdout ----
+
+thread 'wp140_empty_opening_moved_is_a_declared_removal' (50317) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 167092a1b89dbbc0c55225644c467694f5dd38f827165423266de703c012b8dd\nround 0\ndeclared dc4a93dc94a9a333f98971abb63407d94b676690e99d8699faca7e4f21a6bed7 rules a75f10a0bfa04e84f7f4fcc84a8db65a10c6e7e31c52899a452c35cee7dfdccf\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-empty-opening-44772-44/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-empty-opening-44772-44/post\nselected 1 of 1\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.074\npeak_rss 27840512 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-empty-opening-44772-44/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-empty-opening-44772-44/store/runs/167092a1b89dbbc0c55225644c467694f5dd38f827165423266de703c012b8dd/verify.0.1795980047100386756.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-empty-opening-44772-44/s/u0.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "not_verified"
+
+---- s9_2_rename_declared_with_a_stale_observer stdout ----
+
+thread 's9_2_rename_declared_with_a_stale_observer' (49913) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 05253e8c4f7b3f5a0593b7b97cdc12d88fca654f9f667a63814b1bb3e5dd9f97\nround 0\ndeclared 6fd4b498b6ba596b4343dfaad1840448653ea89dc7a378570dc30096c16b528a rules 7cd4e14b3c73bbf32ca230dbaefeb74456feadf64d7b7d6b7762e6095fc3f8cc\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-rename-false-44772-40/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-rename-false-44772-40/post\nselected 2 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 2\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 2 observers: rule use of 2 unverifiable not read\nownership observers 0 of 2 conflicts 0 unkeyable 0\nwall 0.154\npeak_rss 28581888 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-rename-false-44772-40/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-rename-false-44772-40/store/runs/05253e8c4f7b3f5a0593b7b97cdc12d88fca654f9f667a63814b1bb3e5dd9f97/verify.0.1795980047058292256.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-rename-false-44772-40/s/u1.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-rename-false-44772-40/s/u0.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "not_verified"
+
+---- s9_3_relocation_declared_and_verified stdout ----
+
+thread 's9_3_relocation_declared_and_verified' (50109) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 3ec95efdebe2deeba3d58a129518fd5887be3db63e3609654c3ad3ec5e37b934\nround 0\ndeclared 79d6c70f4c6dcf4f3c100813663e7e9ffde384c5a37b8c63e75fea12c7cda616 rules eddde2d81a108601c23fc1054f04bc1a4bcd2cbe770e1579ce924f46dca55c73\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-reloc-false-44772-42/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-reloc-false-44772-42/post\nselected 2 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 2\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 2 observers: rule use of 2 unverifiable not read\nownership observers 0 of 2 conflicts 0 unkeyable 0\nwall 0.189\npeak_rss 28131328 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-reloc-false-44772-42/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-reloc-false-44772-42/store/runs/3ec95efdebe2deeba3d58a129518fd5887be3db63e3609654c3ad3ec5e37b934/verify.0.1795980047105583506.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-reloc-false-44772-42/s/u0.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-reloc-false-44772-42/s/u1.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- wp140_redirected_references_declared stdout ----
+
+thread 'wp140_redirected_references_declared' (50716) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 86b1d2d743bf806b0949571ab59ae20ecaa53ec4b9662047ed315c43e79f2dc3\nround 0\ndeclared 0ab6bfc1bc163f6783a644f5c58ab1273371e930c49ab2b8a23e8b9ba7403393 rules 98eb98b45895a10d878f2ace2c3bbfcdbefb1dbb0adbe2bb765cd7638dbf48b9\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-references-44772-45/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-references-44772-45/post\nselected 1 of 1\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.077\npeak_rss 28590080 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-references-44772-45/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-references-44772-45/store/runs/86b1d2d743bf806b0949571ab59ae20ecaa53ec4b9662047ed315c43e79f2dc3/verify.0.1795980047222333923.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-references-44772-45/s/u0.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- wp143_c7_through_g_and_d1_beside_d2 stdout ----
+
+thread 'wp143_c7_through_g_and_d1_beside_d2' (50780) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 89e11d7bc675612f53baf9bc26dfd47223a490eea02529a7353787389db261d5\nround 0\ndeclared 8d9fd421796726880413099350708052cde3dc086f4453de881ca02a8364839d rules f68d5511e8c6ec9baa6caaf6d7a311794bb37c9fac0c48526e3494049e8af972\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-c7-o1-44772-46/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-c7-o1-44772-46/post\nselected 1 of 1\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.060\npeak_rss 28614656 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-c7-o1-44772-46/s/main.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-c7-o1-44772-46/store/runs/89e11d7bc675612f53baf9bc26dfd47223a490eea02529a7353787389db261d5/verify.0.1795980047307931173.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-c7-o1-44772-46/s/main.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- wp140_a_view_unit_is_named_by_its_key_and_its_namespace stdout ----
+
+thread 'wp140_a_view_unit_is_named_by_its_key_and_its_namespace' (50272) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan ed76381a369310ced750396c2dde570abbb9eb7d6d7762527a1ccfeafe4bc8e9\nround 0\ndeclared 0e673242e4486e0574f31eec10bebae3a9b13067f8ba91297f3e2f4e9d145135 rules 7adff77185d082c40c878f7f60b3d7b9a83c4edf14aa66ebbb49b0b7493f4090\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-view-name-44772-43/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-view-name-44772-43/post\nselected 2 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 2\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 2 observers: rule use of 2 unverifiable not read\nownership observers 0 of 2 conflicts 0 unkeyable 0\nwall 0.169\npeak_rss 28041216 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-view-name-44772-43/s/u0.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-view-name-44772-43/store/runs/ed76381a369310ced750396c2dde570abbb9eb7d6d7762527a1ccfeafe4bc8e9/verify.0.1795980047208323839.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-view-name-44772-43/s/u0.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp140-view-name-44772-43/s/u1.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "not_verified"
+
+---- wp143_f3_opening_note_and_part_note_in_report stdout ----
+
+thread 'wp143_f3_opening_note_and_part_note_in_report' (50821) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 17e005009ea6ddd230367d2c5293a0fe20dbb6a1cc82e540ae6e935d285c05ad\nround 0\ndeclared d63813ffceeed5ff5ff842ef9bccde0647a2af1a0a64400836fa22785670d146 rules f81076e40a55ce437f0dce04df4a192a87eb525cd361a1f1a47a3ce02f941570\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-f3-note-44772-47/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-f3-note-44772-47/post\nselected 1 of 1\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.095\npeak_rss 27971584 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-f3-note-44772-47/s/main.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-f3-note-44772-47/store/runs/17e005009ea6ddd230367d2c5293a0fe20dbb6a1cc82e540ae6e935d285c05ad/verify.0.1795980047314317964.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp143-f3-note-44772-47/s/main.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "not_verified"
+
+---- wp144_declare_existing_threaded_into_post_mapped stdout ----
+
+thread 'wp144_declare_existing_threaded_into_post_mapped' (50966) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan a3a1ab1f27d4881019dce8ac54de73437969cd45ef53d9aed9d69ce42961756f\nround 0\ndeclared f129e984edc1843267e376b7d74665a43f72c5531f70bcd12b21b33df8435ac0 rules 0e4a4f8fcf6492378bf5aee929bb0756007e177af2c9f625e446c451697fe810\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-post-mapped-44772-49/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-post-mapped-44772-49/post\nselected 1 of 1\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 1\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nexemption created 83752d61a9e9108e observers 0\nexemption created d346a27c74b6ea25 observers 0\nexemption existing 4d57e2218ce1febd observers 0\nexemption existing_local 63721f0053bbd6a0 observers 0 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-post-mapped-44772-49/s/a.cpp\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 1 observers: rule use of 1 unverifiable not read\nownership observers 0 of 1 conflicts 0 unkeyable 0\nwall 0.061\npeak_rss 28495872 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-post-mapped-44772-49/s/a.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-post-mapped-44772-49/store/runs/a3a1ab1f27d4881019dce8ac54de73437969cd45ef53d9aed9d69ce42961756f/verify.0.1795980047356512048.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-post-mapped-44772-49/s/a.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+---- wp144_declare_existing_and_verify_end_to_end stdout ----
+
+thread 'wp144_declare_existing_and_verify_end_to_end' (50909) panicked at crates/slip_cli/tests/verify.rs:287:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "plan 63dc7005c4450beb116055994881fa2082ae11a1a76db6a86589ab3d95d38db7\nround 0\ndeclared ac43cf6974af15dbaf4fb4076ba8ffee87b0a9a230e112fa8bd8c6799532b6d1 rules b81ed0555b718726500649a353ade5cac61a38534d0097946b0422b9e5218d58\nimage /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/s => /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/post\nselected 2 of 2\nobserver verified 0\nobserver unchanged 0\nobserver mismatch 0\nobserver not_parsed 0\nobserver unverifiable 2\nobserver never_parsed 0\nobserver failed 0\nmismatch indeterminate_only 0\nfindings 0 total, 0 listed, 0 group(s)\nexemption existing 9f2ba6d1140e4dd1 observers 0\nexemption existing a951c0e25a9ace5f observers 0\nexemption existing_local f57d1f1ab6c7f3d6 observers 0 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/s/a.cpp\nexemption existing_local f57d1f1ab6c7f3d6 observers 0 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/s/a.h\nagreement rules 1 stale 0 unused 1\nunused rule 0\nagreement read 0 of 2 observers: rule use of 2 unverifiable not read\nownership observers 0 of 2 conflicts 0 unkeyable 0\nwall 0.113\npeak_rss 28614656 /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/s/a.cpp\nrun /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/store/runs/63dc7005c4450beb116055994881fa2082ae11a1a76db6a86589ab3d95d38db7/verify.0.1795980047493035881.run\nreport report.json\nverdict incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/s/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify.44772.18ec9a55f22eaeac/wp053-wp144-declare-existing-44772-48/s/b.cpp: post-image: changed during the job\n" }
+  left: "incomplete"
+ right: "verified"
+
+
+failures:
+    s2_1_declared_files_spelled_on_disk
+    s2_1_read_only_file_through_a_link_under_the_owned_root
+    s2_1_rule_naming_a_dependency_entity_matches_nothing
+    s2_2_created_resolved_under_the_rules_and_files
+    s2_3_relocate_into_a_parent_of_the_post_image
+    s2_relocation_through_the_whole_path
+    s7_1_strict_names_on_the_command_line
+    s9_2_rename_declared_with_a_stale_observer
+    s9_2_unused_rule_declared
+    s9_3_relocation_declared_and_verified
+    wp140_a_view_unit_is_named_by_its_key_and_its_namespace
+    wp140_empty_opening_moved_is_a_declared_removal
+    wp140_redirected_references_declared
+    wp143_c7_through_g_and_d1_beside_d2
+    wp143_f3_opening_note_and_part_note_in_report
+    wp144_declare_existing_and_verify_end_to_end
+    wp144_declare_existing_threaded_into_post_mapped
+
+test result: FAILED. 32 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`
+     Running tests/verify_job.rs (/build/slip-helper/target-rev-180d/debug/deps/verify_job-aa88059bce051832)
+
+running 160 tests
+test f4b_outside_header_added_after_the_map ... ok
+test a3_post_directory_becomes_a_link ... ok
+test f4b_pair_without_the_drift ... ok
+test f3_symbolic_link_to_the_subject ... ok
+test f1_failed_probe_into_the_subject ... ok
+test a3_link_deeper_in_the_word ... ok
+test f1b_shadowing_header_added ... ok
+test g1_absolute_include ... ok
+test g1_identity_image ... ok
+test f7_absolute_has_include ... ok
+test f6s_two_routes_through_a_link ... ok
+test g1_absolute_include_directory ... ok
+test g1_relative_include_directory ... ok
+test g1_symlink ... ok
+test g1_under_rules_keeps_the_sections ... ok
+test f3_case_insensitive_spelling ... ok
+test f6_embed_resolved_through_another_embed_dir ... ok
+test f6r_two_routes_no_edit ... ok
+test g2_not_reached_at_the_sums ... ok
+test g2_header_added_and_removed ... ok
+test g2_header_edited ... ok
+test g3_under_rules_keeps_the_sections ... ok
+test g6_directory_in_subject_link_in_post ... ok
+test g4_response_file ... ok
+test g5_command_prefix_map ... ok
+test g6_leaving_under_rules_keeps_the_sections ... ok
+test g6_header_leaves_through_dot_dot ... ok
+test g6_link_chain_leaves_and_comes_back ... ok
+test g6_file_level_link ... ok
+test g6_created_file_in_a_created_directory ... ok
+test g5_line_name ... ok
+test g6_link_in_subject_directory_in_post ... ok
+test g6_link_on_the_main_route ... ok
+test g6_link_outside_the_roots ... ok
+test g6_link_only_in_post ... ok
+test g6_relative_link_leaving_the_root ... ok
+test g6_same_link_in_both ... ok
+test g6_relative_include_leaving_the_root ... ok
+test g6_search_directory_leaving_the_root ... ok
+test g6_same_link_other_target ... ok
+test g6_under_rules_keeps_the_sections ... ok
+test l1_failed_probe_through_a_word_not_resolved ... ok
+test g6_sibling_reaches_the_same_outside ... ok
+test l1_includer_directory_only ... ok
+test n1_checked_when_the_sums_differ ... ok
+test g6_tried_location_beside_one_tree ... ok
+test n1_added_and_removed ... ok
+test l1_lookup_from_a_file_outside_both_roots ... ok
+test l1_successful_lookup_tried_the_subject ... ok
+test n1_directory_is_no_file ... ok
+test n1_dangling_link_is_no_file ... ok
+test f6_two_routes_to_one_file ... ok
+test n1_directory_created_since ... ok
+test n1_duplicate_directory_retargeted ... ok
+test n1_duplicate_directory_pair ... ok
+test n1_dot_dot_components ... ok
+test n1_first_in_path_order ... ok
+test n1_directory_created_after_the_hit ... ok
+test n1_pre_shard_without_negatives ... ok
+test n1_identity_image ... ok
+test n1_subject_root_file_is_not_refused ... ok
+test n1_has_include_now_true ... ok
+test n1_include_next_between ... ok
+test n1_two_spellings_of_one_directory ... ok
+test n1_unreadable_file ... ok
+test n2_absolute_name_first_spelling ... ok
+test n2_embed_of_an_entered_header_by_another_spelling ... ok
+test n2_absolute_name_first_read_through_another_spelling ... ok
+test n1_quoted_include_beside_the_includer ... ok
+test n1_link_retargeted_since ... ok
+test n1_negative_under_a_post_root_by_a_link ... ok
+test n2_first_spelling_moved_by_the_edit ... ok
+test n2_hard_linked_inputs_separated ... ok
+test n2_hard_link_read_as_one_buffer ... ok
+test g3_post_image_changed_during_the_job ... ok
+test n2_link_retargeted_into_the_subject ... ok
+test n2_includer_second_spelling ... ok
+test n2_has_include_hit_retargeted_to_absent ... ok
+test n2_link_retargeted_out_of_the_subject ... ok
+test n2_link_retargeted_to_the_same_file ... ok
+test n2_record_place_to_no_input ... ok
+test n2_outside_input_made_one_file_with_the_post_counterpart ... ok
+test n2_map_shard_without_found ... ok
+test n2_hard_linked_inputs_that_stay ... ok
+test n2_one_class_subject_and_outside_post_copy ... ok
+test n2_outside_input_made_one_file_with_a_subject_input ... ok
+test n2_place_spelled_through_the_subject_root ... ok
+test n2_place_under_the_subject_root_retargeted ... ok
+test n2_subject_edited_in_place_after_the_map_phase ... ok
+test names_no_note_beside_unverifiable ... ok
+test n2_subject_header_created_after_the_map_phase ... ok
+test names_note_beside_a_finding ... ok
+test names_note_beside_verified ... ok
+test n2_two_subject_inputs_made_one_file ... ok
+test o2_has_include_true_then_deleted ... ok
+test o2_found_outside_header_deleted ... ok
+test names_no_note_without_a_string_change ... ok
+test o2_found_outside_header_deleted_pair ... ok
+test o2_input_merged_by_symbolic_link ... ok
+test n2_two_subject_inputs_made_one_file_in_the_post_tree ... ok
+test o2_outside_drift_at_the_sums ... ok
+test o2_has_include_true_then_deleted_pair ... ok
+test o2_inputs_merged_by_hard_link ... ok
+test o2_unread_input_changed ... ok
+test o2_link_to_a_found_header_retargeted ... ok
+test o2_unread_input_directory_linked_to_the_subject ... ok
+test o2_unread_input_directory_linked_under_the_subject ... ok
+test o2_unread_input_unchanged ... ok
+test o2_merged_inputs_pair ... ok
+test o2_unread_input_directory_removed ... ok
+test r2_digests_not_those_of_the_map_shard ... ok
+test p1_no_map_shard ... ok
+test s2_1_negatives_record_on_folding_volume ... ok
+test p2_map_shard_not_ok ... ok
+test p3_map_shard_without_digests ... ok
+test s2_1_still_there_and_as_recorded_on_unlistable_dir ... ok
+test o2_unread_relative_input_directory_linked_under_the_subject ... ok
+test o2_unread_relative_input_directory_linked_to_the_subject ... ok
+test s2_1_negatives_walk_on_folding_volume ... ok
+test r1_pre_image_no_longer_parses ... ok
+test s5_1_resolved_word_keeps_its_spelling ... ok
+test s5_2_pre_shard_altered_fails_the_job ... ok
+test s5_2_post_image_not_parsed ... ok
+test s5_1_directory_rewritten ... ok
+test s5_2_verify_refuses_other_jobs ... ok
+test s5_2_pre_image_without_rules_at_step_4 ... FAILED
+test s2_1_still_there_and_as_recorded_on_folding_volume ... ok
+test s2_1_rule_on_a_dependency_entity_not_verified ... FAILED
+test s5_2_verified_at_the_sums ... ok
+test s5_2_mismatch_on_a_changed_callee ... ok
+test s4_3_emitted_counters_by_side ... ok
+test s5_2_rules_applied_to_the_post_image ... FAILED
+test s6_1_removed_named_from_the_pre_image ... ok
+test s7_2_exemptions_used ... ok
+test s6_limit ... ok
+test s9_1_sections_per_outcome ... FAILED
+test s9_1_binding_in_every_shard_read_back ... FAILED
+test s9_3_map_shard_republished_between_job_and_report ... ok
+test s9_2_the_job_walks_with_kept ... FAILED
+test s6_1_locate ... ok
+test worker_binding_from_the_post ... FAILED
+test s9_2_rename_with_a_stale_observer ... FAILED
+test s9_1_jobs_of_one_run_write_one_binding ... ok
+test wp136_pre_image_unmarked_invalid_reaches_report ... ok
+test wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers ... FAILED
+test s9_3_relocation_verified_over_two_observers ... FAILED
+test wp140_untouched_observers_that_open_the_dependency_namespace ... FAILED
+test worker_phase_task ... ok
+test s9_3_agreement_takes_the_jobs_own_shards ... FAILED
+test wp187_step4_parse_options_and_production_invariance ... FAILED
+test z1_word_leaves_the_subject ... ok
+test wp144_existing_and_moved_collide_across_observers_is_not_verified ... FAILED
+test wp146_ownership_differs_between_observers_is_not_verified ... FAILED
+test z2_word_leaves_the_subject_absolute_include ... ok
+test z_word_leaves_into_another_root ... ok
+test wp144_existing_local_two_observers_verified ... FAILED
+test s9_1_no_rules_shard_unchanged ... ok
+test z_control_word_stays_in_the_subject ... ok
+test wp144_probe_abort_at_depth_limit_is_not_verified ... FAILED
+test sweep_no_wrong_verified ... ok
+
+failures:
+
+---- s5_2_pre_image_without_rules_at_step_4 stdout ----
+
+thread 's5_2_pre_image_without_rules_at_step_4' (56454) panicked at crates/slip_cli/tests/verify_job.rs:1191:5:
+assertion `left == right` failed: post-image: changed during the job
+  left: Unverifiable
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s2_1_rule_on_a_dependency_entity_not_verified stdout ----
+
+thread 's2_1_rule_on_a_dependency_entity_not_verified' (56295) panicked at crates/slip_cli/tests/verify_job.rs:3249:9:
+assertion `left == right` failed: post-image: changed during the job
+  left: Unverifiable
+ right: Mismatch
+
+---- s5_2_rules_applied_to_the_post_image stdout ----
+
+thread 's5_2_rules_applied_to_the_post_image' (56525) panicked at crates/slip_cli/tests/verify_job.rs:1159:5:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Verified
+
+---- s9_1_sections_per_outcome stdout ----
+
+thread 's9_1_sections_per_outcome' (56699) panicked at crates/slip_cli/tests/verify_job.rs:3071:5:
+assertion `left == right` failed: post-image: changed during the job
+  left: Unverifiable
+ right: Verified
+
+---- s9_1_binding_in_every_shard_read_back stdout ----
+
+thread 's9_1_binding_in_every_shard_read_back' (56615) panicked at crates/slip_cli/tests/verify_job.rs:4132:13:
+assertion `left == right` failed: verified, rules true: Outcome { status: Ok, errors: 0, warnings: 0, message: "" }
+  left: Some(Unverifiable)
+ right: Some(Verified)
+
+---- s9_2_the_job_walks_with_kept stdout ----
+
+thread 's9_2_the_job_walks_with_kept' (56747) panicked at crates/slip_cli/tests/verify_job.rs:3417:9:
+assertion `left == right` failed: post-image: changed during the job
+  left: Unverifiable
+ right: Verified
+
+---- worker_binding_from_the_post stdout ----
+
+thread 'worker_binding_from_the_post' (56822) panicked at crates/slip_cli/tests/verify_job.rs:1010:9:
+assertion `left == right` failed: 
+  left: Mismatch
+ right: Verified
+
+---- s9_2_rename_with_a_stale_observer stdout ----
+
+thread 's9_2_rename_with_a_stale_observer' (56732) panicked at crates/slip_cli/tests/verify_job.rs:3462:9:
+assertion `left == right` failed
+  left: []
+ right: [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+
+---- wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers stdout ----
+
+thread 'wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers' (56991) panicked at crates/slip_cli/tests/verify_job.rs:3288:9:
+assertion `left == right` failed: u0.cpp: post-image: changed during the job
+  left: Unverifiable
+ right: Verified
+
+---- s9_3_relocation_verified_over_two_observers stdout ----
+
+thread 's9_3_relocation_verified_over_two_observers' (56815) panicked at crates/slip_cli/tests/verify_job.rs:3210:9:
+assertion `left == right` failed: /build/slip-helper/zz-180e/slip_cli/verify_job.53089.18ec9a568d1c19c2/wp052-reloc-right-53089-158/s/u0.cpp: post-image: changed during the job
+  left: Unverifiable
+ right: Verified
+
+---- wp140_untouched_observers_that_open_the_dependency_namespace stdout ----
+
+thread 'wp140_untouched_observers_that_open_the_dependency_namespace' (56999) panicked at crates/slip_cli/tests/verify_job.rs:3330:9:
+assertion `left == right` failed: u0.cpp: post-image: changed during the job
+  left: Unverifiable
+ right: Verified
+
+---- s9_3_agreement_takes_the_jobs_own_shards stdout ----
+
+thread 's9_3_agreement_takes_the_jobs_own_shards' (56783) panicked at crates/slip_cli/tests/verify_job.rs:4206:9:
+assertion `left == right` failed: rules true: slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_job.53089.18ec9a568d1c19c2/wp052-agree-true-53089-163/s/u0.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_job.53089.18ec9a568d1c19c2/wp052-agree-true-53089-163/s/u1.cpp: post-image: changed during the job
+
+  left: 0
+ right: 2
+
+---- wp187_step4_parse_options_and_production_invariance stdout ----
+
+thread 'wp187_step4_parse_options_and_production_invariance' (57209) panicked at crates/slip_cli/tests/verify_job.rs:5054:5:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+
+---- wp144_existing_and_moved_collide_across_observers_is_not_verified stdout ----
+
+thread 'wp144_existing_and_moved_collide_across_observers_is_not_verified' (57019) panicked at crates/slip_cli/tests/verify_job.rs:4608:5:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Verified
+
+---- wp146_ownership_differs_between_observers_is_not_verified stdout ----
+
+thread 'wp146_ownership_differs_between_observers_is_not_verified' (57145) panicked at crates/slip_cli/tests/verify_job.rs:3379:5:
+assertion `left == right` failed: slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_job.53089.18ec9a568d1c19c2/wp052-wp146-hook-53089-172/s/u0.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_job.53089.18ec9a568d1c19c2/wp052-wp146-hook-53089-172/s/u1.cpp: post-image: changed during the job
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp144_existing_local_two_observers_verified stdout ----
+
+thread 'wp144_existing_local_two_observers_verified' (57116) panicked at crates/slip_cli/tests/verify_job.rs:4712:5:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Verified
+
+---- wp144_probe_abort_at_depth_limit_is_not_verified stdout ----
+
+thread 'wp144_probe_abort_at_depth_limit_is_not_verified' (57126) panicked at crates/slip_cli/tests/verify_job.rs:4843:5:
+assertion `left == right` failed: post-image: changed during the job
+  left: Unverifiable
+ right: Verified
+
+
+failures:
+    s2_1_rule_on_a_dependency_entity_not_verified
+    s5_2_pre_image_without_rules_at_step_4
+    s5_2_rules_applied_to_the_post_image
+    s9_1_binding_in_every_shard_read_back
+    s9_1_sections_per_outcome
+    s9_2_rename_with_a_stale_observer
+    s9_2_the_job_walks_with_kept
+    s9_3_agreement_takes_the_jobs_own_shards
+    s9_3_relocation_verified_over_two_observers
+    worker_binding_from_the_post
+    wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers
+    wp140_untouched_observers_that_open_the_dependency_namespace
+    wp144_existing_and_moved_collide_across_observers_is_not_verified
+    wp144_existing_local_two_observers_verified
+    wp144_probe_abort_at_depth_limit_is_not_verified
+    wp146_ownership_differs_between_observers_is_not_verified
+    wp187_step4_parse_options_and_production_invariance
+
+test result: FAILED. 143 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s
+
+error: test failed, to rerun pass `-p slip_cli --test verify_job`
+     Running tests/verify_overlay.rs (/build/slip-helper/target-rev-180d/debug/deps/verify_overlay-6dc1431fbcaacc59)
+
+running 2 tests
+test s8_2_with_rules_every_ok_observer_gets_a_job ... ok
+test s8_2_without_rules_an_observer_reading_no_overlay_file_is_unchanged ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/zz_enum180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_enum180e-f3075283dec4bfec)
+
+running 10 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... FAILED
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_staleness_guard ... FAILED
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... FAILED
+test wp172_item10_amendments_unlisted_and_skipped_shards ... FAILED
+test wp172_item10_null_move_and_adversarial_cpp_variants ... FAILED
+test wp172_item10_v_gt_1_and_determinism ... FAILED
+test zz_e_m2_real_pending_cause_through_declare ... ok
+test wp172_item10_wp144_static_twin_is_verified ... FAILED
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+failures:
+
+---- wp172_item10_shared_detail_beside_newlib_and_members_amendment stdout ----
+
+thread 'wp172_item10_shared_detail_beside_newlib_and_members_amendment' (60071) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: verify default: expected exit 0, got Some(4)
+stdout:
+plan e46c62f33e1bebbb1d6b9b8bd2409bc50a54a120459033c78c0dfe37903e8a26
+round 0
+declared 373bde76157ecb83f06b0856e66b5564d5a26ab451898249a1c57072b57e854a rules 1958b1e52c43424d62c14c17e3125dc943801da220242b732f1024b59caf5c0a
+image /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-4-shared-newlib/pre => /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-4-shared-newlib/post
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 95a06da5a274975a observers 0
+exemption existing a951c0e25a9ace5f observers 0
+exemption existing_local a6a0f69a0c312be4 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-4-shared-newlib/pre/a.cpp
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+wall 0.113
+peak_rss 28487680 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-4-shared-newlib/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-4-shared-newlib/store/runs/e46c62f33e1bebbb1d6b9b8bd2409bc50a54a120459033c78c0dfe37903e8a26/verify.0.1795980051069468591.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-4-shared-newlib/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp172_item10_staleness_guard stdout ----
+
+thread 'wp172_item10_staleness_guard' (60072) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: verify 1: expected exit 0, got Some(4)
+stdout:
+plan 99a07a6cf81566b7eaa48fd336ab10b5e1b6db9d73ccf5e6495f29a15be3b2cb
+round 0
+declared 8460b910629c75624b5d6a21c023299dc1009ddd0cd2e0c6d0baec11a95cb710 rules 1a7d68f3474dd5531261eecff011e4fa203b38a10fea8a62a0217f39f9738517
+image /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-6-stale/pre => /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-6-stale/post
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 46a0f3dcaac6a692 observers 0
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+wall 0.166
+peak_rss 27607040 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-6-stale/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-6-stale/store/runs/99a07a6cf81566b7eaa48fd336ab10b5e1b6db9d73ccf5e6495f29a15be3b2cb/verify.0.1795980051058572591.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-6-stale/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+---- wp172_item10_wp144_collision_across_observers_is_not_verified stdout ----
+
+thread 'wp172_item10_wp144_collision_across_observers_is_not_verified' (60075) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: verify must report NotVerified: expected exit 1, got Some(4)
+stdout:
+plan 28b8a5a817d8f995820120fdba21d5d48539ebc4037e53f4f8b25a26f54b5c1e
+round 0
+declared aa8eeef8f9f572a1e0e5146fe3edcf6c34652d526a8f99104021eab3da66d9af rules 9035e3aa0f3860bbf6ecf8a9e079746b39fbfdc56e3d5e39acfc5f29ddabc0bb
+image /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-7-collide/pre => /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-7-collide/post
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 46a0f3dcaac6a692 observers 0
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+wall 0.156
+peak_rss 27471872 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-7-collide/pre/b.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-7-collide/store/runs/28b8a5a817d8f995820120fdba21d5d48539ebc4037e53f4f8b25a26f54b5c1e/verify.0.1795980051077073716.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-7-collide/pre/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-7-collide/pre/b.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(1)
+
+---- wp172_item10_amendments_unlisted_and_skipped_shards stdout ----
+
+thread 'wp172_item10_amendments_unlisted_and_skipped_shards' (60067) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: verify without unlisted must fail: expected exit 1, got Some(4)
+stdout:
+plan 013974b464eb0bb82547ca8e337c7c7422cea79a138afcc782c96693c24a662c
+round 0
+declared 6c2f7e22ef3a1e267a1e15cd2ec97d63e4870240f8f60509ac23ed759bc3032a rules 4c81b4e9ffd4253e9e760e8ff5d57e46a02f7f139840353db2da33f113482cfc
+image /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-0-amend/pre => /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-0-amend/post
+selected 1 of 3
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption created d1167571f68cc4a9 observers 0
+exemption removed 46a0f3dcaac6a692 observers 0
+exemption removed a9b466bfb7bacc5f observers 0
+exemption removed ad861c71bb820d5b observers 0
+exemption removed b7182ccf19ecc8d1 observers 0
+exemption removed e296b40abfb7745d observers 0
+exemption existing 358bed9ae4c68cad observers 0
+exemption existing 46a0f3dcaac6a692 observers 0
+exemption existing a951c0e25a9ace5f observers 0
+exemption existing ad861c71bb820d5b observers 0
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+ownership observers 0 of 1 conflicts 0 unkeyable 0
+wall 0.089
+peak_rss 28798976 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-0-amend/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-0-amend/store/runs/013974b464eb0bb82547ca8e337c7c7422cea79a138afcc782c96693c24a662c/verify.0.1795980051150204716.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-0-amend/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(1)
+
+---- wp172_item10_null_move_and_adversarial_cpp_variants stdout ----
+
+thread 'wp172_item10_null_move_and_adversarial_cpp_variants' (60070) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: null-move verify (default): expected exit 0, got Some(4)
+stdout:
+plan 0964fd97ee1cbc90d0fd6a65c811121755df69ce117ddea533046b5da2fa3d5c
+round 0
+declared 9ed7b9800b98820a518fea9d3f6038eeaa118af390ef09f7c6f0a931e30c9f0d rules d154acd2144586dfaf218d51e3a9c5db8e1bbfddb78383d4f21531b5804fce75
+image identity
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 3668c32583009448 observers 0
+exemption existing 377abb2080826978 observers 0
+exemption existing 4894f2d7bad35137 observers 0
+exemption existing 7aec0be0cf58d6b1 observers 0
+exemption existing 814c42ccc6ebe34f observers 0
+exemption existing 842a6bf7e1e4f184 observers 0
+exemption existing 89442fe36f006cee observers 0
+exemption existing d1e043f21429afbe observers 0
+exemption existing_local 2a727ee68885a79a observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/common.h
+exemption existing_local 2d05eeba5e0fcd73 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/a.cpp
+exemption existing_local 2de85b31f136d1ce observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/common.h
+exemption existing_local 56f68f7a58b7551f observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/common.h
+exemption existing_local b7f7da59f486fc5c observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/common.h
+exemption existing_local ba81d0ec6725d794 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/common.h
+exemption existing_local c400e8dba2286ea1 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/common.h
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/gen
+wall 0.252
+peak_rss 29495296 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/store/runs/0964fd97ee1cbc90d0fd6a65c811121755df69ce117ddea533046b5da2fa3d5c/verify.0.1795980051059280216.run
+report /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/report_default.json
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-2-null-move/src/b.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+---- wp172_item10_v_gt_1_and_determinism stdout ----
+
+thread 'wp172_item10_v_gt_1_and_determinism' (60073) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: verify fwd_j1_j1: expected exit 0, got Some(4)
+stdout:
+plan 77138ea15ce3a317f5d807fff9e8034449d1b0e5c37229d3666b5f564562bbb7
+round 0
+declared 0734971b60acf7286f6f6e090e7b9e35f448b0875f7ff86f431799c05c04dfe2 rules 0be5a2232d6ae4c6dba6dd2153e66cac5f78db673bc80692ede6ea8b9f50574f
+image /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre => /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/post
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 13a8cd10fbf4014a observers 0
+exemption existing 4b4ef561f89de2b1 observers 0
+exemption existing 9f7249244bafbfba observers 0
+exemption existing d6845e086315a6ee observers 0
+exemption existing_local 9bf8582f56e7a571 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre/shared.h
+exemption existing_local 9c74dbc4d37b9c68 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre/shared.h
+exemption existing_local c7105276ec08624b observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre/shared.h
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+wall 0.217
+peak_rss 28614656 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre/b.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/store_fwd_j1_j1/runs/77138ea15ce3a317f5d807fff9e8034449d1b0e5c37229d3666b5f564562bbb7/verify.0.1795980051096366174.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre/b.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-5-determinism/pre/a.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+---- wp172_item10_wp144_static_twin_is_verified stdout ----
+
+thread 'wp172_item10_wp144_static_twin_is_verified' (60903) panicked at crates/slip_cli/tests/zz_enum180e.rs:108:5:
+assertion `left == right` failed: verify: expected exit 0, got Some(4)
+stdout:
+plan 3422dc2bf709e16606ebaebfbf491efa6ee5f6f13986ef4f5c9ae0feb31816e5
+round 0
+declared d0063e16f8763469e77e698ffefae19f04ac609c1b6f36efd798678eca3a5af6 rules 7b6138c4ff96f975076ccb1b4755bd56c55848791ee65d336cee58d26bba7505
+image /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/pre => /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/post
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing_local 46a0f3dcaac6a692 observers 0 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/pre/a.cpp
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+wall 0.118
+peak_rss 28991488 /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/pre/a.cpp
+run /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/store/runs/3422dc2bf709e16606ebaebfbf491efa6ee5f6f13986ef4f5c9ae0feb31816e5/verify.0.1795980051310783883.run
+verdict incomplete
+
+stderr:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/pre/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_enum180e.60058.18ec9a5741bc1261/slip-cli-wp172-s2-60058-8-static-twin/pre/b.cpp: post-image: changed during the job
+
+  left: Some(4)
+ right: Some(0)
+
+
+failures:
+    wp172_item10_amendments_unlisted_and_skipped_shards
+    wp172_item10_null_move_and_adversarial_cpp_variants
+    wp172_item10_shared_detail_beside_newlib_and_members_amendment
+    wp172_item10_staleness_guard
+    wp172_item10_v_gt_1_and_determinism
+    wp172_item10_wp144_collision_across_observers_is_not_verified
+    wp172_item10_wp144_static_twin_is_verified
+
+test result: FAILED. 3 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_enum180e`
+     Running tests/zz_gstr180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_gstr180e-913a786e85f00616)
+
+running 25 tests
+test gstr_double_expansion ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_expect_eq_both ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_never_substituted ... ok
+test gstr_outside_range ... ok
+test gstr_obligation_fails ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_adversarial_matrix ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_mf2_alignment_line_splice_and_ucn ... ok
+test gstr_stop_condition_probe ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... FAILED
+test gstr_whitespace_outside ... ok
+test gstr_n4_fail_closed_shapes ... ok
+test zz_e_q3_overlay_without_relaxed_site ... ok
+test zz_e_q3_overlay_with_relaxed_site ... ok
+test gstr_sf1_kills_r1_r2_r3_r7 ... ok
+test gstr_kg5_corpus_alignment_count ... ok
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+test gstr_wa1_separator_beside_marked_run_variants ... ok
+
+failures:
+
+---- gstr_tree_form_no_ns_rule_and_insertion stdout ----
+
+thread 'gstr_tree_form_no_ns_rule_and_insertion' (62924) panicked at crates/slip_cli/tests/zz_gstr180e.rs:1110:9:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    gstr_tree_form_no_ns_rule_and_insertion
+
+test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.53s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_gstr180e`
+     Running tests/zz_obs180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_obs180e-289f2699608209a7)
+
+running 58 tests
+test s11_hook_kept_today ... FAILED
+test s10_mirror_today ... FAILED
+test s14_dependency_declares_not_moved_today ... FAILED
+test s13_two_view_namespace_today ... FAILED
+test s15_no_observer_includes_the_header_today ... FAILED
+test s12_third_observer_today ... FAILED
+test s10_mirror_stage3 ... FAILED
+test s16_pasted_name_today ... FAILED
+test s12_third_observer_stage3 ... FAILED
+test s17_through_dependency_first_stage3 ... FAILED
+test s18_name_token_both_ways_today ... FAILED
+test s17_guard_skipped_inclusion_today ... FAILED
+test s1_hook_pair_stage3 ... FAILED
+test s17_cross_tu_skip_tainted_stage3 ... FAILED
+test s18_name_token_both_ways_stage3 ... FAILED
+test s1_hook_pair_today ... FAILED
+test s19_internal_linkage_today ... FAILED
+test s20_extern_c_today ... FAILED
+test s2_class_forward_declared_today ... FAILED
+test s22_friend_of_class_template_stage3 ... FAILED
+test s21_alias_stage3 ... FAILED
+test s22_friend_of_class_template_today ... FAILED
+test s2_class_forward_declared_stage3 ... FAILED
+test s23_own_key_rule_pair_stage3 ... FAILED
+test s23_own_key_rule_pair_today ... FAILED
+test s21_alias_today ... FAILED
+test s3_extern_variable_stage3 ... FAILED
+test s3_extern_variable_today ... FAILED
+test s5_namespace_today ... FAILED
+test s6_inline_function_today ... FAILED
+test s4_function_template_today ... FAILED
+test s7_specialisation_stage3 ... FAILED
+test s6_inline_function_stage3 ... FAILED
+test s8_friend_of_dependency_class_today ... FAILED
+test s4_function_template_stage3 ... FAILED
+test s8_friend_of_dependency_class_stage3 ... FAILED
+test s7_specialisation_today ... FAILED
+test wp180_fr4_variant_empty_table ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... FAILED
+test s9_owned_header_both_ways_today ... FAILED
+test s9_owned_header_both_ways_stage3 ... FAILED
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... FAILED
+test wp180_fr4_variant_two_witnesses ... FAILED
+test wp180_fr3_cross_tu_external_guard_and_launder ... FAILED
+test wp180_fr4_variant_read_only_chain ... FAILED
+test wp180_fr4_variants_of_the_condition ... FAILED
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... FAILED
+test wp180_fr4_variant_witness_matches_elsewhere ... FAILED
+test zz_e_witness_unverifiable_still_carries ... FAILED
+test wp180_fr4_x1_only_witness_matches_nothing ... FAILED
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... FAILED
+test zz_e_two_witnesses_one_resolved ... FAILED
+test zz_e_q2_mixed_d_and_owned_define ... FAILED
+test zz_e_tainted_cause_dropped_and_carried ... FAILED
+test wp180_fr4_x1b_left_behind_entity_is_stale ... FAILED
+test zz_e_q2_command_line_pair ... ok
+
+failures:
+
+---- s11_hook_kept_today stdout ----
+
+thread 's11_hook_kept_today' (67066) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s10_mirror_today stdout ----
+
+thread 's10_mirror_today' (67065) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s14_dependency_declares_not_moved_today stdout ----
+
+thread 's14_dependency_declares_not_moved_today' (67071) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- s13_two_view_namespace_today stdout ----
+
+thread 's13_two_view_namespace_today' (67069) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s15_no_observer_includes_the_header_today stdout ----
+
+thread 's15_no_observer_includes_the_header_today' (67072) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s12_third_observer_today stdout ----
+
+thread 's12_third_observer_today' (67068) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: NotVerified stale 0 unused 0\n"
+
+---- s10_mirror_stage3 stdout ----
+
+thread 's10_mirror_stage3' (67064) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s16_pasted_name_today stdout ----
+
+thread 's16_pasted_name_today' (67310) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s12_third_observer_stage3 stdout ----
+
+thread 's12_third_observer_stage3' (67067) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s17_through_dependency_first_stage3 stdout ----
+
+thread 's17_through_dependency_first_stage3' (67427) panicked at crates/slip_cli/tests/zz_obs180e.rs:1169:5:
+assertion `left == right` failed: plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 21dd2e11b41f50d6017ed7a6ffdca902d60a37ea0a4ec5e881b93af1fc87ecca rules e26baa52708a629cb23aaa415f287702edb0d839f43231b8b509de2121bd2a49
+image /build/slip-helper/zz-180e/slip_cli/zz_obs180e.67059.18ec9a588703b644/wp146-s17-67059-11/s => /build/slip-helper/zz-180e/slip_cli/zz_obs180e.67059.18ec9a588703b644/wp146-s17-67059-11/post-tree
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+ownership observers 0 of 2 conflicts 0 unkeyable 0
+
+  left: Incomplete
+ right: NotVerified
+
+---- s18_name_token_both_ways_today stdout ----
+
+thread 's18_name_token_both_ways_today' (67524) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u.cpp: Unverifiable (post-image: changed during the job)
+u.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u.cpp: Unverifiable (post-image: changed during the job)\nu.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u.cpp: Mismatch [Changed a] [Removed old::Thing::v] [Removed old::Thing] [Added fresh (the dependency's part of fresh)] [Added fresh::Thing::v] [Added fresh::Thing] use 0 via 1 direct 0 kept_via 0\nu.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s17_guard_skipped_inclusion_today stdout ----
+
+thread 's17_guard_skipped_inclusion_today' (67421) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] [Removed old::UserData] [Removed old::UserData::v] [Removed user0(old::UserData *)] [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] [Added fresh::UserData] [Added user0(fresh::UserData *)]\nu1.cpp: Mismatch [Changed old_cfg::data_t] [Removed old::consume(old::UserData *)] [Removed old::UserData] [Removed old::UserData::v] [Removed user1(old::UserData *)] [Added fresh] [Added old::consume(fresh::UserData *)] [Added fresh::UserData::v] [Added fresh::UserData] [Added user1(fresh::UserData *)]\nrun: NotVerified stale 0 unused 1\n"
+
+---- s1_hook_pair_stage3 stdout ----
+
+thread 's1_hook_pair_stage3' (67585) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s17_cross_tu_skip_tainted_stage3 stdout ----
+
+thread 's17_cross_tu_skip_tainted_stage3' (67371) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s18_name_token_both_ways_stage3 stdout ----
+
+thread 's18_name_token_both_ways_stage3' (67519) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u.cpp: Unverifiable (post-image: changed during the job)
+u.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s1_hook_pair_today stdout ----
+
+thread 's1_hook_pair_today' (67641) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s19_internal_linkage_today stdout ----
+
+thread 's19_internal_linkage_today' (67539) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s20_extern_c_today stdout ----
+
+thread 's20_extern_c_today' (67679) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s2_class_forward_declared_today stdout ----
+
+thread 's2_class_forward_declared_today' (67987) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s22_friend_of_class_template_stage3 stdout ----
+
+thread 's22_friend_of_class_template_stage3' (67843) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s21_alias_stage3 stdout ----
+
+thread 's21_alias_stage3' (67813) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s22_friend_of_class_template_today stdout ----
+
+thread 's22_friend_of_class_template_today' (67849) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s2_class_forward_declared_stage3 stdout ----
+
+thread 's2_class_forward_declared_stage3' (67970) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s23_own_key_rule_pair_stage3 stdout ----
+
+thread 's23_own_key_rule_pair_stage3' (67900) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s23_own_key_rule_pair_today stdout ----
+
+thread 's23_own_key_rule_pair_today' (67928) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 0 direct 1 kept_via 0\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- s21_alias_today stdout ----
+
+thread 's21_alias_today' (67836) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s3_extern_variable_stage3 stdout ----
+
+thread 's3_extern_variable_stage3' (68235) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s3_extern_variable_today stdout ----
+
+thread 's3_extern_variable_today' (68269) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s5_namespace_today stdout ----
+
+thread 's5_namespace_today' (68293) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: Verified stale 0 unused 0\n"
+
+---- s6_inline_function_today stdout ----
+
+thread 's6_inline_function_today' (68330) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s4_function_template_today stdout ----
+
+thread 's4_function_template_today' (68281) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s7_specialisation_stage3 stdout ----
+
+thread 's7_specialisation_stage3' (68338) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s6_inline_function_stage3 stdout ----
+
+thread 's6_inline_function_stage3' (68295) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s8_friend_of_dependency_class_today stdout ----
+
+thread 's8_friend_of_dependency_class_today' (68525) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s4_function_template_stage3 stdout ----
+
+thread 's4_function_template_stage3' (68272) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s8_friend_of_dependency_class_stage3 stdout ----
+
+thread 's8_friend_of_dependency_class_stage3' (68482) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- s7_specialisation_today stdout ----
+
+thread 's7_specialisation_today' (68474) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp150_stage2_blobs_and_counters_end_to_end stdout ----
+
+thread 'wp150_stage2_blobs_and_counters_end_to_end' (68594) panicked at crates/slip_cli/tests/zz_obs180e.rs:1512:5:
+assertion failed: l1.fixed.is_empty()
+
+---- s9_owned_header_both_ways_today stdout ----
+
+thread 's9_owned_header_both_ways_today' (68570) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu1.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Mismatch [Changed r] [Removed old] [Removed old::g(int)] [Added fresh] [Added fresh::g(int)]\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nrun: NotVerified stale 0 unused 0\n"
+
+---- s9_owned_header_both_ways_stage3 stdout ----
+
+thread 's9_owned_header_both_ways_stage3' (68567) panicked at crates/slip_cli/tests/zz_obs180e.rs:359:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr3_shared_header_refuses_only_the_matching_tu stdout ----
+
+thread 'wp180_fr3_shared_header_refuses_only_the_matching_tu' (68665) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u1.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u1.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:4:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_variant_two_witnesses stdout ----
+
+thread 'wp180_fr4_variant_two_witnesses' (68733) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_two:
+u2.cpp: Unverifiable (post-image: changed during the job)
+u0.cpp: Unverifiable (post-image: changed during the job)
+u3.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr3_cross_tu_external_guard_and_launder stdout ----
+
+thread 'wp180_fr3_cross_tu_external_guard_and_launder' (68654) panicked at crates/slip_cli/tests/zz_obs180e.rs:1764:13:
+assertion `left == right` failed: u0u1 ext=true
+u0.cpp: Unverifiable (post-image: changed during the job)
+u1.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_variant_read_only_chain stdout ----
+
+thread 'wp180_fr4_variant_read_only_chain' (68715) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_chain:
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_variants_of_the_condition stdout ----
+
+thread 'wp180_fr4_variants_of_the_condition' (68751) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_x1_ifdef:
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_variant_where_the_macro_is_defined stdout ----
+
+thread 'wp180_fr4_variant_where_the_macro_is_defined' (68737) panicked at crates/slip_cli/tests/zz_obs180e.rs:2115:9:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: Verified
+
+---- wp180_fr4_variant_witness_matches_elsewhere stdout ----
+
+thread 'wp180_fr4_variant_witness_matches_elsewhere' (68749) panicked at crates/slip_cli/tests/zz_obs180e.rs:2054:9:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: Incomplete
+ right: NotVerified
+
+---- zz_e_witness_unverifiable_still_carries stdout ----
+ZZOBS unv: verdict Some(Unverifiable) reason Some("pre-image: no map shard") pending None
+
+thread 'zz_e_witness_unverifiable_still_carries' (68930) panicked at crates/slip_cli/tests/zz_obs180e.rs:2236:5:
+assertion failed: v.ownership_pending.is_some()
+
+---- wp180_fr4_x1_only_witness_matches_nothing stdout ----
+
+thread 'wp180_fr4_x1_only_witness_matches_nothing' (68839) panicked at crates/slip_cli/tests/zz_obs180e.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_x1c_dependency_signature_in_the_skipped_group stdout ----
+
+thread 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group' (68887) panicked at crates/slip_cli/tests/zz_obs180e.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job)\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- zz_e_two_witnesses_one_resolved stdout ----
+ZZOBS two_one:
+u2.cpp: Unverifiable (post-image: changed during the job)
+u3.cpp: Unverifiable (post-image: changed during the job)
+u0.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+  verdict=Incomplete pending_lines=[]
+
+thread 'zz_e_two_witnesses_one_resolved' (68915) panicked at crates/slip_cli/tests/zz_obs180e.rs:2169:9:
+assertion `left == right` failed
+  left: Incomplete
+ right: NotVerified
+
+---- zz_e_q2_mixed_d_and_owned_define stdout ----
+ZZOBS q2 mixed:
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+u3.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+  verdict=Incomplete pending_lines=[]
+
+thread 'zz_e_q2_mixed_d_and_owned_define' (68897) panicked at crates/slip_cli/tests/zz_obs180e.rs:2215:5:
+assertion `left == right` failed
+  left: Incomplete
+ right: NotVerified
+
+---- zz_e_tainted_cause_dropped_and_carried stdout ----
+ZZOBS tainted:
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job)
+run: Incomplete stale 0 unused 1
+  verdict=Incomplete pending_lines=[]
+
+thread 'zz_e_tainted_cause_dropped_and_carried' (68912) panicked at crates/slip_cli/tests/zz_obs180e.rs:2256:9:
+assertion `left == right` failed
+  left: Incomplete
+ right: NotVerified
+
+---- wp180_fr4_x1b_left_behind_entity_is_stale stdout ----
+
+thread 'wp180_fr4_x1b_left_behind_entity_is_stale' (68875) panicked at crates/slip_cli/tests/zz_obs180e.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Unverifiable (post-image: changed during the job)
+u2.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0
+run: Incomplete stale 0 unused 1
+
+  left: "u0.cpp: Unverifiable (post-image: changed during the job)\nu2.cpp: Unverifiable (post-image: changed during the job) use 0 via 0 direct 1 kept_via 0\nrun: Incomplete stale 0 unused 1\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1] use 0 via 0 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+
+failures:
+    s10_mirror_stage3
+    s10_mirror_today
+    s11_hook_kept_today
+    s12_third_observer_stage3
+    s12_third_observer_today
+    s13_two_view_namespace_today
+    s14_dependency_declares_not_moved_today
+    s15_no_observer_includes_the_header_today
+    s16_pasted_name_today
+    s17_cross_tu_skip_tainted_stage3
+    s17_guard_skipped_inclusion_today
+    s17_through_dependency_first_stage3
+    s18_name_token_both_ways_stage3
+    s18_name_token_both_ways_today
+    s19_internal_linkage_today
+    s1_hook_pair_stage3
+    s1_hook_pair_today
+    s20_extern_c_today
+    s21_alias_stage3
+    s21_alias_today
+    s22_friend_of_class_template_stage3
+    s22_friend_of_class_template_today
+    s23_own_key_rule_pair_stage3
+    s23_own_key_rule_pair_today
+    s2_class_forward_declared_stage3
+    s2_class_forward_declared_today
+    s3_extern_variable_stage3
+    s3_extern_variable_today
+    s4_function_template_stage3
+    s4_function_template_today
+    s5_namespace_today
+    s6_inline_function_stage3
+    s6_inline_function_today
+    s7_specialisation_stage3
+    s7_specialisation_today
+    s8_friend_of_dependency_class_stage3
+    s8_friend_of_dependency_class_today
+    s9_owned_header_both_ways_stage3
+    s9_owned_header_both_ways_today
+    wp150_stage2_blobs_and_counters_end_to_end
+    wp180_fr3_cross_tu_external_guard_and_launder
+    wp180_fr3_shared_header_refuses_only_the_matching_tu
+    wp180_fr4_variant_read_only_chain
+    wp180_fr4_variant_two_witnesses
+    wp180_fr4_variant_where_the_macro_is_defined
+    wp180_fr4_variant_witness_matches_elsewhere
+    wp180_fr4_variants_of_the_condition
+    wp180_fr4_x1_only_witness_matches_nothing
+    wp180_fr4_x1b_left_behind_entity_is_stale
+    wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+    zz_e_q2_mixed_d_and_owned_define
+    zz_e_tainted_cause_dropped_and_carried
+    zz_e_two_witnesses_one_resolved
+    zz_e_witness_unverifiable_still_carries
+
+test result: FAILED. 4 passed; 54 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.51s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_obs180e`
+     Running tests/zz_rename180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_rename180e-1b4b577a479b8c29)
+
+running 52 tests
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_map_alone ... ok
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_1_rename_dependent_offer_edits_an_instance ... ok
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_without_an_edit_is_stale ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... ok
+test s10_5_rename_with_db_prints_the_plan_lines_first ... ok
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_changes_nothing_but_the_store ... ok
+test s10_6_the_run_records ... ok
+test s10_usage_errors ... ok
+test s10_rename_patch ... ok
+test s10_rename_write ... ok
+test s10_6_rename_interrupted_in_map ... ok
+test s10_2_the_stages_give_renames_ids ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s5_4_a_contested_name ... ok
+test s2_1_rename_relative_to_through_symlink ... ok
+test s8_1_a_refused_run ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s1_determinism_of_the_threads ... ok
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... ok
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... ok
+test s8_4_a_mention ... ok
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... ok
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+test s8_5_a_partial_result ... ok
+test s8_1_one_file_under_two_spellings_in_the_set ... ok
+test zz_e_rename_control_no_skip ... ok
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test s8_5_the_published_result ... ok
+test zz_e_rename_witness_outside_only ... ok
+test s8_5_check_of_a_partial_round ... ok
+test zz_e_rename_witness_by_command_line_define ... ok
+test zz_e_rename_witness_pending_is_not_verified ... ok
+test s8_5_an_observer_that_does_not_parse ... ok
+test s9_2_a_second_declaration_missed ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.69s
+
+error: 10 targets failed:
+    `-p slip_cli --test enumerate`
+    `-p slip_cli --test gstr`
+    `-p slip_cli --test ownership_fold`
+    `-p slip_cli --test ownership_observers`
+    `-p slip_cli --test rebuilt`
+    `-p slip_cli --test verify`
+    `-p slip_cli --test verify_job`
+    `-p slip_cli --test zz_enum180e`
+    `-p slip_cli --test zz_gstr180e`
+    `-p slip_cli --test zz_obs180e`
+EXIT 101

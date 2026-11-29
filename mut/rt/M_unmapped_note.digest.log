@@ -1,0 +1,470 @@
+    Finished `test` profile [unoptimized] target(s) in 0.79s
+     Running tests/map.rs (/build/slip-helper/target-rev-180d/debug/deps/map-4008692e3ac38551)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test s8_5_cause_counters ... ok
+test s8_5_cause_word ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s8_5_subject_maps_a_root ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_too_little_stack_is_err ... ok
+test s8_5_cause_word_on_every_cause_text ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.24s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-963ee6275d9bcbd3)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-180d/debug/deps/rules-a4dc3969f1103edb)
+
+running 46 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test skipped_unmatched_indeterminate ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... FAILED
+test wp146_list_entries ... FAILED
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp180_fr2_m1_q14_and_e1_e2_probes ... ok
+test wp180_fr2_mf2_header_unit_import_probe_d ... ok
+test wp180_fr2_mf2_imported_context_skipped_conds ... ok
+test wp180_fr2_n9_tainted_no_decl_instance_not_excluded ... ok
+test wp180_fr2_sf1_e3_tainted_main_file ... ok
+test wp180_fr2_w1_probes_q02_to_q08 ... ok
+test wp180_fr2_wa1_wa2_wa3_cause_and_opener ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp180_fr3_command_line_macros_are_a_named_limit ... ok
+test wp180_fr3_header_unit_known_wrong_behind_imports_h2 ... ok
+test wp180_m1_zz_p13_xmacro_both_orders ... ok
+test wp180_fr3_read_only_main_file_reads_owned_guard_u2 ... ok
+test wp180_s2_fixed_through_skip_tainted ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp180_sweep_axis1_transitive_files ... ok
+test wp180_sweep_axis3_templates ... ok
+test wp180_sweep_axis4_unnamed_and_inline_scopes ... ok
+test wp180_sweep_axis5_nesting ... ok
+test wp180_sweep_axis6_mf2_tainted_import_site ... ok
+test wp180_sweep_axis6_both_orders_and_mf2 ... ok
+test wp180_sweep_axis2_macro_expansion ... ok
+test wp180_w1_skipped_group_in_tainted_file_cause_and_opener ... ok
+test wp180_symlink_and_path_spelling_match ... ok
+test wp180_fr3_from_record_is_not_quadratic_g2_g3 ... ok
+test wp146_joins ... FAILED
+test wp172_item9_enumerate_existing_fixtures ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- wp118_a7_one_key stdout ----
+
+thread 'walk' (98768) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'wp118_a7_one_key' (98420) panicked at crates/slip_digest/tests/rules.rs:1368:57:
+called `Result::unwrap()` on an `Err` value: "side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes"
+
+---- wp146_list_entries stdout ----
+
+thread 'walk' (98781) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'wp146_list_entries' (98515) panicked at crates/slip_digest/tests/rules.rs:1339:44:
+called `Result::unwrap()` on an `Err` value: "side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes"
+
+---- wp146_joins stdout ----
+
+thread 'walk' (466) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'wp146_joins' (98506) panicked at crates/slip_digest/tests/rules.rs:1339:44:
+called `Result::unwrap()` on an `Err` value: "side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes"
+
+---- rules stdout ----
+
+thread 'walk' (9338) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (9416) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (9814) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (9901) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (10327) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (10334) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (11805) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (11967) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12010) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12042) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12075) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12231) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12238) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12265) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12400) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12430) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12448) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12457) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12670) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12716) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12810) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (12975) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (13612) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (13653) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (13657) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (14117) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (14959) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15091) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15610) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15672) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15704) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15779) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15794) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15822) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15830) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (15874) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16003) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16046) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16128) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16278) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16431) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16542) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (16999) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (17093) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (17192) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (17333) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (17553) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (17566) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (17574) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (18667) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (18711) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (18724) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (18793) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (19198) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (19387) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (19394) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (19401) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (20092) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (20561) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (24334) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (25916) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (27903) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (27912) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (28001) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (31502) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (31557) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (32256) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+thread 'walk' (32533) panicked at crates/slip_digest/src/walk.rs:999:9:
+walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 834 run, 3 skipped, 56 failed
+
+thread 'rules' (98407) panicked at crates/slip_digest/tests/common/mod.rs:1136:13:
+56 of 834 failed:
+rules/observers/f1-rename-y: [expect.txt, Listed(["e.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/f1-root-y: [expect.txt, Listed(["e.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/s10-own-key-u0: [expect.txt, Listed(["e.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/s10-u0: [expect.txt, Listed(["e.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/s17-direct-first: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/s17-through-first: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/s9-u0: [expect.txt, Listed(["ro_inc.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/observers/wp118-a7-unity: [expect-undeclared.txt, Listed(["main.cpp"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/builtin-declarations-read-only: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-owned.txt, All] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/c-linkage-redeclared-in-rebuilt: [expect.txt, Rebuilt { readonly: [], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-built-against-owned-eh-direct-first: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-built-against-owned-eh-through-dependency-first: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-built-against-owned-two-levels: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-built-against-owned-type-direct-first: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-built-against-owned-type-through-dependency-first: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-includes-rebuilt: [expect.txt, Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["dep.h", "gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/dependency-macro-invoked-in-rebuilt: [expect-undeclared.txt, Listed(["dep.h", "gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/generated-inc-after-direct: [expect-undeclared.txt, Listed(["gen.inc"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/generated-inc-includer-of-owned: [expect-undeclared.txt, Listed(["gen.inc"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/generated-includer-of-owned: [expect-undeclared.txt, Listed(["pch.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/main-file-read-only: [expect-undeclared.txt, Listed(["main.cpp"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/owned-c-linkage-through-rebuilt: [expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/owned-forward-then-dependency: [expect.txt, Listed(["base.h", "dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-c-block-type-not-c-linkage: [expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-c-linkage: [expect.txt, Rebuilt { readonly: [], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-c-linkage-owned-macro-in-rebuilt: [expect.txt, Rebuilt { readonly: [], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-c-linkage-spelled-in-rebuilt-macro: [expect.txt, Rebuilt { readonly: [], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-declares-moved: [expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-includes-dependency-includes-owned: [expect.txt, Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["dep.h", "gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-nested-entries-both-relied: [expect-undeclared.txt, Listed(["inner.h", "outer.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-regenerated-with-another-change: [expect-undeclared.txt, Listed(["gen.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/rebuilt-two-entries-on-one-chain: [expect-undeclared.txt, Listed(["inner.h", "outer.h"])] side B (`kiln -std=c++20 -DPOST=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-else-own-guard-tail: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-external-guard-ro-control: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-foreign-guard-no-tail-control: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-guard-readonly-would-declare: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-non-mi-guard: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-own-guard-tail-decl-control: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-pragma-once: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-rebuilt-through-readonly: [expect.txt, Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+[expect-undeclared.txt, Listed(["dep.h", "gen.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-s02-push-undef-pop: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-through-owned-intermediate: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-through-rebuilt: [expect-undeclared.txt, Listed(["dep.h", "gen.inc"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-transitive-include: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-transitive-two-levels: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-v10-three-files-ro-last: [expect.txt, Listed(["dep.h", "f1.h", "f3.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/owned/skipped-v15-tainted-self-guard-and-cleared-name: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/a4-owned-header-both-ways: [expect.txt, Listed(["new_dep.h", "ro_inc.h"])] side B (`kiln -std=c++20 -DB=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/empty-owned-opening: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/parent-friend-first-in-class: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/parent-inline-namespace-empty: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/parent-out-of-line-definition: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/untouched-empty-opening: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/untouched-specialisation: [expect.txt, Listed(["dep.h"])] side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/wp144-directive-in-owned-header-ro-first: [expect.txt, Listed(["new_dep.h", "ro_inc.h", "std.h"])] side B (`kiln -std=c++20 -DB=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+rules/views/wp144-directive-in-owned-header-skipped-ro: [expect.txt, Listed(["new_dep.h", "ro_inc.h", "std.h"])] side B (`kiln -std=c++20 -DB=1 -fsyntax-only`): the callback panicked: walk/late-first-match: a rule matched a key of the translation unit after the walk decided its pending ownership causes
+
+
+failures:
+    rules
+    wp118_a7_one_key
+    wp146_joins
+    wp146_list_entries
+
+test result: FAILED. 42 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.72s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 1 target failed:
+    `-p slip_digest --test rules`
+EXIT 101

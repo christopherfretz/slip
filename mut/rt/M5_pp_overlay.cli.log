@@ -1,0 +1,1321 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180d/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 5.66s
+     Running tests/args.rs (/build/slip-helper/target-rev-180d/debug/deps/args-f3b838e3a91f7a38)
+
+running 22 tests
+test s10_1_dependent_values ... ok
+test s8_10_resource ... ok
+test s10_1_dependent_on_map_and_rename ... ok
+test s8_2_parse_ownership_options ... ok
+test s8_2_plan_or_db ... ok
+test s8_4_worker_options ... ok
+test s8_7_verify_options ... ok
+test s8_7_verify_usage_errors ... ok
+test s8_8_declare_options ... ok
+test s8_9_units_options ... ok
+test s8_byte_strings ... ok
+test s8_commands ... ok
+test s8_database_names ... ok
+test s8_db_split_rule ... ok
+test s8_malformed_numbers_and_sizes ... ok
+test s8_option_spellings ... ok
+test s8_parse_size ... ok
+test s8_repetition ... ok
+test s8_unpaired_root_and_post ... ok
+test s8_usage_errors ... ok
+test s8_usage_text ... ok
+test s8_values_and_double_dash ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-180d/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+
+     Running tests/gstr.rs (/build/slip-helper/target-rev-180d/debug/deps/gstr-c744f0316b5795ea)
+
+running 23 tests
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_double_expansion ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_expect_eq_both ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_adversarial_matrix ... FAILED
+test gstr_never_substituted ... ok
+test gstr_obligation_fails ... ok
+test gstr_outside_range ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_mf2_alignment_line_splice_and_ucn ... ok
+test gstr_stop_condition_probe ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_n4_fail_closed_shapes ... ok
+test gstr_sf1_kills_r1_r2_r3_r7 ... FAILED
+test gstr_whitespace_outside ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... FAILED
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+test gstr_kg5_corpus_alignment_count ... ok
+test gstr_wa1_separator_beside_marked_run_variants ... ok
+
+failures:
+
+---- gstr_adversarial_matrix stdout ----
+
+thread 'gstr_adversarial_matrix' (19963) panicked at crates/slip_cli/tests/gstr.rs:1768:9:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- gstr_sf1_kills_r1_r2_r3_r7 stdout ----
+
+thread 'gstr_sf1_kills_r1_r2_r3_r7' (20814) panicked at crates/slip_cli/tests/gstr.rs:1966:5:
+assertion `left == right` failed: sf1-r3: expected Mismatch, got Verdict { kind: Unverifiable, pre: Digest(c2aa9484997017cdd1018584a46fe7ef32306231351a052d82ddea93626d7a7f), rules: Digest(33b31bc773080f01710034e472bfe7810fd612a0373db5b34b75f225e4ce00e2), reason: "post-image: changed during the job", only_pre: 0, only_post: 0, used: [], total: 0, findings: [] }
+  left: Unverifiable
+ right: Mismatch
+
+---- gstr_tree_form_no_ns_rule_and_insertion stdout ----
+
+thread 'gstr_tree_form_no_ns_rule_and_insertion' (21144) panicked at crates/slip_cli/tests/gstr.rs:1138:9:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+
+
+failures:
+    gstr_adversarial_matrix
+    gstr_sf1_kills_r1_r2_r3_r7
+    gstr_tree_form_no_ns_rule_and_insertion
+
+test result: FAILED. 20 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+
+error: test failed, to rerun pass `-p slip_cli --test gstr`
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-547db49a22973b1c)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running tests/ownership_fold.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_fold-135f7a0da51467ef)
+
+running 9 tests
+test fail_closed_bad_blobs ... ok
+test non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded ... ok
+test bounded_memory_spillover_and_cleanup ... ok
+test item9_anonymous_namespace_alias_not_program_wide ... ok
+test item9_unkeyable_made_and_fixed_forbid_verified ... ok
+test f1_rename_as_you_move_beside_dependency_verified ... ok
+test broad_rule_fixed_gt_zero_end_to_end ... ok
+test item9_class_member_post_both_orders ... ok
+test cli_verify_only_selection_and_apply_write_refusal ... FAILED
+
+failures:
+
+---- cli_verify_only_selection_and_apply_write_refusal stdout ----
+
+thread 'cli_verify_only_selection_and_apply_write_refusal' (27092) panicked at crates/slip_cli/tests/ownership_fold.rs:1469:5:
+assertion `left == right` failed: rename --write must refuse on ownership conflict:
+Out {
+    status: ExitStatus(
+        unix_wait_status(
+            1024,
+        ),
+    ),
+    stdout: "plan da2932372f04f84f128650d267e9a68a42a648ed239f936d22171a553b10a4d5\nobservers 2\nexcluded not_a_compile 0\nexcluded unsupported_language 0\nexcluded unsupported_flag 0\nexcluded missing_file 0\nexcluded malformed_entry 0\nexcluded unsupported_compiler 0\ntransform 021474f28ef59a7535e20b3d9f8750ef92cd7e6893468f3cec302b71d56950d0\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 29fc82339642ac19b47edd6bfda32b71bc3b00881084e742009913c336ad258d\nstate accepted\nedit 1 in 1 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared e6a9d2ae1777cc01cbaf6d8fa8202b17a5ff0343bea03082cb88e957058135d0: rules 1, exempt 0\noverlay e0811270b4b160586f33f397a557607084ae2b69cf1eedbb7b7af633ff46c5ca: files 1, spellings 0\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 0\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 10e214e1a80a2d7199a1dd2c9c1af5ed68f5cee152df511c8a6e8f37cdb98c01\nstate incomplete\n",
+    stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/ownership_fold.27082.18ec9a5cfd2c8dcb/wp150-s3-cli-apply-refuse-27082-14/s/u0.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/ownership_fold.27082.18ec9a5cfd2c8dcb/wp150-s3-cli-apply-refuse-27082-14/s/u1.cpp: post-image: changed during the job\nslip: result 10e214e1a80a2d7199a1dd2c9c1af5ed68f5cee152df511c8a6e8f37cdb98c01: its state `incomplete` does not permit `--write` with the options given; nothing was written\n",
+}
+  left: Some(4)
+ right: Some(1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    cli_verify_only_selection_and_apply_write_refusal
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+error: test failed, to rerun pass `-p slip_cli --test ownership_fold`
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-920b7c2855455137)
+
+running 53 tests
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s15_no_observer_includes_the_header_today ... ok
+test s12_third_observer_today ... ok
+test s12_third_observer_stage3 ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s10_mirror_stage3 ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s19_internal_linkage_today ... ok
+test s10_mirror_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s18_name_token_both_ways_today ... ok
+test s20_extern_c_today ... ok
+test s21_alias_today ... ok
+test s21_alias_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s22_friend_of_class_template_today ... ok
+test s23_own_key_rule_pair_today ... ok
+test s1_hook_pair_today ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s4_function_template_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s3_extern_variable_stage3 ... ok
+test s5_namespace_today ... ok
+test s7_specialisation_stage3 ... ok
+test s4_function_template_today ... ok
+test s6_inline_function_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test s9_owned_header_both_ways_today ... ok
+test s6_inline_function_today ... ok
+test s8_friend_of_dependency_class_today ... ok
+test s7_specialisation_today ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr4_variant_empty_table ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr4_variant_read_only_chain ... ok
+test wp180_fr4_variant_witness_matches_elsewhere ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+test wp180_fr4_variant_two_witnesses ... ok
+test wp180_fr4_x1_only_witness_matches_nothing ... ok
+test wp180_fr4_x1b_left_behind_entity_is_stale ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... ok
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+test wp180_fr4_variants_of_the_condition ... ok
+
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-92d5e2dc9251ec5f)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test a7_precompiled_header_observer ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... FAILED
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... FAILED
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... FAILED
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_3d_fragment_in_a_moved_block ... FAILED
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... FAILED
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... FAILED
+test t_cli_7_the_command_line ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... ok
+test t_cli_5_the_hint ... ok
+
+failures:
+
+---- t_cli_3a_rename_with_a_rebuilt_inc stdout ----
+
+thread 't_cli_3a_rename_with_a_rebuilt_inc' (41432) panicked at crates/slip_cli/tests/rebuilt.rs:1128:5:
+Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 5fbf0344ca5e4b757952b0069eaf9e3bf022179ebefc2cc6f2e85217995bc131\nround 1\nmap: selected 1, ok 1, not ok 0, failed runs 0\nedits a2ae598d6a16d39cb7d2cdbf0e61444dca9509bfb34a67d874947635d45e6bbf\nstate accepted\nedit 2 in 2 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared 7d72b1cb0f15a58b2bf9b1b87a21e4d1d0ccc118c8b64c80292c4c88f00bea9e: rules 1, exempt 0\noverlay 1c49f744839c33d9fe95cfa4875b13b5624eb621565e2ef6cc9aa8824e55cd47: files 2, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 1, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nunused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-cli-41349-2-t3a/b/X.inc\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult e70d8ad2202b42f11f512e861e719b74e406985f5e54ad75611a6585dff0d63f\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-cli-41349-2-t3a/src/a.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-cli-41349-2-t3a/src/a.cpp: post-image: changed during the job\n" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- t_cli_3b_overlay_frozen_rebuilt_file_still_declares stdout ----
+
+thread 't_cli_3b_overlay_frozen_rebuilt_file_still_declares' (41460) panicked at crates/slip_cli/tests/rebuilt.rs:482:5:
+assertion `left == right` failed
+  left: "post-image: changed during the job"
+ right: "post-image: /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3b-41349-4/b/gen.h is rebuilt and still declares an entity under the name rule 0 says was left; an overlay holds no regenerated file (verify a post tree: slip verify --root … --post …)"
+
+---- t_cli_3b_overlay_rebuilt_file_inside_the_subject stdout ----
+
+thread 't_cli_3b_overlay_rebuilt_file_inside_the_subject' (42051) panicked at crates/slip_cli/tests/rebuilt.rs:509:5:
+assertion `left == right` failed: plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 47a726f7fe76fa4069e50d7ee5265c5fa79c3b986dc00e3c5583a840e0fb2553 rules a94012a4e29febfec036cd5177fbbc8641b73ad4ffa96f8e64b08c5c922c1e1e
+image overlay aad42e655837e411638e72528f764fb98bdb0acd7b97cf2e242b5ce17151e514
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3b-inside-41349-7/s/gen.h
+
+  left: (Unverifiable, "post-image: changed during the job")
+ right: (Unverifiable, "post-image: /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3b-inside-41349-7/s/gen.h is rebuilt and still declares an entity under the name rule 0 says was left; an overlay holds no regenerated file (verify a post tree: slip verify --root … --post …)")
+
+---- t_cli_3d_fragment_in_a_moved_block stdout ----
+
+thread 't_cli_3d_fragment_in_a_moved_block' (42959) panicked at crates/slip_cli/tests/rebuilt.rs:647:5:
+assertion `left == right` failed: [(Unverifiable, "post-image: changed during the job")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared cb11f880b3eae4270c798c1fe3c8c62d4290f166749db4e9445eea9158ac5b8d rules a31829a6c769ed525380a75bf9b440c28d87d3f98d6727b5a0076e06a2fffb84
+image overlay e25da75a545e1f5d8d66a92e27eb9113b4569ca6c32e230d9224865986509760
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 1
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 1 observers: rule use of 1 unverifiable not read
+unused rebuilt /build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3d-41349-11/b/XGen.inc
+
+  left: Unverifiable
+ right: Verified
+
+---- t_cli_3e_kept_entity_in_a_frozen_rebuilt_file stdout ----
+
+thread 't_cli_3e_kept_entity_in_a_frozen_rebuilt_file' (43327) panicked at crates/slip_cli/tests/rebuilt.rs:673:5:
+{"report":"slip.verify.v1","plan":"0707070707070707070707070707070707070707070707070707070707070707","round":1,"declared":"69ce2004994234a06974c1e7ebb928fdf23984877a8caa1b1d08f4ee816103b3","rules":"777aa43f393b65244cbec8bb07277eb223b40dbf28c7169014491dd1fd4145e9","image":[],"overlay":"34d9ce1f47d44cd04a5d97182dfa858032a7a3eae81ea2e2373426594dfe9dda","limit":64,"locate":16,"verdict":"incomplete","observers":{"plan":1,"selected":1,"verified":0,"unchanged":0,"mismatch":0,"not_parsed":0,"unverifiable":1,"never_parsed":0,"failed":0,"indeterminate_only":0},"findings":{"total":0,"listed":0,"groups":[]},"not_verified":[{"observer":"094604d7185f1dcf419bf661097412e23be37fc2a4f4b14021a5242f51707d79","main":"/build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3e-41349-12/s/main.cpp","state":"unverifiable","message":"post-image: changed during the job","findings":0,"indeterminate":0,"listed":0}],"exemptions":[{"list":"kept","key":"209ea0cac316479d1050ea63ca3a2fca7ebd4b57af744881af06996159aa0fef","observers":0}],"agreement":{"rules":1,"stale":[],"unused":[0]},"rebuilt":{"entries":[{"path":"/build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3e-41349-12/b/gen.h","observers":0}],"declares":[],"hints":[]},"run":"runs/0001.run"}
+
+---- t_cli_3b_overlay_rb_fires_on_a_later_row stdout ----
+
+thread 't_cli_3b_overlay_rb_fires_on_a_later_row' (41842) panicked at crates/slip_cli/tests/rebuilt.rs:546:5:
+{"report":"slip.verify.v1","plan":"0707070707070707070707070707070707070707070707070707070707070707","round":1,"declared":"08a2ffb780d7f0bd87919088dc33e1381270c929c8e3f1c1ddc410a68365c2ef","rules":"d551463794da1c1dca57848cdf5944d19a9f9bf3e3d4460b0ce2cd077b6c93ca","image":[],"overlay":"babb2dbe7d14d77609ea7dec133be8e86fd582aff5908aeb6e33fa12f94534a7","limit":64,"locate":16,"verdict":"incomplete","observers":{"plan":1,"selected":1,"verified":0,"unchanged":0,"mismatch":0,"not_parsed":0,"unverifiable":1,"never_parsed":0,"failed":0,"indeterminate_only":0},"findings":{"total":0,"listed":0,"groups":[]},"not_verified":[{"observer":"ceee1269f8a58e27e484194bc3a27366d8e648fd845b690fc1b2f2eee63ce558","main":"/build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3b-second-row-41349-13/s/main.cpp","state":"unverifiable","message":"post-image: changed during the job","findings":0,"indeterminate":0,"listed":0}],"exemptions":[],"agreement":{"rules":1,"stale":[],"unused":[0]},"rebuilt":{"entries":[{"path":"/build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3b-second-row-41349-13/b/AGen.inc","observers":0},{"path":"/build/slip-helper/zz-180e/slip_cli/rebuilt.41349.18ec9a5d984db7f2/wp118-t3b-second-row-41349-13/b/gen.h","observers":0}],"declares":[],"hints":[]},"run":"runs/0001.run"}
+
+
+failures:
+    t_cli_3a_rename_with_a_rebuilt_inc
+    t_cli_3b_overlay_frozen_rebuilt_file_still_declares
+    t_cli_3b_overlay_rb_fires_on_a_later_row
+    t_cli_3b_overlay_rebuilt_file_inside_the_subject
+    t_cli_3d_fragment_in_a_moved_block
+    t_cli_3e_kept_entity_in_a_frozen_rebuilt_file
+
+test result: FAILED. 20 passed; 6 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+error: test failed, to rerun pass `-p slip_cli --test rebuilt`
+     Running tests/rename.rs (/build/slip-helper/target-rev-180d/debug/deps/rename-66c9a743d20d918b)
+
+running 48 tests
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_map_alone ... ok
+test s10_1_rename_dependent_offer_edits_an_instance ... FAILED
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... FAILED
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... FAILED
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_without_an_edit_is_stale ... FAILED
+test s10_2_the_stages_give_renames_ids ... FAILED
+test s10_5_rename_with_db_prints_the_plan_lines_first ... FAILED
+test s10_6_the_run_records ... FAILED
+test s10_rename_changes_nothing_but_the_store ... FAILED
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_patch ... FAILED
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_rename_write ... FAILED
+test s10_usage_errors ... ok
+test s5_4_a_contested_name ... ok
+test s8_1_a_refused_run ... ok
+test s2_1_rename_relative_to_through_symlink ... FAILED
+test s10_6_rename_interrupted_in_map ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s1_determinism_of_the_threads ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... FAILED
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... FAILED
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_4_a_mention ... FAILED
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... FAILED
+test s8_1_one_file_under_two_spellings_in_the_set ... FAILED
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... FAILED
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s8_5_a_partial_result ... FAILED
+test s8_5_an_observer_that_does_not_parse ... FAILED
+test s8_5_check_of_a_partial_round ... FAILED
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test s8_5_the_published_result ... FAILED
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s9_2_a_second_declaration_missed ... FAILED
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+
+failures:
+
+---- s10_1_rename_dependent_offer_edits_an_instance stdout ----
+
+thread 's10_1_rename_dependent_offer_edits_an_instance' (50239) panicked at crates/slip_cli/tests/rename.rs:2046:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "transform 3d08471aea6f20de66959d48c5700f3b6c8d4295eda0185a0c65434591f375cd\nround 1\nmap: selected 1, ok 1, not ok 0, failed runs 0\nedits 73109ed432c39790c9d209e9f5186934e0640257b62b4c10251ca33dfb038fa5\nstate accepted\nedit 2 in 1 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared 0892f98b4a8c04ca448dd9d1a8c32a0966d7be5fd89c248ba609b6ea264dde4a: rules 1, exempt 0\noverlay 4aa41eb9ec660d3f0ee117ab143a8885a1609ad16cde367f5114178743cee9cd: files 1, spellings 0\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 1, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 0\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 5c40cfad6d5175f85865ae50f295558ee6cca20cc9e5388348ccab2828c6b0cd\nstate incomplete\ninstances: 1 edited, 0 refused; a specialisation made only outside the run is not checked; the run cannot verify a name edited here until dependent names are compared mapped\ninstance edited src/main.cpp:2:43: call<m::A>(m::A): m::h(m::A) (1 observer(s), first src/main.cpp)\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-2-dependent-offer/src/main.cpp: post-image: changed during the job\n" }
+  left: Some(4)
+ right: Some(1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s10_2_check_with_a_spelling_of_another_entity stdout ----
+
+thread 's10_2_check_with_a_spelling_of_another_entity' (50253) panicked at crates/slip_cli/tests/rename.rs:752:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 0e72e5211407838e500c9a3f4e86c3bb9175310bc13b08cc2d996e72e34f6324\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 26c0b855274411628fbb516603e2751ef083f2581a4b444896190047765605db\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared c01d87e29e3596b9c1cd348277f78a14256306ae5ee408c019ffb78adff051e3: rules 1, exempt 0\noverlay a80753f0731e8433d9568f612a0b2723f27353ab3850936494c8ea5d0d754667: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 697a2b054f4670f3c33fa7c58476887f79c0696021874d36d65704515c2a1589\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-6-spelling/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-6-spelling/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-6-spelling/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_2_check_with_an_edit_at_a_kept_range stdout ----
+
+thread 's10_2_check_with_an_edit_at_a_kept_range' (50264) panicked at crates/slip_cli/tests/rename.rs:727:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 2eb9bce7f1d4c59b256085fa46575bd48c810e5552e528b81899e5fe59cb8c20\nround 1\nmap: selected 3, ok 3, not ok 0, failed runs 0\nedits 296b3e7a1cb42427901a33cb225c3645d02e11ece803aa25141dcbfe647a9f11\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 2; unresolved 0\ndeclared 928471087f5575eafdf0ec7b705291e1601c9265c4e390b797298b2b86b8d1c0: rules 1, exempt 0\noverlay c01d6044f257709a0c08aac23a7d8394f2875c0ebcbb88939b56dea906d741ba: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 3, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 347ad5bff98cac7287e41cc26203ff8598ac7c8ce83e8b428141eae1c13fc1ab\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-7-kept/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-7-kept/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-7-kept/src/c.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-7-kept/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_2_check_without_an_edit_is_stale stdout ----
+
+thread 's10_2_check_without_an_edit_is_stale' (51445) panicked at crates/slip_cli/tests/rename.rs:691:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform e39e986e4809182f4e129b5c9e53466cf3c8207279add867ed17b0cc8061932c\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits c0f445b343d598129215ac87bdabaf8f94ff8098338706c1f907b5d655930e5d\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 6889efdeece53fbadac872cbdfc906afd37438ebcc4e400a78316886b41b8bd2: rules 1, exempt 0\noverlay be5545ac069885c1183e47ef9406759da15415a7ac32281701a46ad088cedda3: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 43aa3c28d954c455add19ced892ea669c1da5560147851676a8daf61aa3a1d37\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-8-missing-edit/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-8-missing-edit/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-8-missing-edit/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_2_the_stages_give_renames_ids stdout ----
+
+thread 's10_2_the_stages_give_renames_ids' (52453) panicked at crates/slip_cli/tests/rename.rs:616:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 47cf932ba605f4e7d767bce7ba0bac819101394b5c3891870d264b3240c72980\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 6b10644d61bbcd037469cf8ca0191d7ccfc9e5f2c66dc6bd49bf5afbff0bb878\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 6ac8cb1cbdd37006a849d15d324c595962083974edb5c78fc0a70e7d3ce86408: rules 1, exempt 0\noverlay fe1992d6da777fb80a65c5ff941a41c8cb7b5018650137ec9ffc80ebb1badec6: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 57deca21d72d79b189216829f8373ec090e8b2ff455dc05475c67d92866ab91a\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-13-stages/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-13-stages/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-13-stages/src/b.cpp: post-image: changed during the job\nslip: result 57deca21d72d79b189216829f8373ec090e8b2ff455dc05475c67d92866ab91a: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_5_rename_with_db_prints_the_plan_lines_first stdout ----
+
+thread 's10_5_rename_with_db_prints_the_plan_lines_first' (53038) panicked at crates/slip_cli/tests/rename.rs:290:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "plan 0742d04dfd180bfcf6b8964d11b593569f68ba42679f04ac903736e389cee998\nobservers 2\nexcluded not_a_compile 0\nexcluded unsupported_language 0\nexcluded unsupported_flag 0\nexcluded missing_file 0\nexcluded malformed_entry 0\nexcluded unsupported_compiler 0\ntransform 9b135ceba2600aaaeae47bb5559ec49b9c7869229c7d56de65accff2591a8d23\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 46a1c9879efd655fbd0fc2a30e00e0e083e335a5ca440590ab8cfca8cdf330ec\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared b8ec9e96b824dc1c43b0b51433439517c1cf6b5c2601b3f61a6d1191d7fef53a: rules 1, exempt 0\noverlay e50a9c6da9a6aacdf6f80b3acdf42a0a89803d3921979ab9e745b0355c20489e: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult d8664d915fd9458448e386fccbbf5c59ed3099d2ca614e038f3ec4bebe273acb\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-14-db/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-14-db/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-14-db/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_6_the_run_records stdout ----
+
+thread 's10_6_the_run_records' (53590) panicked at crates/slip_cli/tests/rename.rs:567:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 90d41fe496a72bef42074ffd0e93f2d3168a9b65f5cefc493f79ab36792f4fa2\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 95007cf61ae0afce3764b48e734d7d6b7e6f4b40dc4cf4edcf228d00623de8ce\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 35715dd787fbda0ef70d388a19da9870b61ce85d16ba2b3f27f5e11e221c3d58: rules 1, exempt 0\noverlay 5a7938c96b929e36c8576ae92d4d0133d4cd50cce19476646bfe4861eecada29: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 46e8d2b361f8387c464b58f38e08da05d8579ac9254abff16b941646c22be47a\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-18-runt/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-18-runt/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-18-runt/src/b.cpp: post-image: changed during the job\nslip: result 46e8d2b361f8387c464b58f38e08da05d8579ac9254abff16b941646c22be47a: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_rename_changes_nothing_but_the_store stdout ----
+
+thread 's10_rename_changes_nothing_but_the_store' (54634) panicked at crates/slip_cli/tests/rename.rs:319:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 74e279133b25db313707b47595bcd1693c4947df438530b507bc62f3d4a18c23\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 4c94cea850d917553f0487070374824e2a0d425f5cda0ab975efdbcfcab5aa98\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 2eae98609438532ac947275df0d3581a839b215e729394740f559db5f8364e92: rules 1, exempt 0\noverlay 22c84dc82d96e0ee25e21c131400edf5444b656bb553c8309ba1041ca8eb7edc: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult b073bfb6df66d565e5f5550940ee977f488107f1723e86fbe22d0b694c0ff46c\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-19-dry/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-19-dry/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-19-dry/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_rename_patch stdout ----
+
+thread 's10_rename_patch' (54970) panicked at crates/slip_cli/tests/rename.rs:304:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform e6d6cdf685d7e4fe2097ef2e73540efa45ff4a69ab58a31c3c4c2620a4741fd5\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 586756aa6c8de85f11ce6c057e1f98b94042aada08d9b615f045212f0f416afc\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 350a2e75160151da0afe0100b086bff9b2c91189bba447a5fb7d5a027c94909c: rules 1, exempt 0\noverlay 594c48d4d77e07971d2d2c04bcd389ec36affe0bff2568955236334c0097f073: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 1b79bf7d94da62b13c17d3b89a95a33a9c1a5c5a72ff9f08621ce5bb26dfd11e\nstate not_verified\nspelling unseen: src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-20-patch/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-20-patch/src/b.cpp: post-image: changed during the job\nslip: result 1b79bf7d94da62b13c17d3b89a95a33a9c1a5c5a72ff9f08621ce5bb26dfd11e: its state `not_verified` does not permit `--patch` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_rename_write stdout ----
+
+thread 's10_rename_write' (55722) panicked at crates/slip_cli/tests/rename.rs:275:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform a89f1d69cbcdc42ea3a7dcf88f2f30de95d1c69397ffae090c4223dd6bd6d71b\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits a6422eb17f718db419132ee540e03b0b2fef5e81a51fe7587ba0b21080376898\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 2e7f3cbc3774d936a481271699bff72654d4dff4b9801ec80ba77db447ec8344: rules 1, exempt 0\noverlay b5628f0e65b9445cb3cea621c5d98f9ce8a91181ab9b8e9bcbf2de795993873d: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 6856cea8eb466006197f28afd3f77320d9bf855ba05346e1d180568e9ec10d04\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-21-write/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-21-write/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-21-write/src/b.cpp: post-image: changed during the job\nslip: result 6856cea8eb466006197f28afd3f77320d9bf855ba05346e1d180568e9ec10d04: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s2_1_rename_relative_to_through_symlink stdout ----
+
+thread 's2_1_rename_relative_to_through_symlink' (57174) panicked at crates/slip_cli/tests/rename.rs:2168:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 39719c46181f5e975f67c877e9dacbf743536d4a7a85d5ea55834a05d62ff54f\nround 1\nmap: selected 1, ok 1, not ok 0, failed runs 0\nedits c09cc6b8a143f6392a113cded18d181a9b10436beb56e268c6cf91b772ae45f6\nstate accepted\nedit 2 in 1 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared d61ce97cb923be593a330b46dd3ceb7e89cd1b4ae4c576bff967aca58cb66861: rules 1, exempt 0\noverlay d9865addeaa08c7d87e7a38779196288922d0b722c298b8b74176166dcfeef44: files 1, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 1, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 58a8863beb043b1573ea6886eab571d73ad735e033feb800b035f2b4aab451ba\nstate not_verified\nspelling unseen: a.cpp:2:20: meant d8a002ad27c3e500 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-29-rename-rel-symlink-patch/src/a.cpp: post-image: changed during the job\nslip: result 58a8863beb043b1573ea6886eab571d73ad735e033feb800b035f2b4aab451ba: its state `not_verified` does not permit `--patch` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s8_4_a_file_is_scanned_once_by_identity stdout ----
+
+thread 's8_4_a_file_is_scanned_once_by_identity' (61126) panicked at crates/slip_cli/tests/rename.rs:1713:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 139b70e8134bcb86a89bcd981377961dc96c755f6eab3c2c416dd67ee4e2f3e7\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 558c51ae74a427befba606c8e8509829b21d345b69ed9ac24a19a16e6c011ac1\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared c961291737af39fc69bb188932146e2506c0128aa3327abb8282d51a91e6f7ca: rules 1, exempt 0\noverlay da4745f05eaf9a12a19145e50158bbc28c9eb6d1c23f83ea39cfb1628fcfa683: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 0e8e15bb38ed61ef7ebd52718dad7808a76c02529876b5d5688476ed4f89a3c8\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-34-residue-identity/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-34-residue-identity/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-34-residue-identity/src/b.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-34-residue-identity/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_4_a_file_read_but_not_owned_is_not_scanned stdout ----
+
+thread 's8_4_a_file_read_but_not_owned_is_not_scanned' (61601) panicked at crates/slip_cli/tests/rename.rs:1768:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 720cc34519cb2eab5bb5582018b425209a9e17dbe7471d6eabfbe36f92ffb0df\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 107bf48ad9ddbd027042a8cf7e7b056f9c7c92d403dea4d8250ae86026dbb2eb\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 01a3687f40582e1ae7726cb54c961e4fc08b88ffcc766d95aa4e948116d9fe86: rules 1, exempt 0\noverlay c335a61a701281d6df263d7c38b8caf0f44b787b220bb758e3217bf68e09dcde: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 46c9582a01521238f2c841221290ba473f382fa39000de955ca599d52b9dcc3e\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-35-read-not-owned/src/b.cpp:3:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-35-read-not-owned/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-35-read-not-owned/src/a.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-35-read-not-owned/src/b.cpp:3:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_4_a_mention stdout ----
+
+thread 's8_4_a_mention' (63068) panicked at crates/slip_cli/tests/rename.rs:456:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 652f4025ba599515efdaa4507c08b0cad76734fa3fabd91088046d300b34dacf\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits f4a9cea3632fde45c6bd32d7712021bd8970b59380dee04a398a3e543b3a2d44\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared f86c82fbd39263de3deac5c4d8032a1d5d722eb22eace71e16477bd263ba13c4: rules 1, exempt 0\noverlay 259125fd6be16460c61ee62097cc3aea44474702d96474cca38a0814c1fa000b: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 1\nresult 34cfd807f8a4dff0d84b97f17ee47f1c147896cae66facafb8542218a66587db\nstate not_verified\nspelling unseen: src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\nresidue mention: src/b.cpp:2:35\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-36-mention/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-36-mention/src/a.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s8_4_residue_in_a_file_no_observer_compiles stdout ----
+
+thread 's8_4_residue_in_a_file_no_observer_compiles' (63881) panicked at crates/slip_cli/tests/rename.rs:412:5:
+Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 3f44436500b9fda37ed020b63ea461b24e8e79c4ad2b6160235fe11237d98be5\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits ee0f0573e8bdf0765276334037924c155c56966b65718e8247cdbc42f2ff9686\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared a2e29c44625daa013a7c9a13568823f0bf3cce6de1a4c2cd7f129769bc708afd: rules 1, exempt 0\noverlay 6183cb16188b5326111b157712fcb2fa5c98d8cfb635cf95e062547f61b3f536: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 2; mentions 0\nresult 8c0dbad2739d00353989e4b4793c0827685ba227a2d5c2d6f465ba4a819ec88d\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-39-residue/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\nresidue not_planned: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-39-residue/src/unused.cpp:1:5\nresidue not_planned: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-39-residue/src/unused.cpp:2:9\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-39-residue/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-39-residue/src/b.cpp: post-image: changed during the job\nslip: result 8c0dbad2739d00353989e4b4793c0827685ba227a2d5c2d6f465ba4a819ec88d: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+
+---- s8_1_one_file_under_two_spellings_in_the_set stdout ----
+
+thread 's8_1_one_file_under_two_spellings_in_the_set' (58723) panicked at crates/slip_cli/tests/rename.rs:1968:9:
+assertion `left == right` failed: --patch: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform ee1cc916a26cf40fd36299da3a843328761b9f9a5da18a96554b84b43056c9eb\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 1ed2ff2a257577f7f7af0fa22b98bb9fe7862f5e9effad5c107e743c383152d5\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 2add69d5493a7692354ecfa3424172c132e8fbf651ddb1779663d5d640b96dd4: rules 1, exempt 0\noverlay 1912540fb3ba4e17f7967aed34c8a9b728248578b937be1af0861b38b70fc7d5: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 5ff1bad1770a786bdb72625521734652e865b5cf0a05882d4b966ca123d92282\nstate not_verified\nspelling unseen: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-30-case-two-spellings/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-30-case-two-spellings/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-30-case-two-spellings/src/b.cpp: post-image: changed during the job\nslip: result 5ff1bad1770a786bdb72625521734652e865b5cf0a05882d4b966ca123d92282: its state `not_verified` does not permit `--patch` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s8_4_the_walk_follows_no_link_and_skips_readonly stdout ----
+
+thread 's8_4_the_walk_follows_no_link_and_skips_readonly' (65575) panicked at crates/slip_cli/tests/rename.rs:1788:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 9327c1906a944d186fc2f4217f6ddc50db9cf4dff040d7869f166ea68daf282e\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits e18bd02200286df5566b9890430f8742fbc6e2f667b33e8cf354fc9b5946421e\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 8ccd67a8b457d9ebd6b2be1a0c8dc0443149e81f9955650448d2488ed3243113: rules 1, exempt 0\noverlay 37a974c9654e2a6908e75a52e689d4cc65a5eb5a73f5aca793bbae41ed43f373: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 1565f010e31a79e53840f93b885af058b8d5ea27ec217737d4d1f22917766739\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-41-walk-scope/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-41-walk-scope/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-41-walk-scope/src/b.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-41-walk-scope/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_5_a_partial_result stdout ----
+
+thread 's8_5_a_partial_result' (66269) panicked at crates/slip_cli/tests/rename.rs:375:5:
+Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 84afe6e8a9c72fcf68eb693f383dce52dcebe9099a1b1f9a4796b2beb76c9b2b\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits af90952938e0ad6278094b976e1608bc92c937bb0f0c08ed6dd8cede49467fe6\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 58eff33c5044452aa13e60c22f9e84b953d37de1228c4f859b60395489c38b26: rules 1, exempt 0\noverlay 7bfaa2f28c42941010aa53ebd7842bc7c6dd041326c20278c2763c42cf027aee: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 34f4e7948f2ed348dae97d7e0b5b80a57cae61ce11df1b5d8657b75a7413f0a9\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-43-partial/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-43-partial/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-43-partial/src/b.cpp: post-image: changed during the job\nslip: result 34f4e7948f2ed348dae97d7e0b5b80a57cae61ce11df1b5d8657b75a7413f0a9: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+
+---- s8_5_an_observer_that_does_not_parse stdout ----
+
+thread 's8_5_an_observer_that_does_not_parse' (67344) panicked at crates/slip_cli/tests/rename.rs:392:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 3b86475f9ea988b5bd54504db7c8be63cdac8e646aedc7dee182f67d03cb4935\nround 1\nmap: selected 3, ok 2, not ok 1, failed runs 0\nedits 2c297bc3fc5d2bb8fd5ed05c4362674316bf07d007259d86406934898753be6a\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared b026c18513765f9503b1b98fdecbfd564aa5bc31f81482ee8a99595264dd6896: rules 1, exempt 0\noverlay 176a126e9f7968081b21a5ec802838cec952a51dfaa53749ec5d1297c73b3603: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 3323c57d7f1ba21029853384e17b3881263678ff2db4732d8c01c38a8a63efaa\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-45-unparsed/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: diagnosed: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-45-unparsed/src/c.cpp: src/c.cpp:2:1: expected '}'\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-45-unparsed/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-45-unparsed/src/b.cpp: post-image: changed during the job\nslip: result 3323c57d7f1ba21029853384e17b3881263678ff2db4732d8c01c38a8a63efaa: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(4)
+
+---- s8_5_check_of_a_partial_round stdout ----
+
+thread 's8_5_check_of_a_partial_round' (67433) panicked at crates/slip_cli/tests/rename.rs:1835:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 4755a4aed776db407f1e8e173d318629822f4f2294b73fe00ce84f8f8dab4344\nround 1\nedits ef986368d00d103f6f12963a60945d8ceed6892f3bcb8aa9d3c7c497c42abdc6\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared f91497611a1456586a0bd07a0910f661c3ddb75bff6f8eae03f2ea164c929476: rules 1, exempt 0\noverlay 431be6d65000856e3a320d28570f7e372637a60bbcc4d0e771593a5268702591: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 894f2b31154a4347285189a3daec69db24a6fe0da017270cada8422653131831\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-46-partial-stages/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-46-partial-stages/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-46-partial-stages/src/b.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-46-partial-stages/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_5_the_published_result stdout ----
+
+thread 's8_5_the_published_result' (68289) panicked at crates/slip_cli/tests/rename.rs:878:5:
+assertion `left == right` failed
+  left: NotVerified
+ right: Verified
+
+---- s9_2_a_second_declaration_missed stdout ----
+
+thread 's9_2_a_second_declaration_missed' (69273) panicked at crates/slip_cli/tests/rename.rs:793:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 1b88c265e4dabb1ab779f974ad844ab1d0c84884d93041121c364f7c7e2a0cd0\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits d6e75ed5ad05f9e59092f26166910092abb90ee0eee7807a1ae9dee7a4f7740c\nstate accepted\nedit 4 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared f03391782976afadeb3864181fe47d7da9d790feb7b8d2cf1075be98baf8adf4: rules 1, exempt 0\noverlay ce2a34856d02c94a0b3a05cf68ffe0549647462873afd836a81b5523cf1d606e: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 532d4435438fd6a206a6fc02b8eb0efc7fc7fba1121583bd1d09a2b2b1bab3e0\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-48-variable/src/b.cpp:3:18: meant 485029a57d4f45b7 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-48-variable/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/rename.50196.18ec9a5dca697bfd/wp076-50196-48-variable/src/a.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+
+failures:
+    s10_1_rename_dependent_offer_edits_an_instance
+    s10_2_check_with_a_spelling_of_another_entity
+    s10_2_check_with_an_edit_at_a_kept_range
+    s10_2_check_without_an_edit_is_stale
+    s10_2_the_stages_give_renames_ids
+    s10_5_rename_with_db_prints_the_plan_lines_first
+    s10_6_the_run_records
+    s10_rename_changes_nothing_but_the_store
+    s10_rename_patch
+    s10_rename_write
+    s2_1_rename_relative_to_through_symlink
+    s8_1_one_file_under_two_spellings_in_the_set
+    s8_4_a_file_is_scanned_once_by_identity
+    s8_4_a_file_read_but_not_owned_is_not_scanned
+    s8_4_a_mention
+    s8_4_residue_in_a_file_no_observer_compiles
+    s8_4_the_walk_follows_no_link_and_skips_readonly
+    s8_5_a_partial_result
+    s8_5_an_observer_that_does_not_parse
+    s8_5_check_of_a_partial_round
+    s8_5_the_published_result
+    s9_2_a_second_declaration_missed
+
+test result: FAILED. 26 passed; 22 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+
+error: test failed, to rerun pass `-p slip_cli --test rename`
+     Running tests/stages.rs (/build/slip-helper/target-rev-180d/debug/deps/stages-0d07890cfb451c83)
+
+running 43 tests
+test s10_5_mixed_follower_refusal_prints_display ... ok
+test s10_5_apply_unknown_result ... ok
+test s10_5_reduce_groups_line_of_a_divisible_request ... ok
+test s10_5_reduce_contested_site ... ok
+test s10_5_reduce_instance_lines ... ok
+test s11_5_folding_root ... ok
+test s10_2_reduce_round_of_parse ... ok
+test s10_5_reduce_offset_when_the_file_changed ... ok
+test s10_5_reduce_report_lines_and_the_cut ... ok
+test s10_5_reduce_shard_of_another_request ... ok
+test s10_5_reduce_two_observers_agree ... ok
+test s10_5_journal_refused_by_reduce_and_apply ... ok
+test s2_1_a_forged_entry_through_a_link_is_refused_by_apply ... ok
+test s2_1_declared_changes_under_another_id_are_refused ... ok
+test s2_1_the_volume_of_the_tests ... ok
+test s2_1_a_plan_under_another_id_is_refused ... ok
+test s2_1_a_request_entry_that_does_not_exist ... ok
+test s2_2_reduce_reads_the_selected_observers_only ... ok
+test s2_an_earlier_store_with_an_unfinished_write ... ok
+test s5_3_reduce_is_deterministic_across_j ... ok
+test s7_2_apply_verified_patch ... ok
+test s7_1_apply_not_owned_and_unchanged_entries ... ok
+test s7_2_patch_refuses_a_file_not_owned ... ok
+test s7_2_patch_reports_a_temporary_left_by_another_run ... ok
+test s2_1_a_file_name_in_another_case_refused ... ok
+test s7_3_apply_stale_file_refused ... ok
+test s2_1_a_forged_entry_in_another_case_is_refused_by_apply ... ok
+test s10_5_apply_result_prefix_of_two ... ok
+test s7_3_recover_refused_until_the_entry_exists_again ... ok
+test s7_3_recover_refuses_a_journal_not_of_its_overlay ... ok
+test s7_3_apply_verified_write ... ok
+test s7_3_recover_refuses_a_journal_not_owned ... ok
+test s2_1_two_spellings_of_one_file_refused_before_staging ... ok
+test s7_3_recover_reports_and_keeps_the_journal ... ok
+test s8_help_lists_reduce_and_apply ... ok
+test s7_3_recover_restores_a_half_written_tree ... ok
+test s2_1_another_case_of_a_readonly_directory_refused ... ok
+test s7_3_recover_removes_an_interrupted_journal ... ok
+test s8_usage_errors ... ok
+test s7_2_relative_to_in_another_case ... ok
+test s7_3_recover_refuses_a_path_not_spelled_as_on_disk ... ok
+test s2_1_a_request_entry_not_spelled_on_disk ... ok
+test s8_5_apply_permits_table ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests/verify.rs (/build/slip-helper/target-rev-180d/debug/deps/verify-d4394c2709015948)
+
+running 49 tests
+test s11_5_work_root ... ok
+test s2_1_refused_rule_is_an_input_error ... ok
+test g6_link_in_subject_directory_in_post_end_to_end ... ok
+test g6_route_leaving_the_root_end_to_end ... ok
+test s2_1_readonly_in_another_case_is_read_only ... ok
+test s2_2_created_resolved_under_the_rules_and_files ... ok
+test s2_1_rule_naming_a_dependency_entity_matches_nothing ... ok
+test s2_3_declare_one_way_to_each_key ... ok
+test s2_1_read_only_file_through_a_link_under_the_owned_root ... ok
+test s2_2_exemption_through_the_whole_path ... ok
+test s4_4_names_note_for_a_respelled_template_parameter ... ok
+test s5_1_a_job_whose_roots_are_in_another_case_is_refused ... ok
+test s2_3_declare_errors ... ok
+test s2_3_dependency_entity_through_a_link_each_way ... ok
+test s7_1_strict_names_on_the_command_line ... ok
+test s7_failed_by_the_memory_cap ... ok
+test s7_changed_callee_mismatch_localised ... ok
+test s2_1_declared_files_spelled_on_disk ... ok
+test s2_3_relocate_into_a_parent_of_the_post_image ... ok
+test s7_identity_verified_one_parse_each ... ok
+test s7_not_parsed ... ok
+test s7_never_parsed_is_incomplete ... ok
+test s2_relocation_through_the_whole_path ... ok
+test s7_unverifiable_without_a_map_shard ... ok
+test s8_7_empty_selection_is_incomplete ... ok
+test s5_1_report_names_the_roots_as_on_disk ... ok
+test s5_1_roots_in_another_case ... ok
+test s8_7_findings_and_locate ... ok
+test s8_7_a_round_run_again ... ok
+test s8_8_declare_output ... ok
+test s8_7_input_errors ... ok
+test s8_7_report_replaced_whole ... ok
+test s8_8_declare_files ... ok
+test s8_8_declare_owned_entry_that_covers_nothing ... ok
+test s8_9_units_flags_and_warning ... ok
+test s8_8_declare_warning_for_an_image_that_does_not_parse ... ok
+test s9_2_unused_rule_declared ... ok
+test s8_9_units ... ok
+test wp140_empty_opening_moved_is_a_declared_removal ... ok
+test s9_2_rename_declared_with_a_stale_observer ... ok
+test wp140_redirected_references_declared ... ok
+test s9_3_relocation_declared_and_verified ... ok
+test wp143_c7_through_g_and_d1_beside_d2 ... ok
+test wp143_f3_opening_note_and_part_note_in_report ... ok
+test wp144_declare_existing_threaded_into_post_mapped ... ok
+test wp144_declare_existing_and_verify_end_to_end ... ok
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... ok
+test wp140_a_view_unit_is_named_by_its_key_and_its_namespace ... ok
+test s8_8_declare_input_errors ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+
+     Running tests/verify_job.rs (/build/slip-helper/target-rev-180d/debug/deps/verify_job-aa88059bce051832)
+
+running 160 tests
+test f4b_outside_header_added_after_the_map ... ok
+test a3_post_directory_becomes_a_link ... ok
+test a3_link_deeper_in_the_word ... ok
+test f1_failed_probe_into_the_subject ... ok
+test f3_symbolic_link_to_the_subject ... ok
+test f1b_shadowing_header_added ... ok
+test f4b_pair_without_the_drift ... ok
+test f6s_two_routes_through_a_link ... ok
+test g1_absolute_include ... ok
+test g1_absolute_include_directory ... ok
+test f7_absolute_has_include ... ok
+test g1_symlink ... ok
+test f6r_two_routes_no_edit ... ok
+test g1_relative_include_directory ... ok
+test g1_identity_image ... ok
+test g1_under_rules_keeps_the_sections ... ok
+test g2_not_reached_at_the_sums ... ok
+test f6_embed_resolved_through_another_embed_dir ... ok
+test f3_case_insensitive_spelling ... ok
+test g2_header_edited ... ok
+test g2_header_added_and_removed ... ok
+test g4_response_file ... ok
+test g5_command_prefix_map ... ok
+test g6_directory_in_subject_link_in_post ... ok
+test g6_created_file_in_a_created_directory ... ok
+test g6_file_level_link ... ok
+test g6_header_leaves_through_dot_dot ... ok
+test g6_leaving_under_rules_keeps_the_sections ... ok
+test g5_line_name ... ok
+test g6_link_only_in_post ... ok
+test g6_link_chain_leaves_and_comes_back ... ok
+test g6_link_on_the_main_route ... ok
+test g6_link_in_subject_directory_in_post ... ok
+test g6_link_outside_the_roots ... ok
+test g3_under_rules_keeps_the_sections ... ok
+test g6_relative_include_leaving_the_root ... ok
+test g3_post_image_changed_during_the_job ... ok
+test g6_same_link_other_target ... ok
+test g6_same_link_in_both ... ok
+test g6_search_directory_leaving_the_root ... ok
+test g6_relative_link_leaving_the_root ... ok
+test g6_sibling_reaches_the_same_outside ... ok
+test g6_under_rules_keeps_the_sections ... ok
+test l1_failed_probe_through_a_word_not_resolved ... ok
+test l1_includer_directory_only ... ok
+test l1_lookup_from_a_file_outside_both_roots ... ok
+test g6_tried_location_beside_one_tree ... ok
+test l1_successful_lookup_tried_the_subject ... ok
+test n1_added_and_removed ... ok
+test n1_checked_when_the_sums_differ ... ok
+test n1_dangling_link_is_no_file ... ok
+test n1_directory_created_since ... ok
+test n1_directory_is_no_file ... ok
+test n1_duplicate_directory_retargeted ... ok
+test n1_dot_dot_components ... ok
+test n1_first_in_path_order ... ok
+test n1_duplicate_directory_pair ... ok
+test n1_directory_created_after_the_hit ... ok
+test n1_identity_image ... ok
+test f6_two_routes_to_one_file ... ok
+test n1_has_include_now_true ... ok
+test n1_two_spellings_of_one_directory ... ok
+test n1_subject_root_file_is_not_refused ... ok
+test n1_include_next_between ... ok
+test n1_link_retargeted_since ... ok
+test n1_negative_under_a_post_root_by_a_link ... ok
+test n2_absolute_name_first_read_through_another_spelling ... ok
+test n1_pre_shard_without_negatives ... ok
+test n1_unreadable_file ... ok
+test n2_absolute_name_first_spelling ... ok
+test n1_quoted_include_beside_the_includer ... ok
+test n2_embed_of_an_entered_header_by_another_spelling ... ok
+test n2_hard_linked_inputs_separated ... ok
+test n2_hard_linked_inputs_that_stay ... ok
+test n2_link_retargeted_into_the_subject ... ok
+test n2_has_include_hit_retargeted_to_absent ... ok
+test n2_link_retargeted_out_of_the_subject ... ok
+test n2_hard_link_read_as_one_buffer ... ok
+test n2_includer_second_spelling ... ok
+test n2_link_retargeted_to_the_same_file ... ok
+test n2_record_place_to_no_input ... ok
+test n2_first_spelling_moved_by_the_edit ... ok
+test n2_map_shard_without_found ... ok
+test n2_outside_input_made_one_file_with_the_post_counterpart ... ok
+test n2_one_class_subject_and_outside_post_copy ... ok
+test n2_subject_header_created_after_the_map_phase ... ok
+test n2_subject_edited_in_place_after_the_map_phase ... ok
+test n2_place_under_the_subject_root_retargeted ... ok
+test n2_place_spelled_through_the_subject_root ... ok
+test n2_outside_input_made_one_file_with_a_subject_input ... ok
+test names_note_beside_verified ... ok
+test n2_two_subject_inputs_made_one_file ... ok
+test o2_found_outside_header_deleted ... ok
+test names_no_note_beside_unverifiable ... ok
+test n2_two_subject_inputs_made_one_file_in_the_post_tree ... ok
+test names_no_note_without_a_string_change ... ok
+test names_note_beside_a_finding ... ok
+test o2_found_outside_header_deleted_pair ... ok
+test o2_input_merged_by_symbolic_link ... ok
+test o2_outside_drift_at_the_sums ... ok
+test o2_inputs_merged_by_hard_link ... ok
+test o2_has_include_true_then_deleted_pair ... ok
+test o2_unread_input_changed ... ok
+test o2_has_include_true_then_deleted ... ok
+test o2_unread_input_directory_linked_to_the_subject ... ok
+test o2_unread_input_directory_removed ... ok
+test o2_unread_input_unchanged ... ok
+test p1_no_map_shard ... ok
+test o2_unread_relative_input_directory_linked_to_the_subject ... ok
+test o2_link_to_a_found_header_retargeted ... ok
+test o2_merged_inputs_pair ... ok
+test o2_unread_input_directory_linked_under_the_subject ... ok
+test p3_map_shard_without_digests ... ok
+test r2_digests_not_those_of_the_map_shard ... ok
+test o2_unread_relative_input_directory_linked_under_the_subject ... ok
+test r1_pre_image_no_longer_parses ... ok
+test p2_map_shard_not_ok ... ok
+test s2_1_negatives_record_on_folding_volume ... ok
+test s2_1_still_there_and_as_recorded_on_unlistable_dir ... ok
+test s2_1_negatives_walk_on_folding_volume ... ok
+test s5_1_resolved_word_keeps_its_spelling ... ok
+test s5_2_mismatch_on_a_changed_callee ... ok
+test s5_1_directory_rewritten ... ok
+test s5_2_post_image_not_parsed ... ok
+test s5_2_verify_refuses_other_jobs ... ok
+test s5_2_pre_shard_altered_fails_the_job ... ok
+test s5_2_pre_image_without_rules_at_step_4 ... ok
+test s5_2_verified_at_the_sums ... ok
+test s2_1_rule_on_a_dependency_entity_not_verified ... ok
+test s2_1_still_there_and_as_recorded_on_folding_volume ... ok
+test s4_3_emitted_counters_by_side ... ok
+test s6_1_removed_named_from_the_pre_image ... ok
+test s6_1_locate ... ok
+test s6_limit ... ok
+test s7_2_exemptions_used ... ok
+test s5_2_rules_applied_to_the_post_image ... ok
+test s9_2_the_job_walks_with_kept ... ok
+test s9_3_map_shard_republished_between_job_and_report ... ok
+test s9_1_jobs_of_one_run_write_one_binding ... ok
+test s9_2_rename_with_a_stale_observer ... ok
+test worker_binding_from_the_post ... ok
+test s9_1_sections_per_outcome ... ok
+test s9_3_agreement_takes_the_jobs_own_shards ... ok
+test wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers ... ok
+test wp136_pre_image_unmarked_invalid_reaches_report ... ok
+test worker_phase_task ... ok
+test s9_3_relocation_verified_over_two_observers ... ok
+test wp140_untouched_observers_that_open_the_dependency_namespace ... ok
+test wp144_existing_local_two_observers_verified ... ok
+test wp144_existing_and_moved_collide_across_observers_is_not_verified ... ok
+test wp187_step4_parse_options_and_production_invariance ... ok
+test z1_word_leaves_the_subject ... ok
+test wp146_ownership_differs_between_observers_is_not_verified ... ok
+test s9_1_no_rules_shard_unchanged ... ok
+test z_word_leaves_into_another_root ... ok
+test s9_1_binding_in_every_shard_read_back ... ok
+test z2_word_leaves_the_subject_absolute_include ... ok
+test z_control_word_stays_in_the_subject ... ok
+test wp144_probe_abort_at_depth_limit_is_not_verified ... ok
+test sweep_no_wrong_verified ... ok
+
+test result: ok. 160 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+
+     Running tests/verify_overlay.rs (/build/slip-helper/target-rev-180d/debug/deps/verify_overlay-6dc1431fbcaacc59)
+
+running 2 tests
+test s8_2_without_rules_an_observer_reading_no_overlay_file_is_unchanged ... ok
+test s8_2_with_rules_every_ok_observer_gets_a_job ... FAILED
+
+failures:
+
+---- s8_2_with_rules_every_ok_observer_gets_a_job stdout ----
+
+thread 's8_2_with_rules_every_ok_observer_gets_a_job' (95999) panicked at crates/slip_cli/tests/verify_overlay.rs:164:5:
+assertion `left == right` failed: transform 786345fb79ed8e5fe4516e3a6485221d22883327fb3908d31f9737bd3b37921a
+round 1
+edits 53956ee0a81461fb9ea5944a75004081e29a883805b3d1a5c9f9caa3f7ecc98e
+state accepted
+edit 3 in 3 file(s); shared 1; most observers 2; nested 0
+kept 0; unresolved 0
+declared a09b4565cc2a0c43d1a111c399e3fd9932e13e8ec2e685f3c594673ea802bcdc: rules 1, exempt 0
+overlay bf4370d5d8e22398f7ce3b841468af15a38fadb1c8dca423448263ccd446cfef: files 3, spellings 1
+verify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 3, never_parsed 0, failed 0
+agreement: stale 0, unused rules 1
+spellings: passed 0, failed 1
+residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
+result 16b3631cb533c35d85a2051a7f767ab1e1088b50e6a85461ccf83507902900b7
+state not_verified
+spelling unseen: /build/slip-helper/zz-180e/slip_cli/verify_overlay.95991.18ec9a5faecb133b/wp076-overlay-95991-0-rules/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_overlay.95991.18ec9a5faecb133b/wp076-overlay-95991-0-rules/src/a.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_overlay.95991.18ec9a5faecb133b/wp076-overlay-95991-0-rules/src/b.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/verify_overlay.95991.18ec9a5faecb133b/wp076-overlay-95991-0-rules/src/c.cpp: post-image: changed during the job
+
+  left: Some(1)
+ right: Some(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s8_2_with_rules_every_ok_observer_gets_a_job
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `-p slip_cli --test verify_overlay`
+     Running tests/zz_enum180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_enum180e-f3075283dec4bfec)
+
+running 10 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test zz_e_m2_real_pending_cause_through_declare ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running tests/zz_gstr180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_gstr180e-913a786e85f00616)
+
+running 25 tests
+test gstr_double_expansion ... ok
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_expect_eq_both ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_never_substituted ... ok
+test gstr_obligation_fails ... ok
+test gstr_adversarial_matrix ... FAILED
+test gstr_outside_range ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_mf2_alignment_line_splice_and_ucn ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_stop_condition_probe ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... FAILED
+test gstr_n4_fail_closed_shapes ... ok
+test gstr_whitespace_outside ... ok
+test zz_e_q3_overlay_with_relaxed_site ... ok
+test gstr_sf1_kills_r1_r2_r3_r7 ... FAILED
+test zz_e_q3_overlay_without_relaxed_site ... FAILED
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+test gstr_kg5_corpus_alignment_count ... ok
+test gstr_wa1_separator_beside_marked_run_variants ... ok
+
+failures:
+
+---- gstr_adversarial_matrix stdout ----
+
+thread 'gstr_adversarial_matrix' (97013) panicked at crates/slip_cli/tests/zz_gstr180e.rs:1768:9:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- gstr_tree_form_no_ns_rule_and_insertion stdout ----
+
+thread 'gstr_tree_form_no_ns_rule_and_insertion' (97906) panicked at crates/slip_cli/tests/zz_gstr180e.rs:1138:9:
+assertion `left == right` failed
+  left: Unverifiable
+ right: Mismatch
+
+---- gstr_sf1_kills_r1_r2_r3_r7 stdout ----
+
+thread 'gstr_sf1_kills_r1_r2_r3_r7' (97455) panicked at crates/slip_cli/tests/zz_gstr180e.rs:1966:5:
+assertion `left == right` failed: sf1-r3: expected Mismatch, got Verdict { kind: Unverifiable, pre: Digest(98fa3c46f2a2adda123c91d0cfca9eb679026ea2f802898022f6b3e3c361c5a5), rules: Digest(d59c301e88da19d93379f5ec48357d0aa34164b9ce09ab7a03da55f81a26d0fb), reason: "post-image: changed during the job", only_pre: 0, only_post: 0, used: [], total: 0, findings: [] }
+  left: Unverifiable
+ right: Mismatch
+
+---- zz_e_q3_overlay_without_relaxed_site stdout ----
+ZZQ3 spelled=false has_spans=true markable=0
+ZZQ3 spelled=false a: Some(Unverifiable) relaxed=None pending=None
+ZZQ3 spelled=false u2: Some(Unverifiable) pending=None
+ZZQ3 spelled=false run: Incomplete
+plan 1818181818181818181818181818181818181818181818181818181818181818
+round 1
+declared 6bb570bdcf4f830322b44ba511d34a4d979a37ad93ef9e0cfb43943fffb4b010 rules 7bb3b3e21309ab7b82fc72979e752e70b0eb7b5e64e94ae051ab25e054f48866
+image overlay b196f688c1897aebe899d9f6e2a64fb82b3fcf872add54144d3f330a2c0d9275
+selected 2 of 2
+observer verified 0
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 2
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 1
+unused rule 0
+agreement read 0 of 2 observers: rule use of 2 unverifiable not read
+
+
+thread 'zz_e_q3_overlay_without_relaxed_site' (98873) panicked at crates/slip_cli/tests/zz_gstr180e.rs:3366:5:
+u2 carries section 44
+
+
+failures:
+    gstr_adversarial_matrix
+    gstr_sf1_kills_r1_r2_r3_r7
+    gstr_tree_form_no_ns_rule_and_insertion
+    zz_e_q3_overlay_without_relaxed_site
+
+test result: FAILED. 21 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_gstr180e`
+     Running tests/zz_obs180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_obs180e-289f2699608209a7)
+
+running 59 tests
+test s13_two_view_namespace_today ... ok
+test s15_no_observer_includes_the_header_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_today ... ok
+test s12_third_observer_stage3 ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s10_mirror_today ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s10_mirror_stage3 ... ok
+test s19_internal_linkage_today ... ok
+test s18_name_token_both_ways_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_today ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s21_alias_stage3 ... ok
+test s22_friend_of_class_template_today ... ok
+test s1_hook_pair_today ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s3_extern_variable_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s23_own_key_rule_pair_today ... ok
+test s4_function_template_stage3 ... ok
+test s4_function_template_today ... ok
+test s3_extern_variable_today ... ok
+test s5_namespace_today ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test s7_specialisation_today ... ok
+test s9_owned_header_both_ways_today ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test s6_inline_function_today ... ok
+test wp180_fr4_variant_empty_table ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr4_variant_read_only_chain ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+test wp180_fr4_variant_witness_matches_elsewhere ... ok
+test wp180_fr4_variant_two_witnesses ... ok
+test wp180_fr4_x1_only_witness_matches_nothing ... ok
+test wp180_fr4_x1b_left_behind_entity_is_stale ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... ok
+test zz_e_q2_mixed_d_and_owned_define ... ok
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... ok
+test zz_e_witness_unverifiable_still_carries ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+test zz_e_tainted2_w1_dropped_and_carried ... ok
+test zz_e_tainted_cause_dropped_and_carried ... ok
+test zz_e_two_witnesses_one_resolved ... ok
+test zz_e_q2_command_line_pair ... ok
+test wp180_fr4_variants_of_the_condition ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
+
+     Running tests/zz_rename180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_rename180e-1b4b577a479b8c29)
+
+running 52 tests
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_map_alone ... ok
+test s10_1_rename_dependent_offer_edits_an_instance ... FAILED
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... FAILED
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... FAILED
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_without_an_edit_is_stale ... FAILED
+test s10_2_the_stages_give_renames_ids ... FAILED
+test s10_5_rename_with_db_prints_the_plan_lines_first ... FAILED
+test s10_6_the_run_records ... FAILED
+test s10_rename_changes_nothing_but_the_store ... FAILED
+test s10_rename_patch ... FAILED
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_write ... FAILED
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_usage_errors ... ok
+test s5_4_a_contested_name ... ok
+test s8_1_a_refused_run ... ok
+test s2_1_rename_relative_to_through_symlink ... FAILED
+test s10_6_rename_interrupted_in_map ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s1_determinism_of_the_threads ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... FAILED
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... FAILED
+test s8_4_a_mention ... FAILED
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... FAILED
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s8_1_one_file_under_two_spellings_in_the_set ... FAILED
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... FAILED
+test s8_5_a_partial_result ... FAILED
+test s8_5_an_observer_that_does_not_parse ... FAILED
+test s8_5_check_of_a_partial_round ... FAILED
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test s8_5_the_published_result ... FAILED
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test zz_e_rename_control_no_skip ... ok
+test s9_2_a_second_declaration_missed ... FAILED
+test zz_e_rename_witness_outside_only ... ok
+test zz_e_rename_witness_by_command_line_define ... ok
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+test zz_e_rename_witness_pending_is_not_verified ... FAILED
+
+failures:
+
+---- s10_1_rename_dependent_offer_edits_an_instance stdout ----
+
+thread 's10_1_rename_dependent_offer_edits_an_instance' (18611) panicked at crates/slip_cli/tests/zz_rename180e.rs:2046:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(1024)), stdout: "transform 72af33608677843062368c3c2a4178c19fc6d4c8119972c5429bcd368ffac5cc\nround 1\nmap: selected 1, ok 1, not ok 0, failed runs 0\nedits 0423d756502d98b5d1d8294bed425cff89c5d6a41ab1a20ca5adf07ae4ea8e2c\nstate accepted\nedit 2 in 1 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared 310141eddeec9f2329fd923c781e34bf4fcb5a82c7843cbb82c88f79522975f9: rules 1, exempt 0\noverlay 0df072fae31ba1db30f9e218fe2cdd4a82b0b5925efbab49e2202b6628602318: files 1, spellings 0\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 1, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 0\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 21fce3fbe73c5abc013e0e4b81e13190e5ba9a837fe1d107981237d657bd2499\nstate incomplete\ninstances: 1 edited, 0 refused; a specialisation made only outside the run is not checked; the run cannot verify a name edited here until dependent names are compared mapped\ninstance edited src/main.cpp:2:43: call<m::A>(m::A): m::h(m::A) (1 observer(s), first src/main.cpp)\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-2-dependent-offer/src/main.cpp: post-image: changed during the job\n" }
+  left: Some(4)
+ right: Some(1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- s10_2_check_with_a_spelling_of_another_entity stdout ----
+
+thread 's10_2_check_with_a_spelling_of_another_entity' (18620) panicked at crates/slip_cli/tests/zz_rename180e.rs:752:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 79554751949fd6504a172022ed45a247c8c81a874b96aa84788b732e4c12ed70\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 918614aace0f31d5ec20788436796c433bbce4c3e2bf4fc597859dad5d875b18\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 42752a5206417895c5338f06929ea38240e5e82ec4fa32125d345e0db096d4dd: rules 1, exempt 0\noverlay 391b0a4e036594990eb33860949417417a847a39edf00da5354cedc21b8e2b13: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult db987700ab35b4e49b6b52c0037be3536930050129f555b852710960b42c5e8e\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-6-spelling/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-6-spelling/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-6-spelling/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_2_check_with_an_edit_at_a_kept_range stdout ----
+
+thread 's10_2_check_with_an_edit_at_a_kept_range' (18622) panicked at crates/slip_cli/tests/zz_rename180e.rs:727:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 479120d5b9b7da40b01ac726d10c06900fadef6242232f0ba90dae7fb5cc0057\nround 1\nmap: selected 3, ok 3, not ok 0, failed runs 0\nedits cb84375a53ff9f532c706323d66538d6e3e16fdafe489674e74058174b9c9ea3\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 2; unresolved 0\ndeclared 8c85b5bc1e6277d83f08a9a1df231b4b30aac434eaca413e1a772998ca311311: rules 1, exempt 0\noverlay b025dd43346b72e461f69eb8a9746762720fa7d7cb71579f9d0db0257163765f: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 3, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 86c8d102e165eeef4e5eca0c4295e48baa11e274ec452dc4a460257fdaaa1b55\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-7-kept/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-7-kept/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-7-kept/src/c.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-7-kept/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_2_check_without_an_edit_is_stale stdout ----
+
+thread 's10_2_check_without_an_edit_is_stale' (19689) panicked at crates/slip_cli/tests/zz_rename180e.rs:691:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 06933795640cedd095d336dc42626eef05c90f2d66626faff9712a2a6b8bfc3b\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 8852446487553cd713bcfc5770a7b27950a74ddf9445cfec3bb1472949b97703\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared a7f5f8853c55b4e9c37354c0a5c194949c2edfef7ad4cf28519baa31412b060f: rules 1, exempt 0\noverlay d49417cfa34ee2b22ab71c78e8f4a57c384ef15ec5bef8460c1925e93254a5e2: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 1f8f2839ca94fbf14c75bf6bfe2758d62581be40c52971b2161bd8a2e32f9261\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-8-missing-edit/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-8-missing-edit/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-8-missing-edit/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_2_the_stages_give_renames_ids stdout ----
+
+thread 's10_2_the_stages_give_renames_ids' (20548) panicked at crates/slip_cli/tests/zz_rename180e.rs:616:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 5230c2612f3c1cb1b3e68cc7873b46322e91ee3eb1f47a9ddca470295a69c671\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 8430a29b61039bc17402cf6151878aa26391e39a9dac453ac0dc22ef5f180249\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared fe1938cdda5133c7c1a08ff05faa45d39ab529f08f7360aa0e3e63cb038a91be: rules 1, exempt 0\noverlay eca97fc9b46e538557093a831d6af7743e59d723a204910699598ea368ab0631: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult b10261edbd6468dab58b6be09617a9edea255c3c0f5a140e84e6c285c31dbd5e\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-13-stages/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-13-stages/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-13-stages/src/b.cpp: post-image: changed during the job\nslip: result b10261edbd6468dab58b6be09617a9edea255c3c0f5a140e84e6c285c31dbd5e: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_5_rename_with_db_prints_the_plan_lines_first stdout ----
+
+thread 's10_5_rename_with_db_prints_the_plan_lines_first' (20856) panicked at crates/slip_cli/tests/zz_rename180e.rs:290:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "plan 394a0459fff677533585bc3d8c18f3303566c254620391ec8ed21438af52cf0a\nobservers 2\nexcluded not_a_compile 0\nexcluded unsupported_language 0\nexcluded unsupported_flag 0\nexcluded missing_file 0\nexcluded malformed_entry 0\nexcluded unsupported_compiler 0\ntransform b54e868aa8144ee14208a0ea18e6792c09dc583c39bf3a84c8a481925beef658\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 76ea773d2bc6b0384c78781b87de94d2075dc76d2c39e23e2ebbf6f5bd547d18\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared eaf0d36f1613040421970dd4b521aaa8d017ba2ee7a8b1fa03ccce3b71f64e44: rules 1, exempt 0\noverlay 678d8d7c73883f65b47f7d6464ebebf8a6190b1de090b2a8a36266af10aeb233: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult c88edd05e14bf8de4efb19d7997b4fcc1244b57ffc25b261c6009ff8beb19e46\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-14-db/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-14-db/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-14-db/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_6_the_run_records stdout ----
+
+thread 's10_6_the_run_records' (21218) panicked at crates/slip_cli/tests/zz_rename180e.rs:567:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform cfb128d1831df616ff6408cd950672546f50618653ed7ba2ea6a5b47133fb91c\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits b38b03fbd311a68c7da422035c9b5c736d7f2ea960d3f3dbdc0cfe4acbcf976f\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 52e34618d38090f95ccc1ca8356afe1f3664569772a469ad9aed84c3f7ab629a: rules 1, exempt 0\noverlay b212785a65e712c451119db9b1686071442bcb9c973aebb52edbb2e0de31552e: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 77014b0beaa41092c5ebadb6f72d09fd82cd34f7ae63ab7269f4961d8e80b04e\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-18-runt/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-18-runt/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-18-runt/src/b.cpp: post-image: changed during the job\nslip: result 77014b0beaa41092c5ebadb6f72d09fd82cd34f7ae63ab7269f4961d8e80b04e: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_rename_changes_nothing_but_the_store stdout ----
+
+thread 's10_rename_changes_nothing_but_the_store' (21811) panicked at crates/slip_cli/tests/zz_rename180e.rs:319:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 024bfdd4a7651920cf30f69d9496097a188dbbd42d793e58981f4b7261a8c7ce\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 1e20a3767703c4bcda58a6ea192910d321c4256880aa0b8aba0decb58a6afb03\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared d634ce10027b894b1248eadfd27137f7bf793d2142b7131ea78c824f14e0f83c: rules 1, exempt 0\noverlay 6320bcefdbf44a4229c7213b5d5e6ec99c07b6471e19b6c1385a26e3ffad4c29: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 5d9533f3b38896a5daf142190afed88735a3b29ee8ff13e274cc77b39048e239\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-19-dry/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-19-dry/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-19-dry/src/b.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_rename_patch stdout ----
+
+thread 's10_rename_patch' (21880) panicked at crates/slip_cli/tests/zz_rename180e.rs:304:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform f794ab2a4391e43de2a5f604ebafb0a2fd714642acaac79bd9493ec02742b5e2\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits d964e44e3039d19ff57b68a07abf3012607a60b6a6a3ad967b58360265a019fe\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared c2ff689d4ed9d9c57a8c57ddbcea28bfd4199fedac9cd3e848b830ac8eafc3c3: rules 1, exempt 0\noverlay 7a89f5671b295627d549a3c974897b9231e9ba4b026da08caa78296068eef724: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 224751684707d6fcb6a4a59857c1419b371dc8d72b73adc6beeff372ec00a215\nstate not_verified\nspelling unseen: src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-20-patch/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-20-patch/src/b.cpp: post-image: changed during the job\nslip: result 224751684707d6fcb6a4a59857c1419b371dc8d72b73adc6beeff372ec00a215: its state `not_verified` does not permit `--patch` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s10_rename_write stdout ----
+
+thread 's10_rename_write' (22189) panicked at crates/slip_cli/tests/zz_rename180e.rs:275:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 968e97a2c09bae8fe4c9a03206ace9aed9918b3688054b370b307309268e9f01\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits de46c74e9a0a08c25ead8be8cc3d6a22048974b9ad1b8f7af3e3cf6ab3809868\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared dfcb87c1faab9737b85976fe1a581d5f529084a8f171913cbc125b4a2a9d6d6c: rules 1, exempt 0\noverlay 7d7072b2bed672fbdfe9af6e3e2e7f950e4a2755a81d3592a009e3e1c7e9986a: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 3586d955520547b7e38b37d88a5fc77e6de8600f3dbcb4a3f8e412fe84ac6610\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-21-write/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-21-write/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-21-write/src/b.cpp: post-image: changed during the job\nslip: result 3586d955520547b7e38b37d88a5fc77e6de8600f3dbcb4a3f8e412fe84ac6610: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s2_1_rename_relative_to_through_symlink stdout ----
+
+thread 's2_1_rename_relative_to_through_symlink' (23165) panicked at crates/slip_cli/tests/zz_rename180e.rs:2168:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform ace071f37b782a21edcfb1af97093354502a6a99de5f19e4354d46c6899c0707\nround 1\nmap: selected 1, ok 1, not ok 0, failed runs 0\nedits 7d2249c0c3dc04d5bcbc2c05c33a7e2a6bdec0a3e98dbcb6fb0b9d141a73960c\nstate accepted\nedit 2 in 1 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared 47d31785132275ede3e37e481c2d70aa31072ec761a96c4bd18869a64f3bb89d: rules 1, exempt 0\noverlay a1aaea81729864b29ac85205d5daeefd301845a29df84099d925077ddaf89d1d: files 1, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 1, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 2af30ba8391e71d0ee467b46e123592dea9d0f9cc78325d73d28015c84954471\nstate not_verified\nspelling unseen: a.cpp:2:20: meant d8a002ad27c3e500 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-27-rename-rel-symlink-patch/src/a.cpp: post-image: changed during the job\nslip: result 2af30ba8391e71d0ee467b46e123592dea9d0f9cc78325d73d28015c84954471: its state `not_verified` does not permit `--patch` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s8_4_a_file_is_scanned_once_by_identity stdout ----
+
+thread 's8_4_a_file_is_scanned_once_by_identity' (25724) panicked at crates/slip_cli/tests/zz_rename180e.rs:1713:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform b92371e220afaa1f60f3c3336b84d85d2fb57453f833d487438736f08c71f175\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 91261a665c125787949f9389806b6834ab3e339c65b8a070fd2d1986cd3da092\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 06603ae9774a6e81cb6e74bbcb6cfa0e479bf74f0ab98143c7a0904072c2a777: rules 1, exempt 0\noverlay a816bef5bd47105ae26060f7a3a8d64859f16efa682933eaf86c6b462c89f45a: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 30b7b8d69d9477521c60fe2ef7d1722180cdb34712b0c3baa322f4afbc242d45\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-34-residue-identity/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-34-residue-identity/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-34-residue-identity/src/b.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-34-residue-identity/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_4_a_file_read_but_not_owned_is_not_scanned stdout ----
+
+thread 's8_4_a_file_read_but_not_owned_is_not_scanned' (25762) panicked at crates/slip_cli/tests/zz_rename180e.rs:1768:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 229dec154d83e15827a76f663656c384aaa871fd70852b504d75d6a09024e115\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 4750ad75773ac6e4c98992c1db50ba360c3f206de261a87a20e5f9feadfd2272\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 33e9a7322a46d355bbb24c3596646404ad8a40fe3084cb973b7fd3d8425be48c: rules 1, exempt 0\noverlay 3f00564c4fe70b079047151bc6df9043676a35e626df8b180eca8aa25f288a7d: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 60acb625e1605bff1961e20fc98e3d7d67471b9c6f8b0038aaa9cd0070079368\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-35-read-not-owned/src/b.cpp:3:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-35-read-not-owned/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-35-read-not-owned/src/a.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-35-read-not-owned/src/b.cpp:3:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_4_a_mention stdout ----
+
+thread 's8_4_a_mention' (26152) panicked at crates/slip_cli/tests/zz_rename180e.rs:456:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 8a166871d5276259c16bf899e336a836e3e4cc24b4b7ee4ceca98e1f7b8b77cb\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 53744ab6bcba51583d9d271492dc9cc0024a9240e214fd8dde1438d271d9e845\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared f569bcaa70e3e98f9e2d93b9eb0a1aaa2bf3eca5a1899ae13ee15a8252c17eaa: rules 1, exempt 0\noverlay d76244615bededb9155e48ab3ec16e500641db3ba9a946c835226a7ad9d8edd4: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 1\nresult 0650a1344fb3be29819bd069c0622c136b6ec5099ae60b3b6aa0c194ab31864f\nstate not_verified\nspelling unseen: src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\nresidue mention: src/b.cpp:2:35\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-36-mention/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-36-mention/src/a.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s8_4_residue_in_a_file_no_observer_compiles stdout ----
+
+thread 's8_4_residue_in_a_file_no_observer_compiles' (26618) panicked at crates/slip_cli/tests/zz_rename180e.rs:412:5:
+Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform e7eb1cacb931f210055c7321b2fc5f79dff4b12819c84659bc021bebadb327b7\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 009082943510de49b2e8c58c08463b526f1e802e66f1f87560f3bf03f60be9f4\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared aefd5c69a9c079107947d9cc7aae541cc5ea1e4711930b877c79b6d881431215: rules 1, exempt 0\noverlay 8f5bfecf5e33ce9567816ae2fb6fd486ebd28e3a5c596d01c169318e6564e14d: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 2; mentions 0\nresult ca1b17dc123e8ad40f05eb8799c8d0a77cf73f7411f8e1403506be7075505d6e\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-39-residue/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\nresidue not_planned: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-39-residue/src/unused.cpp:1:5\nresidue not_planned: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-39-residue/src/unused.cpp:2:9\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-39-residue/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-39-residue/src/b.cpp: post-image: changed during the job\nslip: result ca1b17dc123e8ad40f05eb8799c8d0a77cf73f7411f8e1403506be7075505d6e: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+
+---- s8_1_one_file_under_two_spellings_in_the_set stdout ----
+
+thread 's8_1_one_file_under_two_spellings_in_the_set' (24174) panicked at crates/slip_cli/tests/zz_rename180e.rs:1968:9:
+assertion `left == right` failed: --patch: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 48eb14a5d562aee1035ff2ce483e932076e9e7e1b077310743d46d5730d7035f\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 36f9eef3f5384c6f95775a7cc2bf54c430a648c0fcd03587c82bd9e8e1d4f30f\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 737b9e6e30a6a90d41edf69dd4248ae07c48570d09ff182bccac0cd297643d1b: rules 1, exempt 0\noverlay 4ccfaf5f148959a12481f2780993a384f5c1977ac5f195753eea41b78ca38332: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 3cd32bfbac8bead5715fbdc3f5866e517faea5655bf1587b55023f9fb444a9c0\nstate not_verified\nspelling unseen: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-30-case-two-spellings/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-30-case-two-spellings/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /Volumes/AgentWork/slip-helper/.build/folding/target-rev-180d/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-30-case-two-spellings/src/b.cpp: post-image: changed during the job\nslip: result 3cd32bfbac8bead5715fbdc3f5866e517faea5655bf1587b55023f9fb444a9c0: its state `not_verified` does not permit `--patch` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- s8_4_the_walk_follows_no_link_and_skips_readonly stdout ----
+
+thread 's8_4_the_walk_follows_no_link_and_skips_readonly' (26810) panicked at crates/slip_cli/tests/zz_rename180e.rs:1788:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform cfea087fd1491a00dba642a0f60a5297e3e68051d907b5f21368114d717f8cf7\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 8202b5bed240569791cced8126d53115a1f6797b3878087f90adcac01f6cb042\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 021261038d0538058701f4b7ab9382f8a21e793713ed7b3b3112e04ea5bcd0ea: rules 1, exempt 0\noverlay 04a11ce96863d87da79363728311a4cc973d3f42658b0667f74719a4a8de5104: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 7d8e234f638e6ac27a22b8ce2cf3bb020d193379548c82148f6ffdca3d2e968d\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-41-walk-scope/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-41-walk-scope/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-41-walk-scope/src/b.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-41-walk-scope/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_5_a_partial_result stdout ----
+
+thread 's8_5_a_partial_result' (26859) panicked at crates/slip_cli/tests/zz_rename180e.rs:375:5:
+Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform c2f17cd1e559873ddb3a26894987a22949be604ddd2d7edbb9d2f59dd9dcda9a\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 7770f2ea89fc7618350efbecb375d4d5bc3c79321686d4e5670e440c7e755883\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared fd49ff9b1f1efc6145a7c31bcb757fc3edaf7a5d05c03d9b68f3e59ebcd27522: rules 1, exempt 0\noverlay 87d4b6426aa4676c62456cc576e942c90d3d5a0c9803c3025ac290ae4e8b9d86: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult c24df12d7a648ae7544a9fa3bb335b929c1feba8bd8ba0e116f78c178f23ba78\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-43-partial/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-43-partial/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-43-partial/src/b.cpp: post-image: changed during the job\nslip: result c24df12d7a648ae7544a9fa3bb335b929c1feba8bd8ba0e116f78c178f23ba78: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+
+---- s8_5_an_observer_that_does_not_parse stdout ----
+
+thread 's8_5_an_observer_that_does_not_parse' (27053) panicked at crates/slip_cli/tests/zz_rename180e.rs:392:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform eb638df1c45ca9ce291e73203c1b4aaf3ed62d21a1b1f691455cae2195a0a28a\nround 1\nmap: selected 3, ok 2, not ok 1, failed runs 0\nedits 23c338231577afa55973268ec534743a842a9ea2c3a2f2aca5004dc57857a5ba\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared 572fb8f8e4f3cf1383fbfc54ddacf13b64c1f8aff9898822350ed61db3d17974: rules 1, exempt 0\noverlay a829cf94cde4f1a55c0a351530631696111fd3a03b0ebeb46b1bcc78a93552f8: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult a79bd805713b0d2941a125585f9802dd72b21cfaefbee5e011d9e09bc97b9d1b\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-45-unparsed/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: diagnosed: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-45-unparsed/src/c.cpp: src/c.cpp:2:1: expected '}'\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-45-unparsed/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-45-unparsed/src/b.cpp: post-image: changed during the job\nslip: result a79bd805713b0d2941a125585f9802dd72b21cfaefbee5e011d9e09bc97b9d1b: its state `not_verified` does not permit `--write` with the options given; nothing was written\n" }
+  left: Some(1)
+ right: Some(4)
+
+---- s8_5_check_of_a_partial_round stdout ----
+
+thread 's8_5_check_of_a_partial_round' (27117) panicked at crates/slip_cli/tests/zz_rename180e.rs:1835:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 8357416ad08f932bfbf7c7ed73a8d4b9016d2975e05798e1b3a0289a2df75f3d\nround 1\nedits 29d601e93362a6c7631f1397dd043100ff2c52717fcf7af3f4a11a3600ee1b1e\nstate accepted\nedit 3 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared e550408268d841622ee644033b11f8fd37cacede1fffe1a1d24e1920adc2fd54: rules 1, exempt 0\noverlay b29a4cb8d7e1c653aa09d4efb654cbf6462f99b268c5baae2578230a20c56586: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult aac187c3e9c95612a10c5e3d47b7aca06c268793b6e6088ff471dbe65bfbe960\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-46-partial-stages/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-46-partial-stages/src/a.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-46-partial-stages/src/b.cpp: post-image: changed during the job\n" }
+  left: Some("spelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-46-partial-stages/src/b.cpp:2:18: meant cdd29b74b2b37272 (0 observer(s))")
+ right: Some("state verified")
+
+---- s8_5_the_published_result stdout ----
+
+thread 's8_5_the_published_result' (27201) panicked at crates/slip_cli/tests/zz_rename180e.rs:878:5:
+assertion `left == right` failed
+  left: NotVerified
+ right: Verified
+
+---- s9_2_a_second_declaration_missed stdout ----
+
+thread 's9_2_a_second_declaration_missed' (27318) panicked at crates/slip_cli/tests/zz_rename180e.rs:793:5:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(256)), stdout: "transform 890cbb75a91cd71fd01bcaebcc25301de0c2b52f0f0fcc26a982febe14af2070\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 47ab09d012968e3b4ac83d3dd359e80c0f575966e8ebe0b8500ec1a022097e46\nstate accepted\nedit 4 in 3 file(s); shared 1; most observers 2; nested 0\nkept 0; unresolved 0\ndeclared c1dd942dca5f35549aa1d24a25e0d469be63f644faeda821b2dc68e4088c36a2: rules 1, exempt 0\noverlay 7eda687c2bce35c23505f053006e11acb412d49c792bb9e0f91ed0f8507e3dc9: files 3, spellings 1\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 1\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult 8102879fc876569bc2a7fec1a2e0e6f5542876c1f71d79aa35180f191ebebb18\nstate not_verified\nspelling unseen: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-48-variable/src/b.cpp:3:18: meant 485029a57d4f45b7 (0 observer(s))\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-48-variable/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-48-variable/src/a.cpp: post-image: changed during the job\n" }
+  left: Some(1)
+ right: Some(0)
+
+---- zz_e_rename_witness_pending_is_not_verified stdout ----
+ZZOUT e1 code=Some(4)
+STDOUT:
+transform e4bfd713b348aa62c5477dd24cde3cc3100f3a7134dae82688a5068ac453566a
+round 1
+map: selected 2, ok 2, not ok 0, failed runs 0
+edits 123007f3c9a8359bfa5ac68259f548f1b965793db8686da16ca43e3cc5364ece
+state accepted
+edit 2 in 2 file(s); shared 0; most observers 1; nested 0
+kept 0; unresolved 0
+declared 70314a4cd3187b055f71649f121ecebe7bb5cfc42f6cdef76b6b82f662ac1232: rules 1, exempt 0
+overlay 267635d91864becbe68bbb82001ce1301b4eab1a3562edf8e6e045acceaca436: files 2, spellings 0
+verify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0
+agreement: stale 0, unused rules 1
+spellings: passed 0, failed 0
+residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
+result fb479b2e7b00f8959f9b770978aba1635a1721ba0bbbff2da26245620cb64fb6
+state incomplete
+
+STDERR:
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-52-zz-e1/src/b.cpp: post-image: changed during the job
+slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-52-zz-e1/src/a.cpp: post-image: changed during the job
+slip: result fb479b2e7b00f8959f9b770978aba1635a1721ba0bbbff2da26245620cb64fb6: its state `incomplete` does not permit `--write` with the options given; nothing was written
+
+
+thread 'zz_e_rename_witness_pending_is_not_verified' (27456) panicked at crates/slip_cli/tests/zz_rename180e.rs:2213:5:
+Out { status: ExitStatus(unix_wait_status(1024)), stdout: "transform e4bfd713b348aa62c5477dd24cde3cc3100f3a7134dae82688a5068ac453566a\nround 1\nmap: selected 2, ok 2, not ok 0, failed runs 0\nedits 123007f3c9a8359bfa5ac68259f548f1b965793db8686da16ca43e3cc5364ece\nstate accepted\nedit 2 in 2 file(s); shared 0; most observers 1; nested 0\nkept 0; unresolved 0\ndeclared 70314a4cd3187b055f71649f121ecebe7bb5cfc42f6cdef76b6b82f662ac1232: rules 1, exempt 0\noverlay 267635d91864becbe68bbb82001ce1301b4eab1a3562edf8e6e045acceaca436: files 2, spellings 0\nverify: verified 0, unchanged 0, mismatch 0, not_parsed 0, unverifiable 2, never_parsed 0, failed 0\nagreement: stale 0, unused rules 1\nspellings: passed 0, failed 0\nresidue: dependent 0, not_compiled 0, not_planned 0; mentions 0\nresult fb479b2e7b00f8959f9b770978aba1635a1721ba0bbbff2da26245620cb64fb6\nstate incomplete\n", stderr: "slip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-52-zz-e1/src/b.cpp: post-image: changed during the job\nslip: unverifiable: /build/slip-helper/zz-180e/slip_cli/zz_rename180e.18579.18ec9a608901ac45/wp076-18579-52-zz-e1/src/a.cpp: post-image: changed during the job\nslip: result fb479b2e7b00f8959f9b770978aba1635a1721ba0bbbff2da26245620cb64fb6: its state `incomplete` does not permit `--write` with the options given; nothing was written\n" }
+
+
+failures:
+    s10_1_rename_dependent_offer_edits_an_instance
+    s10_2_check_with_a_spelling_of_another_entity
+    s10_2_check_with_an_edit_at_a_kept_range
+    s10_2_check_without_an_edit_is_stale
+    s10_2_the_stages_give_renames_ids
+    s10_5_rename_with_db_prints_the_plan_lines_first
+    s10_6_the_run_records
+    s10_rename_changes_nothing_but_the_store
+    s10_rename_patch
+    s10_rename_write
+    s2_1_rename_relative_to_through_symlink
+    s8_1_one_file_under_two_spellings_in_the_set
+    s8_4_a_file_is_scanned_once_by_identity
+    s8_4_a_file_read_but_not_owned_is_not_scanned
+    s8_4_a_mention
+    s8_4_residue_in_a_file_no_observer_compiles
+    s8_4_the_walk_follows_no_link_and_skips_readonly
+    s8_5_a_partial_result
+    s8_5_an_observer_that_does_not_parse
+    s8_5_check_of_a_partial_round
+    s8_5_the_published_result
+    s9_2_a_second_declaration_missed
+    zz_e_rename_witness_pending_is_not_verified
+
+test result: FAILED. 29 passed; 23 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_rename180e`
+error: 7 targets failed:
+    `-p slip_cli --test gstr`
+    `-p slip_cli --test ownership_fold`
+    `-p slip_cli --test rebuilt`
+    `-p slip_cli --test rename`
+    `-p slip_cli --test verify_overlay`
+    `-p slip_cli --test zz_gstr180e`
+    `-p slip_cli --test zz_rename180e`
+EXIT 101

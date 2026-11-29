@@ -1,0 +1,720 @@
+    Finished `test` profile [unoptimized] target(s) in 0.52s
+     Running tests/args.rs (/build/slip-helper/target-rev-180d/debug/deps/args-f3b838e3a91f7a38)
+
+running 22 tests
+test s10_1_dependent_values ... ok
+test s10_1_dependent_on_map_and_rename ... ok
+test s8_2_parse_ownership_options ... ok
+test s8_10_resource ... ok
+test s8_2_plan_or_db ... ok
+test s8_4_worker_options ... ok
+test s8_7_verify_options ... ok
+test s8_7_verify_usage_errors ... ok
+test s8_8_declare_options ... ok
+test s8_9_units_options ... ok
+test s8_byte_strings ... ok
+test s8_commands ... ok
+test s8_database_names ... ok
+test s8_db_split_rule ... ok
+test s8_malformed_numbers_and_sizes ... ok
+test s8_option_spellings ... ok
+test s8_parse_size ... ok
+test s8_repetition ... ok
+test s8_unpaired_root_and_post ... ok
+test s8_usage_errors ... ok
+test s8_usage_text ... ok
+test s8_values_and_double_dash ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-180d/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/gstr.rs (/build/slip-helper/target-rev-180d/debug/deps/gstr-c744f0316b5795ea)
+
+running 23 tests
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_double_expansion ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_expect_eq_both ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_never_substituted ... ok
+test gstr_obligation_fails ... ok
+test gstr_outside_range ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_mf2_alignment_line_splice_and_ucn ... ok
+test gstr_adversarial_matrix ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_stop_condition_probe ... ok
+test gstr_n4_fail_closed_shapes ... ok
+test gstr_whitespace_outside ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... ok
+test gstr_sf1_kills_r1_r2_r3_r7 ... ok
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+test gstr_kg5_corpus_alignment_count ... ok
+test gstr_wa1_separator_beside_marked_run_variants ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.91s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-547db49a22973b1c)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/ownership_fold.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_fold-135f7a0da51467ef)
+
+running 9 tests
+test fail_closed_bad_blobs ... ok
+test non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded ... ok
+test bounded_memory_spillover_and_cleanup ... ok
+test item9_anonymous_namespace_alias_not_program_wide ... ok
+test item9_unkeyable_made_and_fixed_forbid_verified ... ok
+test f1_rename_as_you_move_beside_dependency_verified ... ok
+test broad_rule_fixed_gt_zero_end_to_end ... ok
+test item9_class_member_post_both_orders ... ok
+test cli_verify_only_selection_and_apply_write_refusal ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-920b7c2855455137)
+
+running 53 tests
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_today ... ok
+test s15_no_observer_includes_the_header_today ... ok
+test s12_third_observer_stage3 ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s19_internal_linkage_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s10_mirror_today ... ok
+test s10_mirror_stage3 ... ok
+test s18_name_token_both_ways_today ... ok
+test s20_extern_c_today ... ok
+test s21_alias_stage3 ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s21_alias_today ... ok
+test s1_hook_pair_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s1_hook_pair_today ... ok
+test s22_friend_of_class_template_today ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_today ... ok
+test s5_namespace_today ... ok
+test s4_function_template_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s6_inline_function_stage3 ... ok
+test s3_extern_variable_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s9_owned_header_both_ways_today ... ok
+test s7_specialisation_today ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s6_inline_function_today ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test wp180_fr4_variant_empty_table ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr4_variant_read_only_chain ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+test wp180_fr4_x1_only_witness_matches_nothing ... ok
+test wp180_fr4_variant_witness_matches_elsewhere ... ok
+test wp180_fr4_variant_two_witnesses ... ok
+test wp180_fr4_x1b_left_behind_entity_is_stale ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... ok
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+test wp180_fr4_variants_of_the_condition ... ok
+
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.24s
+
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-92d5e2dc9251ec5f)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test a7_precompiled_header_observer ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_7_the_command_line ... ok
+test t_cli_5_the_hint ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... ok
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... ok
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.52s
+
+     Running tests/rename.rs (/build/slip-helper/target-rev-180d/debug/deps/rename-66c9a743d20d918b)
+
+running 48 tests
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_rename_dependent_offer_edits_an_instance ... ok
+test s10_1_map_alone ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... ok
+test s10_2_check_without_an_edit_is_stale ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... ok
+test s10_5_rename_with_db_prints_the_plan_lines_first ... ok
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_changes_nothing_but_the_store ... ok
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_6_the_run_records ... ok
+test s10_rename_patch ... ok
+test s10_usage_errors ... ok
+test s10_2_the_stages_give_renames_ids ... ok
+test s10_rename_write ... ok
+test s5_4_a_contested_name ... ok
+test s8_1_a_refused_run ... ok
+test s2_1_rename_relative_to_through_symlink ... ok
+test s10_6_rename_interrupted_in_map ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s1_determinism_of_the_threads ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... ok
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... ok
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s8_4_a_mention ... ok
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... ok
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... ok
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test s8_5_a_partial_result ... ok
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s8_5_the_published_result ... ok
+test s8_1_one_file_under_two_spellings_in_the_set ... ok
+test s8_5_check_of_a_partial_round ... ok
+test s9_2_a_second_declaration_missed ... ok
+test s8_5_an_observer_that_does_not_parse ... ok
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+
+     Running tests/stages.rs (/build/slip-helper/target-rev-180d/debug/deps/stages-0d07890cfb451c83)
+
+running 43 tests
+test s10_5_apply_unknown_result ... ok
+test s10_5_mixed_follower_refusal_prints_display ... ok
+test s10_5_reduce_groups_line_of_a_divisible_request ... ok
+test s10_5_reduce_contested_site ... ok
+test s10_5_reduce_instance_lines ... ok
+test s10_5_reduce_offset_when_the_file_changed ... ok
+test s11_5_folding_root ... ok
+test s10_2_reduce_round_of_parse ... ok
+test s10_5_reduce_shard_of_another_request ... ok
+test s10_5_reduce_report_lines_and_the_cut ... ok
+test s10_5_reduce_two_observers_agree ... ok
+test s10_5_journal_refused_by_reduce_and_apply ... ok
+test s2_1_a_forged_entry_through_a_link_is_refused_by_apply ... ok
+test s2_1_declared_changes_under_another_id_are_refused ... ok
+test s2_1_the_volume_of_the_tests ... ok
+test s2_1_a_plan_under_another_id_is_refused ... ok
+test s2_2_reduce_reads_the_selected_observers_only ... ok
+test s2_1_a_request_entry_that_does_not_exist ... ok
+test s10_5_apply_result_prefix_of_two ... ok
+test s2_an_earlier_store_with_an_unfinished_write ... ok
+test s5_3_reduce_is_deterministic_across_j ... ok
+test s7_2_patch_refuses_a_file_not_owned ... ok
+test s7_1_apply_not_owned_and_unchanged_entries ... ok
+test s7_2_apply_verified_patch ... ok
+test s7_2_patch_reports_a_temporary_left_by_another_run ... ok
+test s7_3_apply_stale_file_refused ... ok
+test s2_1_a_file_name_in_another_case_refused ... ok
+test s2_1_a_forged_entry_in_another_case_is_refused_by_apply ... ok
+test s7_3_apply_verified_write ... ok
+test s7_3_recover_refuses_a_journal_not_of_its_overlay ... ok
+test s7_3_recover_refused_until_the_entry_exists_again ... ok
+test s7_3_recover_refuses_a_journal_not_owned ... ok
+test s7_3_recover_reports_and_keeps_the_journal ... ok
+test s7_3_recover_restores_a_half_written_tree ... ok
+test s8_help_lists_reduce_and_apply ... ok
+test s2_1_two_spellings_of_one_file_refused_before_staging ... ok
+test s7_3_recover_removes_an_interrupted_journal ... ok
+test s2_1_another_case_of_a_readonly_directory_refused ... ok
+test s7_2_relative_to_in_another_case ... ok
+test s8_usage_errors ... ok
+test s7_3_recover_refuses_a_path_not_spelled_as_on_disk ... ok
+test s2_1_a_request_entry_not_spelled_on_disk ... ok
+test s8_5_apply_permits_table ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.61s
+
+     Running tests/verify.rs (/build/slip-helper/target-rev-180d/debug/deps/verify-d4394c2709015948)
+
+running 49 tests
+test s11_5_work_root ... ok
+test s2_1_refused_rule_is_an_input_error ... ok
+test g6_link_in_subject_directory_in_post_end_to_end ... ok
+test s2_2_created_resolved_under_the_rules_and_files ... ok
+test s2_1_readonly_in_another_case_is_read_only ... ok
+test g6_route_leaving_the_root_end_to_end ... ok
+test s2_1_rule_naming_a_dependency_entity_matches_nothing ... ok
+test s2_3_declare_one_way_to_each_key ... ok
+test s2_2_exemption_through_the_whole_path ... ok
+test s2_1_read_only_file_through_a_link_under_the_owned_root ... ok
+test s4_4_names_note_for_a_respelled_template_parameter ... ok
+test s5_1_a_job_whose_roots_are_in_another_case_is_refused ... ok
+test s2_3_dependency_entity_through_a_link_each_way ... ok
+test s2_3_declare_errors ... ok
+test s7_1_strict_names_on_the_command_line ... ok
+test s2_1_declared_files_spelled_on_disk ... ok
+test s7_failed_by_the_memory_cap ... ok
+test s7_changed_callee_mismatch_localised ... ok
+test s2_3_relocate_into_a_parent_of_the_post_image ... ok
+test s7_identity_verified_one_parse_each ... ok
+test s5_1_report_names_the_roots_as_on_disk ... ok
+test s7_never_parsed_is_incomplete ... ok
+test s7_unverifiable_without_a_map_shard ... ok
+test s7_not_parsed ... ok
+test s5_1_roots_in_another_case ... ok
+test s8_7_empty_selection_is_incomplete ... ok
+test s2_relocation_through_the_whole_path ... ok
+test s8_7_findings_and_locate ... ok
+test s8_7_a_round_run_again ... ok
+test s8_8_declare_output ... ok
+test s8_7_report_replaced_whole ... ok
+test s8_8_declare_files ... ok
+test s8_8_declare_owned_entry_that_covers_nothing ... ok
+test s8_7_input_errors ... ok
+test s8_9_units_flags_and_warning ... ok
+test s8_8_declare_warning_for_an_image_that_does_not_parse ... ok
+test s8_9_units ... ok
+test s9_2_unused_rule_declared ... ok
+test wp140_empty_opening_moved_is_a_declared_removal ... ok
+test s9_2_rename_declared_with_a_stale_observer ... ok
+test s9_3_relocation_declared_and_verified ... ok
+test wp143_f3_opening_note_and_part_note_in_report ... ok
+test wp140_redirected_references_declared ... ok
+test wp143_c7_through_g_and_d1_beside_d2 ... ok
+test s8_8_declare_input_errors ... ok
+test wp140_a_view_unit_is_named_by_its_key_and_its_namespace ... ok
+test wp144_declare_existing_threaded_into_post_mapped ... ok
+test wp144_declare_existing_and_verify_end_to_end ... ok
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+     Running tests/verify_job.rs (/build/slip-helper/target-rev-180d/debug/deps/verify_job-aa88059bce051832)
+
+running 160 tests
+test f4b_outside_header_added_after_the_map ... ok
+test a3_link_deeper_in_the_word ... ok
+test a3_post_directory_becomes_a_link ... ok
+test f3_symbolic_link_to_the_subject ... ok
+test f1_failed_probe_into_the_subject ... ok
+test f4b_pair_without_the_drift ... ok
+test f1b_shadowing_header_added ... ok
+test g1_absolute_include ... ok
+test f6s_two_routes_through_a_link ... ok
+test g1_absolute_include_directory ... ok
+test f7_absolute_has_include ... ok
+test g1_identity_image ... ok
+test f6r_two_routes_no_edit ... ok
+test g1_relative_include_directory ... ok
+test g1_symlink ... ok
+test g1_under_rules_keeps_the_sections ... ok
+test g2_not_reached_at_the_sums ... ok
+test f3_case_insensitive_spelling ... ok
+test f6_embed_resolved_through_another_embed_dir ... ok
+test g2_header_edited ... ok
+test g2_header_added_and_removed ... ok
+test g4_response_file ... ok
+test g3_under_rules_keeps_the_sections ... ok
+test g6_created_file_in_a_created_directory ... ok
+test g6_directory_in_subject_link_in_post ... ok
+test g5_command_prefix_map ... ok
+test g6_header_leaves_through_dot_dot ... ok
+test g6_file_level_link ... ok
+test g6_leaving_under_rules_keeps_the_sections ... ok
+test g6_link_on_the_main_route ... ok
+test g6_link_in_subject_directory_in_post ... ok
+test g6_link_chain_leaves_and_comes_back ... ok
+test g5_line_name ... ok
+test g6_link_only_in_post ... ok
+test g6_link_outside_the_roots ... ok
+test g6_relative_include_leaving_the_root ... ok
+test g6_same_link_in_both ... ok
+test g6_relative_link_leaving_the_root ... ok
+test g6_search_directory_leaving_the_root ... ok
+test g6_same_link_other_target ... ok
+test g6_sibling_reaches_the_same_outside ... ok
+test l1_failed_probe_through_a_word_not_resolved ... ok
+test g6_under_rules_keeps_the_sections ... ok
+test l1_includer_directory_only ... ok
+test g6_tried_location_beside_one_tree ... ok
+test l1_successful_lookup_tried_the_subject ... ok
+test l1_lookup_from_a_file_outside_both_roots ... ok
+test f6_two_routes_to_one_file ... ok
+test n1_checked_when_the_sums_differ ... ok
+test n1_added_and_removed ... ok
+test g3_post_image_changed_during_the_job ... ok
+test n1_dangling_link_is_no_file ... ok
+test n1_first_in_path_order ... ok
+test n1_directory_is_no_file ... ok
+test n1_duplicate_directory_retargeted ... ok
+test n1_dot_dot_components ... ok
+test n1_duplicate_directory_pair ... ok
+test n1_directory_created_since ... ok
+test n1_identity_image ... ok
+test n1_directory_created_after_the_hit ... ok
+test n1_has_include_now_true ... ok
+test n1_pre_shard_without_negatives ... ok
+test n1_subject_root_file_is_not_refused ... ok
+test n1_two_spellings_of_one_directory ... ok
+test n1_negative_under_a_post_root_by_a_link ... ok
+test n1_include_next_between ... ok
+test n1_quoted_include_beside_the_includer ... ok
+test n2_absolute_name_first_spelling ... ok
+test n1_link_retargeted_since ... ok
+test n2_absolute_name_first_read_through_another_spelling ... ok
+test n1_unreadable_file ... ok
+test n2_embed_of_an_entered_header_by_another_spelling ... ok
+test n2_first_spelling_moved_by_the_edit ... ok
+test n2_hard_linked_inputs_separated ... ok
+test n2_hard_linked_inputs_that_stay ... ok
+test n2_hard_link_read_as_one_buffer ... ok
+test n2_has_include_hit_retargeted_to_absent ... ok
+test n2_includer_second_spelling ... ok
+test n2_link_retargeted_out_of_the_subject ... ok
+test n2_map_shard_without_found ... ok
+test n2_link_retargeted_into_the_subject ... ok
+test n2_one_class_subject_and_outside_post_copy ... ok
+test n2_record_place_to_no_input ... ok
+test n2_link_retargeted_to_the_same_file ... ok
+test n2_outside_input_made_one_file_with_the_post_counterpart ... ok
+test n2_place_under_the_subject_root_retargeted ... ok
+test n2_place_spelled_through_the_subject_root ... ok
+test n2_outside_input_made_one_file_with_a_subject_input ... ok
+test n2_subject_header_created_after_the_map_phase ... ok
+test names_no_note_beside_unverifiable ... ok
+test names_note_beside_verified ... ok
+test n2_two_subject_inputs_made_one_file ... ok
+test n2_two_subject_inputs_made_one_file_in_the_post_tree ... ok
+test n2_subject_edited_in_place_after_the_map_phase ... ok
+test o2_found_outside_header_deleted ... ok
+test names_no_note_without_a_string_change ... ok
+test names_note_beside_a_finding ... ok
+test o2_has_include_true_then_deleted ... ok
+test o2_inputs_merged_by_hard_link ... ok
+test o2_input_merged_by_symbolic_link ... ok
+test o2_found_outside_header_deleted_pair ... ok
+test o2_outside_drift_at_the_sums ... ok
+test o2_unread_input_changed ... ok
+test o2_unread_input_directory_linked_to_the_subject ... ok
+test o2_unread_input_directory_removed ... ok
+test p1_no_map_shard ... ok
+test o2_merged_inputs_pair ... ok
+test o2_unread_input_directory_linked_under_the_subject ... ok
+test o2_has_include_true_then_deleted_pair ... ok
+test o2_unread_relative_input_directory_linked_to_the_subject ... ok
+test o2_link_to_a_found_header_retargeted ... ok
+test o2_unread_input_unchanged ... ok
+test p3_map_shard_without_digests ... ok
+test o2_unread_relative_input_directory_linked_under_the_subject ... ok
+test r2_digests_not_those_of_the_map_shard ... ok
+test s2_1_negatives_record_on_folding_volume ... ok
+test s2_1_still_there_and_as_recorded_on_unlistable_dir ... ok
+test r1_pre_image_no_longer_parses ... ok
+test p2_map_shard_not_ok ... ok
+test s2_1_negatives_walk_on_folding_volume ... ok
+test s5_1_directory_rewritten ... ok
+test s5_1_resolved_word_keeps_its_spelling ... ok
+test s5_2_mismatch_on_a_changed_callee ... ok
+test s5_2_post_image_not_parsed ... ok
+test s5_2_verify_refuses_other_jobs ... ok
+test s2_1_rule_on_a_dependency_entity_not_verified ... ok
+test s5_2_pre_shard_altered_fails_the_job ... ok
+test s5_2_verified_at_the_sums ... ok
+test s5_2_pre_image_without_rules_at_step_4 ... ok
+test s2_1_still_there_and_as_recorded_on_folding_volume ... ok
+test s4_3_emitted_counters_by_side ... ok
+test s6_1_removed_named_from_the_pre_image ... ok
+test s6_1_locate ... ok
+test s7_2_exemptions_used ... ok
+test s6_limit ... ok
+test s5_2_rules_applied_to_the_post_image ... ok
+test s9_1_jobs_of_one_run_write_one_binding ... ok
+test s9_3_map_shard_republished_between_job_and_report ... ok
+test s9_2_the_job_walks_with_kept ... ok
+test s9_1_sections_per_outcome ... ok
+test worker_binding_from_the_post ... ok
+test s9_3_agreement_takes_the_jobs_own_shards ... ok
+test s9_2_rename_with_a_stale_observer ... ok
+test wp136_pre_image_unmarked_invalid_reaches_report ... ok
+test wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers ... ok
+test s9_3_relocation_verified_over_two_observers ... ok
+test worker_phase_task ... ok
+test wp140_untouched_observers_that_open_the_dependency_namespace ... ok
+test wp144_existing_local_two_observers_verified ... ok
+test s9_1_binding_in_every_shard_read_back ... ok
+test wp144_existing_and_moved_collide_across_observers_is_not_verified ... ok
+test wp146_ownership_differs_between_observers_is_not_verified ... ok
+test wp187_step4_parse_options_and_production_invariance ... ok
+test z1_word_leaves_the_subject ... ok
+test z2_word_leaves_the_subject_absolute_include ... ok
+test s9_1_no_rules_shard_unchanged ... ok
+test z_word_leaves_into_another_root ... ok
+test z_control_word_stays_in_the_subject ... ok
+test wp144_probe_abort_at_depth_limit_is_not_verified ... ok
+test sweep_no_wrong_verified ... ok
+
+test result: ok. 160 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+     Running tests/verify_overlay.rs (/build/slip-helper/target-rev-180d/debug/deps/verify_overlay-6dc1431fbcaacc59)
+
+running 2 tests
+test s8_2_with_rules_every_ok_observer_gets_a_job ... ok
+test s8_2_without_rules_an_observer_reading_no_overlay_file_is_unchanged ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/zz_enum180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_enum180e-f3075283dec4bfec)
+
+running 10 tests
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test zz_e_m2_real_pending_cause_through_declare ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/zz_gstr180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_gstr180e-913a786e85f00616)
+
+running 25 tests
+test gstr_double_expansion ... ok
+test gstr_adversarial_marker_payload_and_marks_distinct ... ok
+test gstr_assert_requalified_and_strict_strings ... ok
+test gstr_dependent_token_in_assert_before_v2b ... ok
+test gstr_adversarial_two_observers_claim_per_observer ... ok
+test gstr_expect_eq_both ... ok
+test gstr_adversarial_partly_covered_and_run_boundary ... ok
+test gstr_never_substituted ... ok
+test gstr_obligation_fails ... ok
+test gstr_outside_range ... ok
+test gstr_pre_range_other_entity ... ok
+test gstr_mf2_alignment_line_splice_and_ucn ... ok
+test gstr_spans_lie_triggers_unverifiable_guard ... ok
+test gstr_check_sizeof_swallow_one_span_and_two_spans ... ok
+test gstr_adversarial_matrix ... ok
+test gstr_stop_condition_probe ... ok
+test gstr_whitespace_outside ... ok
+test gstr_n4_fail_closed_shapes ... ok
+test zz_e_q3_overlay_with_relaxed_site ... ok
+test zz_e_q3_overlay_without_relaxed_site ... ok
+test gstr_tree_form_no_ns_rule_and_insertion ... ok
+test gstr_sf1_kills_r1_r2_r3_r7 ... ok
+test gstr_strict_cases_nested_concat_sizeof_constexpr ... ok
+test gstr_kg5_corpus_alignment_count ... ok
+test gstr_wa1_separator_beside_marked_run_variants ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.39s
+
+     Running tests/zz_obs180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_obs180e-289f2699608209a7)
+
+running 58 tests
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s15_no_observer_includes_the_header_today ... ok
+test s16_pasted_name_today ... ok
+test s12_third_observer_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s12_third_observer_stage3 ... ok
+test s10_mirror_stage3 ... ok
+test s10_mirror_today ... ok
+test s19_internal_linkage_today ... ok
+test s18_name_token_both_ways_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_stage3 ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s21_alias_today ... ok
+test s22_friend_of_class_template_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s3_extern_variable_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s23_own_key_rule_pair_today ... ok
+test s4_function_template_today ... ok
+test s4_function_template_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s3_extern_variable_today ... ok
+test s5_namespace_today ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test s7_specialisation_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test wp180_fr4_variant_empty_table ... ok
+test s9_owned_header_both_ways_today ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test s6_inline_function_today ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr4_variant_read_only_chain ... ok
+test wp180_fr4_variant_two_witnesses ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+test wp180_fr4_x1_only_witness_matches_nothing ... ok
+test wp180_fr4_variant_witness_matches_elsewhere ... ok
+test wp180_fr4_x1b_left_behind_entity_is_stale ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+test zz_e_witness_unverifiable_still_carries ... FAILED
+test zz_e_q2_mixed_d_and_owned_define ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... ok
+test zz_e_tainted_cause_dropped_and_carried ... FAILED
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... ok
+test zz_e_two_witnesses_one_resolved ... ok
+test zz_e_q2_command_line_pair ... ok
+test wp180_fr4_variants_of_the_condition ... ok
+
+failures:
+
+---- zz_e_witness_unverifiable_still_carries stdout ----
+ZZOBS unv: verdict Some(Unverifiable) reason Some("pre-image: no map shard") pending None
+
+thread 'zz_e_witness_unverifiable_still_carries' (1734) panicked at crates/slip_cli/tests/zz_obs180e.rs:2236:5:
+assertion failed: v.ownership_pending.is_some()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- zz_e_tainted_cause_dropped_and_carried stdout ----
+ZZOBS tainted:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+  verdict=Verified pending_lines=[]
+
+thread 'zz_e_tainted_cause_dropped_and_carried' (1557) panicked at crates/slip_cli/tests/zz_obs180e.rs:2256:9:
+assertion `left == right` failed
+  left: Verified
+ right: NotVerified
+
+
+failures:
+    zz_e_tainted_cause_dropped_and_carried
+    zz_e_witness_unverifiable_still_carries
+
+test result: FAILED. 56 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.51s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_obs180e`
+     Running tests/zz_rename180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_rename180e-1b4b577a479b8c29)
+
+running 52 tests
+test s10_1_rename_dependent_offer_edits_an_instance ... ok
+test s10_2_check_of_a_refused_set_with_declared ... ok
+test s10_1_map_alone ... ok
+test s10_1_rename_dependent_default_leaves_the_name ... ok
+test s10_2_reduce_of_a_partial_round_reads_the_selected ... ok
+test s10_2_check_refuses_another_rounds_set ... ok
+test s10_2_reduce_of_a_round_with_a_shard_not_ok ... ok
+test s10_2_check_with_an_edit_at_a_kept_range ... ok
+test s10_2_reduce_refuses_an_unusable_map_shard ... ok
+test s10_2_check_with_a_spelling_of_another_entity ... ok
+test s10_5_rename_with_db_prints_the_plan_lines_first ... ok
+test s10_2_check_without_an_edit_is_stale ... ok
+test s10_2_a_given_declaration_exempts_only_what_the_set_derives ... ok
+test s10_rename_changes_nothing_but_the_store ... ok
+test s10_6_the_run_records ... ok
+test s10_rename_patch ... ok
+test s10_2_reduce_refuses_an_interrupted_map ... ok
+test s10_usage_errors ... ok
+test s10_rename_write ... ok
+test s10_2_the_stages_give_renames_ids ... ok
+test s8_1_a_refused_run ... ok
+test s5_4_a_contested_name ... ok
+test s10_6_rename_interrupted_in_map ... ok
+test s2_1_rename_relative_to_through_symlink ... ok
+test s2_1_rename_relative_to_in_another_case ... ok
+test s10_6_check_interrupted_in_verify ... ok
+test s1_determinism_of_the_threads ... ok
+test s8_4_a_file_is_scanned_once_by_identity ... ok
+test s8_4_a_file_read_but_not_owned_is_not_scanned ... ok
+test s8_2_unchanged_by_identity_hard_link ... ok
+test s8_1_check_of_a_refused_set_of_an_interrupted_map ... ok
+test s8_4_a_mention ... ok
+test s8_4_rebuilt_files_are_not_scanned ... ok
+test s8_4_residue_does_not_depend_on_the_threads ... ok
+test s8_4_the_scan_refuses_a_file_changed_since_the_map_phase ... ok
+test s8_4_the_walk_follows_no_link_and_skips_readonly ... ok
+test s8_2_case_spelling_is_not_unchanged ... ok
+test s8_4_residue_in_a_file_no_observer_compiles ... ok
+test s10_6_rename_interrupted_after_its_verify_phase ... ok
+test s8_2_unchanged_by_identity_case_spelling ... ok
+test s8_1_one_file_under_two_spellings_in_the_set ... ok
+test s8_4_unparsed_mains_are_scanned_with_allow_unparsed ... ok
+test zz_e_rename_control_no_skip ... ok
+test s8_5_a_partial_result ... ok
+test s8_5_the_published_result ... ok
+test zz_e_rename_witness_outside_only ... ok
+test s8_5_check_of_a_partial_round ... ok
+test zz_e_rename_witness_by_command_line_define ... ok
+test s9_2_a_second_declaration_missed ... ok
+test zz_e_rename_witness_pending_is_not_verified ... ok
+test s8_5_an_interrupted_map_is_not_unparsed ... ok
+test s8_5_an_observer_that_does_not_parse ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+
+error: 1 target failed:
+    `-p slip_cli --test zz_obs180e`
+EXIT 101

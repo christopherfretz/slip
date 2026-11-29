@@ -1,0 +1,11 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180d/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 7.72s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180d/debug/deps/slip_kiln-0dca93ffdd435832)
+
+running 2 tests
+test inclusions::fr4_tests::a_point_within_a_range ... ok
+test inclusions::fr4_tests::the_unknown_slot_is_unordered_by_its_stack_and_undef_events ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.01s
+
+EXIT 0

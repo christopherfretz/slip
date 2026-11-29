@@ -1,0 +1,506 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.76s
+     Running tests/args.rs (/build/slip-helper/target-rev-180d/debug/deps/args-f3b838e3a91f7a38)
+
+running 22 tests
+test s10_1_dependent_values ... ok
+test s8_10_resource ... ok
+test s8_2_parse_ownership_options ... ok
+test s10_1_dependent_on_map_and_rename ... ok
+test s8_2_plan_or_db ... ok
+test s8_4_worker_options ... ok
+test s8_7_verify_options ... ok
+test s8_7_verify_usage_errors ... ok
+test s8_8_declare_options ... ok
+test s8_9_units_options ... ok
+test s8_byte_strings ... ok
+test s8_commands ... ok
+test s8_database_names ... ok
+test s8_db_split_rule ... ok
+test s8_malformed_numbers_and_sizes ... ok
+test s8_option_spellings ... ok
+test s8_parse_size ... ok
+test s8_repetition ... ok
+test s8_unpaired_root_and_post ... ok
+test s8_usage_errors ... ok
+test s8_usage_text ... ok
+test s8_values_and_double_dash ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-547db49a22973b1c)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/ownership_fold.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_fold-135f7a0da51467ef)
+
+running 9 tests
+test fail_closed_bad_blobs ... ok
+test non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded ... ok
+test bounded_memory_spillover_and_cleanup ... ok
+test item9_anonymous_namespace_alias_not_program_wide ... ok
+test f1_rename_as_you_move_beside_dependency_verified ... ok
+test broad_rule_fixed_gt_zero_end_to_end ... ok
+test item9_class_member_post_both_orders ... ok
+test item9_unkeyable_made_and_fixed_forbid_verified ... ok
+test cli_verify_only_selection_and_apply_write_refusal ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-920b7c2855455137)
+
+running 53 tests
+test s11_hook_kept_today ... ok
+test s13_two_view_namespace_today ... ok
+test s15_no_observer_includes_the_header_today ... ok
+test s12_third_observer_stage3 ... ok
+test s12_third_observer_today ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s19_internal_linkage_today ... ok
+test s10_mirror_stage3 ... ok
+test s10_mirror_today ... ok
+test s18_name_token_both_ways_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_stage3 ... ok
+test s21_alias_today ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s1_hook_pair_today ... ok
+test s22_friend_of_class_template_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s3_extern_variable_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_stage3 ... ok
+test s4_function_template_today ... ok
+test s5_namespace_today ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s9_owned_header_both_ways_today ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test s7_specialisation_today ... ok
+test s6_inline_function_today ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr4_variant_empty_table ... ok
+test wp180_fr4_variant_read_only_chain ... FAILED
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... FAILED
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr4_variant_two_witnesses ... FAILED
+test wp180_fr4_variants_of_the_condition ... FAILED
+test wp180_fr4_x1_only_witness_matches_nothing ... FAILED
+test wp180_fr4_x1b_left_behind_entity_is_stale ... FAILED
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... FAILED
+test wp180_fr4_variant_witness_matches_elsewhere ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... FAILED
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+
+failures:
+
+---- wp180_fr4_variant_read_only_chain stdout ----
+
+thread 'wp180_fr4_variant_read_only_chain' (82121) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_chain:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp180_fr3_shared_header_refuses_only_the_matching_tu stdout ----
+
+thread 'wp180_fr3_shared_header_refuses_only_the_matching_tu' (82115) panicked at crates/slip_cli/tests/ownership_observers.rs:348:5:
+assertion `left == right` failed: 
+u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: NotVerified stale 0 unused 0
+
+  left: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: NotVerified stale 0 unused 0\n"
+ right: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:4:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_variant_two_witnesses stdout ----
+
+thread 'wp180_fr4_variant_two_witnesses' (82127) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_two:
+u2.cpp: Verified
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u3.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+---- wp180_fr4_variants_of_the_condition stdout ----
+
+thread 'wp180_fr4_variants_of_the_condition' (82150) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_x1_ifdef:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+---- wp180_fr4_x1_only_witness_matches_nothing stdout ----
+
+thread 'wp180_fr4_x1_only_witness_matches_nothing' (82165) panicked at crates/slip_cli/tests/ownership_observers.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_x1b_left_behind_entity_is_stale stdout ----
+
+thread 'wp180_fr4_x1b_left_behind_entity_is_stale' (82187) panicked at crates/slip_cli/tests/ownership_observers.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+  left: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified use 0 via 0 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1] use 0 via 0 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- wp180_fr4_x1c_dependency_signature_in_the_skipped_group stdout ----
+
+thread 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group' (82192) panicked at crates/slip_cli/tests/ownership_observers.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_variant_where_the_macro_is_defined stdout ----
+
+thread 'wp180_fr4_variant_where_the_macro_is_defined' (82135) panicked at crates/slip_cli/tests/ownership_observers.rs:1977:13:
+assertion `left == right` failed: fr4_ownhdr:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+
+failures:
+    wp180_fr3_shared_header_refuses_only_the_matching_tu
+    wp180_fr4_variant_read_only_chain
+    wp180_fr4_variant_two_witnesses
+    wp180_fr4_variant_where_the_macro_is_defined
+    wp180_fr4_variants_of_the_condition
+    wp180_fr4_x1_only_witness_matches_nothing
+    wp180_fr4_x1b_left_behind_entity_is_stale
+    wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+
+test result: FAILED. 45 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p slip_cli --test ownership_observers`
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-92d5e2dc9251ec5f)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test a7_precompiled_header_observer ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_5_the_hint ... ok
+test t_cli_7_the_command_line ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... ok
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/stages.rs (/build/slip-helper/target-rev-180d/debug/deps/stages-0d07890cfb451c83)
+
+running 43 tests
+test s10_5_apply_unknown_result ... ok
+test s10_5_reduce_groups_line_of_a_divisible_request ... ok
+test s10_5_reduce_contested_site ... ok
+test s10_5_reduce_instance_lines ... ok
+test s10_5_mixed_follower_refusal_prints_display ... ok
+test s10_2_reduce_round_of_parse ... ok
+test s11_5_folding_root ... ok
+test s10_5_reduce_offset_when_the_file_changed ... ok
+test s10_5_reduce_shard_of_another_request ... ok
+test s10_5_reduce_two_observers_agree ... ok
+test s10_5_reduce_report_lines_and_the_cut ... ok
+test s10_5_journal_refused_by_reduce_and_apply ... ok
+test s2_1_a_forged_entry_through_a_link_is_refused_by_apply ... ok
+test s2_1_declared_changes_under_another_id_are_refused ... ok
+test s2_1_the_volume_of_the_tests ... ok
+test s2_1_a_plan_under_another_id_is_refused ... ok
+test s2_2_reduce_reads_the_selected_observers_only ... ok
+test s10_5_apply_result_prefix_of_two ... ok
+test s2_1_a_request_entry_that_does_not_exist ... ok
+test s2_an_earlier_store_with_an_unfinished_write ... ok
+test s5_3_reduce_is_deterministic_across_j ... ok
+test s2_1_a_file_name_in_another_case_refused ... ok
+test s7_2_patch_refuses_a_file_not_owned ... ok
+test s7_2_apply_verified_patch ... ok
+test s2_1_a_forged_entry_in_another_case_is_refused_by_apply ... ok
+test s7_2_patch_reports_a_temporary_left_by_another_run ... ok
+test s7_3_apply_stale_file_refused ... ok
+test s7_1_apply_not_owned_and_unchanged_entries ... ok
+test s2_1_two_spellings_of_one_file_refused_before_staging ... ok
+test s7_3_recover_refused_until_the_entry_exists_again ... ok
+test s7_3_recover_refuses_a_journal_not_of_its_overlay ... ok
+test s7_3_recover_refuses_a_journal_not_owned ... ok
+test s7_3_apply_verified_write ... ok
+test s7_3_recover_reports_and_keeps_the_journal ... ok
+test s8_help_lists_reduce_and_apply ... ok
+test s2_1_another_case_of_a_readonly_directory_refused ... ok
+test s7_3_recover_restores_a_half_written_tree ... ok
+test s7_3_recover_removes_an_interrupted_journal ... ok
+test s7_3_recover_refuses_a_path_not_spelled_as_on_disk ... ok
+test s7_2_relative_to_in_another_case ... ok
+test s8_usage_errors ... ok
+test s2_1_a_request_entry_not_spelled_on_disk ... ok
+test s8_5_apply_permits_table ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+
+     Running tests/zz_obs180e.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_obs180e-289f2699608209a7)
+
+running 59 tests
+test s13_two_view_namespace_today ... ok
+test s15_no_observer_includes_the_header_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_stage3 ... ok
+test s12_third_observer_today ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s10_mirror_stage3 ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s19_internal_linkage_today ... ok
+test s10_mirror_today ... ok
+test s18_name_token_both_ways_today ... ok
+test s20_extern_c_today ... ok
+test s21_alias_stage3 ... ok
+test s21_alias_today ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_today ... ok
+test s1_hook_pair_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s23_own_key_rule_pair_today ... ok
+test s22_friend_of_class_template_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s3_extern_variable_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_today ... ok
+test s4_function_template_stage3 ... ok
+test s5_namespace_today ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s7_specialisation_today ... ok
+test s6_inline_function_today ... ok
+test s9_owned_header_both_ways_today ... ok
+test wp180_fr4_variant_empty_table ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... FAILED
+test wp180_fr4_variant_read_only_chain ... FAILED
+test wp180_fr4_variants_of_the_condition ... FAILED
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr4_variant_two_witnesses ... FAILED
+test wp180_fr4_x1_only_witness_matches_nothing ... FAILED
+test wp180_fr4_x1b_left_behind_entity_is_stale ... FAILED
+test wp180_fr4_x1c_dependency_signature_in_the_skipped_group ... FAILED
+test zz_e_tainted2_w1_dropped_and_carried ... FAILED
+test zz_e_q2_mixed_d_and_owned_define ... FAILED
+test zz_e_witness_unverifiable_still_carries ... FAILED
+test wp180_fr4_variant_witness_matches_elsewhere ... ok
+test wp180_fr4_variant_where_the_macro_is_defined ... FAILED
+test zz_e_tainted_cause_dropped_and_carried ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+test zz_e_two_witnesses_one_resolved ... ok
+test zz_e_q2_command_line_pair ... ok
+
+failures:
+
+---- wp180_fr3_shared_header_refuses_only_the_matching_tu stdout ----
+
+thread 'wp180_fr3_shared_header_refuses_only_the_matching_tu' (84251) panicked at crates/slip_cli/tests/zz_obs180e.rs:348:5:
+assertion `left == right` failed: 
+u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: NotVerified stale 0 unused 0
+
+  left: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: NotVerified stale 0 unused 0\n"
+ right: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:4:1]\nrun: NotVerified stale 0 unused 0\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp180_fr4_variant_read_only_chain stdout ----
+
+thread 'wp180_fr4_variant_read_only_chain' (84282) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_chain:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+---- wp180_fr4_variants_of_the_condition stdout ----
+
+thread 'wp180_fr4_variants_of_the_condition' (84298) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_x1_ifdef:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+---- wp180_fr4_variant_two_witnesses stdout ----
+
+thread 'wp180_fr4_variant_two_witnesses' (84289) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_two:
+u2.cpp: Verified
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u3.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+---- wp180_fr4_x1_only_witness_matches_nothing stdout ----
+
+thread 'wp180_fr4_x1_only_witness_matches_nothing' (84325) panicked at crates/slip_cli/tests/zz_obs180e.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- wp180_fr4_x1b_left_behind_entity_is_stale stdout ----
+
+thread 'wp180_fr4_x1b_left_behind_entity_is_stale' (84342) panicked at crates/slip_cli/tests/zz_obs180e.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+  left: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified use 0 via 0 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1] use 0 via 0 direct 1 kept_via 0\nrun: NotVerified stale 1 unused 0\n"
+
+---- wp180_fr4_x1c_dependency_signature_in_the_skipped_group stdout ----
+
+thread 'wp180_fr4_x1c_dependency_signature_in_the_skipped_group' (84344) panicked at crates/slip_cli/tests/zz_obs180e.rs:1881:5:
+assertion `left == right` failed: 
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+ right: "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro dep/dep.h:1:1]\nrun: NotVerified stale 0 unused 0\n"
+
+---- zz_e_tainted2_w1_dropped_and_carried stdout ----
+ZZOBS tainted2:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+  verdict=Verified pending_lines=[]
+
+thread 'zz_e_tainted2_w1_dropped_and_carried' (84370) panicked at crates/slip_cli/tests/zz_obs180e.rs:2275:9:
+assertion `left == right` failed
+  left: Verified
+ right: NotVerified
+
+---- zz_e_q2_mixed_d_and_owned_define stdout ----
+ZZOBS q2 mixed:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+u3.cpp: Verified
+run: Verified stale 0 unused 0
+  verdict=Verified pending_lines=[]
+
+thread 'zz_e_q2_mixed_d_and_owned_define' (84357) panicked at crates/slip_cli/tests/zz_obs180e.rs:2215:5:
+assertion `left == right` failed
+  left: Verified
+ right: NotVerified
+
+---- zz_e_witness_unverifiable_still_carries stdout ----
+ZZOBS unv: verdict Some(Unverifiable) reason Some("pre-image: no map shard") pending None
+
+thread 'zz_e_witness_unverifiable_still_carries' (84421) panicked at crates/slip_cli/tests/zz_obs180e.rs:2236:5:
+assertion failed: v.ownership_pending.is_some()
+
+---- wp180_fr4_variant_where_the_macro_is_defined stdout ----
+
+thread 'wp180_fr4_variant_where_the_macro_is_defined' (84291) panicked at crates/slip_cli/tests/zz_obs180e.rs:1977:13:
+assertion `left == right` failed: fr4_ownhdr:
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+
+
+failures:
+    wp180_fr3_shared_header_refuses_only_the_matching_tu
+    wp180_fr4_variant_read_only_chain
+    wp180_fr4_variant_two_witnesses
+    wp180_fr4_variant_where_the_macro_is_defined
+    wp180_fr4_variants_of_the_condition
+    wp180_fr4_x1_only_witness_matches_nothing
+    wp180_fr4_x1b_left_behind_entity_is_stale
+    wp180_fr4_x1c_dependency_signature_in_the_skipped_group
+    zz_e_q2_mixed_d_and_owned_define
+    zz_e_tainted2_w1_dropped_and_carried
+    zz_e_witness_unverifiable_still_carries
+
+test result: FAILED. 48 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+error: test failed, to rerun pass `-p slip_cli --test zz_obs180e`
+error: 2 targets failed:
+    `-p slip_cli --test ownership_observers`
+    `-p slip_cli --test zz_obs180e`
+EXIT 101

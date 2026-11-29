@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized] target(s) in 0.49s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180d/debug/deps/slip_digest-390313c6fb8ae802)
+
+running 9 tests
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+test walk::late_tests::tests::wp180_fr4_a_first_match_after_the_decision_fails_closed - should panic ... ok
+test walk::late_tests::tests::wp180_fr4_a_later_match_after_an_early_one_is_fine ... ok
+test walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match ... ok
+test walk::late_tests::tests::wp180_fr4_a_nested_walk_keeps_its_own_late_state ... ok
+test walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses ... ok
+test owned_lists::tests::wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 369 filtered out; finished in 0.02s
+
+EXIT 0
