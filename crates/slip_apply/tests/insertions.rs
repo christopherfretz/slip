@@ -3299,6 +3299,9 @@ fn fr4_include_copies_keep_order_and_two_files_refuse() {
     fr4_refused("two-files", files, edits, inss, 1, "insertions of two files meet");
 }
 
+/// `(name, pre, at, side, bound token, copy)` for the clamp cases.
+type ClampCase<'s> = (&'s str, &'s str, u64, Side, (u64, u64), (u64, u64));
+
 /// FR4 MF-2 (the review's WA-2 and WA-3, and the variants): a copy that
 /// clamps an insertion across anything but spaces and tabs (a comment or
 /// part of one, a line ending, a splice), at a copy's start and at its end,
@@ -3310,7 +3313,7 @@ fn fr4_include_copies_keep_order_and_two_files_refuse() {
 fn fr4_clamp_gaps_and_insertion_gaps_refused() {
     let a: &[u8] = b"/src/a.cc";
     // (name, pre, at, side, bound token, copy): root accepted, copy refused.
-    let clamp: &[(&str, &str, u64, Side, (u64, u64), (u64, u64))] = &[
+    let clamp: &[ClampCase] = &[
         ("line-comment-cut", "int a; // note x\nint b;\n", 16, Side::After, (5, 6), (0, 10)),
         ("block-comment-cut-end", "int a; /* note */\nint b;\n", 17, Side::After, (5, 6), (0, 10)),
         (
