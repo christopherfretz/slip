@@ -5392,38 +5392,18 @@ fn wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e() {
     );
 }
 
-/// WP-189 FR2: the pre-image ownership `verify_job` passes to G-pat (kills
-/// re-check b's Y3, `ReadOnlyFiles` not passed to the pre-image digest). The
-/// template moves in an owned header and an edit declares the owned mover
-/// `f(int)` after it instead of before (`.build/impl-189-fr2/cxx/reorder_mover.cpp`:
-/// out of the run `g(1)` binds `f(int)` 1 before and `::f(long)` 2 after).
-/// The lost mover is `scoped` 2 only because the pre-image knows `own.h` is
-/// owned (and its key moved); without that it would be `scoped` 3 and
-/// refused in a header. Accepted with an exposed note: `spec/verify.md` §8's
-/// `pattern_accepted` limit for a moved context.
-#[test]
-fn wp189_fr2_lost_mover_at_moved_context_needs_pre_ownership_e2e() {
-    let w = "inline int f(long) { return 2; }\n\
-             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
-    let own_pre = "#include \"w.h\"\n\
-                   namespace legacy { inline int f(int) { return 1; } }\n\
-                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
-    let own_post = "#include \"w.h\"\n\
-                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
-                    namespace acme { inline int f(int) { return 1; } }\n";
-    let main_pre = "#include \"own.h\"\nint u() { return legacy::g(adl::S{}); }\n";
-    let main_post = "#include \"own.h\"\nint u() { return acme::g(adl::S{}); }\n";
-    let tree = Tree::new(
-        "wp189_fr2_lost_mover",
-        &[("w.h", w), ("own.h", own_pre), ("main.cpp", main_pre)],
-    );
-    write(&tree.post.join("own.h"), own_post);
-    write(&tree.post.join("main.cpp"), main_post);
+/// One `verify_job` run of `files` (pre) against `post` (the files that
+/// change), observer `main.cpp`; `w.h` read-only, the rest owned.
+fn wp189_fr3_run(name: &str, files: &[(&str, &str)], post: &[(&str, &str)]) -> Shard {
+    let tree = Tree::new(name, files);
+    for (f, text) in post {
+        write(&tree.post.join(f), text);
+    }
     let obs = tree.observer_of("main.cpp", &[]);
     let _ = tree.map(&obs);
     let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
     let owned = Ownership {
-        owned: vec![path("own.h"), path("main.cpp")],
+        owned: files.iter().filter(|(f, _)| *f != "w.h").map(|(f, _)| path(f)).collect(),
         readonly: vec![path("w.h")],
         rebuilt: vec![],
     };
@@ -5433,13 +5413,90 @@ fn wp189_fr2_lost_mover_at_moved_context_needs_pre_ownership_e2e() {
     let params = tree.params(declared);
     let v = tree.verify_with(&obs, &params).unwrap();
     v.validate().unwrap();
+    v
+}
+
+/// WP-189 FR3: the pre-image ownership `verify_job` passes to G-pat (kills
+/// re-check b's Y3, `ReadOnlyFiles` not passed to the pre-image digest), and
+/// the reorder case end to end.
+///
+/// FR3 makes a lost class-2 element (a mover, pre-image ownership known) pass
+/// exactly where a lost class-3 one (a non-moving member) does: in the main
+/// file only. So a lost element at a moved context no longer tells Y3 apart.
+/// The kill is at a stayer instead: there pre-image ownership decides between
+/// class 4 (an owned mover lost at a stayer: never passes) and class 3 (what
+/// Y3 makes of it, every pre-image file read-only: passes in the main file).
+/// 1. A stayer template in `main.cpp` (it stays in `legacy`) loses the owned
+///    mover `f(int)` from `own.h`: out of the run `g(1)` binds `f(int)` 1
+///    before and `::f(long)` 2 after -> `Mismatch`. Under Y3 it is accepted
+///    by the main-file exemption -> `Verified`.
+/// 2. The reorder shape (`.build/impl-189-fr2/cxx/reorder_mover.cpp`): the
+///    template moves and the owned mover is declared after it instead of
+///    before. In an owned header -> `Mismatch` (FR3 fails closed); in the main
+///    file -> `Verified`, the changed site flagged `CHANGED_MAIN_FILE`.
+#[test]
+fn wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e() {
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+    let w = "inline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let not_accepted =
+        |v: &Shard| !v.relaxed.as_ref().is_some_and(|r| r.iter().any(|a| a.name.contains("g(")));
+
+    // (1) A stayer in the main file loses an owned mover.
+    let stay = "#include \"own.h\"\n#include \"w.h\"\n\
+                namespace legacy { template <class T> int g(T t) { return f(t); } }\n\
+                int u() { return legacy::g(adl::S{}); }\n";
+    let v = wp189_fr3_run(
+        "wp189_fr3_stayer",
+        &[
+            ("w.h", w),
+            ("own.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+            ("main.cpp", stay),
+        ],
+        &[("own.h", "namespace acme { inline int f(int) { return 1; } }\n")],
+    );
     let findings = &v.verdict.as_ref().expect("a verdict").findings;
-    assert_eq!(kind(&v), VerdictKind::Verified, "the section 8 limit: {findings:?}");
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "stayer losing a mover: {findings:?}");
+    assert!(not_accepted(&v), "the stayer is not accepted: {:?}", v.relaxed);
+
+    // (2) The reorder shape, in an owned header and in the main file.
+    let tpl_pre = "#include \"w.h\"\n\
+                   namespace legacy { inline int f(int) { return 1; } }\n\
+                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let tpl_post = "#include \"w.h\"\n\
+                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                    namespace acme { inline int f(int) { return 1; } }\n";
+    let use_pre = "int u() { return legacy::g(adl::S{}); }\n";
+    let use_post = "int u() { return acme::g(adl::S{}); }\n";
+    let (hdr_pre, hdr_post) =
+        (format!("#include \"own.h\"\n{use_pre}"), format!("#include \"own.h\"\n{use_post}"));
+    let v = wp189_fr3_run(
+        "wp189_fr3_reorder_header",
+        &[("w.h", w), ("own.h", tpl_pre), ("main.cpp", &hdr_pre)],
+        &[("own.h", tpl_post), ("main.cpp", &hdr_post)],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "reorder in a header: {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+        "the template's changed finding: {findings:?}"
+    );
+    assert!(not_accepted(&v), "the header template is not accepted: {:?}", v.relaxed);
+
+    let (main_pre, main_post) = (format!("{tpl_pre}{use_pre}"), format!("{tpl_post}{use_post}"));
+    let v = wp189_fr3_run(
+        "wp189_fr3_reorder_main",
+        &[("w.h", w), ("main.cpp", &main_pre)],
+        &[("main.cpp", &main_post)],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Verified, "reorder in the main file: {findings:?}");
     let r = v.relaxed.as_ref().expect("the relaxed section");
     assert!(
-        r.iter().any(|a| a.name.contains("g(")
-            && a.changed.iter().all(|c| c.flags == slip_model::relaxed::CHANGED_EXPOSED)),
-        "accepted with an exposure, not by the main-file exemption: {r:?}"
+        r.iter()
+            .any(|a| a.name.contains("g(")
+                && a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0)),
+        "accepted by the main-file exemption: {r:?}"
     );
 }
 

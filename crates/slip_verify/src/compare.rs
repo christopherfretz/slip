@@ -885,20 +885,25 @@ fn find_relaxed(
 /// Checks §3.3 condition 2 for elements present in `has` and absent in `lacks`
 /// (each list sorted by `ref_bytes` or searched). Every differing element must
 /// carry a mapped key outside `created`, and its class must pass
-/// (`m4-trusted-base-gaps.md` §3.3; WP-189 FR2): `SCOPED_RULE` passes;
+/// (`m4-trusted-base-gaps.md` §3.3; WP-189 FR2, FR3). `lost` is `None` for
+/// gained elements (`has` is the post-image) and `Some(main)` for lost ones
+/// (`has` is the pre-image; `main`: the site is written in the observer's
+/// main file in both images, MF3). `SCOPED_RULE` passes when gained, and when
+/// lost only with `main` (FR3: a lost mover is absent from the post-image's
+/// set, so an instantiation outside the run may lose it);
 /// `SCOPED_ENCLOSING` passes with `lacks_hider` true; `SCOPED_NON_MOVING`
-/// passes only when `main_lost` (the elements are lost, and the site is
-/// written in the observer's main file in both images: MF3), never on a hider;
-/// `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass. A keyless differing
-/// element (`None`) refuses. `Some(true)` when some element passed by the
-/// main-file exemption alone.
+/// passes only when lost with `main`, never on a hider; `SCOPED_STAYER` and
+/// `SCOPED_UNRELATED` never pass. A keyless differing element (`None`)
+/// refuses. `Some(true)` when some element passed by the main-file
+/// exemption alone.
 fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],
     lacks_hider: bool,
-    main_lost: bool,
+    lost: Option<bool>,
     created: &[Digest],
 ) -> Option<bool> {
+    let main_lost = lost == Some(true);
     let mut by_main = false;
     for e in has {
         if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
@@ -909,12 +914,12 @@ fn differing_elems_pass(
             return None;
         }
         let ok = match e.scoped {
-            SCOPED_RULE => true,
-            SCOPED_ENCLOSING => lacks_hider,
-            SCOPED_NON_MOVING if main_lost => {
+            SCOPED_RULE if lost.is_none() => true,
+            SCOPED_RULE | SCOPED_NON_MOVING if main_lost => {
                 by_main = true;
                 true
             }
+            SCOPED_ENCLOSING => lacks_hider,
             _ => false,
         };
         if !ok {
@@ -976,20 +981,20 @@ fn site_passes(
             {
                 return None;
             }
-            // Lost elements (pre-only) may pass by the main-file exemption
-            // (MF3); gained ones never do.
+            // Lost elements (pre-only) of classes 2 and 3 pass only by the
+            // main-file exemption (MF3, FR3); gained ones never use it.
             let by_main = differing_elems_pass(
                 &pre_s.elems,
                 &post_s.elems,
                 post_s.hider,
-                pre_s.main && post_s.main,
+                Some(pre_s.main && post_s.main),
                 exemptions.created(),
             )?;
             differing_elems_pass(
                 &post_s.elems,
                 &pre_s.elems,
                 pre_s.hider,
-                false,
+                None,
                 exemptions.created(),
             )?;
             // N-d: a site with no user-defined selection possible

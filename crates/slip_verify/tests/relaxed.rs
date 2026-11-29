@@ -12,9 +12,9 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_NON_MOVING,
-    SCOPED_STAYER, SetElem, SiteKind, frame_digest, pattern_digest, payload_digest, relaxed_digest,
-    set_payload_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite, RelaxedUnit,
+    SCOPED_NON_MOVING, SCOPED_STAYER, SetElem, SiteKind, frame_digest, pattern_digest,
+    payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -99,6 +99,8 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
 
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
 
     let ru_pre = vec![
         relaxed_unit(
@@ -106,7 +108,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             1,
             0x10,
             b"sp-set",
-            vec![set_site(false, 3, false, vec![e_pre])],
+            vec![set_site(false, 3, false, vec![e_pre.clone()])],
         ),
         relaxed_unit(
             GroupClass::Derived,
@@ -122,7 +124,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             1,
             0x11,
             b"sp-set",
-            vec![set_site(false, 4, false, vec![e_post])],
+            vec![set_site(false, 4, false, vec![e_pre, e_post])],
         ),
         relaxed_unit(
             GroupClass::Derived,
@@ -457,19 +459,21 @@ fn zz_step_2r_with_alternate_for_key() {
     let post = group(GroupClass::Tu, b"", vec![u(k, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Tu,
         k,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Tu,
         k,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre, e_post])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -530,19 +534,21 @@ fn step_2r_derived_key_named_by_alternate_refused() {
     let post = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Derived,
         k,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Derived,
         k,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre, e_post])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -599,6 +605,8 @@ fn step_2r_pre_image_alternate_refused() {
     let k = 0x44;
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
 
     let alt_written = Alternate {
@@ -636,7 +644,7 @@ fn step_2r_pre_image_alternate_refused() {
             k,
             0x11,
             b"sp",
-            vec![set_site(false, 1, false, vec![e_post.clone()])],
+            vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
         )];
 
         // Baseline without pre alternates: accepted.
@@ -661,6 +669,65 @@ fn step_2r_pre_image_alternate_refused() {
             assert!(cmp.accepted.is_empty(), "pre alternate must refuse step 2r in {class:?}");
             assert_eq!(cmp.findings.len(), 1);
             assert_eq!(cmp.findings[0].kind, want_kind);
+        }
+    }
+}
+
+/// **WP-189 FR3**: a lost class-2 element (`SCOPED_RULE` in the pre-image
+/// only: a mover the post-image's found set no longer holds) passes only when
+/// the site is written in the observer's main file in both images (MF3); a
+/// gained one passes anywhere, without the main-file flag.
+#[test]
+fn step_2r_lost_mover_passes_only_in_the_main_file() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let mover = SetElem { ref_bytes: b"mover".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let holds = |_: u64| true;
+    // (pre elems, post elems, pre main, post main) -> accepted flags.
+    let cases: [(bool, bool, bool, Option<u64>); 5] = [
+        (true, false, false, None),
+        (true, true, false, None),
+        (true, false, true, None),
+        (true, true, true, Some(CHANGED_EXPOSED | CHANGED_MAIN_FILE)),
+        (false, false, false, Some(CHANGED_EXPOSED)),
+    ];
+    for (lost, pre_main, post_main, want) in cases {
+        let (pe, qe) = if lost {
+            (vec![mover.clone()], Vec::new())
+        } else {
+            (Vec::new(), vec![mover.clone()])
+        };
+        let mut ps = set_site(false, 1, false, pe);
+        ps.main = pre_main;
+        let mut qs = set_site(false, 1, false, qe);
+        qs.main = post_main;
+        let ru_pre = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![ps])];
+        let ru_post = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![qs])];
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        };
+        let cmp =
+            compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+        let label = format!("lost {lost}, main {pre_main}/{post_main}");
+        match want {
+            None => {
+                assert!(cmp.accepted.is_empty(), "{label}: refused: {:?}", cmp.accepted);
+                assert_eq!(cmp.findings.len(), 1, "{label}");
+                assert_eq!(cmp.findings[0].kind, FindingKind::Changed, "{label}");
+            }
+            Some(flags) => {
+                assert!(cmp.findings.is_empty(), "{label}: {:?}", cmp.findings);
+                assert_eq!(
+                    cmp.accepted[0].changed,
+                    vec![ChangedSite { index: 0, rows: 1, flags }],
+                    "{label}"
+                );
+            }
         }
     }
 }
@@ -966,6 +1033,8 @@ fn step_2r_populates_and_clips_accepted_name() {
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
 
     // 1) Empty pre name falls back to post name.
@@ -982,7 +1051,7 @@ fn step_2r_populates_and_clips_accepted_name() {
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post.clone()])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
     );
     u_post.name = "ns::pat<T>(T)".to_owned();
     let pre_v = vec![u_pre.clone()];

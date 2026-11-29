@@ -27,8 +27,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED,
+    Accepted, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER,
+    SCOPED_UNRELATED,
 };
 use slip_model::result::State as ResultState;
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -5324,23 +5324,29 @@ fn fr2_variant_using_declaration_in_destination_refused() {
 /// the template moves, and an edit declares the owned mover `f(int)` after it
 /// instead of before. Out of the run `g(1)` binds `f(int)` 1 before and
 /// `::f(long)` 2 after. The lost mover is `scoped` 2 (the site's context
-/// moved) and the gained global passes on the pre-image's hider: accepted,
-/// with an exposure. This is `spec/verify.md` §8's `pattern_accepted` limit
-/// ("an argument type whose ADL does not find the same overload"), which
-/// ruling 2 leaves in place for a moved context; pinned so a change is seen.
+/// moved). FR3 closes the case round 2 left as `spec/verify.md` §8's limit:
+/// a lost class-2 element passes only by the main-file exemption (MF3).
+/// - Template in the observer's main file: accepted, the changed site flagged
+///   `CHANGED_MAIN_FILE` (every instantiation is in this TU).
+/// - Template in a header: refused.
+/// - The same text in a `.cpp` that the observer's main file includes (an
+///   including observer): refused, since the site is in an inclusion there.
 #[test]
-fn fr2_variant_reorder_lost_mover_at_moved_context_is_the_section_8_limit() {
+fn fr2_variant_reorder_lost_mover_refused_outside_main_file() {
     let w = "inline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
     let pre = "#include \"w.h\"\nnamespace legacy { inline int f(int) { return 1; } }\nnamespace legacy { template <class T> int g(T t) { return f(t); } }\nint in_run() { return legacy::g(adl::S{}); }\n";
     let post = "#include \"w.h\"\nnamespace acme { template <class T> int g(T t) { return f(t); } }\nnamespace acme { inline int f(int) { return 1; } }\nint in_run() { return acme::g(adl::S{}); }\n";
-    for place in ["main", "header"] {
-        let (pre_files, post_files) = if place == "main" {
-            (vec![("w.h", w), ("main.cpp", pre)], vec![("w.h", w), ("main.cpp", post)])
-        } else {
-            (
+    for place in ["main", "header", "including"] {
+        let (pre_files, post_files) = match place {
+            "main" => (vec![("w.h", w), ("main.cpp", pre)], vec![("w.h", w), ("main.cpp", post)]),
+            "header" => (
                 vec![("w.h", w), ("tpl.h", pre), ("main.cpp", "#include \"tpl.h\"\n")],
                 vec![("w.h", w), ("tpl.h", post), ("main.cpp", "#include \"tpl.h\"\n")],
-            )
+            ),
+            _ => (
+                vec![("w.h", w), ("first.cpp", pre), ("main.cpp", "#include \"first.cpp\"\n")],
+                vec![("w.h", w), ("first.cpp", post), ("main.cpp", "#include \"first.cpp\"\n")],
+            ),
         };
         let res = run_pair(&PairSpec {
             pre_files: &pre_files,
@@ -5349,14 +5355,108 @@ fn fr2_variant_reorder_lost_mover_at_moved_context_is_the_section_8_limit() {
             rules: vec![ns_rule("acme", "legacy")],
             ..PairSpec::base()
         });
+        assert!(res.ns_used, "{place}: the namespace rule is used");
         let key = fr2_key(&res, "::g(");
-        let acc = res.accepted().iter().find(|a| a.key == key);
-        let acc = acc.unwrap_or_else(|| {
-            panic!("{place}: the section 8 limit: accepted ({:?})", res.findings())
-        });
-        assert!(acc.changed.iter().all(|c| c.flags == CHANGED_EXPOSED), "{place}: {acc:?}");
         let (pre_only, _) = fr2_diff(&res, key);
         assert!(pre_only.iter().any(|&(c, _)| c == SCOPED_RULE), "{place}: {pre_only:?}");
+        if place == "main" {
+            assert!(res.findings().is_empty(), "main: no finding: {:?}", res.findings());
+            let acc = res.accepted().iter().find(|a| a.key == key).expect("main: accepted");
+            assert!(
+                acc.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0),
+                "main: the lost mover passed by the main-file exemption: {:?}",
+                acc.changed
+            );
+        } else {
+            assert!(
+                fr2_refused(&res, key),
+                "{place}: a lost mover outside the main file MUST be refused (findings {:?}, accepted {:?})",
+                res.findings(),
+                res.accepted()
+            );
+        }
+    }
+}
+
+/// WP-189 FR3 item 3: the migration's own shapes, in an owned header (where
+/// FR3 refuses a lost mover). `w.h` (read-only) declares `::f(long)` and an
+/// ADL namespace. Each row prints `shape: findings, accepted, lost class-2`.
+/// - `rename_keep_order`: a pure namespace rename that keeps declaration
+///   order (the mover `f(int)` before the template `g`): the found set is the
+///   same in both images, nothing lost, no finding.
+/// - `m4_halves`: 09 §5.1's M4 block halves, the mixed block
+///   `legacy { f; Stay; g }` written `acme { f } legacy { Stay } acme { g }`
+///   (order kept): nothing lost, no finding.
+/// - `m4_halves_stayer_user`: the same halves where the stayer `Stay` is a
+///   class template that calls the mover unqualified (`f(t)`): the stayer
+///   loses the mover (`scoped` 4) and is refused, as in round 2 (MF2); FR3
+///   does not change this row.
+#[test]
+fn fr3_migration_shapes_in_a_header() {
+    let w = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let main = |ns: &str, call: &str| {
+        format!("#include \"own.h\"\nint u() {{ return {ns}::{call}(adl::S{{}}); }}\n")
+    };
+    let shapes: [(&str, &str, &str, &str, &str, bool); 3] = [
+        (
+            "rename_keep_order",
+            "#include \"w.h\"\nnamespace legacy { inline int f(int) { return 1; } template <class T> int g(T t) { return f(t); } }\n",
+            "#include \"w.h\"\nnamespace acme { inline int f(int) { return 1; } template <class T> int g(T t) { return f(t); } }\n",
+            "g",
+            "::g(",
+            false,
+        ),
+        (
+            "m4_halves",
+            "#include \"w.h\"\nnamespace legacy { inline int f(int) { return 1; } struct Stay {}; template <class T> int g(T t) { return f(t); } }\n",
+            "#include \"w.h\"\nnamespace acme { inline int f(int) { return 1; } }\nnamespace legacy { struct Stay {}; }\nnamespace acme { template <class T> int g(T t) { return f(t); } }\n",
+            "g",
+            "::g(",
+            false,
+        ),
+        (
+            "m4_halves_stayer_user",
+            "#include \"w.h\"\nnamespace legacy { inline int f(int) { return 1; } template <class T> int h(T t) { return f(t); } template <class T> int g(T t) { return f(t); } }\n",
+            "#include \"w.h\"\nnamespace acme { inline int f(int) { return 1; } }\nnamespace legacy { template <class T> int h(T t) { return f(t); } }\nnamespace acme { template <class T> int g(T t) { return f(t); } }\n",
+            "h",
+            "::h(",
+            true,
+        ),
+    ];
+    for (shape, own_pre, own_post, call, needle, refused) in shapes {
+        let (mp, mq) = if call == "h" {
+            (main("legacy", call), main("legacy", call))
+        } else {
+            (main("legacy", call), main("acme", call))
+        };
+        let res = run_pair(&PairSpec {
+            pre_files: &[("w.h", w), ("own.h", own_pre), ("main.cpp", &mp)],
+            post_files: &[("w.h", w), ("own.h", own_post), ("main.cpp", &mq)],
+            read_only_files: &["w.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        assert!(res.ns_used, "{shape}: the namespace rule is used");
+        let key = fr2_key(&res, needle);
+        let has_relaxed = res.pre_out.relaxed.iter().any(|u| u.key == key)
+            && res.post_out.relaxed.iter().any(|u| u.key == key);
+        let lost_rule = if has_relaxed {
+            fr2_diff(&res, key).0.iter().filter(|&&(c, _)| c == SCOPED_RULE).count()
+        } else {
+            0
+        };
+        let findings: Vec<_> = res.findings().iter().filter(|f| f.key == Some(key)).collect();
+        println!(
+            "{shape}: findings {}, accepted {}, lost class-2 {lost_rule}",
+            findings.len(),
+            res.accepted().iter().filter(|a| a.key == key).count()
+        );
+        assert_eq!(lost_rule, 0, "{shape}: no mover is lost in a header");
+        if refused {
+            assert!(fr2_refused(&res, key), "{shape}: refused (MF2): {:?}", res.accepted());
+        } else {
+            assert!(findings.is_empty(), "{shape}: no finding: {findings:?}");
+        }
     }
 }
 
