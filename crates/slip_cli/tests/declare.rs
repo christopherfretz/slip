@@ -351,6 +351,9 @@ fn exemptions_resolve_in_the_pre_image() {
             removed: vec![p.c.id()],
             existing: vec![],
             existing_local: vec![],
+            enumerate: false,
+            members: vec![],
+            unlisted: vec![],
             unwritten: vec![],
         }
     );
@@ -1147,6 +1150,9 @@ fn records_in_any_order() {
         removed: vec![],
         existing: vec![],
         existing_local: vec![],
+        enumerate: false,
+        members: vec![],
+        unlisted: vec![],
         unwritten: vec![],
     };
     let want = finish(&lines, r.clone(), &mapped).unwrap();
@@ -2090,4 +2096,68 @@ fn existing_namespace_with_member_moved_out_verifies_equal() {
         let e = resolve_with(&read(text).unwrap(), &pre_recs, &post_recs, &pre_facts).unwrap_err();
         assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "SA4: {text}: {e}");
     }
+}
+
+// WP-172 item 8: `enumerate`, `members`, `unlisted` text parsing, resolution,
+// and every error (`Syntax`, `Duplicate`, `Refused`, `NoUnit`).
+#[test]
+fn wp172_enumerate_members_unlisted_syntax_and_resolution() {
+    let p = pre();
+
+    // Valid forms (in any line order).
+    let lines = read("members n\nunlisted n::f(char)\nenumerate\nrelocate n => :: m\n").unwrap();
+    assert_eq!(
+        lines,
+        vec![
+            (1, Line::Members(ent(None, "n"))),
+            (2, Line::Unlisted(ent(None, "n::f(char)"))),
+            (3, Line::Enumerate),
+            (4, Line::Relocate { entity: ent(None, "n"), parent: None, name: Some("m".into()) }),
+        ]
+    );
+    let r = resolve(&lines, &p.recs, &[]).unwrap();
+    assert!(r.enumerate);
+    assert_eq!(r.members, vec![p.n.id()]);
+    assert_eq!(r.unlisted, vec![p.f_char.id()]);
+
+    // Syntax errors: `enumerate` with argument, missing entity, without `enumerate`.
+    let e = read("enumerate extra").unwrap_err();
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Syntax));
+    let e = read("enumerate\nmembers").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Syntax));
+    let e = read("enumerate\nunlisted   ").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Syntax));
+    let e = read("members n").unwrap_err();
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Syntax));
+    assert!(e.detail.contains("members without enumerate"), "{e}");
+    let e = read("changed n::C\nunlisted n").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Syntax));
+    assert!(e.detail.contains("unlisted without enumerate"), "{e}");
+
+    // Duplicate `enumerate`, `members`, `unlisted`.
+    let e = err("relocate n => :: m\nenumerate\nenumerate", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate));
+    let e = err("relocate n => :: m\nenumerate\nmembers n\nmembers n", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Duplicate));
+    let e = err("relocate n => :: m\nenumerate\nunlisted n::C\nunlisted n::C", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Duplicate));
+
+    // Refused: `members` of non-namespace.
+    let e = err("relocate n => :: m\nenumerate\nmembers n::C", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Refused));
+    assert!(e.detail.contains("not a namespace"), "{e}");
+
+    // Refused: `enumerate` without a namespace rule (no rules, or only non-namespace rule).
+    let e = err("enumerate", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Refused));
+    assert!(e.detail.contains("enumerate without a namespace rule"), "{e}");
+    let e = err("relocate n::C => :: D\nenumerate", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused));
+    assert!(e.detail.contains("enumerate without a namespace rule"), "{e}");
+
+    // NoUnit for unknown `members` / `unlisted`.
+    let e = err("relocate n => :: m\nenumerate\nmembers nosuch", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::NoUnit));
+    let e = err("relocate n => :: m\nenumerate\nunlisted nosuch", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::NoUnit));
 }

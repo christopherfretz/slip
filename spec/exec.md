@@ -32,6 +32,7 @@ the **verify** phase with the commands `verify`, `declare` and `units`
   VERSION                                   the text "2\n"
   plans/<plan id>.plan                      PLAN containers, named by content id
   declared/<declared id>.decl               DECL containers (spec/verify.md §2), named by content id
+  existing/<declared id>                    ExistingRecord staleness metadata (WP-172 Stage 2)
   shards/<plan id>/<phase>.<round>/<observer id>.shard
   runs/<plan id>/<phase>.<round>.<started_unix_ns>.run
   logs/<plan id>/<phase>.<round>/<observer id>.<attempt>.log     worker stderr, kept only for failed attempts
@@ -1407,9 +1408,13 @@ output.
   failure is `Err` (`Failed`) before parsing. On an `ok` unit it publishes
   each per-file `OwnedList` blob (skipping ids already published by this
   worker to the open store, clearing that cache on store switch), writes
-  section 43 (`spec/model.md` §8.10) and emits the six `map.owned.*`
-  counters. A map job with a `script` transform forms section 43 under the
-  request's ownership the same way; a native `rename` transform does not.
+  section 43 (`spec/model.md` §8.12) and emits the six `map.owned.*`
+  counters; if owned-list formation is incomplete (`owned_unkeyed > 0` or
+  any post-`Output` `owned_causes`), it publishes no partial blob (`lists`
+  is empty) and emits `map.owned.incomplete = 1` plus `map.owned.cause.*`
+  counters so Stage 2 enumeration fails closed. A map job with a `script`
+  transform forms section 43 under the request's ownership the same way; a
+  native `rename` transform does not.
 - **A job that does not fit its phase** (a map job with a `post`, a map
   job with both `files` and a `transform`, a verify job with a
   `transform`, a verify job with `files`) is `Err`, naming the field.
@@ -1658,6 +1663,7 @@ Input errors (status 3), each `slip: verify: <message>` unless a form of
 | the image is refused | `image: <ImageError>` |
 | the store has no run record of phase `map` for the plan | `plan <id> has no map run in the store <root>; run slip parse first` |
 | the plan or its latest map run record was made with another Kiln identity (`tool_kiln`) | names both the recorded `tool_kiln` and the running binary's `tool_kiln` (`plan <id> was made with kiln <recorded>, but this slip links kiln <current>; ...` or `plan <id>'s latest map run was made with kiln <recorded>, but this slip links kiln <current>; ...`) |
+| `<store>/existing/<declared id>` exists and names another map run than the plan's latest map run (WP-172) | `the existing entries of <file> were enumerated from map run <a>; the plan's latest map run is <b>; run slip declare again` (status 3 before any job starts; a corrupt record also fails closed with status 3; a `DECL` with no record runs as it is) |
 | the store has a transform run record of the plan and this round | `round <n> of plan <id> is the round of a transform's run; slip verify does not replace its shards` |
 
 The worker command is that of `parse` followed by `--findings <n>` and
@@ -1710,7 +1716,36 @@ as a `DECL` container to `--out`.
   Without a `relocate` line the options may be left out; given, they are
   checked and not written. The container's `files` are these lists when
   it has a rule, and none otherwise (`spec/verify.md` §2, rule 6).
-- The store is opened shared; no shard is read or written.
+- The store is opened shared; no shard is written, and none is read
+  without an `enumerate` line (WP-172).
+- With an `enumerate` line (`spec/verify.md` §2.3, WP-172 Stage 2):
+  - `--existing-list <file>` writes a human-reviewable listing beside
+    `<file>` and renames it into place (first line `source <map run>
+    files <files id> observers <n> lists <n>`, then one line per entry
+    sorted by `(name, key)`: `whole`, `entity`, `local`, `given`,
+    `unlisted`). `--existing-list` without `enumerate` is a usage error.
+  - `--members-only` disables whole-namespace entries (W6: every target
+    space is enumerated by its members). `--members-only` without
+    `enumerate` is a usage error.
+  - `-j <n>` / `--jobs <n>` caps CPU tokens acquired without waiting
+    (as `slip plan` does, §8.1) for reading round-0 map shards and the
+    two enumeration passes over distinct `OwnedList` blobs.
+  - The command reads the round-0 map shard of **every observer of the
+    plan** (not only `--only`/`--limit`). An observer with no shard or a
+    non-`ok` shard contributes nothing and is counted in `skipped`. Any
+    missing map run, corrupt/mismatched shard, `ok` shard without
+    section 43 (`the map shard of <main file> has no owned lists; run
+    slip parse with --owned`), section 43 with mismatched `files` id
+    (naming both ids), `ok` shard with incomplete owned lists
+    (`map.owned.incomplete > 0`, `map.owned.unkeyed > 0`, or any
+    `map.owned.cause.* > 0`), or missing/corrupt/hash-mismatched/wrong-
+    scheme `OwnedList` blob (naming the list id and the first observer
+    in plan order that names it) is an input error (status 3) and
+    **nothing is written** (`--out`, `--existing-list`, and
+    `<store>/existing/` are untouched).
+  - Enumeration runs before resolving `created`/`kept` lines in
+    post-images. On success, `<store>/existing/<declared id>` is
+    published with the latest map run id, `files` id, and counts.
 - For each selected observer, in plan order: the pre-image is parsed and
   its unit records taken (`slip_digest::records`), with no rules; if the
   text has a `relocate` with a parent, the post-image is parsed with no
@@ -1772,6 +1807,7 @@ removed <n>
 kept <n>
 existing <n>           when either `existing` list is not empty (WP-144)
 existing_local <n>     when either `existing` list is not empty (WP-144)
+enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
 ```
 
 A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
