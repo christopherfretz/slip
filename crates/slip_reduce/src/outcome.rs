@@ -4,10 +4,12 @@
 use std::collections::BTreeSet;
 
 use slip_model::Digest;
-use slip_model::edits::{MacroSite, Reason, Stance};
+use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
 use slip_model::editset::Cause;
 
-use crate::records::{ClaimVal, KPiece, Sample, Site, least_macro, union, variant};
+use crate::records::{
+    ClaimVal, ISite, KPiece, Sample, Site, insert_variant, least_macro, union, variant,
+};
 
 /// What the table makes of a site.
 #[derive(Debug)]
@@ -191,4 +193,146 @@ pub(crate) fn site(
         (!both.is_empty()).then(|| count(&both))
     };
     SiteOut { outcome, blocking, least_subject, edits }
+}
+
+/// What §5.4's table makes of an insertion site (WP-174).
+#[derive(Debug)]
+pub(crate) enum InsertOutcome {
+    Live { token: TokenRange, pieces: Vec<KPiece>, val: ClaimVal },
+    Kept,
+    Unresolved,
+    Rejected { cause: Cause, reason: Reason, macro_site: Option<MacroSite>, sample: Sample },
+    Nothing,
+}
+
+/// An insertion site's outcome and what the rest of reduce needs of it.
+#[derive(Debug)]
+pub(crate) struct InsertSiteOut {
+    pub outcome: InsertOutcome,
+    pub least_subject: Option<Digest>,
+    /// Every `insert` claim that remains an `insert` (a `mixed_set` one
+    /// included): `(token, pieces, subjects)`.
+    pub edits: Vec<(TokenRange, Vec<KPiece>, Vec<Digest>)>,
+}
+
+/// §5.2's treatment and §5.4's table for an insertion site `(file, at, side,
+/// rank)`. Identical precedence to [`site`]: `mixed_set`, `site_refused`,
+/// `divergent`, `contested`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn insert_site(
+    at: &ISite,
+    claims: Vec<(InsertStance, Option<TokenRange>, Vec<KPiece>, ClaimVal)>,
+    observed: &[(Vec<Digest>, Sample)],
+    selected: &BTreeSet<Digest>,
+) -> InsertSiteOut {
+    let claims: Vec<_> = claims
+        .into_iter()
+        .map(|(st, tok, p, v)| (insert_variant(at, st, tok, &p), st, tok, p, v))
+        .collect();
+    let mut keep: BTreeSet<Digest> = BTreeSet::new();
+    let mut unresolved: BTreeSet<Digest> = BTreeSet::new();
+    let mut refuse: Option<ClaimVal> = None;
+    let mut refuse_class: BTreeSet<Digest> = BTreeSet::new();
+    let mut inserts: Vec<(TokenRange, Vec<KPiece>, ClaimVal)> = Vec::new();
+    let mut insert_class: BTreeSet<Digest> = BTreeSet::new();
+    let mut mixed: Vec<ClaimVal> = Vec::new();
+    let mut mixed_class: BTreeSet<Digest> = BTreeSet::new();
+    let mut subjects: Vec<Digest> = Vec::new();
+    let mut edits = Vec::new();
+    let mut vals: Vec<(Digest, Stance, ClaimVal)> = Vec::with_capacity(claims.len());
+    for (v, stance, token, pieces, val) in claims {
+        let n = val.subjects.len();
+        let s = val.subjects.iter().filter(|k| selected.contains(k)).count();
+        let none_selected = n > 0 && s == 0;
+        let some_not = n > 0 && s > 0 && s < n;
+        match stance {
+            InsertStance::Insert if none_selected => {
+                keep.insert(v);
+            }
+            InsertStance::Insert if some_not => {
+                let tok = token.expect("validated insert claim has a bound token");
+                edits.push((tok, pieces, val.subjects.clone()));
+                mixed.push(val.clone());
+                mixed_class.insert(v);
+            }
+            InsertStance::Insert => {
+                let tok = token.expect("validated insert claim has a bound token");
+                edits.push((tok, pieces.clone(), val.subjects.clone()));
+                inserts.push((tok, pieces, val.clone()));
+                insert_class.insert(v);
+            }
+            InsertStance::Refuse if none_selected => continue,
+            InsertStance::Refuse if some_not => {
+                mixed.push(val.clone());
+                mixed_class.insert(v);
+            }
+            InsertStance::Refuse => {
+                refuse_class.insert(v);
+                match &mut refuse {
+                    Some(r) => r.join(&val),
+                    None => refuse = Some(val.clone()),
+                }
+            }
+            InsertStance::Keep => {
+                keep.insert(v);
+            }
+            InsertStance::Unresolved => {
+                unresolved.insert(v);
+            }
+        }
+        subjects = union(&subjects, &val.subjects);
+        vals.push((v, Stance::Replace, val));
+    }
+    let least_subject = subjects.first().copied();
+    let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
+
+    let outcome = if !mixed.is_empty() {
+        let mut m = None;
+        for v in &mixed {
+            m = least_macro(m, v.macro_site.clone());
+        }
+        InsertOutcome::Rejected {
+            cause: Cause::MixedSet,
+            reason: Reason::None,
+            macro_site: m,
+            sample: count(&mixed_class),
+        }
+    } else if let Some(r) = refuse {
+        InsertOutcome::Rejected {
+            cause: Cause::SiteRefused,
+            reason: r.reason,
+            macro_site: r.macro_site,
+            sample: count(&refuse_class),
+        }
+    } else if inserts.len() >= 2 {
+        let mut m = None;
+        for (_, _, v) in &inserts {
+            m = least_macro(m, v.macro_site.clone());
+        }
+        InsertOutcome::Rejected {
+            cause: Cause::Divergent,
+            reason: Reason::None,
+            macro_site: m,
+            sample: count(&insert_class),
+        }
+    } else if let Some((token, pieces, val)) = inserts.pop() {
+        if keep.is_empty() {
+            InsertOutcome::Live { token, pieces, val }
+        } else {
+            InsertOutcome::Rejected {
+                cause: Cause::Contested,
+                reason: Reason::None,
+                macro_site: val.macro_site,
+                sample: count(&keep),
+            }
+        }
+    } else if !keep.is_empty() {
+        InsertOutcome::Kept
+    } else if !unresolved.is_empty() {
+        InsertOutcome::Unresolved
+    } else {
+        InsertOutcome::Nothing
+    };
+
+    InsertSiteOut { outcome, least_subject, edits }
 }

@@ -1,0 +1,1 @@
+refuse(operator_unknown) a.cpp:13:24 pin legacy::operator<<(other::Out, int (*)(int))
