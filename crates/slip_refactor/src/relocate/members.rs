@@ -199,12 +199,15 @@ pub(super) fn collect(
 
         // N2: check whether any enclosing lexical namespace under `--from` lies in a
         // different file (i.e. this file was `#include`d inside the root opening).
-        // A view outside `--from` (MF2) is context-dependent by construction.
+        // A view outside `--from` (MF2) is context-dependent by construction. SF-H2 (FR8):
+        // the walk goes through linkage specifications and `export` blocks under `--from`,
+        // as `written_in_from` does (`extern "C++" {` around the `#include`).
         let mut in_included_root = !under_from;
         let mut lex = ast.decls.lexical_ctx(d);
         for _ in 0..64 {
             let Some(parent) = lex else { break };
-            if ast.decls.get(parent).kind() != DeclKind::Namespace
+            let kind = ast.decls.get(parent).kind();
+            if !matches!(kind, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
                 || !ns_cache.under_from(ast, parent)
             {
                 break;

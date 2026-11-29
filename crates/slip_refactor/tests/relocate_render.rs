@@ -3193,6 +3193,39 @@ fn render_sfh1_anonymous_union_members() {
     }
 }
 
+/// SF-H2 (FR8): `v.h`'s `namespace detail` included inside `extern "C++" {` in the root
+/// (`x.h`, TU a) and directly in the root (`y.h`, TU b) is one view: the N2 walk goes
+/// through the linkage block, so both readings record it as included in the root.
+#[test]
+fn render_sfh2_linkage_block_around_include() {
+    let v = ("v.h", "namespace detail {\nstruct D { int v; };\nstruct E { int v; };\n}\n");
+    let x = (
+        "x.h",
+        "namespace legacy {\nstruct A { int v; };\nextern \"C++\" {\n#include \"v.h\"\n}\nstruct Z { int v; };\n}\n",
+    );
+    let y = ("y.h", "namespace legacy {\n#include \"v.h\"\n}\n");
+    let a = format!(
+        "#include \"x.h\"\nint f($(legacy::detail::D) &d, $(legacy::detail::E) &e, $(legacy::A) &a, \
+         $(legacy::Z) &z) {{ return d.v + e.v + a.v + z.v; }}\n{MINE7}"
+    );
+    let b = "#include \"y.h\"\nint g($(legacy::detail::D) &d) { return d.v; }\n".to_owned();
+    for (t, pol) in [
+        ("none", ""),
+        ("stay_d", "stay legacy::detail::D\n"),
+        ("stay_e", "stay legacy::detail::E\n"),
+    ] {
+        let tag = format!("sfh2_two_contexts_{t}");
+        let r = run(&tag, &[v, x, y, ("a.cpp", &a), ("b.cpp", &b)], &two_tus(&[], &[]), pol);
+        let views = r.fx.views();
+        let vh: Vec<_> = views.iter().filter(|((f, _), _)| f.ends_with(b"/v.h")).collect();
+        assert_eq!(vh.len(), 1, "{tag}: {vh:?}");
+        let want: BTreeSet<(Vec<Vec<u8>>, bool)> =
+            [(vec![b"legacy".to_vec(), b"detail".to_vec()], true)].into_iter().collect();
+        assert_eq!(vh[0].1, &want, "{tag}: {}", r.summary());
+        eprintln!("{tag}: {}", r.summary());
+    }
+}
+
 /// MF-H1: the unit whose text writes the block declaration, for writers other than a
 /// namespace-scope function: a lambda initialising a namespace-scope variable and one in
 /// a default argument (the closure's owner: the variable, the function), a member function
