@@ -82,6 +82,11 @@ pub(crate) struct Written {
     /// (templated declaration chain OR generic lambda walked in the stream;
     /// `reach.rs`, WP-122).
     pub templated_stream: bool,
+    /// For an operand unit (`operands.rs`, WP-156), its parent's key
+    /// kind, which names it (`names::names`); `None` for every other
+    /// unit. An operand unit's `owner` is its parent's key, and its
+    /// `resolved` and `default_argument` are its parent's.
+    pub operands: Option<KeyKind>,
     /// Relaxed digest draft when `Relax` is on and at least one site fired
     /// (`relax.rs`, WP-187).
     pub relaxed: Option<crate::relax::RelaxedDraft>,
@@ -572,6 +577,54 @@ fn enclosing_entity(w: &Walk<'_>, d: DeclId) -> Option<DeclId> {
     None
 }
 
+/// The entity that is the digest unit holding the declaration `d`
+/// (digest §2.1; `Keys::unit_of`, and the unit of a written name, WP-156
+/// fix round 3 L2): `d`'s entity when it is a unit, else the innermost
+/// enclosing entity that is. A local entity's is `local::unit_of`'s; a
+/// template parameter's is its template's. `None` for the translation
+/// unit, a lifetime-extended temporary, and a declaration no unit holds.
+pub(crate) fn holding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
+    let ast = w.ast;
+    let mut x = w.entity(d);
+    for _ in 0..4096 {
+        let kind = ast.decls.get(x).kind();
+        match info(kind).role {
+            Role::Root => return None,
+            Role::InParent => {
+                // A template parameter: its template's unit holds it
+                // (Kiln gives it the template's context, which does
+                // not). Any other (a lifetime-extended temporary):
+                // no unit is said to hold it.
+                if !matches!(
+                    kind,
+                    DeclKind::TemplateTypeParm
+                        | DeclKind::NonTypeTemplateParm
+                        | DeclKind::TemplateTemplateParm
+                ) {
+                    return None;
+                }
+                crate::local::param_templates(w);
+                x = w.entity(crate::local::param_template(w, x)?);
+                continue;
+            }
+            Role::Entity(_) | Role::Content(_) => {
+                if unit_class(w, x).is_some() {
+                    return Some(x);
+                }
+            }
+            Role::Nothing | Role::Transparent | Role::Local | Role::Unsupported(_) => {}
+        }
+        if w.is_local(x)
+            && !w.is_local_extern(x)
+            && let Some(u) = crate::local::unit_of(w, x)
+        {
+            return Some(u);
+        }
+        x = w.entity(ast.decls.get(x).ctx()?);
+    }
+    None
+}
+
 /// `spec/digest-kinds.md` §9: which specialisations are units.
 fn spec_class(kind: SpecKind) -> Option<UnitClass> {
     match kind {
@@ -766,6 +819,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let read = if outside { canonical_decl(w, e) } else { w.representative(e) };
     let (hashed, emits, stream_templated, relaxed) = if content {
         let h = w.content_hash(e);
+        w.pending_operands = w.content_operands.get(&e).copied().flatten();
         (
             h,
             w.content_emits.get(&e).cloned().unwrap_or_default(),
@@ -777,6 +831,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let from = if outside { read } else { read_decl(w, e) };
         let saved = w.take_unit();
         w.unit.local.holder = Some(e);
+        crate::operands::begin(w, e, Some(from));
         let mut s = Stream::new();
         w.relax_begin(&s);
         w.decl_stream(&mut s, from, e);
@@ -788,10 +843,14 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let relaxed = w.relax_finish(&s);
         let emits = std::mem::take(&mut w.unit.emits);
         let stream_generic = w.unit.has_templated_stream;
+        // The unit's stream ends before its operand unit's begins (an
+        // armed stream module records one stream at a time, `trace.rs`).
+        let h = s.finish(UNIT_TAG);
+        // The operand unit, in the unit's state (`operands.rs`, S6).
+        w.pending_operands = crate::operands::finish(w);
         w.unit = saved;
         #[cfg(test)]
         tests::count_read(e);
-        let h = s.finish(UNIT_TAG);
         let templated = stream_generic
             || crate::own_spelling::templated_decl_chain(w, from)
             || crate::own_spelling::templated_decl_chain(w, e);
@@ -850,6 +909,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         denotes: None,
         emitted,
         templated_stream: stream_templated,
+        operands: None,
         relaxed,
         alternates: Vec::new(),
     })
@@ -1102,6 +1162,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         denotes: None,
         emitted: false,
         templated_stream: false,
+        operands: None,
         relaxed: None,
         alternates: Vec::new(),
     }
@@ -1264,9 +1325,10 @@ fn runs(written: &[Written]) -> Vec<Vec<usize>> {
     order.chunk_by(|&a, &b| written[a].key == written[b].key).map(<[usize]>::to_vec).collect()
 }
 
-/// A unit keyed under another unit's key (digest-kinds §11.1, §11.4).
+/// A unit keyed under another unit's key (digest-kinds §11.1, §11.4,
+/// §11.11).
 fn is_part(kind: KeyKind) -> bool {
-    matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument)
+    matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
 }
 
 fn collides(written: &[Written], run: &[usize]) -> bool {
@@ -1785,34 +1847,38 @@ mod tests {
             std: "c++26",
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
-            let options = crate::Options {
-                rules: &rules,
-                read_only: crate::ReadOnly::NO_FILE,
-                existing: &[],
-                existing_local: &[],
-                detail: crate::Detail::All,
-                names: true,
-                rule_use: false,
-                reach_net: false,
-            };
-            let t = std::time::Instant::now();
-            let o = crate::digest(&input, &options);
-            let took = t.elapsed();
-            let names: std::collections::BTreeMap<Digest, String> =
-                o.names.iter().cloned().collect();
-            let mut out = Vec::new();
-            for g in &o.digests.groups {
-                for u in g.units.iter().flatten() {
-                    let name = names.get(&u.key).cloned().unwrap_or_default();
-                    out.push((g.class, name, u.key, u.digest));
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let options = crate::Options {
+                    rules: &rules,
+                    read_only: crate::ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: crate::Detail::All,
+                    names: true,
+                    rule_use: false,
+                    reach_net: false,
+                };
+                let t = std::time::Instant::now();
+                let o = crate::digest(&input, &options);
+                let took = t.elapsed();
+                let names: std::collections::BTreeMap<Digest, String> =
+                    o.names.iter().cloned().collect();
+                let mut out = Vec::new();
+                for g in &o.digests.groups {
+                    for u in g.units.iter().flatten() {
+                        let name = names.get(&u.key).cloned().unwrap_or_default();
+                        out.push((g.class, name, u.key, u.digest));
+                    }
                 }
-            }
-            (out, took)
-        })
+                (out, took)
+            },
+        )
         .expect("the snippet parses")
     }
 
@@ -1908,43 +1974,75 @@ mod tests {
             std: "c++20",
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            let paths: Vec<Vec<u8>> =
-                p.sm.file_ids()
-                    .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
-                    .collect();
-            let (ast, sm) = (p.ast, p.sm);
-            let out = std::thread::scope(|s| {
-                std::thread::Builder::new()
-                    .stack_size(crate::STACK_SIZE)
-                    .spawn_scoped(s, || {
-                        let path = |f: slip_kiln::kiln::source::FileId| {
-                            paths.get(f.index()).cloned().unwrap_or_default()
-                        };
-                        let input = crate::Input { ast, sm, subject_path: &path };
-                        let options = crate::Options {
-                            rules: &rules,
-                            read_only: crate::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            detail: crate::Detail::All,
-                            names: true,
-                            rule_use: false,
-                            reach_net: false,
-                        };
-                        crate::digest(&input, &options)
-                    })
-                    .expect("spawn")
-                    .join()
-                    .expect("join")
-            });
-            (out, p.errors)
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let paths: Vec<Vec<u8>> =
+                    p.sm.file_ids()
+                        .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                        .collect();
+                let (ast, sm) = (p.ast, p.sm);
+                let out = std::thread::scope(|s| {
+                    std::thread::Builder::new()
+                        .stack_size(crate::STACK_SIZE)
+                        .spawn_scoped(s, || {
+                            let path = |f: slip_kiln::kiln::source::FileId| {
+                                paths.get(f.index()).cloned().unwrap_or_default()
+                            };
+                            let input = crate::Input { ast, sm, subject_path: &path };
+                            let options = crate::Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: crate::Detail::All,
+                                names: true,
+                                rule_use: false,
+                                reach_net: false,
+                            };
+                            crate::digest(&input, &options)
+                        })
+                        .expect("spawn")
+                        .join()
+                        .expect("join")
+                });
+                (out, p.errors)
+            },
+        )
         .expect("parse")
     }
 
     fn counter(out: &crate::Output, name: &str) -> u64 {
         out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+    }
+
+    // WP-156 fix round 5 (the coordinator's note on the fifth review):
+    // `digest.instantiated.unheld` fails closed in production, not only in
+    // the tests that read the counter. The lambda called in a class
+    // specialisation's bound is instantiated by Kiln and held by no unit
+    // (the fifth review's d21): `<order>` and its operand unit are
+    // indeterminate for `digest/instantiation-unheld`.
+    #[test]
+    fn an_unheld_instantiation_fails_closed() {
+        let (out, errors) = digest_src(
+            "namespace lib { struct X {}; constexpr int make(X *) { return 4; } }
+template <class T> constexpr int make(T) { return 4; }
+template <class T> struct CB { char a[([] { return make((T *)0); }())]; };
+CB<lib::X> cb;
+",
+        );
+        assert_eq!(errors, 0);
+        assert_eq!(counter(&out, "digest.instantiated.unheld"), 1);
+        let unheld: Vec<&str> = out
+            .causes
+            .iter()
+            .filter(|&&(_, c)| c == crate::walk::UNHELD)
+            .map(|&(k, _)| {
+                out.names.iter().find(|&&(nk, _)| nk == k).map_or("", |(_, s)| s.as_str())
+            })
+            .collect();
+        assert_eq!(unheld, ["<order>"], "{:?}", out.causes);
     }
 
     // WP-136 items 1–2 (`spec/digest.md` §2.1, §8, §10): kinds 1–5 produce
@@ -2173,83 +2271,90 @@ mod tests {
             std: "c++20",
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);
-            let mut ast: Ast = slip_kiln::kiln::snap::from_bytes(&bytes).expect("decode ast");
-            let x = ast
-                .decls
-                .ids()
-                .find(|&d| {
-                    ast.decls.get(d).kind() == DeclKind::Var
-                        && ast
-                            .decls
-                            .get(d)
-                            .name()
-                            .as_ident()
-                            .is_some_and(|s| ast.symbols().as_str(s) == "x")
-                })
-                .expect("var x");
-            ast.decls.set_flags(x, DeclFlags::INVALID);
-            ast.decls.set_subst_failed(x, SubstFailedKind::OtherTrapped);
-            assert_eq!(
-                super::invalid_cause(&ast, x),
-                Some(crate::Cause::Unaccounted("decl/trapped"))
-            );
-            assert!(!super::is_no_entity_failed_substitution(&ast, x));
-            assert_eq!(super::unmarked_invalid(&ast), 0);
-
-            let paths: Vec<Vec<u8>> =
-                p.sm.file_ids()
-                    .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
-                    .collect();
-            let sm = p.sm;
-            let out = std::thread::scope(|sc| {
-                std::thread::Builder::new()
-                    .stack_size(crate::STACK_SIZE)
-                    .spawn_scoped(sc, || {
-                        let path = |f: slip_kiln::kiln::source::FileId| {
-                            paths.get(f.index()).cloned().unwrap_or_default()
-                        };
-                        let input = crate::Input { ast: &ast, sm, subject_path: &path };
-                        let options = crate::Options {
-                            rules: &rules,
-                            read_only: crate::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            detail: crate::Detail::All,
-                            names: true,
-                            rule_use: false,
-                            reach_net: false,
-                        };
-                        crate::digest(&input, &options)
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);
+                let mut ast: Ast = slip_kiln::kiln::snap::from_bytes(&bytes).expect("decode ast");
+                // The AST's bytes carry no written-reference section (spec/ast.md
+                // §18.10.1); the parse's table goes with the decoded AST (WP-156).
+                ast.written_refs = p.ast.written_refs.clone();
+                let x = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Var
+                            && ast
+                                .decls
+                                .get(d)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|s| ast.symbols().as_str(s) == "x")
                     })
-                    .expect("spawn")
-                    .join()
-                    .expect("join")
-            });
-            assert_eq!(out.causes.len(), 1, "{:?}", out.causes);
-            assert_eq!(out.causes[0].1, crate::Cause::Unaccounted("decl/trapped"));
-            assert_eq!(counter(&out, "digest.invalid.unmarked"), 0);
+                    .expect("var x");
+                ast.decls.set_flags(x, DeclFlags::INVALID);
+                ast.decls.set_subst_failed(x, SubstFailedKind::OtherTrapped);
+                assert_eq!(
+                    super::invalid_cause(&ast, x),
+                    Some(crate::Cause::Unaccounted("decl/trapped"))
+                );
+                assert!(!super::is_no_entity_failed_substitution(&ast, x));
+                assert_eq!(super::unmarked_invalid(&ast), 0);
 
-            // Kind 4 (`ClassPartialAmbiguity`) on an incomplete record has no
-            // indeterminate cause.
-            let s_decl = ast
-                .decls
-                .ids()
-                .find(|&d| {
-                    ast.decls.get(d).kind() == DeclKind::CXXRecord
-                        && ast
-                            .decls
-                            .get(d)
-                            .name()
-                            .as_ident()
-                            .is_some_and(|sym| ast.symbols().as_str(sym) == "S")
-                })
-                .expect("struct S");
-            ast.decls.set_flags(s_decl, DeclFlags::INVALID);
-            ast.decls.set_subst_failed(s_decl, SubstFailedKind::ClassPartialAmbiguity);
-            assert_eq!(super::invalid_cause(&ast, s_decl), None);
-        })
+                let paths: Vec<Vec<u8>> =
+                    p.sm.file_ids()
+                        .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                        .collect();
+                let sm = p.sm;
+                let out = std::thread::scope(|sc| {
+                    std::thread::Builder::new()
+                        .stack_size(crate::STACK_SIZE)
+                        .spawn_scoped(sc, || {
+                            let path = |f: slip_kiln::kiln::source::FileId| {
+                                paths.get(f.index()).cloned().unwrap_or_default()
+                            };
+                            let input = crate::Input { ast: &ast, sm, subject_path: &path };
+                            let options = crate::Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: crate::Detail::All,
+                                names: true,
+                                rule_use: false,
+                                reach_net: false,
+                            };
+                            crate::digest(&input, &options)
+                        })
+                        .expect("spawn")
+                        .join()
+                        .expect("join")
+                });
+                assert_eq!(out.causes.len(), 1, "{:?}", out.causes);
+                assert_eq!(out.causes[0].1, crate::Cause::Unaccounted("decl/trapped"));
+                assert_eq!(counter(&out, "digest.invalid.unmarked"), 0);
+
+                // Kind 4 (`ClassPartialAmbiguity`) on an incomplete record has no
+                // indeterminate cause.
+                let s_decl = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::CXXRecord
+                            && ast
+                                .decls
+                                .get(d)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|sym| ast.symbols().as_str(sym) == "S")
+                    })
+                    .expect("struct S");
+                ast.decls.set_flags(s_decl, DeclFlags::INVALID);
+                ast.decls.set_subst_failed(s_decl, SubstFailedKind::ClassPartialAmbiguity);
+                assert_eq!(super::invalid_cause(&ast, s_decl), None);
+            },
+        )
         .expect("parse");
     }
 
@@ -2509,21 +2614,25 @@ mod tests {
             include: &[""],
             std: "c++20",
         };
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
-            let mut keys = crate::query::Keys::new(&input);
-            let failed = p
-                .ast
-                .decls
-                .subst_failed_decls()
-                .into_iter()
-                .find(|&(_, k)| k == SubstFailedKind::FunctionSignature)
-                .map(|(d, _)| d)
-                .expect("failed g<int>");
-            assert_eq!(keys.unit_of(failed), None);
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let mut keys = crate::query::Keys::new(&input);
+                let failed = p
+                    .ast
+                    .decls
+                    .subst_failed_decls()
+                    .into_iter()
+                    .find(|&(_, k)| k == SubstFailedKind::FunctionSignature)
+                    .map(|(d, _)| d)
+                    .expect("failed g<int>");
+                assert_eq!(keys.unit_of(failed), None);
+            },
+        )
         .expect("parse");
     }
 
@@ -2542,40 +2651,45 @@ mod tests {
                 std: "c++20",
             };
             let rules = RuleTable::empty();
-            slip_kiln::snippet::parse(&snippet, |p| {
-                assert_eq!(p.errors, 0, "{}", p.diagnostics);
-                let paths: Vec<Vec<u8>> =
-                    p.sm.file_ids()
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let paths: Vec<Vec<u8>> = p
+                        .sm
+                        .file_ids()
                         .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                         .collect();
-                let (ast, sm) = (p.ast, p.sm);
-                std::thread::scope(|s| {
-                    std::thread::Builder::new()
-                        .stack_size(crate::STACK_SIZE)
-                        .spawn_scoped(s, || {
-                            with_subst_failed_limit(limit, || {
-                                let path = |f: slip_kiln::kiln::source::FileId| {
-                                    paths.get(f.index()).cloned().unwrap_or_default()
-                                };
-                                let input = crate::Input { ast, sm, subject_path: &path };
-                                let options = crate::Options {
-                                    rules: &rules,
-                                    read_only: crate::ReadOnly::NO_FILE,
-                                    existing: &[],
-                                    existing_local: &[],
-                                    detail: crate::Detail::All,
-                                    names: true,
-                                    rule_use: false,
-                                    reach_net: false,
-                                };
-                                crate::digest(&input, &options)
+                    let (ast, sm) = (p.ast, p.sm);
+                    std::thread::scope(|s| {
+                        std::thread::Builder::new()
+                            .stack_size(crate::STACK_SIZE)
+                            .spawn_scoped(s, || {
+                                with_subst_failed_limit(limit, || {
+                                    let path = |f: slip_kiln::kiln::source::FileId| {
+                                        paths.get(f.index()).cloned().unwrap_or_default()
+                                    };
+                                    let input = crate::Input { ast, sm, subject_path: &path };
+                                    let options = crate::Options {
+                                        rules: &rules,
+                                        read_only: crate::ReadOnly::NO_FILE,
+                                        existing: &[],
+                                        existing_local: &[],
+                                        detail: crate::Detail::All,
+                                        names: true,
+                                        rule_use: false,
+                                        reach_net: false,
+                                    };
+                                    crate::digest(&input, &options)
+                                })
                             })
-                        })
-                        .expect("spawn")
-                        .join()
-                        .expect("join")
-                })
-            })
+                            .expect("spawn")
+                            .join()
+                            .expect("join")
+                    })
+                },
+            )
             .expect("parse")
         };
 

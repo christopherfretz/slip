@@ -6,6 +6,7 @@
 //! preconditions on its inputs are those of §4.2.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt;
 
 use slip_model::Digest;
@@ -13,6 +14,7 @@ use slip_model::declared::Declared;
 use slip_model::digests::{
     self, Alternate, Digests, Group, GroupClass, Unit, group_digest, tu_alt_digest, tu_digest,
 };
+use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, pattern_digest,
@@ -336,6 +338,10 @@ pub struct Comparison {
     pub only_post: u64,
     /// Exemptions that prevented a finding; ascending, no two equal.
     pub used: Vec<Digest>,
+    /// The `derived_changed` findings of step 3 that are an operand unit
+    /// on one side only whose parent is not on that side only (WP-156 fix
+    /// round 5): `verify.derived.operands_one_sided`.
+    pub operands_one_sided: u64,
     /// The keys of the notes `names_changed` (§4.4, WP-112): ascending,
     /// no two equal. [`compare_groups`] leaves it empty (it sees no names
     /// digest); the caller sets it from [`names_changed`]. Not a finding:
@@ -472,12 +478,18 @@ fn units_of(g: &Group) -> &[Unit] {
 /// One occurrence of a unit in the multiset of §3, with its group's id and
 /// whether that group's units are the same in both images (§6 `file`).
 #[derive(Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the unit's flag bits and its group's fact, read one at a time"
+)]
 struct Occ<'a> {
     key: Digest,
     digest: Digest,
     indeterminate: bool,
     /// The unit is marked "emitted unreferenced" (flag bit 1, WP-155).
     emitted: bool,
+    /// The unit is an operand unit (flag bit 2, WP-156 fix round 5).
+    operand: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -505,6 +517,7 @@ impl<'a> Multisets<'a> {
             digest: u.digest,
             indeterminate: u.is_indeterminate(),
             emitted: u.is_emitted(),
+            operand: u.is_operand(),
             class,
             file,
             differs,
@@ -1179,7 +1192,8 @@ pub fn compare_groups_full(
     }
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
-    let (only_pre, only_post) = compare_derived(
+    let parents = operand_parents(&before, &after, &derived);
+    let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
         &alt_keys,
@@ -1188,6 +1202,7 @@ pub fn compare_groups_full(
         &mut findings,
         &mut accepted,
         &mut relaxed_stats,
+        &parents,
     )?;
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
@@ -1201,6 +1216,7 @@ pub fn compare_groups_full(
         only_pre,
         only_post,
         used,
+        operands_one_sided,
         notes: Vec::new(),
         accepted,
         relaxed_stats,
@@ -1218,8 +1234,10 @@ fn compare_derived(
     findings: &mut Vec<Finding>,
     accepted: &mut Vec<Accepted>,
     relaxed_stats: &mut RelaxedStats,
-) -> Result<(u64, u64), CompareError> {
+    parents: &HashMap<Digest, (bool, bool)>,
+) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
+    let mut operands_one_sided = 0u64;
     for &(key, pk, qk) in derived {
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
@@ -1241,6 +1259,15 @@ fn compare_derived(
             }
             // Step 4 took the key: it is a difference, not a count.
             _ if step4.binary_search(&key).is_ok() => {}
+            // An operand unit on one side only (WP-156 fix round 5): a
+            // difference unless its parent is on that side only too.
+            (r_empty, _)
+                if pk.iter().chain(qk).any(|o| o.operand)
+                    && !removed_with_parent(parents, key, !r_empty) =>
+            {
+                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                operands_one_sided += 1;
+            }
             // Emitted unreferenced (WP-155): a finding, once per key.
             (false, true) if emitted(pk, &r) => {
                 findings.push(difference(FindingKind::DerivedOnlyPre, key, pk, qk));
@@ -1252,7 +1279,63 @@ fn compare_derived(
             (true, false) => only_post += 1,
         }
     }
-    Ok((only_pre, only_post))
+    Ok((only_pre, only_post, operands_one_sided))
+}
+
+/// Where the parent of each one-sided operand unit of `derived` is
+/// (§4 step 3, WP-156 fix round 5): the operand unit's key
+/// ([`Key::operands_of`] of its parent's) with whether the pre-image and
+/// the post-image have a unit of the parent among the groups given. A key
+/// absent from the map has no parent among them: its parent's units are
+/// in groups outside `G`, which both images have alike.
+fn operand_parents(
+    before: &Multisets<'_>,
+    after: &Multisets<'_>,
+    derived: &[(Digest, &[Occ<'_>], &[Occ<'_>])],
+) -> HashMap<Digest, (bool, bool)> {
+    let mut out: HashMap<Digest, (bool, bool)> = derived
+        .iter()
+        .filter(|(_, pk, qk)| {
+            (pk.is_empty() || qk.is_empty()) && pk.iter().chain(*qk).any(|o| o.operand)
+        })
+        .map(|&(key, _, _)| (key, (false, false)))
+        .collect();
+    if out.is_empty() {
+        return out;
+    }
+    for (image, m) in [(false, before), (true, after)] {
+        for o in m.declared.iter().chain(&m.derived) {
+            if let Some(at) = out.get_mut(&Key::operands_of(o.key).id()) {
+                if image {
+                    at.1 = true;
+                } else {
+                    at.0 = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the one-sided operand unit `key` (in the pre-image only when
+/// `pre_only`, else in the post-image only) goes with its parent: the
+/// parent has a unit, among the groups given, in that image and none in
+/// the other. A parent among none of them is in both images.
+fn removed_with_parent(
+    parents: &HashMap<Digest, (bool, bool)>,
+    key: Digest,
+    pre_only: bool,
+) -> bool {
+    match parents.get(&key) {
+        Some(&(pre, post)) => {
+            if pre_only {
+                pre && !post
+            } else {
+                post && !pre
+            }
+        }
+        None => false,
+    }
 }
 
 /// §4.4 (WP-112): the keys that have a names digest in both images and
@@ -1291,6 +1374,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         only_pre,
         only_post,
         used,
+        operands_one_sided: _,
         notes: _,
         accepted: _,
         relaxed_stats: _,

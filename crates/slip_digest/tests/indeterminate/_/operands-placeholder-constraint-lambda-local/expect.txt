@@ -1,0 +1,2 @@
+# WP-156 fix round 5 (WA-B): the specialisation's operand unit fails closed on both sides (`unsupported kiln/placeholder-constraint-spec-rows`).
+indeterminate fb<n::S>()::<operands>

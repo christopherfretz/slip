@@ -1,0 +1,15 @@
+# WP-156 fix round 1 (S1).
+exact derived
+removed lib::make(lib::X)
+derived-changed S1<lib::X>::m::<operands>
+derived-changed s2::<operands>
+derived-changed s3::<operands>
+derived-changed ss::<operands>
+derived-changed u1::<operands>
+derived-changed u2::<operands>
+derived-changed u3::<operands>
+derived-changed u5::<operands>
+derived-added make<lib::X>(lib::X)
+# WP-156 fix round 4 (ruling 1): the own rows (Kiln §18.9) of `make` in the default template arguments are site-9 entries of the alias template's and of the function template specialisation's operand units.
+derived-changed D::<operands>
+derived-changed fd<lib::X, Wr<int> *>(lib::X)::<operands>
