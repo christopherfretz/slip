@@ -142,7 +142,8 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
   unknown entry`), found before round 0.
 
   An entry that names nothing in any observer is an error of the run
-  (status 3, `slip: policy: <entry> names no entity`), found in round 0.
+  (status 3, `slip: policy: <entry> names no entity`), found in round 0. `<entry>` is the whole entry line as
+  written, trimmed (`stay legacy::does_not_exist()`), not the name alone.
 - Subcommands: `slip migrate survey` (round 0 alone), `slip migrate
   plan` (to the edit set and the report), `slip migrate apply`, `slip
   migrate verify`. `slip migrate` with none runs them in order and
@@ -859,6 +860,10 @@ per rejected site, and these lines are normative:
 - `state <state>`: the state of `spec/edits.md` §8.5;
 - `refuse(<reason>) <file>:<line>:<column> pin <e1>, <e2>, …` or
   `… pin none`, for each refused, `divergent` or `contested` site.
+
+`<file>` is the path relative to the root of the source tree (the
+directory the plan's files are under), with `/` separators, so that
+the lines are the same on every host.
 
 `<reason>` is §11.3's name. **The anchor** is the first token of the
 construct the reason names:
