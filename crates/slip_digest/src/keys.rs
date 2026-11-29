@@ -853,6 +853,69 @@ impl Walk<'_> {
         None
     }
 
+    /// The namespace view (`true`: mapped, `false`: unmapped) that entity
+    /// `d`'s key-parent chain uses for its enclosing namespaces, with any
+    /// probe-abort cause from deciding that view; `None` if the chain
+    /// reaches `Root`, `Builtin`, `CLinkage`, `Local`, or a cycle without
+    /// passing through a namespace-parented entity (`spec/digest.md` §3.4,
+    /// WP-209).
+    ///
+    /// Climbs the same key-parent links as [`Walk::compute_key_by_value`]
+    /// (specialisation / partial specialisation to its template;
+    /// `Scope::Unit` to the enclosing unit entity) until it reaches an
+    /// entity whose [`Walk::parent_scope`] is `Scope::Namespace(_)`: that
+    /// anchor entity is the one [`Walk::namespace_parent`] queries
+    /// [`Walk::entity_view`] on.
+    pub(crate) fn key_namespace_view(&mut self, d: DeclId) -> Option<(bool, Option<Cause>)> {
+        let ast = self.ast;
+        let mut cur = self.entity(d);
+        for _ in 0..CTX_LIMIT {
+            let r = self.representative(cur);
+            match ast.templ_link(r).get() {
+                Some((TemplLinkKind::Specialization, _))
+                    if let Some((_, si)) = ast.spec_info(r) =>
+                {
+                    let next = self.entity(si.template);
+                    if next == cur {
+                        return None;
+                    }
+                    cur = next;
+                    continue;
+                }
+                Some((TemplLinkKind::PartialSpecialization, _))
+                    if let Some((_, pi)) = ast.partial_spec_info(r) =>
+                {
+                    let next = self.entity(pi.template);
+                    if next == cur {
+                        return None;
+                    }
+                    cur = next;
+                    continue;
+                }
+                Some(_) | None => {}
+            }
+            match self.parent_scope(r) {
+                Scope::Namespace(_) => {
+                    let (view, cause) = self.entity_view_res(cur);
+                    let cause =
+                        cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
+                    return Some((view, cause));
+                }
+                Scope::Unit(p) => {
+                    let next = self.entity(p);
+                    if next == cur {
+                        return None;
+                    }
+                    cur = next;
+                }
+                Scope::Builtin | Scope::Local | Scope::CLinkage | Scope::Root | Scope::Bad(_) => {
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
     /// What `parent_in` keys entity `e` under, before any key is
     /// computed: the climb of the contexts around it.
     fn parent_scope(&self, e: DeclId) -> Scope {

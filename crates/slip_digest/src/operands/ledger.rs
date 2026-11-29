@@ -8,15 +8,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use slip_kiln::kiln::ast::decl::{DeclKind, VarPlaceholder};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, VarPlaceholder};
 use slip_kiln::kiln::ast::expr::ExprKind as K;
+use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
 use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
     WrittenRefId,
 };
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType};
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType, TemplateParamListId};
+use slip_kiln::kiln::source::{Loc, SourceManager};
 
 use crate::Cause;
 use crate::walk::Walk;
@@ -273,6 +274,10 @@ fn ctad_set(ast: &Ast) -> CtadSet {
 /// the template or declaration itself), with its pattern entry's role
 /// (the coordinator's ruling 1). Empty when the table is not recorded
 /// (L0 makes that a cause).
+///
+/// The names in a friend class template's own template-head are the
+/// friend's unit's ([`FriendHeads`], WP-126 fix round 3), whichever
+/// declaration Kiln makes hold them.
 pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     let ast = w.ast;
     let refs = &ast.written_refs;
@@ -281,6 +286,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         return Ledger { rows, ..Ledger::default() };
     }
     let ctad = ctad_set(ast);
+    let mut friends = FriendHeads::default();
     let mut units: HashMap<DeclId, Option<DeclId>> = HashMap::new();
     let mut unit_of = |w: &mut Walk<'_>, d: DeclId| {
         if let Some(&u) = units.get(&d) {
@@ -309,7 +315,10 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             continue;
         }
         for &d in holders {
-            let u = unit_of(w, d);
+            let u = match friends.friend_of(w.sm, ast, d, refs.name_lo(id)) {
+                Some(f) => unit_of(w, f),
+                None => unit_of(w, d),
+            };
             rows.push(row(u, Some(d)));
         }
     }
@@ -362,6 +371,123 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         }
     }
     Ledger { rows, ranges, gaps }
+}
+
+/// The friends whose own template-head's names are their unit's (WP-126
+/// fix round 3, MF1). Kiln gives a name in a template-head to the
+/// templated declaration (Kiln `spec/ast.md` §18.3), and a friend's
+/// other names to the class granting friendship, so the names of one
+/// friend class template's head have two holders depending on how it is
+/// written:
+///
+/// - `template <class U> requires C<U> friend class X;` (unqualified,
+///   `FriendFormAnswer::None`) redeclares `N::X` inside the class: the
+///   redeclaration (and its pattern) holds every name of the friend
+///   declaration, which would make them `N::X`'s, whose stream never
+///   walks that head;
+/// - `template <class U> requires C<U> friend class N::X;` (a row of
+///   kind `Class`, resolved) declares nothing: the class holds them.
+///
+/// Both are the friend's: its unit writes that head
+/// (`own_spelling::write_friend_heads_key`, the redeclaration's own head
+/// on the `None` path, which Kiln has checked against the target's) and
+/// meets its names there (`Walk::head_claims`). A friend of a member
+/// template of a class (`friend struct In;`, `friend struct O::In;`) is
+/// left to its class: Kiln keeps no head of the unqualified form (its
+/// K4) and the class holds the names of both forms.
+#[derive(Debug, Default)]
+struct FriendHeads {
+    /// A holder that is a friend's own class template redeclaration, or
+    /// its pattern: the friend.
+    redecl: HashMap<DeclId, Option<DeclId>>,
+    /// A class: the heads of its resolved friend class templates of
+    /// namespace scope written with a row (the first head's `template`
+    /// through the befriended name, in file locations: [`file_span`]),
+    /// and the friend.
+    spans: HashMap<DeclId, Vec<(Loc, Loc, DeclId)>>,
+}
+
+impl FriendHeads {
+    /// The friend whose unit takes an entry at `lo` held by `d`, if any:
+    /// the one friend whose head's span holds `lo`'s file location. One
+    /// macro invocation that writes two such friends gives them one span:
+    /// an entry there stays with `d` (written where no stream meets it,
+    /// never met by the wrong friend's stream: a mark is a location and an
+    /// entity).
+    fn friend_of(&mut self, sm: &SourceManager, ast: &Ast, d: DeclId, lo: Loc) -> Option<DeclId> {
+        if let Some(f) = *self.redecl.entry(d).or_insert_with(|| redeclaring_friend(ast, d)) {
+            return Some(f);
+        }
+        ast.decls.record(d)?;
+        let spans = self.spans.entry(d).or_insert_with(|| friend_head_spans(sm, ast, d));
+        if spans.is_empty() {
+            return None;
+        }
+        let at = sm.expansion_loc(lo);
+        if at == Loc::INVALID {
+            return None;
+        }
+        let mut found = spans.iter().filter(|&&(a, b, _)| a <= at && at <= b);
+        match (found.next(), found.next()) {
+            (Some(&(_, _, f)), None) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+/// [`FriendHeads`]: the `Friend` whose target is `d` (a class template,
+/// or its pattern), declared by it in a class that is not its semantic
+/// context, with no written form beyond the target
+/// (`FriendFormAnswer::None`).
+fn redeclaring_friend(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let t = if ast.decls.get(d).kind() == DeclKind::ClassTemplate {
+        d
+    } else {
+        ast.described_template(d).filter(|&t| ast.decls.get(t).kind() == DeclKind::ClassTemplate)?
+    };
+    let r = ast.decls.lexical_ctx(t)?;
+    ast.decls.record(r)?;
+    if ast.decls.get(t).ctx() == Some(r) {
+        return None;
+    }
+    ast.members(r).find(|&m| {
+        ast.decls.get(m).kind() == DeclKind::Friend
+            && ast.decls.friend_target(m) == FriendTarget::Decl(t)
+            && matches!(ast.friend_form(m), FriendFormAnswer::None)
+    })
+}
+
+/// [`FriendHeads`]: the friends of class `r` written with a row of kind
+/// `Class`, resolved (not `DEPENDENT`), with a head of their own, whose
+/// target is a class template whose semantic context is no class; each
+/// with its span, from its first head's `template` through its name.
+fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<(Loc, Loc, DeclId)> {
+    let mut out = Vec::new();
+    for m in ast.members(r) {
+        if ast.decls.get(m).kind() != DeclKind::Friend {
+            continue;
+        }
+        let FriendTarget::Decl(t) = ast.decls.friend_target(m) else { continue };
+        if ast.decls.get(t).kind() != DeclKind::ClassTemplate
+            || ast.decls.get(t).ctx().is_some_and(|c| ast.decls.record(c).is_some())
+        {
+            continue;
+        }
+        let FriendFormAnswer::Row(v) = ast.friend_form(m) else { continue };
+        let form = v.form();
+        if form.kind != FriendFormKind::Class || form.flags.contains(FriendFormFlags::DEPENDENT) {
+            continue;
+        }
+        let Some(first) = ast.lists.iter::<TemplateParamListId>(form.heads).next() else {
+            continue;
+        };
+        let lo = sm.expansion_loc(ast.templates.param_list(first).template_loc);
+        let hi = sm.expansion_span(form.name_loc).hi;
+        if lo != Loc::INVALID && hi != Loc::INVALID {
+            out.push((lo, hi, m));
+        }
+    }
+    out
 }
 
 /// L4's ranges T2, T4 and T5 ([`super::Triggers`]) per holder, over every

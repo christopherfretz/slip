@@ -1,0 +1,3 @@
+changed Outer::Inner
+added Outer::Inner::<friend Bq<8>::Y>
+removed Outer::Inner::<friend Bq<8>::Y>
