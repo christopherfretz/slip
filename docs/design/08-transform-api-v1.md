@@ -4089,6 +4089,12 @@ before it (WP-187 to WP-190). Each wave-2 package's operations are a
 block of 32 from 256, in this order (API-T2 256 to 287, … API-Q5 480
 to 511), fixed by the block.
 
+The coordinator's rulings on the cut (2026-11-28):
+- The proposed feature macros are accepted: `__slip_lib_meta_statements` (T2), `__slip_lib_meta_entities` and `__slip_lib_meta_constructions` (Q1), `__slip_lib_meta_categories` (C1) and `__slip_lib_meta_functions` (Q5). Each package adds its own macro to §14's list.
+- C1's counter is `api.c1.raw_code`. The run output's label stays `raw-code`, as above.
+- Handle tags 7–15 and operations 85–255 are left for wave 1. Fact kinds and `Reason` values follow the blocks the WPs name.
+- **WP-204 (API-F1) is held.** A transform run has no `MigrateRule`, and section 40's payload needs one. The facts' layout for a transform (where the folded output goes, and per-file blobs against facts keyed by entity or run) is ruled first; SHRD 45 and EDTS 4 are reserved for it.
+
 **Released and held** (the coordinator's ruling on review 4). Wave 1
 is cut when this document merges: **API-T1, API-C2, API-E5**; **API-V1** when KS5 has
 been sent (it has a STOP for the non-manifest mode); **API-D1a** (with
