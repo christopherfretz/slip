@@ -23,6 +23,7 @@ pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{frame_digest, payload_digest, relaxed_digest};
 use slip_model::wire::Encoder;
 
+use crate::relax_str::{MarkableEdit, RelaxSide};
 use crate::stream::Stream;
 use crate::walk::Walk;
 
@@ -331,14 +332,21 @@ pub enum SiteDecision {
 /// Site predicate callback signature.
 pub type SitePredicate<'a> = &'a dyn Fn(&Candidate<'_>) -> SiteDecision;
 
-/// Configuration for a relaxed walk (`m4-trusted-base-gaps.md` §1.1).
+/// Configuration for a relaxed walk (`m4-trusted-base-gaps.md` §1.1, §4.2).
 ///
-/// Production code constructs this via [`Relax::production`], whose site
-/// predicate is `false` for every node (no site kind switched on in WP-187).
-/// Tests drive the splice via [`Relax::with_predicate`].
+/// Production code constructs this via [`Relax::for_strings`] (WP-188 G-str
+/// with markable edits from an `OVLY` v2 overlay) or [`Relax::production`]
+/// (empty edits, admitting no sites). Tests drive the splice via
+/// [`Relax::with_predicate`].
 #[derive(Clone, Copy)]
 pub struct Relax<'a> {
     pub tables: RelaxTables<'a>,
+    /// Which image this walk is digesting (`Pre` reads `pre_lo..pre_hi`,
+    /// `Post` reads `post_lo..post_hi`).
+    pub side: RelaxSide,
+    /// Markable edits for G-str (`m4-trusted-base-gaps.md` §4.2); empty when
+    /// no namespace rule or no `OVLY` v2 markable span is present.
+    pub edits: &'a [MarkableEdit],
     predicate: Option<SitePredicate<'a>>,
 }
 
@@ -346,27 +354,48 @@ impl std::fmt::Debug for Relax<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Relax")
             .field("tables", &self.tables)
+            .field("side", &self.side)
+            .field("edits_len", &self.edits.len())
             .field("predicate", &self.predicate.is_some())
             .finish()
     }
 }
 
 impl<'a> Relax<'a> {
-    /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
-    /// production `slip verify` (`docs/wp/WP-187.md`).
-    ///
-    /// `false` in WP-187 so production verify jobs do not pay for `written` /
-    /// `pp_record` parsing, `RelaxTables` construction, or `digest_relaxed`
-    /// while no site kind is enabled (and cannot emit spurious
-    /// `digest.relax.no_tables` counters).
-    pub const fn any_site_enabled() -> bool {
+    /// Whether set sites (G-pat / G-dep) are switched on in production
+    /// `slip verify` (`false` until WP-189 / WP-190).
+    pub const fn set_sites_enabled() -> bool {
         false
     }
 
-    /// Production configuration: checks recording tables, but no site kind is
-    /// switched on (every candidate gets byte `0`).
+    /// Whether string sites (G-str) are switched on in production `slip verify`
+    /// (`true` in WP-188, active only for `OVLY` v2 overlays with markable
+    /// edits under a namespace rule).
+    pub const fn string_sites_enabled() -> bool {
+        true
+    }
+
+    /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
+    /// production `slip verify`.
+    pub const fn any_site_enabled() -> bool {
+        Self::set_sites_enabled() || Self::string_sites_enabled()
+    }
+
+    /// Production configuration with no markable edits: checks recording
+    /// tables, admits no string sites (and no set sites until WP-189).
     pub const fn production(tables: RelaxTables<'a>) -> Relax<'a> {
-        Relax { tables, predicate: None }
+        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: None }
+    }
+
+    /// Production configuration for G-str (`m4-trusted-base-gaps.md` §4.2,
+    /// WP-188): admits string sites whose edited tokens align with `edits` on
+    /// `side`.
+    pub const fn for_strings(
+        tables: RelaxTables<'a>,
+        side: RelaxSide,
+        edits: &'a [MarkableEdit],
+    ) -> Relax<'a> {
+        Relax { tables, side, edits, predicate: None }
     }
 
     /// Test-only configuration that drives the relaxed-pair splice via
@@ -377,7 +406,7 @@ impl<'a> Relax<'a> {
     /// incremented).
     #[doc(hidden)]
     pub fn with_predicate(tables: RelaxTables<'a>, predicate: SitePredicate<'a>) -> Relax<'a> {
-        Relax { tables, predicate: Some(predicate) }
+        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: Some(predicate) }
     }
 }
 
@@ -629,21 +658,44 @@ impl Walk<'_> {
             }
             return SiteDecision::NotSite;
         }
-        let Some(pred) = state.config.predicate else {
-            // Production WP-187: site predicate is false for every node.
+        let pred = state.config.predicate;
+        let pp_record = state.config.tables.pp_record;
+        let side = state.config.side;
+        let edits = state.config.edits;
+        let decision = if let Some(pred) = pred {
+            let cand = Candidate {
+                kind,
+                expr,
+                decayed,
+                strict_payload,
+                encoded_refs,
+                ast: self.ast,
+                sm: self.sm,
+                pp_record,
+            };
+            pred(&cand)
+        } else if kind.is_string() && !edits.is_empty() {
+            let Some(pp) = pp_record else {
+                return SiteDecision::NotSite;
+            };
+            let elem_ty = self.string_elem_type_digest(expr);
+            crate::relax_str::eval_string_site(
+                self.ast,
+                self.sm,
+                pp,
+                self.subject_path,
+                expr,
+                decayed,
+                elem_ty,
+                side,
+                edits,
+            )
+        } else {
+            SiteDecision::NotSite
+        };
+        let Some(state) = &mut self.relax else {
             return SiteDecision::NotSite;
         };
-        let cand = Candidate {
-            kind,
-            expr,
-            decayed,
-            strict_payload,
-            encoded_refs,
-            ast: self.ast,
-            sm: self.sm,
-            pp_record: state.config.tables.pp_record,
-        };
-        let decision = pred(&cand);
         match decision {
             SiteDecision::NotSite => SiteDecision::NotSite,
             SiteDecision::Set(data) if kind.is_set() => {

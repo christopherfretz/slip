@@ -474,6 +474,7 @@ fn s8_usage_text() {
         "slip units --plan",
         "--post-image",
         "--strict-names",
+        "--strict-strings",
         "--declared <file>",
         "--match <substring>",
         "slip --version",
@@ -536,6 +537,7 @@ fn s8_7_verify_options() {
         "--report",
         "r.json",
         "--strict-names",
+        "--strict-strings",
         "--store=s",
         "-j3",
         "--only",
@@ -561,6 +563,7 @@ fn s8_7_verify_options() {
             locate: 0,
             report: Some("r.json".into()),
             strict_names: true,
+            strict_strings: true,
             run: RunArgs {
                 store: "s".into(),
                 jobs: Some(3),
@@ -587,6 +590,7 @@ fn s8_7_verify_options() {
             locate: DEFAULT_LOCATE,
             report: None,
             strict_names: false,
+            strict_strings: false,
             run: default_run(),
         }
     );
@@ -616,6 +620,17 @@ fn s8_7_verify_usage_errors() {
             .contains("more than once")
     );
     assert!(usage_error(&["units", "--plan", "p", "--strict-names"]).contains("unknown option"));
+    // `--strict-strings` takes no value, is `verify`'s alone, and is given once.
+    assert_eq!(
+        usage_error(&["verify", "--plan", "p", "--strict-strings=1"]),
+        "`--strict-strings` takes no value"
+    );
+    assert!(verify_args(&["verify", "--strict-strings", "--plan", "p"]).strict_strings);
+    assert!(
+        usage_error(&["verify", "--plan", "p", "--strict-strings", "--strict-strings"])
+            .contains("more than once")
+    );
+    assert!(usage_error(&["units", "--plan", "p", "--strict-strings"]).contains("unknown option"));
     for twice in ["--round", "--declared", "--findings", "--locate", "--report", "--plan"] {
         let line = usage_error(&["verify", "--plan", "p", twice, "1", twice, "1"]);
         assert!(line.contains("more than once"), "{twice}: {line}");

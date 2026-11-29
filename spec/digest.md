@@ -2173,12 +2173,54 @@ The names digest is never part of a unit's digest, a group's or `tu`:
 no unit digest changes by it. Its mutations and the cases that pin each
 decision are in `spec/landed/verify/WP-112.md`.
 
-**Stringised literal candidate (`Relax`).** Under `Relax` (§8.1), every
-`StringLiteral` written into a unit's own stream is an `(L)` candidate spanning
-its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte `0`
-keeps the strict payload; byte `2` replaces it with marked content carrying the
-literal's `StringKind`, element type without array bound, part count, and
-length-prefixed unmarked stretches (`uv 0`) and marked runs (`uv 1`).
+**Stringised literal candidate (`Relax`, G-str; WP-188).** Under `Relax` (§8.1),
+every `StringLiteral` written into a unit's own stream is an `(L)` candidate
+spanning its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte
+`0` keeps the strict payload; byte `2` replaces it with marked content carrying
+the literal's `StringKind` tag, element type digest (without array bound, read
+from `type_memo` with no side effect on the strict walk), part count, and in
+order `uv 0, uv len, bytes` for each maximal unmarked stretch and
+`uv 1, uv len, payload` for each marked run (`marks` records the claim ids in
+order).
+
+A **markable edit** (WP-188: claim kind 1 only; kinds 2 and 3 come with WP-190)
+is a span of an `OVLY` version 2 overlay (`edits.md` §7.1) with a non-empty pre
+range (`pre_lo < pre_hi`) whose post range `[post_lo, post_hi)` is **exact**ly
+the range of one spelled obligation `(file, lo, hi, key)` and no second
+obligation at that range; its marker payload is `uv 1, key`. `Relax.edits` is
+empty without a namespace rule, for a version 1 overlay, or in the tree form;
+the pre-image walk reads `[pre_lo, pre_hi)` and the post-image walk reads
+`[post_lo, post_hi)`.
+
+A `StringLiteral` candidate is admitted as a **string site** (byte `2`) iff all
+five conditions hold (any failure keeps byte `0`, strict):
+
+1. **Decayed.** Operand, through parentheses only, of an `ArrayToPointerDecay`
+   written in the same stream (`decayed && by_value == 0`). A literal whose
+   array bound or object is read (`sizeof`, array initialisation, reference to
+   array, `constexpr` pointer) is strict.
+2. **Stringise origin.** Ordinary `StringKind`; `pp.origin(sm, loc)` is
+   `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`;
+   `pp.made(sm, loc)` has `arg` and neither `va_opt` nor `invalid`; `e` is not
+   `REGROUPED`.
+3. **One token (KG1 interim).** `ast.exprs.end_loc(expr)` is absent or equal to
+   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, loc)`
+   succeeds as an ordinary string with no ud-suffix whose bytes equal the AST
+   `StringLiteral`'s bytes. Adjacent concatenation (`"x" #e`, `#e ""`) fails
+   here.
+4. **Alignment (KG5 interim).** With `t_1 … t_n` the tokens of `args(e)[arg]`
+   (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location
+   (measured by `kiln_lex::token_end` with a fresh interner, none beginning with
+   `' '`), the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
+   `s_j` empty or one ASCII space.
+5. **Edited tokens and run boundaries.** Each `t_j` spelled in a real,
+   un-recoded file (`!is_written_in_scratch_space`, `load_report.is_clean()`)
+   matching a markable edit `m` whose range for this image contains `t_j`
+   completely is edited by `m`; a partly covered token fails closed. Each
+   maximal monotonic run of consecutive tokens edited by one `m` must begin at
+   `m`'s `lo` and end at `m`'s `hi` (else the literal is strict). At least one
+   marked run is required. Between two unmarked tokens `s_j` is written; `s_j`
+   beside a marked run is not written.
 
 ## 10. Indeterminate units
 

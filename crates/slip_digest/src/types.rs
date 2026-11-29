@@ -293,6 +293,29 @@ impl Walk<'_> {
         })
     }
 
+    /// Read-only lookup of a `StringLiteral`'s element type digest (without its
+    /// array bound; `m4-trusted-base-gaps.md` §4.2, WP-188).
+    ///
+    /// Called immediately after `write_type(s, n.ty)` has already memoised
+    /// `ConstantArray { elem, .. }` and `elem`, so reading `self.type_memo`
+    /// mutates nothing (no `digest.bytes` bump, no memo change, no worklist
+    /// side effect).
+    pub(crate) fn string_elem_type_digest(&self, expr: ExprId) -> Option<Digest> {
+        let ty = self.ast.exprs.get(expr).ty();
+        let c = self.ast.types.canonical(ty);
+        let TypeView::ConstantArray(slip_kiln::kiln::ast::types::ConstArray {
+            elem,
+            size: _,
+            size_expr: None,
+        }) = self.ast.types.view(c.ty())
+        else {
+            return None;
+        };
+        let elem_c = self.ast.types.canonical(elem);
+        let tr = self.type_memo.get(&elem_c.to_raw())?;
+        tr.cause.is_none().then_some(tr.digest)
+    }
+
     /// The stream of canonical type `c`: `Quals`, then `enum TypeView`.
     fn type_stream(&mut self, s: &mut Stream, c: QualType, no_exc: bool) {
         debug_assert!(

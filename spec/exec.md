@@ -1638,6 +1638,10 @@ observers of a plan, and prints the run's report (`spec/verify.md` §7).
 - `--findings`, `--locate`: `limit` and `locate` of `spec/verify.md` §5.
 - `--report <file>`: the JSON report is written there (to a file beside
   it, then renamed).
+- `--strict-names`: name-derived string notes (`names_changed`) become findings
+  (`spec/verify.md` §7.1).
+- `--strict-strings`: stringised macro-argument notes (`strings_changed`)
+  become findings (`spec/verify.md` §7.1, WP-188).
 - The other options are those of `parse`, with the same meaning.
 
 In this order: the store is opened exclusively and the signal handling

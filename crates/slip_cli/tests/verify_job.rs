@@ -4982,17 +4982,29 @@ fn wp187_step4_parse_options_and_production_invariance() {
     };
     let cls_decl = Declared::new(vec![cls_rule], vec![], vec![], vec![]).unwrap();
 
-    // Production WP-187 (`Relax::any_site_enabled() == false`): all off (SF5 / S2).
-    assert!(!slip_digest::Relax::any_site_enabled());
+    // WP-188: G-str is on (`string_sites_enabled() == true`), G-pat/G-dep stay
+    // off (`set_sites_enabled() == false`). With no site kind enabled
+    // (`sites_enabled == false`, e.g. tree form), `job_parse_options_for` leaves
+    // `written` and `pp_record` off (SF5 / S2, kills B6).
+    assert!(slip_digest::Relax::string_sites_enabled());
+    assert!(!slip_digest::Relax::set_sites_enabled());
+    assert!(slip_digest::Relax::any_site_enabled());
     for decl in [&empty, &ns_decl, &cls_decl] {
-        assert!(!slip_cli::verify_job::relaxed_active(decl), "relaxed_active must be off (B6)");
-        let p = slip_cli::verify_job::job_parse_options(decl, slip_kiln::ParseOptions::default());
-        assert!(!p.written && !p.pp_record, "job_parse_options leaves recording off (B6)");
-        let s4 = slip_cli::verify_job::step4_parse_options(decl);
         assert!(
-            !s4.written && !s4.pp_record,
-            "production with no site kind on leaves recording off"
+            !slip_cli::verify_job::relaxed_active_for(decl, false),
+            "relaxed_active_for(false) must be off (B6)"
         );
+        let p = slip_cli::verify_job::job_parse_options_for(
+            decl,
+            slip_kiln::ParseOptions::default(),
+            false,
+        );
+        assert!(
+            !p.written && !p.pp_record,
+            "job_parse_options_for(false) leaves recording off (B6)"
+        );
+        let s4 = slip_cli::verify_job::step4_parse_options_for(decl, false);
+        assert!(!s4.written && !s4.pp_record, "with no site kind on, step4 leaves recording off");
     }
 
     // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.

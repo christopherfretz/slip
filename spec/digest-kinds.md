@@ -3805,7 +3805,7 @@ Rules the rows refer to:
 | `CharacterLiteral.aux` | flag | in | enum CharKind |  |
 | `CharacterLiteral.a` | value | in | uv | the code unit's value |
 | `StringLiteral.aux` | flag | in | enum StringKind |  |
-| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9) |
+| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9; G-str WP-188) |
 | `CXXBoolLiteralExpr.a` | value | in | bool |  |
 | `ImaginaryLiteral.a` | child | in | child |  |
 | `DeclRefExpr.bits-names-closure-copy` | flag | in | bit | bit 4 |
