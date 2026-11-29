@@ -1,0 +1,2 @@
+            if let Some(_tmpl) = None::<DeclId> {
+            } else if ast.template_info(op).is_some() {

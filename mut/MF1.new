@@ -1,0 +1,4 @@
+        if self.check_kiln_rows {
+            debug_assert!(
+                row.is_some(),
+                "walked {kind:?} at {op_loc:?} naming {ast_callee:?} (spec={:?}) has no matching Kiln Role::Operator row",

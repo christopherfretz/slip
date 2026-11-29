@@ -1,0 +1,10 @@
+    let mut zz_last = None;
+    for (id, e) in table.iter() {
+        let ent = if e.flags & REF_BUILTIN != 0 { zz_last } else { e.entity };
+        let Some(referent) = ent else { continue };
+        zz_last = Some(referent);
+        if !seen.insert((e.role, span_key(e.range), referent)) {
+            continue;
+        }
+        let (first, global) = first_of(table, id.index(), e);
+        let using_shadow = using_shadow_of(ast, e.found);

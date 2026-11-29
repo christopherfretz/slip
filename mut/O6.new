@@ -1,0 +1,4 @@
+            } else if r.entity.is_none() || !self.seen_decls.contains(&r.spec) {
+                // `REF_UNRESOLVED` on an ill-formed specialization.
+                continue;
+            }

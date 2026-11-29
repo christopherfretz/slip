@@ -1,0 +1,194 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 16.06s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-191b/debug/deps/slip_kiln-0dca93ffdd435832)
+
+running 40 tests
+test parse::tests::s8_4_inputs_a_file_changed_during_the_parse_is_err ... ok
+test check::tests::s6_1_front_end_line ... ok
+test parse::tests::s8_4_inputs_unreadable_consulted_path_is_err ... ok
+test parse::tests::s8_4_directory_that_is_a_regular_file_is_refused ... ok
+test session::tests::embed_scan ... ok
+test session::tests::embed_scan_cost ... ignored, a measure: --ignored --nocapture
+test snippet::tests::joins ... ok
+test snippet::tests::normalised_paths ... ok
+test parse::tests::s8_4_inputs_consulted_embed_mutated_before_collect_fails_closed ... ok
+test parse::tests::s8_4_inputs_buffer_mutated_before_collect_records_parsed_bytes ... ok
+test parse::tests::s8_4_response_file_in_argv_is_not_expanded ... ok
+test session::tests::wp173_session_static_init_facts_is_off_and_flag_refused ... ok
+test snippet::tests::wp038_default_extra_is_parse ... ok
+test snippet::tests::wp038_errors_of_target_and_combination ... ok
+test session::tests::files_are_each_buffer_read_once ... ok
+test snippet::tests::wp038_fields_set_by_hand ... ok
+test parse::tests::s8_4_inputs_overlaid_files_mutated_before_collect_record_overlaid_bytes ... ok
+test snippet::tests::wp038_refused_arguments ... ok
+test snippet::tests::wp038_accepted_arguments ... ok
+test snippet::tests::wp038_flag_families ... ok
+test snippet::tests::wp173_snippet_static_init_facts_is_off_and_flag_refused ... ok
+test tests::links_kiln ... ok
+test parse::tests::wp173_old_module_image_version_is_refused ... ok
+test written::tests::wp067_equal_dependent_entries_are_one ... ok
+test written::tests::wp067_equal_entries_are_one_reference ... ok
+test written::tests::wp067_first_walks_the_chain ... ok
+test written::tests::wp163_operator_and_ud_suffix_are_left_out ... ok
+test written::tests::wp191_ref_builtin_excluded_and_unplaceable_fails_closed ... ok
+test snippet::tests::wp038_targets ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+test written_ops::tests::unexpected_operator_paths_emit_unknown_nb ... ok
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... ok
+test written_ops::tests::wp191_unknown_flag_bits_are_unplaceable_m2 ... ok
+test written_ops::tests::wp191_forced_km1_disagreement_fails_closed ... ok
+test written_ops::tests::wp191_unplaceable_and_flag_disagreement_fail_closed ... ok
+test written_ops::tests::wp191_unqueued_spec_fails_closed_sf4 ... FAILED
+test snippet::tests::wp038_threads ... ok
+test snippet::tests::wp038_same_diagnostics_as_kiln ... ok
+test snippet::tests::wp038_err_exactly_when_kiln_stops ... ok
+test snippet::tests::stack_guard ... ok
+
+failures:
+
+---- written_ops::tests::wp191_unqueued_spec_fails_closed_sf4 stdout ----
+
+thread 'kiln-front-end' (65957) panicked at crates/slip_kiln/src/written_ops.rs:3328:13:
+assertion `left == right` failed: unqueued SpecRef row must be emitted fail-closed, got: []
+  left: 0
+ right: 1
+
+thread 'written_ops::tests::wp191_unqueued_spec_fails_closed_sf4' (65935) panicked at crates/slip_kiln/src/written_ops.rs:2878:76:
+called `Result::unwrap()` on an `Err` value: "the front end panicked: assertion `left == right` failed: unqueued SpecRef row must be emitted fail-closed, got: []\n  left: 0\n right: 1"
+
+
+failures:
+    written_ops::tests::wp191_unqueued_spec_fails_closed_sf4
+
+test result: FAILED. 38 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.94s
+
+error: test failed, to rerun pass `-p slip_kiln --lib`
+     Running tests/written.rs (/build/slip-helper/target-rev-191b/debug/deps/written-b15e4aa4569eedb5)
+
+running 53 tests
+test recorded_friend_elaborated_reference ... ok
+test recorded_concept_in_a_type_constraint ... ok
+test recorded_init_capture_declared_name ... ok
+test recorded_using_declaration_directive_and_alias_names ... ok
+test recorded_designator ... ok
+test recorded_offsetof_member_designator ... ok
+test recorded_specialisation_target_as_a_reference ... ok
+test s10_2_macro_argument_substituted_twice_is_two_references ... ok
+test s5_5_origin ... ok
+test s5_5_origin_of_a_partial_specialisation_is_its_template ... ok
+test s5_5_origin_of_a_pattern_is_its_template ... ok
+test s9_3_a_later_construct_keeps_a_declarations_row ... ok
+test s9_3_decl_names_written_with_a_ucn_or_a_splice ... ok
+test s9_3_call_through_a_using_declaration ... ok
+test s9_3_decl_names ... ok
+test s9_3_default_initialiser_and_argument_are_one_reference ... ok
+test s9_3_elaborated_type_and_attribute_expression_are_references ... ok
+test s9_3_destructor_names ... ok
+test s9_3_explicit_instantiation_of_function_and_variable_has_its_row ... ok
+test s9_3_found_template_is_not_via_using ... ok
+test s5_5_origin_does_not_follow_a_friend_that_does_not_define ... ok
+test s9_3_friend_is_its_function_once ... ok
+test s8_4_written_off_records_nothing_and_changes_no_shard ... ok
+test s9_3_global_and_first ... ok
+test s9_3_member_specialisation_and_dependent_using ... ok
+test s9_3_overloaded_call_is_the_overload_selected ... ok
+test s9_3_inheriting_constructor_named_as_written ... ok
+test s9_3_role_base_specifier ... ok
+test s9_3_qualified_member_access ... ok
+test s9_3_role_concept_name ... ok
+test s9_3_role_member_name ... ok
+test s9_3_role_member_initialiser ... ok
+test s9_3_role_expression_name ... ok
+test s9_3_role_qualifier_component ... ok
+test s9_3_role_template_name ... ok
+test s9_3_row_of_every_row ... ok
+test s9_3_two_explicit_instantiations_of_one_specialisation_are_two_rows ... ok
+test s9_3_stage_3_roles_are_recorded ... ok
+test s9_3_role_type_name ... ok
+test s9_3_via_using_through_using_enum ... ok
+test s9_4_dependent_names_are_not_references ... ok
+test s8_4_command_already_carrying_the_words ... ok
+test unreachable_dependent_name_per_specialisation ... ok
+test unreachable_name_in_a_string_attribute_argument ... ok
+test unreachable_overloaded_operator_used_as_an_operator ... ok
+test wp160_label_recording ... ok
+test wp163_default_template_argument_rows_are_left_out ... ok
+test wp191_decision5_dependent_paren_list_init_no_extent ... ok
+test wp160_attribute_arguments_probe ... ok
+test wp191_ref_role_label_local_scope ... ok
+test wp191_explicit_inst_qualifiers_in_order ... ok
+test s8_4_written_changes_nothing_the_digest_reads ... ok
+test wp085_9_every_reference_of_every_pair_test_names_its_referent ... ok
+
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.12s
+
+     Running tests/written_operators.rs (/build/slip-helper/target-rev-191b/debug/deps/written_operators-932daddff8cc0bf5)
+
+running 61 tests
+test adversarial_deep_nesting_and_diamond_bases ... ok
+test adl_and_both_expose_associated_set_on_detailed_ref ... ok
+test assoc_set_base_and_enclosing ... ok
+test adversarial_unnamed_and_inline_namespaces ... ok
+test adversarial_template_instantiation_assoc_and_ops ... ok
+test adversarial_include_header_operators_and_assoc ... ok
+test adversarial_both_orders_operands_rewritten_and_bases ... ok
+test adversarial_macro_expansion_operators_and_types ... ok
+test assoc_set_dependency_template ... ok
+test assoc_set_member_enum_enclosing_class_r4 ... ok
+test assoc_set_derives_from_enclosing_and_member_template_arg_m8 ... ok
+test assoc_set_member_pointer_class_bases_m3 ... ok
+test assoc_set_inline_child_namespaces_r1 ... ok
+test assoc_set_enclosing_and_outer_order_independent_wa1 ... ok
+test assoc_set_nested_function_types_memoised ... ok
+test assoc_set_member_template_enclosing_class_r8 ... ok
+test assoc_set_member_enum_no_enclosing_bases_m7 ... ok
+test detailed_ref_adl_from_kiln_wp_3730 ... ignored, needs: Kiln WP-3730 (pin bump)
+test assoc_set_pointer_array ... ok
+test builtin_selection_enum_operands_walked ... ok
+test assoc_set_uninstantiated_specialization_unknown_wa2 ... ok
+test assoc_set_template_argument ... ok
+test dependent_only_operands_walked_r15 ... ok
+test found_in_block ... ok
+test assoc_set_unknown_type_reported ... ok
+test found_in_all_roles_covered ... ok
+test found_in_lambda ... ok
+test found_in_namespace ... ok
+test found_through_using_declaration ... ok
+test found_in_class_base ... ok
+test found_in_template_parameter ... ok
+test op_arrow ... ok
+test builtin_selection_class_with_conversion ... ok
+test found_through_directive_qualified ... ok
+test op_binary_adl ... ok
+test op_rewritten_comparison ... ok
+test op_co_await ... ok
+test op_binary_member ... ok
+test op_reversed ... ok
+test op_subscript ... ok
+test op_new ... ok
+test operator_walk_cost_100k ... ignored, a measure: --ignored --nocapture
+test op_call ... ok
+test op_unary ... ok
+test op_using_directive_in_class_with_member_op_kiln_3722 ... ok
+test op_using_directive_namespace_scope_in_class_with_member_op_kiln_3722 ... ok
+test udl_suffix ... ok
+test wp191_fr1_default_args_in_templates_direct_and_macro ... ok
+test walk_agrees_with_kiln_row ... ok
+test wp191_fr1_generic_lambdas_two_types_direct_and_macro ... ok
+test wp191_fr1_decltype_in_instantiations_direct_and_macro ... ok
+test wp191_fr1_lambdas_in_templates_direct_and_macro ... ok
+test wp191_fr1_folds_fail_closed_direct_and_macro ... ok
+test wp191_fr1_requires_clauses_direct_and_macro ... ok
+test wp191_fr1_variable_templates_direct_and_macro ... ok
+test wp191_fr1_reviewer_probes_all_shapes ... ok
+test wp191_fr1_nsdmi_nested_class_templates_direct_and_macro ... ok
+test wp191_template_instantiation_operators_sf1 ... ok
+test wp191_ref_builtin_enum_no_entity ... ok
+test wp191_operator_udir_unknown_refused_09_s20 ... ok
+test wp191_phase2_using_directive_m8 ... ok
+
+test result: ok. 59 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+error: 1 target failed:
+    `-p slip_kiln --lib`
+EXIT=101

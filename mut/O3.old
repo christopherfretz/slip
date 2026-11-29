@@ -1,0 +1,1 @@
+                if r.adl.is_none() && self.seen_decls.contains(&r.spec) {

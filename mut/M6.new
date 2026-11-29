@@ -1,0 +1,3 @@
+    if false && recorded != current {
+        return Err(Failure::Input(format!(
+            "{what} was made with kiln

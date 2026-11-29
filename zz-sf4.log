@@ -1,0 +1,59 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 3.71s
+     Running tests/zz_191b.rs (/build/slip-helper/target-rev-191b/debug/deps/zz_191b-d43913c9b02f8367)
+
+running 1 test
+test zz_sf4 ... ===== sf4_decltype_member
+  raw `[`@248 ent=None flags=1 how=None adl=None
+  raw `==`@279 ent=None flags=1 how=None adl=None
+  raw `[`@317 ent=None flags=1 how=None adl=None
+  spec `[`@248 spec=CXXRecord K#100 ent=None flags=32 how=Builtin adl=None b=true
+  spec `==`@279 spec=CXXRecord K#100 ent=None flags=32 how=Builtin adl=Some((["TranslationUnit"], ["CXXRecord CP"])) b=true
+  spec `[`@248 spec=CXXRecord K#107 ent=None flags=2 how=None adl=None b=false
+  spec `==`@279 spec=CXXRecord K#107 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=Some((["Namespace lib"], ["CXXRecord A in lib"])) b=false
+  op `[`@248 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@279 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@317 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@248 expr `T{}[0]` spec=Some("CXXMethod f in K#102") kind=Subscript callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@279 expr `T{} == T` spec=Some("CXXMethod g in K#103") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@279 expr `T{} == T{}` spec=Some("CXXMethod g in K#109") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@279 expr `==` spec=Some("CXXRecord K#100") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@279 expr `==` spec=Some("CXXRecord K#107") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  PARSE-NOT-OK Diagnosed
+
+thread 'zz_sf4' (35364) panicked at crates/slip_kiln/tests/zz_191b.rs:59:30:
+a parse happened
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+===== sf4_decltype_member PANICKED
+===== sf4_static_member
+  raw `[`@305 ent=None flags=1 how=None adl=None
+  raw `==`@344 ent=None flags=1 how=None adl=None
+  spec `[`@305 spec=CXXRecord K#102 ent=None flags=32 how=Builtin adl=None b=true
+  spec `==`@344 spec=CXXRecord K#102 ent=None flags=32 how=Builtin adl=Some((["TranslationUnit"], ["CXXRecord CP"])) b=true
+  spec `[`@305 spec=CXXRecord K#105 ent=None flags=2 how=None adl=None b=false
+  spec `==`@344 spec=CXXRecord K#105 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=Some((["Namespace lib"], ["CXXRecord A in lib"])) b=false
+  op `[`@305 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@344 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@305 expr `T{}[0]` spec=Some("Var v in K#103") kind=Subscript callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@344 expr `T{} == T` spec=Some("Var w in K#104") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@344 expr `==` spec=Some("CXXRecord K#102") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  op `==`@344 expr `==` spec=Some("CXXRecord K#105") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  PARSE-NOT-OK Diagnosed
+
+thread 'zz_sf4' (35364) panicked at crates/slip_kiln/tests/zz_191b.rs:59:30:
+a parse happened
+===== sf4_static_member PANICKED
+===== sf4_assign_class_rhs
+  op `=`@244 expr `x = t` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `=`@244 expr `x = t` spec=Some("CXXMethod f in K#104") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+===== sf4_enum_anon
+  raw `-`@212 ent=None flags=1 how=None adl=None
+  spec `-`@212 spec=CXXRecord N#99 ent=None flags=32 how=Builtin adl=Some((["TranslationUnit"], ["CXXRecord N"])) b=true
+  op `-`@212 expr `w - 1` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `-`@212 expr `w - 1` spec=Some("Var d in N#102") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `-`@212 expr `-` spec=Some("CXXRecord N#99") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.05s
+
+EXIT=0

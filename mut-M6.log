@@ -1,0 +1,27 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191b/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 11.75s
+     Running tests/verify.rs (/build/slip-helper/target-rev-191b/debug/deps/verify-d4394c2709015948)
+
+running 1 test
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... FAILED
+
+failures:
+
+---- wp173_old_kiln_pin_plan_and_map_run_are_refused stdout ----
+
+thread 'wp173_old_kiln_pin_plan_and_map_run_are_refused' (82869) panicked at crates/slip_cli/tests/verify.rs:2638:9:
+assertion `left == right` failed: Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 470f421e1adf4a5fe32dcb94f4f66cf1bad7fb76d7d41de63495c92fb3bd235e\nselected 2\nshard ok 2\nshard diagnosed 0\nshard rejected 0\nshard failed 0\njob completed 2\njob crashed 0\njob killed_memory 0\njob killed_time 0\njob cancelled 0\nwall 0.026\npeak_rss 25632768 /build/slip-helper/zz-191b/slip_cli/verify.82860.18ec92be98cde370/wp053-old-kiln-pin-82860-0/s/u0.cpp\nrun /build/slip-helper/zz-191b/slip_cli/verify.82860.18ec92be98cde370/wp053-old-kiln-pin-82860-0/store/runs/470f421e1adf4a5fe32dcb94f4f66cf1bad7fb76d7d41de63495c92fb3bd235e/map.0.1795971698865960127.run\n", stderr: "" }
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp173_old_kiln_pin_plan_and_map_run_are_refused
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.18s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`
+error: 1 target failed:
+    `-p slip_cli --test verify`
+EXIT=101

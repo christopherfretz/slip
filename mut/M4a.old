@@ -1,0 +1,1 @@
+    matches!(role, Role::Operator | Role::UdSuffix)

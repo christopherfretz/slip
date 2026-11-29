@@ -1,0 +1,11 @@
+    for (id, e) in table.iter() {
+        if e.flags & REF_BUILTIN != 0 {
+            // Built-in candidates carry no entity (WP-191 item 2, Kiln WP-3701).
+            continue;
+        }
+        let Some(referent) = e.entity else { continue };
+        if !seen.insert((e.role, span_key(e.range), referent)) {
+            continue;
+        }
+        let (first, global) = first_of(table, id.index(), e);
+        let using_shadow = using_shadow_of(ast, e.found);

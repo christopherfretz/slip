@@ -1,0 +1,4 @@
+        self.current_spec = None;
+        return;
+
+        // SF4: fail closed on any non-allocation `SpecRef` operator row that

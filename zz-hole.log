@@ -1,0 +1,48 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 2.38s
+     Running tests/zz_191b.rs (/build/slip-helper/target-rev-191b/debug/deps/zz_191b-d43913c9b02f8367)
+
+running 1 test
+test zz_hole ... ===== sf4_hole
+  raw `[`@169 ent=None flags=1 how=None adl=None
+  raw `[`@211 ent=None flags=1 how=None adl=None
+  raw `[`@239 ent=None flags=1 how=None adl=None
+  raw `[`@268 ent=None flags=1 how=None adl=None
+  raw `[`@296 ent=None flags=1 how=None adl=None
+  raw `[`@382 ent=None flags=1 how=None adl=None
+  raw `[`@450 ent=None flags=1 how=None adl=None
+  raw `[`@502 ent=None flags=1 how=None adl=None
+  raw `[`@341 ent=None flags=1 how=None adl=None
+  raw `+`@547 ent=None flags=64 how=Builtin adl=Some((["TranslationUnit"], ["CXXRecord K"]))
+  raw `[`@607 ent=None flags=1 how=None adl=None
+  raw `[`@669 ent=None flags=1 how=None adl=None
+  spec `[`@169 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@211 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@239 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@268 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@296 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@382 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@450 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@502 spec=CXXRecord K#96 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@607 spec=Var vt#118 ent=None flags=32 how=Builtin adl=None b=true
+  spec `[`@669 spec=Function rq#121 ent=None flags=32 how=Builtin adl=None b=true
+  op `[`@169 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@211 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@239 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@268 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@341 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@450 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `+`@547 expr `sizeof(K<CP>::U) + K<CP>::z` spec=None kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord K"], en=["Enum in K"])
+  op `[`@607 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@669 expr `T{}[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@169 expr `T{}[0]` spec=Some("CXXRecord K#96") kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+  op `[`@211 expr `T{}[0]` spec=Some("CXXRecord K#96") kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+  op `[`@239 expr `T{}[0]` spec=Some("CXXRecord K#96") kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+  op `[`@450 expr `T{}[0]` spec=Some("CXXRecord K#96") kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+  op `[`@607 expr `T{}[0]` spec=Some("Var vt#118") kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+  op `[`@268 expr `T{}[0]` spec=Some("Enum in K#101") kind=Subscript callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
+
+EXIT=0

@@ -1,0 +1,2 @@
+            // at `...` with a pack element's extent).
+            (self.token_span(op_loc), OperatorCallee::Builtin, walk_assoc)

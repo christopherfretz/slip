@@ -1,0 +1,4 @@
+        => true,
+        Role::Redecl => false,
+        Role::Label => true,
+        Role::Label

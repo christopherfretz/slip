@@ -1,0 +1,3 @@
+            if let Some(tmpl) = ast.described_template(op) {
+                self.push_template_children(tmpl);
+            } else if ast.template_info(op).is_some() {

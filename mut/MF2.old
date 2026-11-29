@@ -1,0 +1,6 @@
+            // at `...` with a pack element's extent).
+            (
+                self.token_span(op_loc),
+                OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            )

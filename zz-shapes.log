@@ -1,0 +1,531 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 3.79s
+     Running tests/zz_191b.rs (/build/slip-helper/target-rev-191b/debug/deps/zz_191b-d43913c9b02f8367)
+
+running 2 tests
+test zz_first_review_shapes ... ===== ops
+  raw `==`@457 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=false
+  raw `<`@494 ent=Some("Function opLess in app") flags=0 how=Adl adl=false
+  raw `+`@530 ent=Some("CXXMethod opPlus in M") flags=0 how=Member adl=false
+  raw `+`@561 ent=Some("Function opPlus in app") flags=0 how=Both adl=false
+  raw `==`@597 ent=None flags=64 how=Builtin adl=true
+  raw `+`@628 ent=None flags=64 how=Builtin adl=true
+  raw `+`@411m ent=None flags=64 how=Builtin adl=true
+  raw `+`@719 ent=None flags=1 how=None adl=false
+  spec `+`@719 spec=Function t8 in app#144 ent=None flags=32 how=Builtin adl=true b=true
+  op `==`@457 expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `<`@494 expr `a < b` spec=None kind=Binary callee=Function(Function opLess in app, how=Adl, udir=None) assoc=Known(ns=["Namespace app"], cls=["CXXRecord H in app"], en=[])
+  op `+`@530 expr `a + b` spec=None kind=Binary callee=Function(CXXMethod opPlus in M, how=Member, udir=None) assoc=Known(ns=["Namespace app"], cls=["CXXRecord M in app"], en=[])
+  op `+`@561 expr `a + 1` spec=None kind=Binary callee=Function(Function opPlus in app, how=Both, udir=None) assoc=Known(ns=["Namespace app"], cls=["CXXRecord M in app"], en=[])
+  op `==`@597 expr `a == b` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=[], en=["Enum E in app"])
+  op `+`@628 expr `c + 1` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=["CXXRecord C in app"], en=[])
+  op `+`@411m expr `(x) + (y)` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace app"], cls=["CXXRecord C in app"], en=[])
+  op `(`@716 expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `...`@721 expr `x` spec=Some("Function t8 in app#144") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `...`@721 expr `x` spec=Some("Function t8 in app#144") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@719 expr `+` spec=Some("Function t8 in app#144") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+===== udir
+  raw `==`@285 ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified adl=false
+  raw `==`@405 ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified adl=false
+  raw `==`@483 ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified adl=false
+  raw `(`@490 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  raw `==`@554 ent=None flags=1 how=None adl=false
+  raw `==`@620 ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified adl=false
+  spec `==`@554 spec=CXXMethod tm in Box#120 ent=Some("Function opEqualEqual in ops") flags=0 how=Unqualified adl=true b=false
+  op `==`@285 expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy"))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `==`@405 expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy"))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `(`@490 expr `[&] { return a == b; }()` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["Namespace legacy"], cls=["CXXRecord in lam"], en=[])
+  op `==`@483 expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy"))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `==`@554 expr `a == b` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@620 expr `a == b` spec=None kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy"))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+  op `==`@554 expr `a == b` spec=Some("CXXMethod tm in Box#120") kind=Binary callee=Function(Function opEqualEqual in ops, how=Unqualified, udir=Some(Some("Namespace ops in legacy"))) assoc=Known(ns=["Namespace other"], cls=["CXXRecord P in other"], en=[])
+===== fold_class
+  raw `+`@123 ent=None flags=1 how=None adl=false
+  spec `+`@123 spec=Function t8#91 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true b=false
+  op `(`@120 expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `...`@125 expr `x` spec=Some("Function t8#91") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `...`@125 expr `x` spec=Some("Function t8#91") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@123 expr `+` spec=Some("Function t8#91") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+===== fold_class_one
+  raw `+`@123 ent=None flags=1 how=None adl=false
+  spec `+`@123 spec=Function t8#91 ent=None flags=32 how=Builtin adl=false b=true
+  op `(`@120 expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+===== shapes
+  raw `==`@142 ent=None flags=1 how=None adl=false
+  raw `==`@223 ent=None flags=1 how=None adl=false
+  raw `(`@230 ent=None flags=1 how=None adl=false
+  raw `==`@292 ent=None flags=1 how=None adl=false
+  raw `(`@312 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  raw `==`@381 ent=None flags=1 how=None adl=false
+  raw `==`@449 ent=None flags=1 how=None adl=false
+  raw `==`@524 ent=None flags=1 how=None adl=false
+  raw `==`@646 ent=None flags=1 how=None adl=false
+  raw `==`@777 ent=None flags=1 how=None adl=false
+  raw `!=`@879 ent=None flags=1 how=None adl=false
+  raw `==`@965 ent=None flags=1 how=None adl=false
+  raw `==`@1050 ent=None flags=1 how=None adl=false
+  spec `==`@142 spec=Field c in W#91 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@292 spec=CXXMethod opCall#123 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@524 spec=Function d#143 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@965 spec=Function ei#188 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@223 spec=Function lam#108 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@230 spec=Function lam#108 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  spec `==`@381 spec=Var b in V#131 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@449 spec=Var vt#136 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@646 spec=CXXMethod m in O#161 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@777 spec=CXXMethod k in L#203 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `!=`@879 spec=Function rw#180 ent=Some("Function opEqualEqual in lib") flags=8 how=Adl adl=true b=false
+  spec `==`@1050 spec=Function en#195 ent=None flags=32 how=Builtin adl=true b=true
+  op `==`@142 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@230 expr `[&] { return a == a; }()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@223 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@292 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@312 expr `g(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@381 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@449 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@524 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@646 expr `t == u` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@777 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `!=`@879 expr `a != b` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@965 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@1050 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@230 expr `[&] { return a == a; }()` spec=Some("Function lam#108") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord in lam"], en=[])
+  op `==`@223 expr `a == a` spec=Some("Function lam#108") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@292 expr `x == x` spec=Some("CXXMethod opCall#123") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@449 expr `T{} == T{}` spec=Some("Var vt#136") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@524 expr `T{} == T{}` spec=Some("Function d#143") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `!=`@879 expr `a != b` spec=Some("Function rw#180") kind=RewrittenComparison callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@965 expr `a == a` spec=Some("Function ei#188") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@1050 expr `a == a` spec=Some("Function en#195") kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op `==`@142 expr `a == a` spec=Some("Field c in W#91") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@381 expr `T{} == T{}` spec=Some("Var b in V#131") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@646 expr `t == u` spec=Some("CXXMethod m in O#161") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@777 expr `a == a` spec=Some("CXXMethod k in L#203") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_nsdmi
+  raw `==`@142 ent=None flags=1 how=None adl=false
+  spec `==`@142 spec=Field c in W#91 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@142 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@142 expr `a == a` spec=Some("Field c in W#91") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_lam
+  raw `==`@150 ent=None flags=1 how=None adl=false
+  raw `(`@157 ent=None flags=1 how=None adl=false
+  spec `==`@150 spec=Function lam#91 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@157 spec=Function lam#91 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `(`@157 expr `[&] { return a == a; }()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@150 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@157 expr `[&] { return a == a; }()` spec=Some("Function lam#91") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord in lam"], en=[])
+  op `==`@150 expr `a == a` spec=Some("Function lam#91") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_glam
+  raw `==`@124 ent=None flags=1 how=None adl=false
+  raw `(`@144 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  spec `==`@124 spec=CXXMethod opCall#96 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@124 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@144 expr `g(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@124 expr `x == x` spec=Some("CXXMethod opCall#96") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_sdm
+  raw `==`@150 ent=None flags=1 how=None adl=false
+  spec `==`@150 spec=Var b in V#89 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@150 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@150 expr `T{} == T{}` spec=Some("Var b in V#89") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_vt
+  raw `==`@126 ent=None flags=1 how=None adl=false
+  spec `==`@126 spec=Var vt#87 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@126 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@126 expr `T{} == T{}` spec=Some("Var vt#87") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_darg
+  raw `==`@137 ent=None flags=1 how=None adl=false
+  spec `==`@137 spec=Function d#89 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@137 expr `T{} == T{}` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@137 expr `T{} == T{}` spec=Some("Function d#89") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_mtmpl
+  raw `==`@170 ent=None flags=1 how=None adl=false
+  spec `==`@170 spec=CXXMethod m in O#98 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@170 expr `t == u` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@170 expr `t == u` spec=Some("CXXMethod m in O#98") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_lclass
+  raw `==`@168 ent=None flags=1 how=None adl=false
+  spec `==`@168 spec=CXXMethod k in L#95 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@168 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@168 expr `a == a` spec=Some("CXXMethod k in L#95") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_rw
+  raw `!=`@141 ent=None flags=1 how=None adl=false
+  spec `!=`@141 spec=Function rw#89 ent=Some("Function opEqualEqual in lib") flags=8 how=Adl adl=true b=false
+  op `!=`@141 expr `a != b` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `!=`@141 expr `a != b` spec=Some("Function rw#89") kind=RewrittenComparison callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_ei
+  raw `==`@136 ent=None flags=1 how=None adl=false
+  spec `==`@136 spec=Function ei#88 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@136 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@136 expr `a == a` spec=Some("Function ei#88") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== shape_en
+  raw `==`@136 ent=None flags=1 how=None adl=false
+  spec `==`@136 spec=Function en#88 ent=None flags=32 how=Builtin adl=true b=true
+  op `==`@136 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@136 expr `a == a` spec=Some("Function en#88") kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+===== shape_ctorinit
+  raw `==`@146 ent=None flags=1 how=None adl=false
+  spec `==`@146 spec=CXXConstructor in CI#93 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@146 expr `a == a` spec=Some("CXXConstructor in CI#93") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+ok
+test zz_new_shapes ... ===== nested_glam
+  raw `==`@204 ent=None flags=1 how=None adl=false
+  raw `==`@214 ent=None flags=1 how=None adl=false
+  raw `&&`@209 ent=None flags=1 how=None adl=false
+  raw `(`@221 ent=None flags=1 how=None adl=false
+  raw `(`@227 ent=None flags=1 how=None adl=false
+  raw `(`@245 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  spec `==`@204 spec=CXXMethod opCall#135 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@214 spec=CXXMethod opCall#145 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `&&`@209 spec=CXXMethod opCall#145 ent=None flags=32 how=Builtin adl=false b=true
+  spec `(`@221 spec=CXXMethod opCall#135 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  spec `(`@227 spec=CXXMethod opCall#118 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `(`@227 expr `[x](auto y) { return [&](auto z) { return x == y && y == z; …` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@221 expr `[&](auto z) { return x == y && y == z; }(y)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `&&`@209 expr `x == y && y == z` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@204 expr `x == y` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@214 expr `y == z` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@245 expr `g(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `(`@227 expr `[x](auto y) { return [&](auto z) { return x == y && y == z; …` spec=Some("CXXMethod opCall#118") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `[`@181 expr `[&](auto z) { return x == y && y == z; }(y)` spec=Some("CXXMethod opCall#118") kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `&&`@209 expr `x == y && y == z` spec=Some("CXXMethod opCall#118") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@204 expr `x == y` spec=Some("CXXMethod opCall#118") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@214 expr `y == z` spec=Some("CXXMethod opCall#118") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@221 expr `[&](auto z) { return x == y && y == z; }(y)` spec=Some("CXXMethod opCall#135") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `&&`@209 expr `x == y && y == z` spec=Some("CXXMethod opCall#135") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@204 expr `x == y` spec=Some("CXXMethod opCall#135") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@214 expr `y == z` spec=Some("CXXMethod opCall#135") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@214 expr `y == z` spec=Some("CXXMethod opCall#145") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== nested_glam_in_tmpl
+  raw `==`@215 ent=None flags=1 how=None adl=false
+  raw `(`@222 ent=None flags=1 how=None adl=false
+  raw `(`@238 ent=None flags=1 how=None adl=false
+  spec `==`@215 spec=CXXMethod opCall#155 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@222 spec=CXXMethod opCall#142 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  spec `(`@238 spec=Function f#118 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `(`@222 expr `[](auto y) { return y == y; }(x)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@215 expr `y == y` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@238 expr `g(t)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@193 expr `[](auto y) { return y == y; }(x)` spec=Some("Function f#118") kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@215 expr `y == y` spec=Some("Function f#118") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@238 expr `g(t)` spec=Some("Function f#118") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord in f", "CXXRecord A in lib"], en=[])
+  op `(`@222 expr `[](auto y) { return y == y; }(x)` spec=Some("CXXMethod opCall#142") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@215 expr `y == y` spec=Some("CXXMethod opCall#142") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@215 expr `y == y` spec=Some("CXXMethod opCall#155") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== glam_darg_tmpl
+  raw `==`@193 ent=None flags=1 how=None adl=false
+  raw `(`@200 ent=None flags=1 how=None adl=false
+  spec `==`@193 spec=CXXMethod opCall#122 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@200 spec=Function d#108 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `(`@200 expr `[](auto x) { return x == x; }(T{})` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@193 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@200 expr `[](auto x) { return x == x; }(T{})` spec=Some("Function d#108") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord in d", "CXXRecord A in lib"], en=[])
+  op `==`@193 expr `x == x` spec=Some("Function d#108") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@193 expr `x == x` spec=Some("CXXMethod opCall#122") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== glam_darg_plain
+  raw `==`@170 ent=None flags=1 how=None adl=false
+  raw `(`@177 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  spec `==`@170 spec=CXXMethod opCall#104 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `(`@177 expr `[](auto x) { return x == x; }(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@170 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@170 expr `x == x` spec=Some("CXXMethod opCall#104") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== lam_nsdmi_nested_ct
+  raw `==`@225 ent=None flags=1 how=None adl=false
+  raw `(`@232 ent=None flags=1 how=None adl=false
+  spec `==`@225 spec=Field c in I#110 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@232 spec=Field c in I#110 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `(`@232 expr `[this] { return u == u; }()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@225 expr `u == u` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@232 expr `[this] { return u == u; }()` spec=Some("Field c in I#110") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord in I", "CXXRecord I in O"], en=[])
+  op `==`@225 expr `u == u` spec=Some("Field c in I#110") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== glam_nsdmi_nested_ct
+  raw `==`@229 ent=None flags=1 how=None adl=false
+  raw `(`@236 ent=None flags=1 how=None adl=false
+  spec `==`@229 spec=CXXMethod opCall#131 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@236 spec=Field c in I#117 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `(`@236 expr `[](auto x) { return x == x; }(u)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@229 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@236 expr `[](auto x) { return x == x; }(u)` spec=Some("Field c in I#117") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord in I", "CXXRecord I in O", "CXXRecord A in lib"], en=[])
+  op `==`@229 expr `x == x` spec=Some("Field c in I#117") kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@229 expr `x == x` spec=Some("CXXMethod opCall#131") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== constrained_glam
+  raw `==`@174 ent=None flags=1 how=None adl=false
+  raw `==`@193 ent=None flags=1 how=None adl=false
+  raw `(`@215 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  spec `==`@174 spec=CXXMethod opCall#97 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@193 spec=CXXMethod opCall#107 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  op `==`@174 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@193 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@215 expr `cg(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@193 expr `x == x` spec=Some("CXXMethod opCall#107") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@174 expr `==` spec=Some("CXXMethod opCall#97") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+===== constrained_glam2
+  raw `==`@181 ent=None flags=1 how=None adl=false
+  raw `==`@225 ent=None flags=1 how=None adl=false
+  raw `(`@247 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  raw `+`@312 ent=None flags=1 how=None adl=false
+  raw `(`@335 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  spec `==`@181 spec=Concept Eq#95 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `==`@225 spec=CXXMethod opCall#110 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `+`@312 spec=CXXMethod opCall#126 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true b=false
+  op `==`@181 expr `a == a` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@225 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@247 expr `cg(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `+`@312 expr `x + x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@335 expr `th(lib::A{})` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@225 expr `x == x` spec=Some("CXXMethod opCall#110") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `+`@312 expr `x + x` spec=Some("CXXMethod opCall#126") kind=Binary callee=Function(Function opPlus in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `==`@181 expr `==` spec=Some("Concept Eq#95") kind=Binary callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+===== surrogate_tmpl
+  raw `(`@282 ent=None flags=1 how=None adl=false
+  raw `(`@328 ent=Some("CXXConversion in S") flags=0 how=Member adl=false
+  spec `(`@282 spec=Function sc#103 ent=Some("CXXConversion in S") flags=0 how=Member adl=false b=false
+  op `(`@282 expr `s(lib::A{})` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@328 expr `S{}(lib::A{})` spec=None kind=Call callee=Function(CXXConversion in S, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord S", "CXXRecord A in lib"], en=[])
+  op `(`@282 expr `s(lib::A{})` spec=Some("Function sc#103") kind=Call callee=Function(CXXConversion in S, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord S", "CXXRecord A in lib"], en=[])
+===== recursive_self
+  raw `==`@199 ent=None flags=1 how=None adl=false
+  raw `(`@210 ent=None flags=1 how=None adl=false
+  raw `(`@244 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false
+  spec `==`@199 spec=CXXMethod opCall#110 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=true b=false
+  spec `(`@210 spec=CXXMethod opCall#110 ent=Some("CXXMethod opCall") flags=0 how=Member adl=false b=false
+  op `==`@199 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@210 expr `self(self, x, n - 1)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@244 expr `rec(rec, lib::A{}, 3)` spec=None kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+  op `==`@199 expr `x == x` spec=Some("CXXMethod opCall#110") kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `(`@210 expr `self(self, x, n - 1)` spec=Some("CXXMethod opCall#110") kind=Call callee=Function(CXXMethod opCall, how=Member, udir=None) assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord", "CXXRecord A in lib"], en=[])
+===== call_chain_same
+  raw `(`@278 ent=None flags=1 how=None adl=false
+  raw `(`@281 ent=None flags=1 how=None adl=false
+  raw `(`@289 ent=None flags=1 how=None adl=false
+  raw `==`@285 ent=None flags=1 how=None adl=false
+  raw `(`@357 ent=None flags=1 how=None adl=false
+  raw `(`@359 ent=None flags=1 how=None adl=false
+  raw `(`@366 ent=None flags=1 how=None adl=false
+  raw `==`@362 ent=None flags=1 how=None adl=false
+  spec `(`@278 spec=Function ff#107 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@281 spec=Function ff#107 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@289 spec=Function ff#107 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `==`@285 spec=Function ff#107 ent=Some("CXXMethod opEqualEqual in Q") flags=0 how=Member adl=false b=false
+  spec `(`@357 spec=Function fe#123 ent=Some("CXXMethod opCall in Z") flags=0 how=Member adl=false b=false
+  spec `(`@359 spec=Function fe#123 ent=Some("CXXMethod opCall in Z") flags=0 how=Member adl=false b=false
+  spec `(`@366 spec=Function fe#123 ent=Some("CXXMethod opCall in Z") flags=0 how=Member adl=false b=false
+  spec `==`@362 spec=Function fe#123 ent=Some("CXXMethod opEqualEqual in Z") flags=0 how=Member adl=false b=false
+  op `==`@285 expr `t(1)(2) == t(3)` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@281 expr `t(1)(2)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@278 expr `t(1)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@289 expr `t(3)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@362 expr `t()() == t()` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@359 expr `t()()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@357 expr `t()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@366 expr `t()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@285 expr `t(1)(2) == t(3)` spec=Some("Function ff#107") kind=Binary callee=Function(CXXMethod opEqualEqual in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@281 expr `t(1)(2)` spec=Some("Function ff#107") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@278 expr `t(1)` spec=Some("Function ff#107") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@289 expr `t(3)` spec=Some("Function ff#107") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `==`@362 expr `t()() == t()` spec=Some("Function fe#123") kind=Binary callee=Function(CXXMethod opEqualEqual in Z, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Z"], en=[])
+  op `(`@359 expr `t()()` spec=Some("Function fe#123") kind=Call callee=Function(CXXMethod opCall in Z, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Z"], en=[])
+  op `(`@357 expr `t()` spec=Some("Function fe#123") kind=Call callee=Function(CXXMethod opCall in Z, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Z"], en=[])
+  op `(`@366 expr `t()` spec=Some("Function fe#123") kind=Call callee=Function(CXXMethod opCall in Z, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Z"], en=[])
+===== call_chain_paren
+  raw `(`@224 ent=None flags=1 how=None adl=false
+  raw `(`@227 ent=None flags=1 how=None adl=false
+  raw `(`@237 ent=None flags=1 how=None adl=false
+  spec `(`@224 spec=Function fp#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@227 spec=Function fp#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@237 spec=Function fp#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  op `(`@227 expr `(t)(1)(2)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@224 expr `(t)(1)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@237 expr `((t))(3)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@227 expr `(t)(1)(2)` spec=Some("Function fp#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@224 expr `(t)(1)` spec=Some("Function fp#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@237 expr `((t))(3)` spec=Some("Function fp#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+===== call_member_chain
+  raw `(`@260 ent=None flags=1 how=None adl=false
+  raw `(`@271 ent=None flags=1 how=None adl=false
+  raw `(`@274 ent=None flags=1 how=None adl=false
+  spec `(`@260 spec=Function fm#107 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@271 spec=Function fm#107 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@274 spec=Function fm#107 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  op `(`@260 expr `f(1)(2)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@274 expr `f(3)(4)(5)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@271 expr `f(3)(4)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@260 expr `x.f(1)(2)` spec=Some("Function fm#107") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@274 expr `x.f(3)(4)(5)` spec=Some("Function fm#107") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@271 expr `x.f(3)(4)` spec=Some("Function fm#107") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+===== call_macro_two
+  raw `(`@208m ent=None flags=1 how=None adl=false
+  raw `(`@211m ent=None flags=1 how=None adl=false
+  raw `(`@234m ent=None flags=1 how=None adl=false
+  raw `(`@234m ent=None flags=1 how=None adl=false
+  raw `(`@332 ent=None flags=1 how=None adl=false
+  raw `(`@261m ent=None flags=1 how=None adl=false
+  raw `(`@234m ent=None flags=1 how=None adl=false
+  raw `(`@208m ent=None flags=1 how=None adl=false
+  raw `(`@211m ent=None flags=1 how=None adl=false
+  spec `(`@208m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@211m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@234m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@234m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@332 spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@261m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@234m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@208m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@211m spec=Function fq#105 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  op `(`@211m expr `<305..214>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@208m expr `<305..211>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@234m expr `<319..237>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@332 expr `t)(2)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@234m expr `<330..237>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@261m expr `(f)(a)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@211m expr `<363..214>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@208m expr `<363..211>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@234m expr `<363..237>` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@211m expr `<305..214>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@208m expr `<305..211>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@234m expr `<319..237>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@332 expr `t)(2)` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@234m expr `<330..237>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@261m expr `(f)(a)` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@211m expr `<363..214>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@208m expr `<363..211>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@234m expr `<363..237>` spec=Some("Function fq#105") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+===== call_default_arg
+  raw `(`@250 ent=None flags=1 how=None adl=false
+  raw `(`@257 ent=None flags=1 how=None adl=false
+  raw `&&`@253 ent=None flags=1 how=None adl=false
+  raw `(`@265 ent=None flags=1 how=None adl=false
+  raw `&&`@261 ent=None flags=1 how=None adl=false
+  spec `(`@250 spec=Function fd#101 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@257 spec=Function fd#101 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `&&`@253 spec=Function fd#101 ent=None flags=32 how=Builtin adl=false b=true
+  spec `(`@265 spec=Function fd#101 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `&&`@261 spec=Function fd#101 ent=None flags=32 how=Builtin adl=false b=true
+  op `&&`@261 expr `t() && t(3) && t(4, 5)` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `&&`@253 expr `t() && t(3)` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@250 expr `t()` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@257 expr `t(3)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@265 expr `t(4, 5)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@250 expr `t()` spec=Some("Function fd#101") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@257 expr `t(3)` spec=Some("Function fd#101") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@265 expr `t(4, 5)` spec=Some("Function fd#101") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+===== call_pack
+  raw `(`@297 ent=None flags=1 how=None adl=false
+  raw `&&`@301 ent=None flags=1 how=None adl=false
+  spec `(`@297 spec=Function fpk#103 ent=Some("CXXMethod opCall in Q") flags=0 how=Member adl=false b=false
+  spec `(`@297 spec=Function fpk#103 ent=Some("CXXMethod opCall in R") flags=0 how=Member adl=false b=false
+  spec `&&`@301 spec=Function fpk#103 ent=None flags=32 how=Builtin adl=false b=true
+  op `(`@295 expr `(t(1) && ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@297 expr `t(1)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@297 expr `t(1)` spec=Some("Function fpk#103") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+  op `(`@297 expr `t(1)` spec=Some("Function fpk#103") kind=Call callee=Function(CXXMethod opCall in R, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord R"], en=[])
+  op `(`@297 expr `t(1)` spec=Some("Function fpk#103") kind=Call callee=Function(CXXMethod opCall in Q, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord Q"], en=[])
+===== static_call_op
+  raw `(`@233 ent=None flags=1 how=None adl=false
+  raw `(`@276 ent=Some("CXXMethod opCall in St") flags=0 how=Member adl=false
+  spec `(`@233 spec=Function fs#100 ent=Some("CXXMethod opCall in St") flags=0 how=Member adl=false b=false
+  op `(`@233 expr `t(1)` spec=None kind=Call callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@276 expr `St{}(2)` spec=None kind=Call callee=Function(CXXMethod opCall in St, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord St"], en=[])
+  op `(`@233 expr `t(1)` spec=Some("Function fs#100") kind=Call callee=Function(CXXMethod opCall in St, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord St"], en=[])
+===== assign_forms
+  raw `=`@484 ent=Some("CXXMethod opEqual in P") flags=0 how=Member adl=false
+  raw `=`@493 ent=Some("CXXMethod opEqual in U") flags=0 how=Member adl=false
+  raw `=`@515 ent=Some("CXXMethod opEqual in P") flags=0 how=Member adl=false
+  raw `=`@539 ent=Some("CXXMethod opEqual in P") flags=0 how=Member adl=false
+  raw `=`@560 ent=Some("CXXMethod opEqual in P") flags=0 how=Member adl=false
+  raw `+=`@610 ent=None flags=64 how=Builtin adl=true
+  op NOROW `=`@427 expr `i = c` spec=None kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord C"], en=[])
+  op NOROW `=`@434 expr `i = e` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op NOROW `=`@441 expr `e = lib::e2` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op NOROW `=`@455 expr `re = lib::e2` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op NOROW `=`@468 expr `e = c` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib", "TranslationUnit"], cls=["CXXRecord C"], en=["Enum E in lib"])
+  op `=`@484 expr `u.p = P{}` spec=None kind=Binary callee=Function(CXXMethod opEqual in P, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord P"], en=[])
+  op `=`@493 expr `u = U{}` spec=None kind=Binary callee=Function(CXXMethod opEqual in U, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord U"], en=[])
+  op `=`@515 expr `w.q = P{}` spec=None kind=Binary callee=Function(CXXMethod opEqual in P, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord P"], en=[])
+  op `=`@539 expr `p1 = p2` spec=None kind=Binary callee=Function(CXXMethod opEqual in P, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord P"], en=[])
+  op `=`@560 expr `rp = p2` spec=None kind=Binary callee=Function(CXXMethod opEqual in P, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord P"], en=[])
+  op NOROW `[`@582 expr `a[e]` spec=None kind=Subscript callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op NOROW `[`@592 expr `e[a]` spec=None kind=Subscript callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op `+=`@610 expr `i += c2` spec=None kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord C2"], en=[])
+  op NOROW `=`@619 expr `i = c2` spec=None kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord C2"], en=[])
+===== assign_dependent
+  raw `=`@231 ent=None flags=1 how=None adl=false
+  spec `=`@231 spec=Function da#102 ent=None flags=32 how=Builtin adl=false b=true
+  spec `=`@231 spec=Function da#107 ent=None flags=32 how=Builtin adl=false b=true
+  spec `=`@231 spec=Function da#112 ent=Some("CXXMethod opEqual in A") flags=0 how=Member adl=false b=false
+  op `=`@231 expr `a = v` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `=`@231 expr `a = v` spec=Some("Function da#102") kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord C"], en=[])
+  op `=`@231 expr `a = v` spec=Some("Function da#107") kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op `=`@231 expr `a = v` spec=Some("Function da#112") kind=Binary callee=Function(CXXMethod opEqual in A, how=Member, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== addr_forms
+  raw `&`@242 ent=None flags=64 how=Builtin adl=true
+  raw `&`@292 ent=None flags=64 how=Builtin adl=true
+  op `&`@242 expr `&e` spec=None kind=Unary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op NOROW `&`@256 expr `&M::me` spec=None kind=Unary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op NOROW `&`@274 expr `&M::ma` spec=None kind=Unary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `&`@292 expr `&M::sa` spec=None kind=Unary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+===== subscript_forms
+  raw `[`@230 ent=None flags=1 how=None adl=false
+  raw `[`@270 ent=None flags=64 how=Builtin adl=true
+  spec `[`@230 spec=Function sub#99 ent=None flags=32 how=Builtin adl=false b=true
+  op `[`@230 expr `t[0]` spec=None kind=Subscript callee=Dependent assoc=Unknown(DependentOrError)
+  op `[`@270 expr `CP{}[1]` spec=None kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+  op `[`@230 expr `t[0]` spec=Some("Function sub#99") kind=Subscript callee=Builtin assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord CP"], en=[])
+===== fold_binary_class
+  raw `+`@191 ent=None flags=1 how=None adl=false
+  raw `+`@197 ent=None flags=1 how=None adl=false
+  raw `+`@312 ent=None flags=1 how=None adl=false
+  raw `+`@318 ent=None flags=1 how=None adl=false
+  spec `+`@191 spec=Function fb#98 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true b=false
+  spec `+`@197 spec=Function fb#98 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true b=false
+  spec `+`@312 spec=Function fr#109 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true b=false
+  spec `+`@318 spec=Function fr#109 ent=Some("Function opPlus in lib") flags=0 how=Adl adl=true b=false
+  op `(`@188 expr `(i + ... + x)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `(`@309 expr `(x + ... + i)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `...`@193 expr `i + ... + x` spec=Some("Function fb#98") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `...`@193 expr `i + ... + x` spec=Some("Function fb#98") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `...`@314 expr `x + ... + i` spec=Some("Function fr#109") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `...`@314 expr `x + ... + i` spec=Some("Function fr#109") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@191 expr `+` spec=Some("Function fb#98") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@197 expr `+` spec=Some("Function fb#98") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@312 expr `+` spec=Some("Function fr#109") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@318 expr `+` spec=Some("Function fr#109") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+===== fold_enum
+  raw `+`@181 ent=None flags=1 how=None adl=false
+  spec `+`@181 spec=Function fe#97 ent=None flags=32 how=Builtin adl=true b=true
+  spec `+`@181 spec=Function fe#102 ent=None flags=32 how=Builtin adl=false b=true
+  op `(`@178 expr `(x + ...)` spec=None kind=Fold callee=Dependent assoc=Unknown(DependentOrError)
+  op `...`@183 expr `x` spec=Some("Function fe#97") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `...`@183 expr `x` spec=Some("Function fe#97") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+  op `+`@181 expr `+` spec=Some("Function fe#97") kind=Unknown callee=Unknown("operator/unwalked-spec-row") assoc=Unknown(KilnWalkDisagreement)
+===== pack_expand_op
+  raw `==`@350 ent=None flags=1 how=None adl=false
+  spec `==`@350 spec=Function pe#111 ent=Some("Function opEqualEqual") flags=0 how=Both adl=true b=false
+  op `==`@350 expr `x == x` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@350 expr `x == x` spec=Some("Function pe#111") kind=Binary callee=Function(Function opEqualEqual, how=Both, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord B"], en=[])
+  op `==`@350 expr `x == x` spec=Some("Function pe#111") kind=Binary callee=Function(Function opEqualEqual, how=Both, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord B"], en=[])
+===== arrow_chain
+  raw `&`@183 ent=None flags=64 how=Builtin adl=true
+  raw `->`@285 ent=None flags=1 how=None adl=false
+  raw `&`@338 ent=None flags=64 how=Builtin adl=true
+  spec `->`@285 spec=Function ar#105 ent=Some("CXXMethod opArrow in P1") flags=0 how=Member adl=false b=false
+  spec `->`@285 spec=Function ar#105 ent=Some("CXXMethod opArrow in P2") flags=0 how=Member adl=false b=false
+  spec `->`@285 spec=Function ar#109 ent=None flags=32 how=Builtin adl=false b=true
+  op `&`@183 expr `&a` spec=None kind=Unary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `v`@287 expr `v` spec=None kind=Arrow callee=Dependent assoc=Unknown(DependentOrError)
+  op `&`@338 expr `&gA` spec=None kind=Unary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `->`@285 expr `t->` spec=Some("Function ar#105") kind=Arrow callee=Function(CXXMethod opArrow in P2, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord P2"], en=[])
+  op `->`@285 expr `t->` spec=Some("Function ar#105") kind=Arrow callee=Function(CXXMethod opArrow in P1, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord P1"], en=[])
+===== unshare_tmp
+  raw `,`@222 ent=None flags=64 how=Builtin adl=true
+  raw `,`@260 ent=None flags=64 how=Builtin adl=true
+  raw `==`@265 ent=Some("Function opEqualEqual in lib") flags=0 how=Adl adl=false
+  op NOROW `=`@215 expr `a = (mk(), lib::e2)` spec=None kind=Binary callee=Builtin assoc=Known(ns=["Namespace lib"], cls=[], en=["Enum E in lib"])
+  op `,`@222 expr `mk(), lib::e2` spec=None kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord K"], en=["Enum E in lib"])
+  op `==`@265 expr `(mk(), x) == x` spec=None kind=Binary callee=Function(Function opEqualEqual in lib, how=Adl, udir=None) assoc=Known(ns=["Namespace lib"], cls=["CXXRecord A in lib"], en=[])
+  op `,`@260 expr `mk(), x` spec=None kind=Binary callee=Builtin assoc=Known(ns=["TranslationUnit", "Namespace lib"], cls=["CXXRecord K", "CXXRecord A in lib"], en=[])
+  op `=`@215 expr `a = (mk(), lib::e2)` spec=Some("Function ut#104") kind=Binary callee=Unknown("operator/no-kiln-row") assoc=Unknown(KilnWalkDisagreement)
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.86s
+
+EXIT=0

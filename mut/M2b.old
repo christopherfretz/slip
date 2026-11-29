@@ -1,0 +1,2 @@
+    if r.flags & !KNOWN_SPEC_FLAGS != 0 {
+        index.unplaceable.insert(key);

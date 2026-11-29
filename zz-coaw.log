@@ -1,0 +1,29 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-191b/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 3.00s
+     Running tests/zz_191b.rs (/build/slip-helper/target-rev-191b/debug/deps/zz_191b-d43913c9b02f8367)
+
+running 1 test
+test zz_coaw ... ===== adl_member_byval
+  raw `==`@125 ent=Some("CXXMethod opEqualEqual in B") flags=0 how=Member adl=None
+  raw `==`@179 ent=None flags=1 how=None adl=None
+  spec `==`@179 spec=Function pe#98 ent=Some("CXXMethod opEqualEqual in B") flags=0 how=Member adl=None b=false
+  op `==`@125 expr `b == d` spec=None kind=Binary callee=Function(CXXMethod opEqualEqual in B, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord B"], en=[])
+  op `==`@179 expr `x == y` spec=None kind=Binary callee=Dependent assoc=Unknown(DependentOrError)
+  op `==`@179 expr `x == y` spec=Some("Function pe#98") kind=Binary callee=Function(CXXMethod opEqualEqual in B, how=Member, udir=None) assoc=Known(ns=["TranslationUnit"], cls=["CXXRecord B"], en=[])
+===== coaw_xform
+  raw `co_await`@982 ent=None flags=1 how=None adl=None
+  spec `co_await`@982 spec=Function cot#176 ent=None flags=32 how=Builtin adl=None b=true
+  op NOROW `co_await`@909 expr `co_await d::Aw{}` spec=None kind=Coawait callee=Builtin assoc=Known(ns=["Namespace d"], cls=["CXXRecord Aw in d"], en=[])
+  op `co_await`@982 expr `co_await` spec=None kind=Coawait callee=Dependent assoc=Unknown(DependentOrError)
+  op `co_await`@982 expr `co_await t` spec=Some("Function cot#176") kind=Coawait callee=Builtin assoc=Known(ns=["Namespace d"], cls=["CXXRecord Aw in d"], en=[])
+===== coaw_self
+  raw `co_await`@948 ent=None flags=1 how=None adl=None
+  spec `co_await`@948 spec=Function cot#175 ent=None flags=32 how=Builtin adl=None b=true
+  op NOROW `co_await`@875 expr `co_await d::Aw{}` spec=None kind=Coawait callee=Builtin assoc=Known(ns=["Namespace d", "Namespace b"], cls=["CXXRecord Aw in d", "CXXRecord AwB in b"], en=[])
+  op `co_await`@948 expr `co_await` spec=None kind=Coawait callee=Dependent assoc=Unknown(DependentOrError)
+  op `co_await`@948 expr `co_await t` spec=Some("Function cot#175") kind=Coawait callee=Builtin assoc=Known(ns=["Namespace d", "Namespace b"], cls=["CXXRecord Aw in d", "CXXRecord AwB in b"], en=[])
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.03s
+
+EXIT=0
