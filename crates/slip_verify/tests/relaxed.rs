@@ -313,6 +313,7 @@ fn step_2r_no_site_diff_and_keep_refusal() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one loop per scoped class, lost and gained")]
 fn step_2r_hider_and_created_refusal() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);

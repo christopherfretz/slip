@@ -990,6 +990,10 @@ impl Walk<'_> {
 
     /// Records a set candidate (`UnresolvedLookupExpr.b` or `oper_lookups`)
     /// whose strict payload occupies `s.as_bytes()[start..end]`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the candidate, its declarations and their encoding"
+    )]
     pub(crate) fn relax_set_candidate(
         &mut self,
         s: &Stream,
@@ -1487,6 +1491,7 @@ fn finalize_pending_unit(
     Some(RelaxedDraft { relaxed, frame, sites })
 }
 
+#[allow(clippy::too_many_lines, reason = "one site: its joined elements, classes and flags")]
 fn finalize_set_site(
     w: &mut Walk<'_>,
     strict_payload: &[u8],

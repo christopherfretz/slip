@@ -2596,29 +2596,7 @@ impl Report {
             self.listed,
             groups.len() + strict_names.len() + strict_strings.len()
         );
-        for e in self.exemptions() {
-            match e.file {
-                None => {
-                    let _ = writeln!(
-                        out,
-                        "exemption {} {} observers {}",
-                        e.list,
-                        short(&e.key),
-                        e.observers
-                    );
-                }
-                Some(f) => {
-                    let _ = writeln!(
-                        out,
-                        "exemption {} {} observers {} {}",
-                        e.list,
-                        short(&e.key),
-                        e.observers,
-                        path(f)
-                    );
-                }
-            }
-        }
+        self.exemptions_text(&mut out);
         self.names_text(&mut out);
         self.strings_text(&mut out);
         self.agreement_text(&mut out);
@@ -2684,6 +2662,33 @@ impl Report {
                 "  unwitnessed pattern: {} more (see the report)",
                 p.unwitnessed.len() - TEXT_MAX
             );
+        }
+    }
+
+    /// The `exemption` lines of [`Report::to_text`].
+    fn exemptions_text(&self, out: &mut String) {
+        for e in self.exemptions() {
+            match e.file {
+                None => {
+                    let _ = writeln!(
+                        out,
+                        "exemption {} {} observers {}",
+                        e.list,
+                        short(&e.key),
+                        e.observers
+                    );
+                }
+                Some(f) => {
+                    let _ = writeln!(
+                        out,
+                        "exemption {} {} observers {} {}",
+                        e.list,
+                        short(&e.key),
+                        e.observers,
+                        path(f)
+                    );
+                }
+            }
         }
     }
 

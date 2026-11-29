@@ -4450,12 +4450,18 @@ fn rung1_mf1_refusal_census() {
 // (`/Volumes/AgentWork/slip-helper/.build/review-189/b/findings.md`)
 // ===========================================================================
 
+/// One image's files, `(name, text)`.
+type Fr2Files = Vec<(String, String)>;
+/// The elements one image of a site has and the other lacks, `(scoped, hider)`.
+type Fr2Classes = Vec<(u64, bool)>;
+/// A case: label, files, read-only files, (MF1) existing names, needle.
+type Fr2Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str], &'a [&'a str], &'a str);
+/// A case: label, files, read-only files, needle.
+type Fr2StayCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str], &'a str);
+
 /// Files with `NS` replaced by `legacy` (pre) or `acme` (post) in every file
 /// not in `ro`; read-only files are the same on both sides.
-fn fr2_images(
-    files: &[(&str, &str)],
-    ro: &[&str],
-) -> (Vec<(String, String)>, Vec<(String, String)>) {
+fn fr2_images(files: &[(&str, &str)], ro: &[&str]) -> (Fr2Files, Fr2Files) {
     let side = |ns: &str| -> Vec<(String, String)> {
         files
             .iter()
@@ -4504,7 +4510,7 @@ fn fr2_refused(res: &PairResult, key: Digest) -> bool {
 /// The scoped classes of the elements one image of `key`'s first set site has
 /// and the other lacks: `(pre-only, post-only)`, with the lacking image's
 /// `hider`.
-fn fr2_diff(res: &PairResult, key: Digest) -> (Vec<(u64, bool)>, Vec<(u64, bool)>) {
+fn fr2_diff(res: &PairResult, key: Digest) -> (Fr2Classes, Fr2Classes) {
     let unit = |units: &[slip_model::relaxed::RelaxedUnit]| {
         units.iter().find(|u| u.key == key).cloned().expect("relaxed unit of the key")
     };
@@ -4538,7 +4544,7 @@ fn fr2_diff(res: &PairResult, key: Digest) -> (Vec<(u64, bool)>, Vec<(u64, bool)
 #[test]
 fn fr2_mf1_hider_never_passes_a_non_moving_member() {
     let adl = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
-    let cases: &[(&str, &[(&str, &str)], &[&str], &[&str], &str)] = &[
+    let cases: &[Fr2Case<'_>] = &[
         (
             "w_hide/read-only",
             &[
@@ -4667,7 +4673,7 @@ fn fr2_mf1_hider_never_passes_a_non_moving_member() {
 #[test]
 fn fr2_mf2_stayer_never_passes_a_lost_mover() {
     let stay_glob = "inline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
-    let cases: &[(&str, &[(&str, &str)], &[&str], &str)] = &[
+    let cases: &[Fr2StayCase<'_>] = &[
         (
             "w_stay/read-only stayer",
             &[
@@ -4961,7 +4967,7 @@ fn fr2_mf3_main_file_pattern_accepts_lost_non_moving_member() {
     assert!(res.ns_used);
     let key = fr2_key(&res, "::isz(");
     assert!(res.findings().is_empty(), "R1 in the main file: no finding: {:?}", res.findings());
-    let acc = res.accepted().into_iter().find(|a| a.key == key).expect("R1 main file accepted");
+    let acc = res.accepted().iter().find(|a| a.key == key).expect("R1 main file accepted");
     assert!(
         acc.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0),
         "the changed site passed by the main-file exemption: {:?}",
@@ -5328,7 +5334,7 @@ fn fr2_variant_reorder_lost_mover_at_moved_context_is_the_section_8_limit() {
     let pre = "#include \"w.h\"\nnamespace legacy { inline int f(int) { return 1; } }\nnamespace legacy { template <class T> int g(T t) { return f(t); } }\nint in_run() { return legacy::g(adl::S{}); }\n";
     let post = "#include \"w.h\"\nnamespace acme { template <class T> int g(T t) { return f(t); } }\nnamespace acme { inline int f(int) { return 1; } }\nint in_run() { return acme::g(adl::S{}); }\n";
     for place in ["main", "header"] {
-        let (pre_files, post_files): (Vec<(&str, &str)>, Vec<(&str, &str)>) = if place == "main" {
+        let (pre_files, post_files) = if place == "main" {
             (vec![("w.h", w), ("main.cpp", pre)], vec![("w.h", w), ("main.cpp", post)])
         } else {
             (

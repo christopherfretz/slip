@@ -936,21 +936,31 @@ fn clip_name(s: &str) -> String {
     s[..end].to_owned()
 }
 
+/// A pair of sites that passes step 2r ([`site_passes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SitePass {
+    /// The payloads are equal.
+    Equal,
+    /// The payloads differ and pass, with the `ChangedSite::flags`.
+    Changed(u64),
+}
+
 /// Evaluates whether one pair of sites `(pre_s, post_s)` passes step 2r
 /// (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2, §3.3, §4.3).
-/// Returns `None` if refused; `Some(Some(flags))` if payloads differed and
-/// passed (`ChangedSite::flags`); `Some(None)` if payloads were equal.
+/// Returns `None` if refused; `Some(SitePass::Changed(flags))` if payloads
+/// differed and passed (`ChangedSite::flags`); `Some(SitePass::Equal)` if
+/// payloads were equal.
 fn site_passes(
     pre_s: &RelaxedSite,
     post_s: &RelaxedSite,
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
-) -> Option<Option<u64>> {
+) -> Option<SitePass> {
     if pre_s.kind != post_s.kind {
         return None;
     }
     if pre_s.payload == post_s.payload {
-        return Some(None);
+        return Some(SitePass::Equal);
     }
     match pre_s.kind {
         SiteKind::Set => {
@@ -995,7 +1005,7 @@ fn site_passes(
             if by_main {
                 flags |= CHANGED_MAIN_FILE;
             }
-            Some(Some(flags))
+            Some(SitePass::Changed(flags))
         }
         SiteKind::String => {
             if !cx.has_namespace_rule {
@@ -1007,7 +1017,7 @@ fn site_passes(
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return None;
             }
-            Some(Some(0))
+            Some(SitePass::Changed(0))
         }
     }
 }
@@ -1059,10 +1069,10 @@ fn try_step_2r(
         };
         if pre_s.kind == SiteKind::Set {
             set_payloads.push((pre_s.payload, post_s.payload));
-            if let Some(flags) = differs {
+            if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
-        } else if differs.is_some() {
+        } else if matches!(differs, SitePass::Changed(_)) {
             strings += 1;
         }
     }
