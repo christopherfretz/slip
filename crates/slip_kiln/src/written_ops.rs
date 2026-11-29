@@ -13,7 +13,18 @@
 //! Where a Kiln `Role::Operator` row exists for the expression, Kiln's row is
 //! the source of truth for the callee, `how`, using-directive, found-in scope,
 //! using-shadow, and rewritten/reversed flags; a `debug_assert!` verifies that
-//! the walk's AST callee agrees with Kiln's row.
+//! the walk's AST callee agrees with Kiln's row, and in release builds a
+//! missing Kiln row fails closed with
+//! [`OperatorCallee::Unknown`]`("operator/no-kiln-row")` rather than guessing
+//! `how` or `using_directive`.
+//!
+//! ## Template-instantiation limit (deferred to WP-191 item 3)
+//!
+//! At Kiln pin `040bc36bf`, non-explicit template instantiations are skipped
+//! (`OpWalker::visit_decl`): template patterns are walked once, yielding
+//! [`OperatorCallee::Dependent`] and [`AssocSetResult::Unknown`] for dependent
+//! operator expressions. Per-instantiation operator resolution arrives with
+//! Kiln §21.2 instantiated extents and KM1 operator rows in WP-191 item 3.
 //!
 //! ## Expression kinds walked
 //!
@@ -61,10 +72,20 @@ use crate::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN, RefRole};
 use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
 use crate::written::{
-    AssocSetResult, DetailedRef, FoundScope, Lookup, UsingShadow, all_written_refs, found_scope_of,
-    using_shadow_of,
+    AssocSetResult, AssocUnknown, FoundScope, Lookup, UsingShadow, found_scope_of, using_shadow_of,
 };
-use crate::written_assoc::associated_set_of_exprs;
+#[cfg(test)]
+use crate::written::{DetailedRef, all_written_refs};
+use crate::written_assoc::{AssocCache, associated_set_of_exprs_cached};
+
+/// Cause reported on [`OperatorCallee::Unknown`] when an overloaded operator
+/// expression walked in the AST has no matching Kiln `Role::Operator` row.
+pub const CAUSE_NO_KILN_ROW: &str = "operator/no-kiln-row";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when a built-in operator
+/// expression walked in the AST unexpectedly collides with a Kiln
+/// `Role::Operator` row at the same location.
+pub const CAUSE_UNEXPECTED_KILN_ROW: &str = "operator/unexpected-kiln-row";
 
 /// The syntactic form of a walked operator expression
 /// (`docs/wp/WP-176.md` decision 3).
@@ -119,6 +140,10 @@ pub enum OperatorCallee {
     Builtin,
     /// Dependent operator in a template pattern (resolved per instantiation).
     Dependent,
+    /// Fail-closed fallback when the walk cannot determine lookup provenance
+    /// without guessing (e.g. `"operator/no-kiln-row"` when no Kiln
+    /// `Role::Operator` row matched in a release build).
+    Unknown(&'static str),
 }
 
 /// One operator expression with an operand of class, enumeration, or
@@ -205,6 +230,13 @@ struct OpWalker<'a, 'u> {
     kiln_comma_rows: Vec<KilnOpRow>,
     /// Memo for O(N) `begin_loc` on deep left-recursive operator chains.
     begin_memo: FxHashMap<ExprId, Loc>,
+    /// Per-`TypeId` associated-set memo reused across every operator expression
+    /// in this walk.
+    assoc_cache: AssocCache,
+    /// When `true` (always in production), `debug_assert!` checks that every
+    /// walked overloaded operator matches a Kiln `Role::Operator` row. Set to
+    /// `false` only in unit tests exercising the release fail-closed path.
+    check_kiln_rows: bool,
     seen_decls: HashSet<DeclId>,
     seen_exprs: HashSet<ExprId>,
     /// Reusable scratch for `decl_written_exprs` / `types.written_exprs`.
@@ -247,6 +279,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             kiln_ops,
             kiln_comma_rows,
             begin_memo: FxHashMap::default(),
+            assoc_cache: AssocCache::default(),
+            check_kiln_rows: true,
             seen_decls: HashSet::new(),
             seen_exprs: HashSet::new(),
             type_exprs: Vec::new(),
@@ -894,27 +928,23 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         };
         let expr_range = self.expr_span(e);
         let row = self.find_kiln_row(n.loc(), ast_callee, op == OO::Comma, expr_range);
-        debug_assert!(
-            row.is_some(),
-            "walked CXXOperatorCallExpr {:?} at {:?} naming {:?} has no matching Kiln Role::Operator row",
-            op,
-            n.loc(),
-            ast_callee
-        );
-        let (op_range, callee) = match row {
-            Some(r) => {
+        if self.check_kiln_rows {
+            debug_assert!(
+                row.is_some(),
+                "walked CXXOperatorCallExpr {:?} at {:?} naming {:?} has no matching Kiln Role::Operator row",
+                op,
+                n.loc(),
+                ast_callee
+            );
+            if let Some(r) = row {
                 debug_assert_eq!(
                     r.entity, ast_callee,
                     "walked CXXOperatorCallExpr callee disagrees with Kiln row"
                 );
-                (r.range, r.to_callee())
             }
-            None => (
-                self.token_span(n.loc()),
-                self.fallback_callee(ast_callee, n.has(crate::kiln::ast::expr::ExprFlags::ADL)),
-            ),
-        };
-        let assoc = associated_set_of_exprs(ast, &operands);
+        }
+        let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(n.loc()));
+        let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
         self.out.push(OperatorExpr { expr: e, kind, expr_range, op_range, callee, assoc });
     }
 
@@ -938,13 +968,13 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             // Rewritten form with no overloaded call (should not occur on
             // valid C++, fail-closed if operands are overloadable).
             if written.iter().any(|&o| is_overloadable_expr(ast, o)) {
-                let assoc = associated_set_of_exprs(ast, &written);
+                let assoc = associated_set_of_exprs_cached(ast, &written, &mut self.assoc_cache);
                 self.out.push(OperatorExpr {
                     expr: e,
                     kind: OperatorKind::RewrittenComparison,
                     expr_range,
                     op_range: self.token_span(n.loc()),
-                    callee: OperatorCallee::Builtin,
+                    callee: OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
                     assoc,
                 });
             }
@@ -952,7 +982,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         };
 
         if let Some(first_decl) = callee_decl(ast, ex.callee(first)) {
-            self.emit_rewritten_call(e, first, first_decl, expr_range, &written, Some(reversed));
+            self.emit_rewritten_call(e, first_decl, expr_range, &written, Some(reversed));
         }
 
         if let Some(sec) = second
@@ -963,14 +993,13 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 .iter::<ExprId>(ex.call_args(sec))
                 .map(|a| unpeel_implicit(ast, a))
                 .collect();
-            self.emit_rewritten_call(e, sec, sec_decl, expr_range, &sec_args, None);
+            self.emit_rewritten_call(e, sec_decl, expr_range, &sec_args, None);
         }
     }
 
     fn emit_rewritten_call(
         &mut self,
         expr: ExprId,
-        call: ExprId,
         decl: DeclId,
         expr_range: Span,
         operands: &[ExprId],
@@ -978,28 +1007,21 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     ) {
         let op_loc = self.ast.exprs.get(expr).loc();
         let row = self.find_kiln_row(op_loc, decl, false, expr_range);
-        debug_assert!(
-            row.is_some(),
-            "walked CXXRewrittenBinaryOperator at {op_loc:?} naming {decl:?} has no matching Kiln row"
-        );
-        let (op_range, callee) = match row {
-            Some(r) => {
+        if self.check_kiln_rows {
+            debug_assert!(
+                row.is_some(),
+                "walked CXXRewrittenBinaryOperator at {op_loc:?} naming {decl:?} has no matching Kiln row"
+            );
+            if let Some(r) = row {
                 debug_assert_eq!(r.entity, decl);
                 debug_assert!(r.rewritten, "Kiln row for rewritten comparison missing REWRITTEN");
                 if let Some(rev) = expected_reversed {
                     debug_assert_eq!(r.reversed, rev, "Kiln row REVERSED disagrees with AST walk");
                 }
-                (r.range, r.to_callee())
             }
-            None => (
-                self.token_span(op_loc),
-                self.fallback_callee(
-                    decl,
-                    self.ast.exprs.get(call).has(crate::kiln::ast::expr::ExprFlags::ADL),
-                ),
-            ),
-        };
-        let assoc = associated_set_of_exprs(self.ast, operands);
+        }
+        let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(op_loc));
+        let assoc = associated_set_of_exprs_cached(self.ast, operands, &mut self.assoc_cache);
         self.out.push(OperatorExpr {
             expr,
             kind: OperatorKind::RewrittenComparison,
@@ -1097,20 +1119,19 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             }
             let expr_range = self.expr_span(e);
             let row = self.find_kiln_row(n.loc(), conv, false, expr_range);
-            debug_assert!(
-                row.is_some(),
-                "walked surrogate CallExpr at {:?} naming {:?} has no matching Kiln row",
-                n.loc(),
-                conv
-            );
-            let (op_range, callee) = match row {
-                Some(r) => {
+            if self.check_kiln_rows {
+                debug_assert!(
+                    row.is_some(),
+                    "walked surrogate CallExpr at {:?} naming {:?} has no matching Kiln row",
+                    n.loc(),
+                    conv
+                );
+                if let Some(r) = row {
                     debug_assert_eq!(r.entity, conv);
-                    (r.range, r.to_callee())
                 }
-                None => (self.token_span(n.loc()), self.fallback_callee(conv, false)),
-            };
-            let assoc = associated_set_of_exprs(ast, &operands);
+            }
+            let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(n.loc()));
+            let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
                 kind: OperatorKind::Call,
@@ -1133,13 +1154,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             }
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(n.loc());
+            let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
                 kind: OperatorKind::Call,
                 expr_range,
                 op_range,
                 callee: OperatorCallee::Dependent,
-                assoc: associated_set_of_exprs(ast, &operands),
+                assoc,
             });
         }
     }
@@ -1157,13 +1179,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         if is_overloadable_expr(ast, base) {
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(n.loc());
+            let assoc = associated_set_of_exprs_cached(ast, &[base], &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
                 kind: OperatorKind::Arrow,
                 expr_range,
                 op_range,
                 callee: OperatorCallee::Dependent,
-                assoc: associated_set_of_exprs(ast, &[base]),
+                assoc,
             });
         }
     }
@@ -1179,13 +1202,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         if ops.iter().any(|&o| is_overloadable_expr(ast, o)) {
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(n.loc());
+            let assoc = associated_set_of_exprs_cached(ast, &ops, &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
                 kind: OperatorKind::Fold,
                 expr_range,
                 op_range,
                 callee: OperatorCallee::Dependent,
-                assoc: associated_set_of_exprs(ast, &ops),
+                assoc,
             });
         }
     }
@@ -1204,31 +1228,24 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 && let Some(ast_callee) = callee_decl(ast, ex.callee(common))
             {
                 let row = self.find_kiln_row(n.loc(), ast_callee, false, expr_range);
-                debug_assert!(
-                    row.is_some(),
-                    "walked CoawaitExpr at {:?} naming {:?} has no matching Kiln row",
-                    n.loc(),
-                    ast_callee
-                );
-                let (op_range, callee) = match row {
-                    Some(r) => {
+                if self.check_kiln_rows {
+                    debug_assert!(
+                        row.is_some(),
+                        "walked CoawaitExpr at {:?} naming {:?} has no matching Kiln row",
+                        n.loc(),
+                        ast_callee
+                    );
+                    if let Some(r) = row {
                         debug_assert_eq!(r.entity, ast_callee);
-                        (r.range, r.to_callee())
                     }
-                    None => (
-                        self.token_span(n.loc()),
-                        self.fallback_callee(
-                            ast_callee,
-                            ex.get(common).has(crate::kiln::ast::expr::ExprFlags::ADL),
-                        ),
-                    ),
-                };
+                }
+                let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(n.loc()));
                 let args: Vec<ExprId> = ast
                     .lists
                     .iter::<ExprId>(ex.call_args(common))
                     .map(|a| unpeel_implicit(ast, a))
                     .collect();
-                let assoc = associated_set_of_exprs(ast, &args);
+                let assoc = associated_set_of_exprs_cached(ast, &args, &mut self.assoc_cache);
                 self.out.push(OperatorExpr {
                     expr: e,
                     kind: OperatorKind::Coawait,
@@ -1242,18 +1259,26 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         }
         // No `operator co_await` selected (the awaitable is its own awaiter).
         if is_overloadable_expr(ast, operand) {
-            debug_assert!(
-                !self.kiln_ops.contains_key(&n.loc()),
-                "walked built-in CoawaitExpr at {:?} unexpectedly has a Kiln Role::Operator row",
-                n.loc()
-            );
+            let callee = if self.kiln_ops.contains_key(&n.loc()) {
+                if self.check_kiln_rows {
+                    debug_assert!(
+                        false,
+                        "walked built-in CoawaitExpr at {:?} unexpectedly has a Kiln Role::Operator row",
+                        n.loc()
+                    );
+                }
+                OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW)
+            } else {
+                OperatorCallee::Builtin
+            };
+            let assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
                 kind: OperatorKind::Coawait,
                 expr_range,
                 op_range: self.token_span(n.loc()),
-                callee: OperatorCallee::Builtin,
-                assoc: associated_set_of_exprs(ast, &[operand]),
+                callee,
+                assoc,
             });
         }
     }
@@ -1264,13 +1289,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let operand = unpeel_implicit(ast, ast.exprs.coawait_operand(e, &ast.lists));
         let expr_range = self.expr_span(e);
         let op_range = self.token_span(n.loc());
+        let assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
         self.out.push(OperatorExpr {
             expr: e,
             kind: OperatorKind::Coawait,
             expr_range,
             op_range,
             callee: OperatorCallee::Dependent,
-            assoc: associated_set_of_exprs(ast, &[operand]),
+            assoc,
         });
     }
 
@@ -1290,17 +1316,21 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let op_range = self.token_span(op_loc);
         let callee = if type_dependent {
             OperatorCallee::Dependent
+        } else if self.kiln_ops.contains_key(&op_loc) {
+            if self.check_kiln_rows {
+                debug_assert!(
+                    false,
+                    "walked built-in operator {kind:?} at {op_loc:?} unexpectedly has a resolved Kiln Role::Operator row"
+                );
+            }
+            OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW)
         } else {
-            debug_assert!(
-                !self.kiln_ops.contains_key(&op_loc),
-                "walked built-in operator {kind:?} at {op_loc:?} unexpectedly has a resolved Kiln Role::Operator row"
-            );
             OperatorCallee::Builtin
         };
         let assoc = if type_dependent {
-            AssocSetResult::Unknown
+            AssocSetResult::Unknown(AssocUnknown::DependentOrError)
         } else {
-            associated_set_of_exprs(ast, operands)
+            associated_set_of_exprs_cached(ast, operands, &mut self.assoc_cache)
         };
         self.out.push(OperatorExpr { expr: e, kind, expr_range, op_range, callee, assoc });
     }
@@ -1332,27 +1362,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             });
         }
         None
-    }
-
-    fn fallback_callee(&self, decl: DeclId, adl: bool) -> OperatorCallee {
-        let k = self.ast.decls.get(decl).kind();
-        let how = if matches!(k, DeclKind::CXXMethod | DeclKind::CXXConversion) {
-            Lookup::Member
-        } else if adl {
-            Lookup::Adl
-        } else {
-            Lookup::Unqualified
-        };
-        let found_in = crate::written::scope_of_decl(self.ast, decl, how, None, None);
-        OperatorCallee::Function {
-            decl,
-            how,
-            using_directive: None,
-            found_in,
-            using_shadow: None,
-            rewritten: false,
-            reversed: false,
-        }
     }
 
     fn expr_span(&mut self, e: ExprId) -> Span {
@@ -1395,6 +1404,17 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             return Loc::from_raw(loc.to_raw() + len);
         }
         self.unit.token_end(loc).unwrap_or(loc)
+    }
+}
+
+/// Maps a matched Kiln `Role::Operator` row to `(op_range, callee)`, or fails
+/// closed with [`OperatorCallee::Unknown`]`(CAUSE_NO_KILN_ROW)` when no Kiln
+/// row matched — never synthesising a `Function` with guessed `how` or
+/// `using_directive = None`.
+fn resolve_row_or_unknown(row: Option<KilnOpRow>, fallback_span: Span) -> (Span, OperatorCallee) {
+    match row {
+        Some(r) => (r.range, r.to_callee()),
+        None => (fallback_span, OperatorCallee::Unknown(CAUSE_NO_KILN_ROW)),
     }
 }
 
@@ -1754,21 +1774,34 @@ fn is_overloadable_expr(ast: &Ast, e: ExprId) -> bool {
         )
 }
 
-/// Verifies (for tests and debug checks) that every resolved non-allocation
-/// Kiln `Role::Operator` entry in `unit` agrees with the walked
-/// [`operator_exprs`] (`docs/wp/WP-176.md` decision 5).
+/// Verifies (for tests) that every resolved non-allocation Kiln
+/// `Role::Operator` entry in `unit` agrees with the walked [`operator_exprs`]
+/// (`docs/wp/WP-176.md` decision 5), in O(N) time by indexing rows by token
+/// start location.
 ///
 /// Returns mismatches as human-readable diagnostic strings (empty on full
 /// agreement).
-pub fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
+#[cfg(test)]
+pub(crate) fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
     let walked = operator_exprs(unit);
     let refs = all_written_refs(unit);
     let ast = unit.ast();
     let mut mismatches = Vec::new();
 
-    // 1. Every walked Function entry must match a Kiln Role::Operator row
-    //    with the same range, callee, how, rewritten, and reversed flags.
-    let kiln_ops: Vec<&DetailedRef> = refs.iter().filter(|r| r.role == RefRole::Operator).collect();
+    // Index Kiln `Role::Operator` rows by token start location for O(1) lookup.
+    let mut kiln_by_lo: HashMap<Loc, Vec<&DetailedRef>> = HashMap::new();
+    let mut kiln_ops: Vec<&DetailedRef> = Vec::new();
+    for r in &refs {
+        if r.role == RefRole::Operator {
+            kiln_ops.push(r);
+            kiln_by_lo.entry(r.name.lo).or_default().push(r);
+        }
+    }
+
+    // Index walked `Function` entries by `op_range.lo` for O(1) reverse lookup.
+    let mut walked_by_lo: HashMap<Loc, Vec<&OperatorExpr>> = HashMap::new();
+
+    // 1. Every walked entry must agree with Kiln's rows at its start location.
     for op in &walked {
         match op.callee {
             OperatorCallee::Function {
@@ -1780,15 +1813,18 @@ pub fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
                 rewritten,
                 reversed,
             } => {
-                let hit = kiln_ops.iter().any(|r| {
-                    r.name == op.op_range
-                        && r.referent == decl
-                        && r.how == how
-                        && r.using_directive == using_directive
-                        && r.found_in == found_in
-                        && r.using_shadow == using_shadow
-                        && r.rewritten == rewritten
-                        && r.reversed == reversed
+                walked_by_lo.entry(op.op_range.lo).or_default().push(op);
+                let hit = kiln_by_lo.get(&op.op_range.lo).is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r.name == op.op_range
+                            && r.referent == decl
+                            && r.how == how
+                            && r.using_directive == using_directive
+                            && r.found_in == found_in
+                            && r.using_shadow == using_shadow
+                            && r.rewritten == rewritten
+                            && r.reversed == reversed
+                    })
                 });
                 if !hit {
                     mismatches.push(format!(
@@ -1798,7 +1834,9 @@ pub fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
                 }
             }
             OperatorCallee::Builtin => {
-                if let Some(r) = kiln_ops.iter().find(|r| r.name.lo == op.op_range.lo) {
+                if let Some(rows) = kiln_by_lo.get(&op.op_range.lo)
+                    && let Some(r) = rows.first()
+                {
                     mismatches.push(format!(
                         "walked built-in {:?} at {:?} conflicts with Kiln row naming {:?}",
                         op.kind, op.op_range, r.referent
@@ -1806,14 +1844,18 @@ pub fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
                 }
             }
             OperatorCallee::Dependent => {}
+            OperatorCallee::Unknown(cause) => {
+                mismatches.push(format!(
+                    "walked operator {:?} at {:?} failed closed with Unknown({cause:?})",
+                    op.kind, op.op_range
+                ));
+            }
         }
     }
 
-    // 2. Every Kiln Role::Operator row for a walked operator form (everything
-    //    except `new`/`new[]`/`delete`/`delete[]`, which are allocation/
-    //    deallocation expressions with qualified lookup and no built-in form)
-    //    must be matched by a walked Function entry naming the same callee.
-    for r in &kiln_ops {
+    // 2. Every non-allocation Kiln `Role::Operator` row must be matched by a
+    //    walked `Function` entry at the same start location.
+    for r in kiln_ops {
         let is_alloc = matches!(
             ast.decls.get(r.referent).name().as_operator(),
             Some(OO::New | OO::ArrayNew | OO::Delete | OO::ArrayDelete)
@@ -1821,15 +1863,17 @@ pub fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
         if is_alloc {
             continue;
         }
-        let hit = walked.iter().any(|op| {
-            matches!(
-                op.callee,
-                OperatorCallee::Function { decl, rewritten, reversed, .. }
-                    if decl == r.referent
-                        && op.op_range == r.name
-                        && rewritten == r.rewritten
-                        && reversed == r.reversed
-            )
+        let hit = walked_by_lo.get(&r.name.lo).is_some_and(|ops| {
+            ops.iter().any(|op| {
+                matches!(
+                    op.callee,
+                    OperatorCallee::Function { decl, rewritten, reversed, .. }
+                        if decl == r.referent
+                            && op.op_range == r.name
+                            && rewritten == r.rewritten
+                            && reversed == r.reversed
+                )
+            })
         });
         if !hit {
             mismatches.push(format!(
@@ -1840,4 +1884,161 @@ pub fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
     }
 
     mismatches
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
+
+    use super::*;
+    use crate::{ParseOptions, parse_observer_with};
+
+    fn with_unit<R: Send>(name: &str, src: &str, f: impl FnOnce(&Unit<'_>) -> R + Send) -> R {
+        let root = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"),
+            PathBuf::from,
+        );
+        let dir = root.join("written_ops_unit").join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        std::fs::write(dir.join("main.cpp"), src).unwrap();
+        let argv: Vec<String> =
+            ["clang++", "-std=c++20", "main.cpp"].iter().map(|s| (*s).to_owned()).collect();
+        let obs = Observer {
+            id: Digest([19; 32]),
+            command: Command {
+                directory: dir.to_str().unwrap().as_bytes().to_vec(),
+                argv: argv.iter().map(|a| a.as_bytes().to_vec()).collect(),
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let opts = ParseOptions { written: true, ..ParseOptions::default() };
+        let (shard, r) = parse_observer_with(&obs, Phase::Map, 1, opts, f).unwrap();
+        assert_eq!(shard.outcome.status, Status::Ok, "{name}: {:?}", shard.outcome);
+        let _ = std::fs::remove_dir_all(&dir);
+        r.expect("parse ran")
+    }
+
+    #[test]
+    fn no_kiln_row_fails_closed_all_forms() {
+        // Exercises the release-mode fail-closed path (MF1) on all four
+        // overloaded operator forms: CXXOperatorCallExpr (`+`),
+        // CXXRewrittenBinaryOperator (`!=`), surrogate CallExpr (`sur(1)`),
+        // and overloaded CoawaitExpr (`co_await aw`).
+        let src = r"
+namespace std {
+template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle {
+    static coroutine_handle from_address(void*) noexcept { return {}; }
+    void* address() const noexcept { return nullptr; }
+    operator coroutine_handle<void>() const noexcept { return {}; }
+};
+struct suspend_never {
+    bool await_ready() const noexcept { return true; }
+    void await_suspend(coroutine_handle<>) const noexcept {}
+    void await_resume() const noexcept {}
+};
+}
+namespace m {
+struct S {
+    int v;
+    S operator+(S r) const { return {v + r.v}; }
+    bool operator==(S r) const { return v == r.v; }
+};
+int fn_target(int x) { return x; }
+struct Surrogate {
+    using Fn = int(*)(int);
+    operator Fn() const { return &fn_target; }
+};
+struct Awaiter {
+    bool await_ready() const noexcept { return true; }
+    void await_suspend(std::coroutine_handle<>) const noexcept {}
+    int await_resume() const noexcept { return 1; }
+};
+struct Awaitable {};
+Awaiter operator co_await(Awaitable) { return {}; }
+struct Task {
+    struct promise_type {
+        Task get_return_object() { return {}; }
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_never final_suspend() noexcept { return {}; }
+        void return_void() {}
+        void unhandled_exception() {}
+    };
+};
+}
+m::Task run(m::S a, m::S b, m::Surrogate sur, m::Awaitable aw) {
+    m::S c = a + b;
+    bool neq = a != b;
+    int r = sur(c.v + (neq ? 1 : 0));
+    (void)r;
+    (void) co_await aw;
+}
+";
+        with_unit("no_kiln_row_fails_closed_all_forms", src, |u| {
+            // Normal run: Kiln rows present, full linear agreement.
+            assert!(check_walk_agrees_with_kiln(u).is_empty());
+
+            // Simulated release run where no Kiln Role::Operator rows matched:
+            // EVERY overloaded form must fail closed with
+            // `OperatorCallee::Unknown("operator/no-kiln-row")`, NEVER
+            // synthesising `OperatorCallee::Function`.
+            let mut walker = OpWalker::new(u);
+            walker.kiln_ops.clear();
+            walker.kiln_comma_rows.clear();
+            walker.check_kiln_rows = false;
+            walker.walk_tu();
+            let ops = walker.out;
+            assert_eq!(ops.len(), 4, "expected 4 overloaded ops, got {ops:#?}");
+            let kinds: Vec<OperatorKind> = ops.iter().map(|o| o.kind).collect();
+            assert_eq!(
+                kinds,
+                vec![
+                    OperatorKind::Binary,
+                    OperatorKind::RewrittenComparison,
+                    OperatorKind::Call,
+                    OperatorKind::Coawait,
+                ]
+            );
+            for op in &ops {
+                assert_eq!(
+                    op.callee,
+                    OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
+                    "expected fail-closed Unknown({CAUSE_NO_KILN_ROW:?}) for {:?}, got {:?}",
+                    op.kind,
+                    op.callee
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn check_walk_agrees_linear_smoke() {
+        let src = r"
+namespace n {
+struct S {
+    int v;
+    S operator+(S r) const { return {v + r.v}; }
+    bool operator==(int x) const { return v == x; }
+};
+enum E { E1 = 1 };
+}
+int f(n::S a, n::S b, n::E e) {
+    n::S c = a + b;
+    bool eq = 1 == c;
+    int bi = e + n::E1;
+    return c.v + eq + bi;
+}
+";
+        with_unit("check_walk_agrees_linear_smoke", src, |u| {
+            assert!(check_walk_agrees_with_kiln(u).is_empty());
+        });
+    }
 }

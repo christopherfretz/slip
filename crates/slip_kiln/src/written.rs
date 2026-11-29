@@ -80,9 +80,12 @@ use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
 use crate::kiln::source::symbol::Symbol;
 use crate::kiln::source::{Loc, Span};
 
-pub use crate::written_assoc::{AssocSet, AssocSetResult, associated_set, associated_set_of_types};
+pub use crate::written_assoc::{
+    AssocSet, AssocSetResult, AssocUnknown, associated_set, associated_set_of_types,
+};
 pub use crate::written_ops::{
-    OperatorCallee, OperatorExpr, OperatorKind, check_walk_agrees_with_kiln, operator_exprs,
+    CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW, OperatorCallee, OperatorExpr, OperatorKind,
+    operator_exprs,
 };
 
 /// The syntactic role of a written name: Kiln's `RefRole`
@@ -566,7 +569,7 @@ pub(crate) fn found_scope_of(
 
 /// Classifies the scope in which `decl` (`entry.found.unwrap_or(referent)`)
 /// was found under lookup mode `how`.
-pub(crate) fn scope_of_decl(
+fn scope_of_decl(
     ast: &Ast,
     decl: DeclId,
     how: Lookup,

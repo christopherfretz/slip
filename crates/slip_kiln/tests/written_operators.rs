@@ -4,15 +4,17 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
 use slip_kiln::kiln::ast::{DeclId, QualType};
-use slip_kiln::kiln::source::Span;
+use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    AssocSetResult, DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr,
-    OperatorKind, Role, all_dependent_names, all_instances, all_written_refs, associated_set,
-    associated_set_of_types, check_walk_agrees_with_kiln, operator_exprs, written_refs,
+    AssocSet, AssocSetResult, AssocUnknown, DetailedRef, FoundScope, LocalScope, Lookup,
+    OperatorCallee, OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances,
+    all_written_refs, associated_set, associated_set_of_types, operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -66,7 +68,7 @@ fn span_text<'a>(u: &Unit<'_>, src: &'a str, span: Span) -> &'a str {
     &src[lo as usize..hi as usize]
 }
 
-fn off(u: &Unit<'_>, loc: slip_kiln::kiln::source::Loc) -> usize {
+fn off(u: &Unit<'_>, loc: Loc) -> usize {
     let sm = u.sm();
     sm.offset_of(sm.spelling_loc(loc)).expect("a file location").1 as usize
 }
@@ -118,6 +120,118 @@ fn op_refs_with_text(u: &Unit<'_>, src: &str, tok: &str) -> Vec<DetailedRef> {
 /// Returns all walked `OperatorExpr`s whose operator token text equals `tok`.
 fn walked_with_text(u: &Unit<'_>, src: &str, tok: &str) -> Vec<OperatorExpr> {
     operator_exprs(u).into_iter().filter(|o| span_text(u, src, o.op_range) == tok).collect()
+}
+
+/// Test-local linear O(N) agreement checker using only the public API
+/// (`operator_exprs` and `all_written_refs`).
+fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
+    let walked = operator_exprs(unit);
+    let refs = all_written_refs(unit);
+    let ast = unit.ast();
+    let mut mismatches = Vec::new();
+
+    let mut kiln_by_lo: HashMap<Loc, Vec<&DetailedRef>> = HashMap::new();
+    let mut kiln_ops: Vec<&DetailedRef> = Vec::new();
+    for r in &refs {
+        if r.role == Role::Operator {
+            kiln_ops.push(r);
+            kiln_by_lo.entry(r.name.lo).or_default().push(r);
+        }
+    }
+
+    let mut walked_by_lo: HashMap<Loc, Vec<&OperatorExpr>> = HashMap::new();
+    for op in &walked {
+        match op.callee {
+            OperatorCallee::Function {
+                decl,
+                how,
+                using_directive,
+                found_in,
+                using_shadow,
+                rewritten,
+                reversed,
+            } => {
+                walked_by_lo.entry(op.op_range.lo).or_default().push(op);
+                let hit = kiln_by_lo.get(&op.op_range.lo).is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r.name == op.op_range
+                            && r.referent == decl
+                            && r.how == how
+                            && r.using_directive == using_directive
+                            && r.found_in == found_in
+                            && r.using_shadow == using_shadow
+                            && r.rewritten == rewritten
+                            && r.reversed == reversed
+                    })
+                });
+                if !hit {
+                    mismatches.push(format!(
+                        "walked operator {:?} at {:?} naming {:?} has no matching Kiln row",
+                        op.kind, op.op_range, decl
+                    ));
+                }
+            }
+            OperatorCallee::Builtin => {
+                if let Some(rows) = kiln_by_lo.get(&op.op_range.lo)
+                    && let Some(r) = rows.first()
+                {
+                    mismatches.push(format!(
+                        "walked built-in {:?} at {:?} conflicts with Kiln row naming {:?}",
+                        op.kind, op.op_range, r.referent
+                    ));
+                }
+            }
+            OperatorCallee::Dependent => {}
+            OperatorCallee::Unknown(cause) => {
+                mismatches.push(format!(
+                    "walked operator {:?} at {:?} failed closed with Unknown({cause:?})",
+                    op.kind, op.op_range
+                ));
+            }
+        }
+    }
+
+    for r in kiln_ops {
+        let is_alloc = matches!(
+            ast.decls.get(r.referent).name().as_operator(),
+            Some(OO::New | OO::ArrayNew | OO::Delete | OO::ArrayDelete)
+        );
+        if is_alloc {
+            continue;
+        }
+        let hit = walked_by_lo.get(&r.name.lo).is_some_and(|ops| {
+            ops.iter().any(|op| {
+                matches!(
+                    op.callee,
+                    OperatorCallee::Function { decl, rewritten, reversed, .. }
+                        if decl == r.referent
+                            && op.op_range == r.name
+                            && rewritten == r.rewritten
+                            && reversed == r.reversed
+                )
+            })
+        });
+        if !hit {
+            mismatches.push(format!(
+                "Kiln Role::Operator row at {:?} naming {:?} was not yielded by operator_exprs",
+                r.name, r.referent
+            ));
+        }
+    }
+
+    mismatches
+}
+
+/// Normalises an [`AssocSet`] into sorted `(namespaces, classes, enums)` for
+/// order-independent set comparison.
+fn sorted_assoc(s: &AssocSet) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+    let mut ns = s.namespaces.clone();
+    let mut cls = s.classes.clone();
+    let mut en = s.enums.clone();
+    ns.sort_by_key(|d| d.index());
+    cls.sort_by_key(|d| d.index());
+    en.sort_by_key(|d| d.index());
+    (ns, cls, en)
 }
 
 // ===========================================================================
@@ -826,15 +940,16 @@ fld_ns::F mem_ns::M::* mp_v;
 #[test]
 fn assoc_set_dependency_template() {
     // Nested specialisation: Outer<Inner<Leaf>> in three distinct namespaces,
-    // plus an inline namespace to verify inline closure.
+    // plus an inline namespace to verify inline closure. `Wrap` holds `T x;`
+    // so `Mid<Leaf>` is instantiated in this translation unit.
     let src = r"
 namespace lib {
 inline namespace v1 {
-template <class T> struct Wrap {};
+template <class T> struct Wrap { T x; };
 }
 }
 namespace mid {
-template <class T> struct Mid {};
+template <class T> struct Mid { T x; };
 }
 namespace leaf {
 struct Leaf {};
@@ -868,17 +983,25 @@ auto dep_add(T a, n::S b) {
 ";
     with_unit("assoc_set_unknown_type_reported", src, |u| {
         // Direct fail-closed checks on dependent, error, and template-parameter types.
-        assert_eq!(associated_set(u, &[QualType::DEPENDENT]), AssocSetResult::Unknown);
-        assert_eq!(associated_set(u, &[QualType::ERROR]), AssocSetResult::Unknown);
+        assert_eq!(
+            associated_set(u, &[QualType::DEPENDENT]),
+            AssocSetResult::Unknown(AssocUnknown::DependentOrError)
+        );
+        assert_eq!(
+            associated_set(u, &[QualType::ERROR]),
+            AssocSetResult::Unknown(AssocUnknown::DependentOrError)
+        );
         let t_param = find_decl(u, DeclKind::TemplateTypeParm, "T");
         let t_ty = u.ast().decls.get(t_param).ty().unwrap();
-        assert_eq!(associated_set(u, &[t_ty]), AssocSetResult::Unknown);
+        let t_res = associated_set(u, &[t_ty]);
+        assert_eq!(t_res, AssocSetResult::Unknown(AssocUnknown::DependentOrError));
+        assert_eq!(t_res.cause_str(), Some("assoc/dependent-or-error"));
         // Mixing a known type with a dependent type still fails closed!
         let rec_s = find_decl(u, DeclKind::CXXRecord, "S");
         let s_ty = u.ast().decls.get(rec_s).ty().unwrap();
         assert_eq!(
             associated_set_of_types(u.ast(), &[s_ty, QualType::DEPENDENT]),
-            AssocSetResult::Unknown
+            AssocSetResult::Unknown(AssocUnknown::DependentOrError)
         );
 
         // Template pattern's `a + b` has a dependent operand: must be walked
@@ -887,7 +1010,7 @@ auto dep_add(T a, n::S b) {
         let walked = walked_with_text(u, src, "+");
         assert_eq!(walked.len(), 1);
         assert_eq!(walked[0].callee, OperatorCallee::Dependent);
-        assert_eq!(walked[0].assoc, AssocSetResult::Unknown);
+        assert_eq!(walked[0].assoc, AssocSetResult::Unknown(AssocUnknown::DependentOrError));
 
         // Also check `all_dependent_names` exposes dependent operators when
         // Kiln records one, while `all_instances` works without panicking.
@@ -1283,10 +1406,13 @@ template <> struct Tpl<int> { int v; };
 void fwd();
 unsigned long long operator""_u(unsigned long long v) { return v; }
 }
+namespace u_ns {
+void only_using() {}
+}
 void n::fwd() {}
 namespace alias_n = n;
 using namespace alias_n;
-using n::fwd;
+using u_ns::only_using;
 struct Agg {
     int a;
     friend struct n::Base;
@@ -1298,7 +1424,7 @@ int run() {
     n::Derived d3 = d1 + d2;
     n::Tpl<int> t{d3.y};
     Agg ag{ .a = t.v };
-    fwd();
+    only_using();
     return ag.a + b.bx + use_c(1) + (int)5_u;
 }
 "#;
@@ -1331,7 +1457,500 @@ int run() {
                 "expected role {role:?} to be exercised in `found_in_all_roles_covered`"
             );
         }
+        assert_all_roles_values(u, src, &refs);
         assert!(check_walk_agrees_with_kiln(u).is_empty());
+    });
+}
+
+struct RoleExpect<'a> {
+    role: Role,
+    text: &'a str,
+    found_in: FoundScope,
+    how: Option<Lookup>,
+    referent: Option<DeclId>,
+}
+
+impl<'a> RoleExpect<'a> {
+    const fn new(
+        role: Role,
+        text: &'a str,
+        found_in: FoundScope,
+        how: Option<Lookup>,
+        referent: Option<DeclId>,
+    ) -> Self {
+        Self { role, text, found_in, how, referent }
+    }
+}
+
+fn assert_all_roles_values(u: &Unit<'_>, src: &str, refs: &[DetailedRef]) {
+    let tu = u.ast().tu;
+    let ns_n = find_ns(u, "n");
+    let ns_u = find_ns(u, "u_ns");
+    let ns_alias = find_decl(u, DeclKind::NamespaceAlias, "alias_n");
+    let rec_base = find_decl(u, DeclKind::CXXRecord, "Base");
+    let rec_derived = find_decl(u, DeclKind::CXXRecord, "Derived");
+    let field_bx = find_decl(u, DeclKind::Field, "bx");
+    let field_y = find_decl(u, DeclKind::Field, "y");
+    let field_a = find_decl(u, DeclKind::Field, "a");
+    let concept_c = find_decl(u, DeclKind::Concept, "C");
+    let tpl = find_decl(u, DeclKind::ClassTemplate, "Tpl");
+    let fwd_fn = find_decl(u, DeclKind::Function, "fwd");
+    let only_using_fn = find_decl(u, DeclKind::Function, "only_using");
+    let cls = FoundScope::Local(LocalScope::ClassOrBase);
+    let find_role = |role: Role, text: &str| -> &DetailedRef {
+        refs.iter()
+            .find(|r| r.role == role && span_text(u, src, r.name) == text)
+            .unwrap_or_else(|| panic!("expected ref with role {role:?} and text {text:?}"))
+    };
+
+    // 1. Role::Expr (block-local `d1` and via-using `only_using`)
+    let r_d1 = find_role(Role::Expr, "d1");
+    assert_eq!(r_d1.found_in, FoundScope::Local(LocalScope::Block));
+    assert_eq!(r_d1.how, Lookup::Unqualified);
+    let r_using_call = find_role(Role::Expr, "only_using");
+    assert_eq!(r_using_call.found_in, FoundScope::Namespace(tu));
+    assert_eq!(r_using_call.referent, only_using_fn);
+    assert!(r_using_call.using_shadow.is_some());
+
+    // 2. Role::Type (injected `Derived` -> ClassOrBase; qualified `n::Derived` -> ns_n)
+    let r_type_inj = find_role(Role::Type, "Derived");
+    assert_eq!(r_type_inj.found_in, cls);
+    assert_eq!(r_type_inj.how, Lookup::Injected);
+    assert_eq!(r_type_inj.referent, rec_derived);
+    let r_type_qual = refs
+        .iter()
+        .find(|r| {
+            r.role == Role::Type
+                && span_text(u, src, r.name) == "Derived"
+                && r.how == Lookup::Qualified
+        })
+        .expect("qualified Role::Type for `n::Derived`");
+    assert_eq!(r_type_qual.found_in, FoundScope::Namespace(ns_n));
+    assert_eq!(r_type_qual.referent, rec_derived);
+
+    // 3–17. Remaining 15 roles.
+    let n_sc = FoundScope::Namespace(ns_n);
+    let tu_sc = FoundScope::Namespace(tu);
+    let checks = [
+        RoleExpect::new(Role::Nns, "n", tu_sc, None, Some(ns_n)),
+        RoleExpect::new(Role::Base, "Base", n_sc, None, Some(rec_base)),
+        RoleExpect::new(Role::MemInit, "Base", cls, Some(Lookup::Injected), Some(rec_base)),
+        RoleExpect::new(Role::MemInit, "y", cls, None, Some(field_y)),
+        RoleExpect::new(Role::Template, "Tpl", n_sc, Some(Lookup::Qualified), Some(tpl)),
+        RoleExpect::new(Role::Member, "bx", cls, Some(Lookup::Member), Some(field_bx)),
+        RoleExpect::new(Role::Concept, "C", n_sc, Some(Lookup::Qualified), Some(concept_c)),
+        RoleExpect::new(Role::Elaborated, "Base", n_sc, Some(Lookup::Qualified), Some(rec_base)),
+        RoleExpect::new(Role::Redecl, "fwd", n_sc, None, Some(fwd_fn)),
+        RoleExpect::new(Role::SpecTarget, "Tpl", n_sc, None, Some(tpl)),
+        RoleExpect::new(
+            Role::UsingDecl,
+            "only_using",
+            FoundScope::Namespace(ns_u),
+            Some(Lookup::Qualified),
+            Some(only_using_fn),
+        ),
+        RoleExpect::new(Role::UsingDirective, "alias_n", tu_sc, None, Some(ns_alias)),
+        RoleExpect::new(Role::NamespaceAlias, "n", tu_sc, None, Some(ns_n)),
+        RoleExpect::new(Role::Designator, "a", cls, None, Some(field_a)),
+        RoleExpect::new(Role::Operator, "+", cls, Some(Lookup::Member), None),
+        RoleExpect::new(Role::UdSuffix, "_u", n_sc, Some(Lookup::Unqualified), None),
+    ];
+    for c in &checks {
+        let r = find_role(c.role, c.text);
+        assert_eq!(r.found_in, c.found_in, "role {:?} ({:?}) found_in", c.role, c.text);
+        if let Some(h) = c.how {
+            assert_eq!(r.how, h, "role {:?} ({:?}) how", c.role, c.text);
+        }
+        if let Some(d) = c.referent {
+            assert_eq!(r.referent, d, "role {:?} ({:?}) referent", c.role, c.text);
+        }
+    }
+    assert!(find_role(Role::UdSuffix, "_u").using_directive.is_some());
+}
+
+// ===========================================================================
+// Fix Round 1: WA1, WA2, WA3, SF3 (R1, R4, R8, R15), and memoisation (F25)
+// ===========================================================================
+
+#[test]
+fn assoc_set_enclosing_and_outer_order_independent_wa1() {
+    // WA1: a class first added as an enclosing class, base class, member
+    // enum's class, or template-template argument's class must STILL be
+    // expanded when it is also reached as a type — regardless of operand order.
+    let src = r"
+namespace base_ns { struct B {}; }
+namespace grand_ns { struct Grand {}; }
+namespace arg_ns { struct Arg {}; }
+namespace tpl_ns { template <class T> struct BaseSpec { T x; }; }
+namespace outer_ns {
+struct Outer : base_ns::B {
+    struct Inner {};
+    enum E { e1 = 1 };
+    template <class T> struct MemTpl { T x; };
+    operator int() const { return 1; }
+};
+struct DerivedFromSpec : tpl_ns::BaseSpec<arg_ns::Arg> {};
+struct Mid : grand_ns::Grand {
+    struct MidInner {};
+};
+struct DerivedFromMid : Mid {};
+int operator*(Outer::Inner, Outer) { return 1; }
+int operator*(Outer, Outer::Inner) { return 2; }
+int operator-(Outer::Inner, Outer) { return 3; }
+int operator-(Outer, Outer::Inner) { return 4; }
+}
+namespace hold_ns { template <template <class> class TT> struct Holder {}; }
+
+outer_ns::Outer::Inner iv;
+outer_ns::Outer ov;
+void (*fn_io)(outer_ns::Outer::Inner, outer_ns::Outer);
+void (*fn_oi)(outer_ns::Outer, outer_ns::Outer::Inner);
+outer_ns::DerivedFromSpec ds_v;
+tpl_ns::BaseSpec<arg_ns::Arg> bs_v;
+outer_ns::Mid::MidInner mi_v;
+outer_ns::DerivedFromMid dm_v;
+outer_ns::Outer::E oe_v;
+hold_ns::Holder<outer_ns::Outer::MemTpl> hm_v;
+
+int use_ops(outer_ns::Outer::Inner i, outer_ns::Outer o) {
+    return (i - o) + (o - i) + (i * o) + (o * i);
+}
+";
+    with_unit("assoc_set_enclosing_and_outer_order_independent_wa1", src, |u| {
+        let base_ns = find_ns(u, "base_ns");
+        let outer_ns = find_ns(u, "outer_ns");
+        let grand_ns = find_ns(u, "grand_ns");
+        let arg_ns = find_ns(u, "arg_ns");
+        let rec_b = find_decl(u, DeclKind::CXXRecord, "B");
+        let rec_outer = find_decl(u, DeclKind::CXXRecord, "Outer");
+        let rec_inner = find_decl(u, DeclKind::CXXRecord, "Inner");
+        let rec_grand = find_decl(u, DeclKind::CXXRecord, "Grand");
+        let rec_arg = find_decl(u, DeclKind::CXXRecord, "Arg");
+
+        let assert_both_orders = |label: &str, a: QualType, b: QualType| -> AssocSet {
+            let fwd = associated_set(u, &[a, b]).as_known().unwrap().clone();
+            let rev = associated_set(u, &[b, a]).as_known().unwrap().clone();
+            assert_eq!(sorted_assoc(&fwd), sorted_assoc(&rev), "{label}: order-dependent");
+            fwd
+        };
+
+        // 1. Direct `[Inner, Outer]` vs `[Outer, Inner]`.
+        let inner_ty = var_type(u, "iv");
+        let outer_ty = var_type(u, "ov");
+        let inner_outer = assert_both_orders("Inner/Outer", inner_ty, outer_ty);
+        assert!(inner_outer.namespaces.contains(&base_ns), "[Inner, Outer] must include base_ns");
+        assert!(inner_outer.namespaces.contains(&outer_ns));
+        assert!(inner_outer.classes.contains(&rec_b));
+        assert!(inner_outer.classes.contains(&rec_outer));
+        assert!(inner_outer.classes.contains(&rec_inner));
+
+        // 2. Function pointer `void(*)(Inner, Outer)` vs `void(*)(Outer, Inner)`.
+        let fn_inner_first = associated_set(u, &[var_type(u, "fn_io")]).as_known().unwrap().clone();
+        let fn_outer_first = associated_set(u, &[var_type(u, "fn_oi")]).as_known().unwrap().clone();
+        assert_eq!(sorted_assoc(&fn_inner_first), sorted_assoc(&fn_outer_first));
+        assert!(fn_inner_first.namespaces.contains(&base_ns));
+        assert!(fn_inner_first.classes.contains(&rec_b));
+
+        // 3. Operator walk `i - o`, `o - i`, `i * o`, `o * i`: all four have `base_ns` and `B`.
+        for tok in ["-", "*"] {
+            let ops = walked_with_text(u, src, tok);
+            assert_eq!(ops.len(), 2);
+            for op in &ops {
+                let assoc = op.assoc.as_known().expect("known assoc for op");
+                assert!(assoc.namespaces.contains(&base_ns), "`{tok}` op missing base_ns");
+                assert!(assoc.classes.contains(&rec_b));
+            }
+            assert_eq!(
+                sorted_assoc(ops[0].assoc.as_known().unwrap()),
+                sorted_assoc(ops[1].assoc.as_known().unwrap())
+            );
+        }
+
+        // 4. Base class that is a template specialisation.
+        let spec_pair = assert_both_orders(
+            "DerivedFromSpec/BaseSpec",
+            var_type(u, "ds_v"),
+            var_type(u, "bs_v"),
+        );
+        assert!(spec_pair.namespaces.contains(&arg_ns), "BaseSpec<Arg>'s arg must be expanded");
+        assert!(spec_pair.classes.contains(&rec_arg));
+
+        // 5. Base class added first as enclosing class (`[Mid::MidInner, DerivedFromMid]`).
+        let mid_pair =
+            assert_both_orders("MidInner/DerivedFromMid", var_type(u, "mi_v"), var_type(u, "dm_v"));
+        assert!(mid_pair.namespaces.contains(&grand_ns), "Mid's base Grand must be walked");
+        assert!(mid_pair.classes.contains(&rec_grand));
+
+        // 6. Member enum's enclosing class + outer (`[Outer::E, Outer]`).
+        let enum_pair = assert_both_orders("Outer::E/Outer", var_type(u, "oe_v"), outer_ty);
+        assert!(enum_pair.namespaces.contains(&base_ns));
+
+        // 7. Template-template argument's enclosing class + outer.
+        let ttp_pair =
+            assert_both_orders("Holder<Outer::MemTpl>/Outer", var_type(u, "hm_v"), outer_ty);
+        assert!(ttp_pair.namespaces.contains(&base_ns));
+
+        assert!(check_walk_agrees_with_kiln(u).is_empty());
+    });
+}
+
+#[test]
+fn assoc_set_uninstantiated_specialization_unknown_wa2() {
+    // WA2: an uninstantiated class template specialisation (`tn::H<int>*`
+    // where `template<class T> struct H : bn::B {}`) must yield `Unknown`
+    // with a named cause (`assoc/uninstantiated-specialization`), NEVER
+    // `Known` with missing bases. Slip does not instantiate templates.
+    let src = r"
+namespace bn { struct B {}; }
+namespace tn {
+template <class T> struct H : bn::B {};
+}
+namespace wn {
+template <class T> struct EmptyWrap {};
+}
+tn::H<int>* uninst_ptr;
+wn::EmptyWrap<tn::H<double>> uninst_arg;
+tn::H<long> inst_val;
+";
+    with_unit("assoc_set_uninstantiated_specialization_unknown_wa2", src, |u| {
+        let res_ptr = associated_set(u, &[var_type(u, "uninst_ptr")]);
+        assert_eq!(res_ptr, AssocSetResult::Unknown(AssocUnknown::UninstantiatedSpecialization));
+        assert_eq!(res_ptr.cause_str(), Some("assoc/uninstantiated-specialization"));
+
+        let res_arg = associated_set(u, &[var_type(u, "uninst_arg")]);
+        assert_eq!(res_arg, AssocSetResult::Unknown(AssocUnknown::UninstantiatedSpecialization));
+
+        // Positive control: instantiated `tn::H<long>` yields `Known` including `bn` and `B`.
+        let bn = find_ns(u, "bn");
+        let tn = find_ns(u, "tn");
+        let rec_b = find_decl(u, DeclKind::CXXRecord, "B");
+        let known = associated_set(u, &[var_type(u, "inst_val")]).as_known().unwrap().clone();
+        assert!(known.namespaces.contains(&tn));
+        assert!(known.namespaces.contains(&bn));
+        assert!(known.classes.contains(&rec_b));
+    });
+}
+
+#[test]
+#[ignore = "needs: Kiln WP-3722 (WP-191)"]
+fn op_using_directive_in_class_with_member_op_kiln_3722() {
+    // WA3 (Kiln WP-3722): inside `Y::f` of a class declaring a member
+    // `operator+`, with `using namespace D;`, `X::e1 + X::e1` resolves to
+    // `D::operator+` through `using namespace D;`. At Kiln pin `040bc36bf`,
+    // Kiln leaves `using_directive == None`; fixed at WP-191's pin `fd3b10ed0`
+    // (WP-191 un-ignores this test).
+    let src = r"
+namespace X {
+enum E { e1 = 1 };
+}
+namespace D {
+int operator+(X::E, X::E) { return 42; }
+}
+struct Y {
+    int operator+(int) const { return 0; }
+    int f() const {
+        using namespace D;
+        return X::e1 + X::e1;
+    }
+};
+";
+    with_unit("op_using_directive_in_class_with_member_op_kiln_3722", src, |u| {
+        let ns_d = find_ns(u, "D");
+        let rows = op_refs_with_text(u, src, "+");
+        assert_eq!(rows.len(), 1);
+        let udir = rows[0]
+            .using_directive
+            .expect("Kiln WP-3722: `X::e1 + X::e1` inside `Y::f` must record `using namespace D`");
+        assert_eq!(u.ast().using_target(udir), Some(ns_d));
+
+        let walked = walked_with_text(u, src, "+");
+        assert_eq!(walked.len(), 1);
+        assert!(matches!(
+            walked[0].callee,
+            OperatorCallee::Function { using_directive: Some(d), .. } if d == udir
+        ));
+    });
+}
+
+#[test]
+fn assoc_set_inline_child_namespaces_r1() {
+    // SF3 (kills mutant R1): a namespace adds its inline child namespaces
+    // (recursively) per `[basic.lookup.argdep]/3`.
+    let src = r"
+namespace outer {
+struct S {};
+inline namespace inl1 {
+    inline namespace inl2 {}
+}
+}
+outer::S s_v;
+";
+    with_unit("assoc_set_inline_child_namespaces_r1", src, |u| {
+        let ns_outer = find_ns(u, "outer");
+        let ns_inl1 = find_ns(u, "inl1");
+        let ns_inl2 = find_ns(u, "inl2");
+        let set = associated_set(u, &[var_type(u, "s_v")]).as_known().unwrap().clone();
+        assert!(set.namespaces.contains(&ns_outer));
+        assert!(set.namespaces.contains(&ns_inl1), "direct inline child namespace");
+        assert!(set.namespaces.contains(&ns_inl2), "nested inline child namespace");
+    });
+}
+
+#[test]
+fn assoc_set_member_enum_enclosing_class_r4() {
+    // SF3 (kills mutant R4): a member enumeration's enclosing class is an
+    // associated class per `[basic.lookup.argdep]/3.3`.
+    let src = r"
+namespace outer_ns {
+struct Outer {
+    enum Unscoped { u1 = 1 };
+    enum class Scoped { s1 = 1 };
+};
+}
+outer_ns::Outer::Unscoped ue_v;
+outer_ns::Outer::Scoped se_v;
+";
+    with_unit("assoc_set_member_enum_enclosing_class_r4", src, |u| {
+        let ns_outer = find_ns(u, "outer_ns");
+        let rec_outer = find_decl(u, DeclKind::CXXRecord, "Outer");
+        let enum_u = find_decl(u, DeclKind::Enum, "Unscoped");
+        let enum_s = find_decl(u, DeclKind::Enum, "Scoped");
+
+        let su = associated_set(u, &[var_type(u, "ue_v")]).as_known().unwrap().clone();
+        assert!(su.enums.contains(&enum_u));
+        assert!(su.classes.contains(&rec_outer), "unscoped member enum's enclosing class");
+        assert!(su.namespaces.contains(&ns_outer));
+
+        let ss = associated_set(u, &[var_type(u, "se_v")]).as_known().unwrap().clone();
+        assert!(ss.enums.contains(&enum_s));
+        assert!(ss.classes.contains(&rec_outer), "scoped member enum's enclosing class");
+        assert!(ss.namespaces.contains(&ns_outer));
+    });
+}
+
+#[test]
+fn assoc_set_member_template_enclosing_class_r8() {
+    // SF3 (kills mutant R8): a member template used as a template-template
+    // argument (and a member class template specialisation) includes its
+    // enclosing class per `[basic.lookup.argdep]/3.2`.
+    let src = r"
+namespace host_ns {
+struct Host {
+    template <class T> struct MemTpl { T x; };
+};
+}
+namespace hold_ns {
+template <template <class> class TT> struct Holder {};
+}
+hold_ns::Holder<host_ns::Host::MemTpl> ttp_v;
+host_ns::Host::MemTpl<int> spec_v;
+";
+    with_unit("assoc_set_member_template_enclosing_class_r8", src, |u| {
+        let ns_host = find_ns(u, "host_ns");
+        let ns_hold = find_ns(u, "hold_ns");
+        let rec_host = find_decl(u, DeclKind::CXXRecord, "Host");
+
+        let s_ttp = associated_set(u, &[var_type(u, "ttp_v")]).as_known().unwrap().clone();
+        assert!(s_ttp.namespaces.contains(&ns_hold));
+        assert!(s_ttp.namespaces.contains(&ns_host));
+        assert!(
+            s_ttp.classes.contains(&rec_host),
+            "member template-template argument must include enclosing class Host"
+        );
+
+        let s_spec = associated_set(u, &[var_type(u, "spec_v")]).as_known().unwrap().clone();
+        assert!(s_spec.namespaces.contains(&ns_host));
+        assert!(
+            s_spec.classes.contains(&rec_host),
+            "member class template specialisation must include enclosing class Host"
+        );
+    });
+}
+
+#[test]
+fn dependent_only_operands_walked_r15() {
+    // SF3 (kills mutant R15): operator expressions whose ONLY overloadable
+    // operands are dependent (no concrete class or enum operand) must still be
+    // yielded as `OperatorCallee::Dependent` with `AssocSetResult::Unknown`,
+    // while pointer-to-dependent `p + 1` is not overloadable and not yielded.
+    let src = r"
+template <class T, class... Ts>
+auto dep_only(T a, T b, T* p, Ts... ts) {
+    auto r1 = a + b;
+    auto r2 = a + 1;
+    a += 1;
+    auto r3 = -a;
+    auto r4 = a[0];
+    auto r5 = a(1);
+    auto r6 = a->x;
+    auto r7 = (ts + ...);
+    auto ptr = p + 1;
+    (void)r1; (void)r2; (void)r3; (void)r4; (void)r5; (void)r6; (void)r7; (void)ptr;
+    return 0;
+}
+";
+    with_unit("dependent_only_operands_walked_r15", src, |u| {
+        let walked = operator_exprs(u);
+        assert_eq!(
+            walked.len(),
+            8,
+            "expected 8 dependent-only operator expressions (`+`, `+`, `+=`, `-`, `[`, `(`, `->`, fold `+`), excluding `p + 1`; got: {walked:#?}"
+        );
+        let kinds: Vec<OperatorKind> = walked.iter().map(|o| o.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                OperatorKind::Binary,
+                OperatorKind::Binary,
+                OperatorKind::Binary,
+                OperatorKind::Unary,
+                OperatorKind::Subscript,
+                OperatorKind::Call,
+                OperatorKind::Arrow,
+                OperatorKind::Fold,
+            ]
+        );
+        for op in &walked {
+            assert_eq!(op.callee, OperatorCallee::Dependent);
+            assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::DependentOrError));
+        }
+    });
+}
+
+#[test]
+fn assoc_set_nested_function_types_memoised() {
+    // Notes: nested binary-branching function types `F_k = void(*)(F_{k-1}, F_{k-1})`
+    // have `2^25` syntactic paths (depth 50 <= MAX_DEPTH 64). With per-type
+    // memoisation and set deduplication, `associated_set` finishes in < 1 ms.
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    let mut src = String::from(
+        "namespace leaf { struct L {}; }\n\
+         using F0 = leaf::L*;\n",
+    );
+    for k in 1..=25 {
+        let _ = writeln!(src, "using F{k} = void(*)(F{}, F{});", k - 1, k - 1);
+    }
+    src.push_str("F25 f25;\n");
+
+    with_unit("assoc_set_nested_function_types_memoised", &src, |u| {
+        let ns_leaf = find_ns(u, "leaf");
+        let rec_l = find_decl(u, DeclKind::CXXRecord, "L");
+        let t = var_type(u, "f25");
+        let t0 = Instant::now();
+        let res = associated_set(u, &[t]);
+        let dt = t0.elapsed();
+        eprintln!("associated_set(F25) took {:.6}s", dt.as_secs_f64());
+        let set = res.as_known().expect("F25 (depth 50 <= 64) must succeed");
+        assert_eq!(set.namespaces, vec![ns_leaf]);
+        assert_eq!(set.classes, vec![rec_l]);
+        assert!(set.enums.is_empty());
+        assert!(
+            dt.as_secs_f64() < 0.5,
+            "nested function type F25 took {:.4}s (memoisation regression)",
+            dt.as_secs_f64()
+        );
     });
 }
 
