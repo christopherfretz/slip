@@ -4825,7 +4825,10 @@ fn fr7_split_keeps_the_token_before() {
             assert!(String::from_utf8_lossy(&img).ends_with("int v = 8 >> 1;\n"));
             fr4_refused(&format!("copy-gg-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
         }
-        // Inside an insertion's own text.
+        // Inside an insertion's own text. The root (the run at the
+        // source's `>>`) now refuses first with the same cause (fix round
+        // 8), so this case no longer reaches the check on insertion texts:
+        // `fr9_insertion_text_is_checked` tests that check.
         let iv = fr3_find(pre, "int v");
         let own = ins(
             iv,
@@ -5529,5 +5532,34 @@ fn fr9_lf_cr_splice_continues_elements() {
         ] {
             fr4_refused(&format!("gap-{side}-{text}"), f, vec![], vec![ie], 0, FR4_TOKEN);
         }
+    }
+}
+
+/// Fix round 9, SF-i1 (the re-check's `zz_i_q3_in_text_level`): the
+/// check on an insertion's own text. I2 sits before the `>` of `w = 2 >1`,
+/// which the root accepts; I1's text is `q = 8 + n>`, a copy of `>1` that
+/// carries I2, and `;`, so I2 lands between the two `>`s of the text's
+/// `>>`. The set is refused with the split's cause; with the check on
+/// insertion texts removed (mutant IQ1) it built `8 + n>⏎0⏎>1;`, which
+/// clang reads `8 + n > 0 > 1`. Each insertion alone builds.
+#[test]
+fn fr9_insertion_text_is_checked() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "constexpr int n = 8;\nconstexpr int w = 2 >1;\nconstexpr int y = 0;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">1;");
+    let y = fr3_find(pre, "constexpr int y");
+    for text in FR8_TEXTS {
+        let i2 = ins(g, Side::Before, 0, (g, g + 1), lit(text));
+        let i1 = ins(
+            y,
+            Side::Before,
+            0,
+            (y, y + 9),
+            vec![fr5_lit("constexpr int q = 8 + n>"), fr5_cp(0, g, g + 2), fr5_lit(";")],
+        );
+        fr4_refused(&format!("both-{text}"), f, vec![], vec![i1.clone(), i2.clone()], 0, FR8_SPLIT);
+        fr3_image(f, vec![], vec![i2], 0).unwrap_or_else(|e| panic!("I2 alone: {e:?}"));
+        fr3_image(f, vec![], vec![i1], 0).unwrap_or_else(|e| panic!("I1 alone: {e:?}"));
     }
 }
