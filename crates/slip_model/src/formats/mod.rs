@@ -384,7 +384,7 @@ format_impl!(Declared, declared, b"DECL", 5);
 format_impl!(Transform, transform, b"TRFM", 3);
 format_impl!(EditSet, editset, b"EDTS", 4);
 format_impl!(Overlay, overlay, b"OVLY", 1);
-format_impl!(TransformResult, result, b"RSLT", 3);
+format_impl!(TransformResult, result, b"RSLT", 4);
 format_impl!(TransformRun, transform_run, b"RUNT", 1);
 
 /// The kinds [`dump`], [`undump`] and [`content_id`] know.

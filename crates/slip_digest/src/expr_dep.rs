@@ -167,7 +167,7 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     let start = s.as_bytes().len();
     w.write_refs_sorted(s, &ds);
     let end = s.as_bytes().len();
-    w.relax_set_candidate(s, crate::relax::CandidateKind::UnresolvedLookup, e, start, end);
+    w.relax_set_candidate(s, crate::relax::CandidateKind::UnresolvedLookup, e, &ds, start, end);
 }
 
 /// `DependentScopeDeclRefExpr`: `a` the qualifier, `b` the name.
@@ -327,6 +327,7 @@ fn requires_data(
     }
     let reqs = ast.templates.requirements(data);
     s.count(reqs.len());
+    w.unit.s6_unevaluated += 1;
     for &r in reqs {
         s.tag(requirement::row(&r));
         match r {
@@ -339,6 +340,7 @@ fn requires_data(
             }
         }
     }
+    w.unit.s6_unevaluated -= 1;
 }
 
 /// `ConceptSpecializationExpr`: `aux` the stored result, `a` the concept,

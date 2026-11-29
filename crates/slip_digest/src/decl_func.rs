@@ -69,7 +69,15 @@ pub(crate) fn function_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     if definition_class {
         s.opt(false);
     } else {
+        let is_generic_lambda =
+            ast.call_op_lambda(d).is_some() && ast.described_template(d).is_some();
+        if is_generic_lambda {
+            w.unit.s6_generic_lambda_body += 1;
+        }
         write_body(w, s, body);
+        if is_generic_lambda {
+            w.unit.s6_generic_lambda_body -= 1;
+        }
     }
     // spec: record FnSpec.
     fn_spec(w, s, e, spec, definition_class);

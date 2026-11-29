@@ -85,6 +85,22 @@ pub(crate) struct UnitState {
     /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
     /// `Walk::relax` is active and a unit's own stream is being written.
     pub relax: Option<crate::relax::UnitRelax>,
+    /// Innermost declaration whose stream is currently being written
+    /// (`decl::decl_stream`), used to locate enclosing lexical scopes for
+    /// non-overloadable G-pat sites without a written-reference entry.
+    pub current_decl: Option<DeclId>,
+    /// S6 exclusion counters (`m4-trusted-base-gaps.md` §3.1, WP-189):
+    /// > 0 inside a lambda's `requires`-clause.
+    pub s6_lambda_requires: u32,
+    /// > 0 inside a generic lambda's body.
+    pub s6_generic_lambda_body: u32,
+    /// > 0 inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
+    /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
+    pub s6_unevaluated: u32,
+    /// `BinaryOp::LAnd` / `LOr` nodes on the unparenthesized top-level
+    /// constraint spine of a `requires`-clause or `concept` definition
+    /// (WP-189 Option A; C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).
+    pub constraint_spine: std::collections::BTreeSet<slip_kiln::kiln::ast::ExprId>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -402,7 +418,7 @@ pub(crate) struct Walk<'a> {
     /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
     pub relax: Option<crate::relax::RelaxState<'a>>,
     /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
-    pub content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    pub content_relaxed: HashMap<DeclId, crate::relax::UnitRelaxOut>,
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -434,7 +450,7 @@ pub(crate) struct ProbeMemos {
     content: HashMap<DeclId, Hashed>,
     content_in_progress: HashSet<DeclId>,
     content_emits: HashMap<DeclId, Vec<DeclId>>,
-    content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    content_relaxed: HashMap<DeclId, crate::relax::UnitRelaxOut>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: HashMap<DeclId, Option<Hashed>>,
     const_memo: HashMap<u32, Hashed>,
@@ -744,6 +760,21 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether the current position is excluded from G-pat set sites by S6
+    /// (`m4-trusted-base-gaps.md` §3.1; WP-189): inside a lambda's
+    /// `requires`-clause, or inside an unevaluated operand in a generic
+    /// lambda's body.
+    pub(crate) const fn is_s6_excluded(&self) -> bool {
+        self.unit.s6_lambda_requires > 0
+            || (self.unit.s6_generic_lambda_body > 0 && self.unit.s6_unevaluated > 0)
+    }
+
+    /// Whether `expr` lies on the unparenthesized top-level `&&`/`||` spine of
+    /// a `requires`-clause or `concept` definition (WP-189 Option A).
+    pub(crate) fn is_on_constraint_spine(&self, expr: slip_kiln::kiln::ast::ExprId) -> bool {
+        self.unit.constraint_spine.contains(&expr)
+    }
+
     /// Whether what is written now goes into the own stream of the unit
     /// being written, the stream that is kept: at unit level
     /// ([`Walk::unit_level`]), not while an owner is numbered, not in a
@@ -979,7 +1010,6 @@ pub(crate) fn run_relaxed<R>(
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
-    let (relaxed, relax_missing) = collect_relaxed(&w, &written, &digests, &mut counters);
     let counting = w.rule_use.take();
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
@@ -1003,16 +1033,29 @@ pub(crate) fn run_relaxed<R>(
         fixed,
         rebuilt,
         existing_use,
-        relaxed,
-        relax_missing,
+        relaxed: Vec::new(),
+        relax_missing: Vec::new(),
+        relax_scope: None,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
     };
     // Structural inertness: `output` is already built before forming the owned
-    // lists, so nothing here can feed into any other field of `Output`.
+    // lists and finalizing relaxed units, so nothing here can feed into any
+    // strict field of `Output`.
     if options.owned_lists {
         (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
     }
+    let (relaxed, relax_missing, relax_scope) = crate::relax::collect_relaxed(
+        &mut w,
+        &written,
+        &output.digests,
+        &output.rule_use,
+        options.rule_use,
+        &mut output.counters,
+    );
+    output.relaxed = relaxed;
+    output.relax_missing = relax_missing;
+    output.relax_scope = relax_scope;
     f(&mut w, &written, output)
 }
 
@@ -1113,60 +1156,6 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(w, counters);
-}
-
-fn collect_relaxed(
-    w: &Walk<'_>,
-    written: &[Written],
-    digests: &slip_model::digests::Digests,
-    counters: &mut Vec<slip_model::Counter>,
-) -> (Vec<crate::relax::RelaxedUnit>, Vec<crate::relax::RelaxMissing>) {
-    let Some(state) = &w.relax else {
-        return (Vec::new(), Vec::new());
-    };
-    state.counters(counters);
-    counters.sort_by(|a, b| a.name.cmp(&b.name));
-    let selected: Vec<&Written> = written
-        .iter()
-        .filter(|u| {
-            // Only determinate units with at least one site in groups this
-            // walk gives detail for (`spec/digest.md` §8).
-            u.cause.is_none()
-                && u.relaxed.is_some()
-                && digests
-                    .groups
-                    .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
-                    .ok()
-                    .is_some_and(|i| digests.groups[i].units.is_some())
-        })
-        .collect();
-    let shown: Vec<(Digest, String)> = if selected.is_empty() {
-        Vec::new()
-    } else {
-        let owned: Vec<Written> = selected.iter().map(|&u| u.clone()).collect();
-        crate::names::names(w, &owned)
-    };
-    let mut units: Vec<crate::relax::RelaxedUnit> = selected
-        .into_iter()
-        .map(|u| {
-            let draft = u.relaxed.as_ref().expect("filtered to u.relaxed.is_some()");
-            let name = shown
-                .binary_search_by(|(k, _)| k.cmp(&u.key))
-                .map_or_else(|_| String::new(), |at| shown[at].1.clone());
-            crate::relax::RelaxedUnit {
-                class: u.class,
-                key: u.key,
-                digest: u.digest,
-                relaxed: draft.relaxed,
-                frame: draft.frame,
-                sites: draft.sites.clone(),
-                name,
-            }
-        })
-        .collect();
-    units.sort_by_key(|u| (u.class, u.key, u.digest));
-    let missing: Vec<crate::relax::RelaxMissing> = state.missing.iter().copied().collect();
-    (units, missing)
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in

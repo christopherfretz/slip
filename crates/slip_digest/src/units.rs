@@ -82,9 +82,9 @@ pub(crate) struct Written {
     /// unit. An operand unit's `owner` is its parent's key, and its
     /// `resolved` and `default_argument` are its parent's.
     pub operands: Option<KeyKind>,
-    /// Relaxed digest draft when `Relax` is on and at least one site fired
-    /// (`relax.rs`, WP-187).
-    pub relaxed: Option<crate::relax::RelaxedDraft>,
+    /// Relaxed digest draft (or pending G-pat record) when `Relax` is on and
+    /// at least one site fired (`relax.rs`, WP-187, WP-189).
+    pub relaxed: Option<crate::relax::UnitRelaxOut>,
     /// Alternates offered by this written declaration (`ns_refs::alternates`,
     /// `spec/digest.md` §3.4, §11; WP-143): `(alt_key, alt_digest)` pairs.
     /// When two declarations write one unit `(class, file, key, digest)`,

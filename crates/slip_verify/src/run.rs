@@ -33,6 +33,7 @@ use std::fmt::Write as _;
 use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
+use slip_model::relaxed::UnwitnessedPattern;
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -514,6 +515,48 @@ struct RelaxedFold {
     overlay_has_spans: bool,
 }
 
+/// Folded G-pat witness state for one `(pattern, index)` across the run
+/// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
+#[derive(Clone, Debug)]
+struct PatternSite {
+    key: Digest,
+    file: Vec<u8>,
+    name: String,
+    index: u64,
+    witnessed: bool,
+    first_at: u64,
+}
+
+/// Cross-observer fold of section 42 accepted pattern differences (`WP-189`).
+#[derive(Clone, Debug, Default)]
+struct PatternsFold {
+    accepted_keys: BTreeSet<Digest>,
+    observers: u64,
+    pairs: u64,
+    sites: u64,
+    /// Grouped by `(Accepted.pattern, ChangedSite.index)` so witness coverage
+    /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
+    by_site: BTreeMap<(Digest, u64), PatternSite>,
+}
+
+/// Summary of accepted G-pat pattern differences over a verify run
+/// (`spec/verify.md` §7.1, §9.3; `m4-trusted-base-gaps.md` §3.3; WP-189).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PatternsReport {
+    /// Number of distinct pattern keys accepted via step 2r.
+    pub accepted: u64,
+    /// Number of folded observers with at least one accepted pattern difference.
+    pub observers: u64,
+    /// Total accepted pattern-pair records across folded observers.
+    pub pairs: u64,
+    /// Total changed set sites across those records.
+    pub sites: u64,
+    /// Changed set sites with `rows == 0` in every observer that accepted that
+    /// `(pattern, index)` (`pattern_unwitnessed` residue), strictly ascending
+    /// by `(key, index, file, name)`.
+    pub unwitnessed: Vec<UnwitnessedPattern>,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -600,6 +643,9 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
+    /// Cross-observer G-pat witness fold of section 42 (`spec/verify.md` §9.3,
+    /// `m4-trusted-base-gaps.md` §3.3; WP-189).
+    patterns: PatternsFold,
 }
 
 impl Report {
@@ -668,6 +714,7 @@ impl Report {
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
             ownership: None,
+            patterns: PatternsFold::default(),
         }
     }
 
@@ -869,6 +916,51 @@ impl Report {
     /// [`Report::set_ownership`], if any.
     pub fn ownership(&self) -> Option<&OwnershipFoldResult> {
         self.ownership.as_ref()
+    }
+
+    /// Cross-observer summary of accepted G-pat pattern differences and
+    /// unwitnessed changed set sites (`spec/verify.md` §7.1, §9.3; WP-189).
+    pub fn patterns(&self) -> PatternsReport {
+        PatternsReport {
+            accepted: self.patterns.accepted_keys.len() as u64,
+            observers: self.patterns.observers,
+            pairs: self.patterns.pairs,
+            sites: self.patterns.sites,
+            unwitnessed: self.unwitnessed_patterns(),
+        }
+    }
+
+    /// Unwitnessed changed set sites across the run (`pattern_unwitnessed`
+    /// residue, `m4-trusted-base-gaps.md` §3.3; WP-189), strictly ascending by
+    /// `(key, index, file, name)`.
+    pub fn unwitnessed_patterns(&self) -> Vec<UnwitnessedPattern> {
+        let mut out: Vec<UnwitnessedPattern> = self
+            .patterns
+            .by_site
+            .values()
+            .filter(|s| !s.witnessed)
+            .map(|s| UnwitnessedPattern {
+                key: s.key,
+                file: s.file.clone(),
+                name: s.name.clone(),
+                index: s.index,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.key
+                .cmp(&b.key)
+                .then_with(|| a.index.cmp(&b.index))
+                .then_with(|| a.file.cmp(&b.file))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out.dedup();
+        out
+    }
+
+    /// Whether any accepted changed set site has no witnessing observer
+    /// (`rows == 0` in every observer that accepted that `(pattern, index)`).
+    pub fn has_unwitnessed_patterns(&self) -> bool {
+        self.patterns.by_site.values().any(|s| !s.witnessed)
     }
 
     /// Whether the run's image is an overlay with at least one obligation.
@@ -1491,6 +1583,51 @@ impl Report {
                 fold.hints.entry(h.clone()).or_default().insert(index, main.to_vec());
             }
         }
+        // WP-189 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3):
+        // fold section 42 (`relaxed`) over verified and mismatch shards,
+        // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
+        if let (true, Some(relaxed)) = (fold, &s.relaxed) {
+            let mut observer_had_patterns = false;
+            for a in relaxed {
+                if a.changed.is_empty() {
+                    continue;
+                }
+                observer_had_patterns = true;
+                self.patterns.accepted_keys.insert(a.key);
+                self.patterns.pairs = self.patterns.pairs.saturating_add(1);
+                self.patterns.sites = self.patterns.sites.saturating_add(a.changed.len() as u64);
+                for cs in &a.changed {
+                    let witnessed = cs.rows >= 1;
+                    match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
+                        Some(entry) => {
+                            entry.witnessed |= witnessed;
+                            if index < entry.first_at {
+                                entry.first_at = index;
+                                entry.key = a.key;
+                                entry.file.clone_from(&a.file);
+                                entry.name.clone_from(&a.name);
+                            }
+                        }
+                        None => {
+                            self.patterns.by_site.insert(
+                                (a.pattern, cs.index),
+                                PatternSite {
+                                    key: a.key,
+                                    file: a.file.clone(),
+                                    name: a.name.clone(),
+                                    index: cs.index,
+                                    witnessed,
+                                    first_at: index,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            if observer_had_patterns {
+                self.patterns.observers = self.patterns.observers.saturating_add(1);
+            }
+        }
         Ok(())
     }
 
@@ -1795,11 +1932,36 @@ impl Report {
         if self.has_obligations() {
             members.push(("spellings", self.spellings_json()));
         }
+        if self.patterns.pairs > 0 {
+            members.push(("patterns", self.patterns_json()));
+        }
         if self.unmarked_invalid_decls > 0 {
             members.push(("unmarked_invalid", self.unmarked_invalid_json()));
         }
         members.push(("run", bytes(&h.run)));
         obj(members)
+    }
+
+    fn patterns_json(&self) -> Value {
+        let p = self.patterns();
+        let unwitnessed = p
+            .unwitnessed
+            .iter()
+            .map(|u| {
+                obj(vec![
+                    ("key", digest(&u.key)),
+                    ("file", bytes(&u.file)),
+                    ("name", Value::Str(u.name.clone())),
+                    ("index", uv(u.index)),
+                ])
+            })
+            .collect();
+        obj(vec![
+            ("accepted", uv(p.accepted)),
+            ("pairs", uv(p.pairs)),
+            ("sites", uv(p.sites)),
+            ("unwitnessed", Value::Array(unwitnessed)),
+        ])
     }
 
     fn unmarked_invalid_json(&self) -> Value {
@@ -2189,6 +2351,7 @@ impl Report {
         self.ownership_text(&mut out);
         self.rebuilt_text(&mut out);
         self.spellings_text(&mut out);
+        self.patterns_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
             let _ = writeln!(
                 out,
@@ -2197,6 +2360,22 @@ impl Report {
             );
         }
         out
+    }
+
+    /// The lines of §7.1 `patterns`, when any pattern difference was accepted.
+    fn patterns_text(&self, out: &mut String) {
+        if self.patterns.pairs == 0 {
+            return;
+        }
+        let p = self.patterns();
+        let _ = writeln!(
+            out,
+            "pattern differences accepted {} in {} observers, sites {}, unwitnessed {}",
+            p.accepted,
+            p.observers,
+            p.sites,
+            p.unwitnessed.len()
+        );
     }
 
     /// The lines of §7.1 `names_changed`, when the run has a note: one per

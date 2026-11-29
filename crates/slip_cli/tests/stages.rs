@@ -643,6 +643,7 @@ impl Fx {
             residue: vec![],
             exempt: vec![],
             tokens: slip_model::result::Tokens::default(),
+            unwitnessed_patterns: vec![],
         }
     }
 

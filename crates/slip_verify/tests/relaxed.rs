@@ -2,6 +2,8 @@
 //! section 42 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
 //! §1.2, §1.3, §5.1; work package WP-187).
 
+mod common;
+
 use slip_model::agreement::{Binding, RuleUse, Use};
 use slip_model::declared::Declared;
 use slip_model::digests::{
@@ -45,6 +47,8 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         rows,
         hider,
         elems,
+        non_overloadable: false,
+        constraint_spine: false,
         marks: Vec::new(),
     }
 }
@@ -57,6 +61,8 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         rows: 0,
         hider: false,
         elems: Vec::new(),
+        non_overloadable: false,
+        constraint_spine: false,
         marks,
     }
 }
@@ -545,6 +551,8 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         rows: 1,
         hider: false,
         elems: vec![e_post.clone(), e_post],
+        non_overloadable: false,
+        constraint_spine: false,
         marks: Vec::new(),
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
@@ -1032,4 +1040,245 @@ fn fold_checks_changed_set_sites_against_used_namespace_rule() {
     );
     assert_eq!(rep3.verdict(), RunVerdict::Verified);
     assert_eq!(state_count(&rep3, State::Verified), 1);
+}
+
+/// WP-189: cross-observer witness fold is per changed site `(pattern, index)`
+/// and over the run, independent of observer order. Kills mutations:
+/// "witness per unit", "witness per observer", and "`pattern` holding `sel`".
+#[test]
+fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let pat_digest = pattern_digest(
+        GroupClass::Declared,
+        &d(0x10),
+        &d(0x20),
+        &[(d(0x30), d(0x31)), (d(0x32), d(0x33))],
+    );
+    let make_acc = |rows0: u64, rows1: u64| Accepted {
+        class: GroupClass::Declared,
+        key: d(0x10),
+        file: b"/src/hdr.h".to_vec(),
+        name: "acme::pat".to_owned(),
+        relaxed: d(0x21),
+        pattern: pat_digest,
+        changed: vec![ChangedSite { index: 0, rows: rows0 }, ChangedSite { index: 1, rows: rows1 }],
+        strings: 0,
+    };
+
+    // Observer 0 witnesses site 0 only; observer 1 witnesses site 1 only.
+    let (mut h, mut s0, p0) =
+        verify_shard_with_relaxed(&decl, ns_use.clone(), Some(vec![make_acc(1, 0)]));
+    let (_, mut s1, p1) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![make_acc(0, 2)]));
+    h.plan_observers = 2;
+    s0.observer = d(0xA0);
+    s1.observer = d(0xA1);
+
+    for order in [[0u64, 1], [1, 0]] {
+        let mut rep = Report::new(h.clone(), &decl);
+        for pos in order {
+            if pos == 0 {
+                rep.add_at(
+                    0,
+                    &s0.observer,
+                    b"/src/a.cpp",
+                    Some(&s0),
+                    Some(MapShard::Read { status: Status::Ok, id: p0 }),
+                );
+            } else {
+                rep.add_at(
+                    1,
+                    &s1.observer,
+                    b"/src/b.cpp",
+                    Some(&s1),
+                    Some(MapShard::Read { status: Status::Ok, id: p1 }),
+                );
+            }
+        }
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        let p = rep.patterns();
+        assert_eq!(p.accepted, 1);
+        assert_eq!(p.observers, 2);
+        assert_eq!(p.pairs, 2);
+        assert_eq!(p.sites, 4);
+        assert!(p.unwitnessed.is_empty(), "both sites covered across the run: {p:?}");
+        assert!(!rep.has_unwitnessed_patterns());
+        let txt = rep.to_text();
+        assert!(
+            txt.contains("pattern differences accepted 1 in 2 observers, sites 4, unwitnessed 0"),
+            "{txt}"
+        );
+    }
+}
+
+/// WP-189: unwitnessed changed set site (e.g., site 1 of 3 with `rows == 0`
+/// while sites 0 and 2 have `rows >= 1`) produces `pattern_unwitnessed` residue,
+/// reports `"patterns"` JSON + text line, drives `conclude` to
+/// `VerifiedWithResidue`, and requires `--allow-residue` in `permits`.
+#[test]
+fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
+    use slip_model::formats::content_id;
+    use slip_model::overlay::Overlay;
+    use slip_model::result::{State as ResultState, TransformResult};
+    use slip_verify::conclude::{Allow, Facts, Scan, conclude, permits};
+
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let acc = Accepted {
+        class: GroupClass::Declared,
+        key: d(0x42),
+        file: b"/src/pat.h".to_vec(),
+        name: "acme::three_sites".to_owned(),
+        relaxed: d(0x98),
+        pattern: d(0x99),
+        changed: vec![
+            ChangedSite { index: 0, rows: 2 },
+            ChangedSite { index: 1, rows: 0 },
+            ChangedSite { index: 2, rows: 3 },
+        ],
+        strings: 0,
+    };
+
+    let mut set = common::set(common::SetFacts::default());
+    let (mut h, mut s, pre_id) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![acc]));
+    set.plan = h.plan;
+    set.round = h.round;
+    let set_id = content_id(&set.to_bytes()).expect("set id");
+    let overlay = Overlay {
+        edits: set_id,
+        files: vec![slip_model::overlay::OverlayFile {
+            path: b"/src/pat.h".to_vec(),
+            pre: slip_model::overlay::Content { size: 1, content: d(0x51) },
+            post: slip_model::overlay::Content { size: 1, content: d(0x52) },
+        }],
+        spellings: Vec::new(),
+    };
+    let overlay_id = content_id(&overlay.to_bytes()).expect("overlay id");
+    h.image.clear();
+    s.binding = Some(Binding { declared: h.declared, pre: 0, overlay: Some(overlay_id) });
+    let mut rep = Report::new(h, &decl);
+    rep.overlay(overlay_id, &overlay);
+    rep.add(
+        &s.observer,
+        b"/src/main.cpp",
+        Some(&s),
+        Some(MapShard::Read { status: Status::Ok, id: pre_id }),
+    );
+    assert_eq!(rep.verdict(), RunVerdict::Verified);
+    assert!(rep.has_unwitnessed_patterns());
+    let p = rep.patterns();
+    assert_eq!(p.accepted, 1);
+    assert_eq!(p.observers, 1);
+    assert_eq!(p.pairs, 1);
+    assert_eq!(p.sites, 3);
+    assert_eq!(p.unwitnessed.len(), 1, "only middle site 1 is unwitnessed");
+    assert_eq!(p.unwitnessed[0].index, 1);
+    assert_eq!(p.unwitnessed[0].key, d(0x42));
+    assert_eq!(p.unwitnessed[0].file, b"/src/pat.h");
+    assert_eq!(p.unwitnessed[0].name, "acme::three_sites");
+
+    // Verify JSON and text format (§3.3).
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(json.contains("\"patterns\""), "{json}");
+    assert!(json.contains("\"unwitnessed\""), "{json}");
+    assert!(json.contains("\"acme::three_sites\""), "{json}");
+    let txt = rep.to_text();
+    assert!(
+        txt.contains("pattern differences accepted 1 in 1 observers, sites 3, unwitnessed 1"),
+        "{txt}"
+    );
+
+    // Conclude -> VerifiedWithResidue, gated by `--allow-residue`.
+    let facts = Facts {
+        set: &set,
+        selected: 1,
+        report: Some(&rep),
+        allow_unparsed: false,
+        scan: Scan::NotApplicable,
+    };
+    let c = conclude(&facts, Some(&overlay));
+    assert_eq!(c.state, ResultState::VerifiedWithResidue);
+    assert_eq!(c.unwitnessed_patterns, p.unwitnessed);
+
+    let res = TransformResult {
+        scheme: 1,
+        plan: set.plan,
+        round: set.round,
+        transform: set.transform,
+        edits: set_id,
+        declared: Some(d(2)),
+        overlay: Some(overlay_id),
+        state: c.state,
+        partial: false,
+        allow_unparsed: false,
+        verdict: c.verdict,
+        tally: c.tally,
+        agreement: c.agreement.clone(),
+        unused: c.unused.clone(),
+        spellings: c.spellings.clone(),
+        residue: Vec::new(),
+        exempt: Vec::new(),
+        tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns.clone(),
+    };
+    res.validate().expect("v4 result with unwitnessed_patterns validates");
+    assert!(
+        !permits(&res, &set, Allow::default()),
+        "unwitnessed pattern must NOT permit without --allow-residue"
+    );
+    assert!(
+        permits(&res, &set, Allow { residue: true, ..Allow::default() }),
+        "unwitnessed pattern MUST permit with --allow-residue"
+    );
+
+    // Tampering `state = Verified` with non-empty `unwitnessed_patterns` fails both validate & permits.
+    let mut tampered = res.clone();
+    tampered.state = ResultState::Verified;
+    assert!(tampered.validate().is_err());
+    assert!(!permits(&tampered, &set, Allow { residue: true, ..Allow::default() }));
+}
+
+/// WP-189: an `Unverifiable` shard's relaxed section is checked, NOT folded
+/// into the run's witness table (matches `rule_use` and `spellings`).
+#[test]
+fn wp189_unverifiable_shard_does_not_witness_pattern() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let acc0 = Accepted {
+        class: GroupClass::Declared,
+        key: d(0x10),
+        file: b"/src/hdr.h".to_vec(),
+        name: "acme::pat".to_owned(),
+        relaxed: d(0x76),
+        pattern: d(0x77),
+        changed: vec![ChangedSite { index: 0, rows: 0 }],
+        strings: 0,
+    };
+    let acc1 = Accepted { changed: vec![ChangedSite { index: 0, rows: 5 }], ..acc0.clone() };
+
+    let (mut h, mut s0, p0) = verify_shard_with_relaxed(&decl, ns_use.clone(), Some(vec![acc0]));
+    let (_, mut s1, p1) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![acc1]));
+    h.plan_observers = 2;
+    s0.observer = d(0xB0);
+    s1.observer = d(0xB1);
+    s1.verdict.as_mut().unwrap().kind = VerdictKind::Unverifiable;
+    s1.verdict.as_mut().unwrap().reason = "test unverifiable".to_owned();
+
+    let mut rep = Report::new(h, &decl);
+    rep.add_at(
+        0,
+        &s0.observer,
+        b"/src/a.cpp",
+        Some(&s0),
+        Some(MapShard::Read { status: Status::Ok, id: p0 }),
+    );
+    rep.add_at(
+        1,
+        &s1.observer,
+        b"/src/b.cpp",
+        Some(&s1),
+        Some(MapShard::Read { status: Status::Ok, id: p1 }),
+    );
+    assert!(rep.has_unwitnessed_patterns(), "Unverifiable shard must not witness site");
+    assert_eq!(rep.patterns().unwitnessed.len(), 1);
 }

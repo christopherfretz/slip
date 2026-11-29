@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{Spelling, check_spellings};
 use slip_digest::{
-    Detail, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxTables, digest,
-    digest_kept, digest_relaxed,
+    Detail, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope, RelaxTables,
+    digest, digest_kept, digest_relaxed,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
@@ -241,8 +241,16 @@ pub fn verify_caching<S: BuildHasher>(
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
         post.rule_use.as_ref().is_some_and(|ru| namespace_rule_used(&params.declared, &ru.uses));
-    let parsed =
-        pre_image(observer, params, &pre, &g, &post.digests, &post.relaxed_units, ns_used)?;
+    let parsed = pre_image(
+        observer,
+        params,
+        &pre,
+        &g,
+        &post.digests,
+        &post.relaxed_units,
+        post.relax_scope.as_ref(),
+        ns_used,
+    )?;
     post.reparsed += 1;
     let (comparison, pre_side) = match parsed {
         Ok(parsed) => parsed,
@@ -739,6 +747,7 @@ fn pre_image(
     g: &[(GroupClass, Vec<u8>)],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
+    post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
@@ -771,7 +780,12 @@ fn pre_image(
                 (unit.errors() == 0).then(|| {
                     let tables = RelaxTables::from_unit(unit);
                     with_input(unit, subject, |input| {
-                        let out = digest_relaxed(input, &options, &[], Relax::production(tables));
+                        let out = match post_relax_scope {
+                            Some(scope) => {
+                                digest_relaxed(input, &options, &[], Relax::for_pre(tables, scope))
+                            }
+                            None => digest(input, &options),
+                        };
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let claim_holds = |_: u64| false;
                         let rcx = RelaxedContext {
@@ -898,6 +912,8 @@ struct Post {
     ownership: Option<(Vec<Digest>, Vec<Counter>)>,
     /// Post-image relaxed units from step 1 (`spec/digest.md` §8, WP-187).
     relaxed_units: Vec<RelaxedUnit>,
+    /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
+    relax_scope: Option<RelaxScope>,
     /// Section 42 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
@@ -945,6 +961,7 @@ impl Post {
             existing_use,
             ownership: None,
             relaxed_units: output.relaxed,
+            relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
         }
@@ -987,6 +1004,7 @@ impl Post {
             existing_use,
             ownership,
             relaxed_units: _,
+            relax_scope: _,
             relaxed,
             relaxed_stats,
         } = self;

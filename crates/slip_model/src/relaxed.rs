@@ -67,8 +67,36 @@ pub struct RelaxedSite {
     pub hider: bool,
     /// Kind 1 (set): elements ascending by `ref_bytes` (§1.1, §3.1).
     pub elems: Vec<SetElem>,
+    /// Kind 1 (set): `true` when admitted via WP-189 Option 2's
+    /// `non_overloadable` rule (no `PatternNode::Oper`, all operands provably
+    /// non-overloadable per C++ `[over.match.oper]/1`, empty `sel`, still
+    /// subject to conditions 1 and 2).
+    pub non_overloadable: bool,
+    /// Kind 1 (set): `true` when admitted via WP-189 Option A's
+    /// `constraint_spine` rule (`BinaryOp::LAnd`/`LOr` on the unparenthesized
+    /// top-level constraint spine of a non-lambda `requires`-clause or
+    /// `concept` definition per C++20 `[temp.constr.normal]/1`,
+    /// `[temp.constr.op]`; empty `sel`, still subject to conditions 1 and 2).
+    pub constraint_spine: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+}
+
+/// One unwitnessed changed set site folded over a verify run
+/// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
+///
+/// Residue of category `dependent`, reason `pattern_unwitnessed`: causes a
+/// transform run to conclude `verified_with_residue` (`--allow-residue`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnwitnessedPattern {
+    /// Mapped `KeyId` of the pattern unit.
+    pub key: Digest,
+    /// File path of the unit's differing group, as in [`Accepted::file`].
+    pub file: Vec<u8>,
+    /// Display name of the unit (clipped to at most 4096 bytes).
+    pub name: String,
+    /// 0-based index of the changed set site in the unit's `sites`.
+    pub index: u64,
 }
 
 /// The relaxed digest record of a determinate unit with at least one site

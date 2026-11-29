@@ -4982,20 +4982,20 @@ fn wp187_step4_parse_options_and_production_invariance() {
     };
     let cls_decl = Declared::new(vec![cls_rule], vec![], vec![], vec![]).unwrap();
 
-    // Production WP-187 (`Relax::any_site_enabled() == false`): all off (SF5).
-    assert!(!slip_digest::Relax::any_site_enabled());
-    for decl in [&empty, &ns_decl, &cls_decl] {
-        let p = slip_cli::verify_job::step4_parse_options(decl);
-        assert!(!p.written && !p.pp_record, "production with no site kind on leaves recording off");
-    }
+    // Production WP-189 (`Relax::any_site_enabled() == true`): on iff namespace rule present.
+    assert!(slip_digest::Relax::any_site_enabled());
+    let p_none = slip_cli::verify_job::step4_parse_options(&empty);
+    assert!(!p_none.written && !p_none.pp_record);
+    let p_ns = slip_cli::verify_job::step4_parse_options(&ns_decl);
+    assert!(p_ns.written && p_ns.pp_record);
+    let p_cls = slip_cli::verify_job::step4_parse_options(&cls_decl);
+    assert!(!p_cls.written && !p_cls.pp_record);
 
-    // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.
-    let e_none = slip_cli::verify_job::step4_parse_options_for(&empty, true);
-    assert!(!e_none.written && !e_none.pp_record);
-    let e_ns = slip_cli::verify_job::step4_parse_options_for(&ns_decl, true);
-    assert!(e_ns.written && e_ns.pp_record);
-    let e_cls = slip_cli::verify_job::step4_parse_options_for(&cls_decl, true);
-    assert!(!e_cls.written && !e_cls.pp_record);
+    // Explicitly disabled (`sites_enabled == false`): all off (SF5).
+    for decl in [&empty, &ns_decl, &cls_decl] {
+        let p = slip_cli::verify_job::step4_parse_options_for(decl, false);
+        assert!(!p.written && !p.pp_record);
+    }
 
     // End-to-end verify job with a namespace rule and a genuine mismatch
     // (entering step 4): production Relax admits no sites, writes no
@@ -5023,4 +5023,124 @@ fn wp187_step4_parse_options_and_production_invariance() {
         "production Relax must not emit relax counters: {:?}",
         v.counters
     );
+}
+
+// WP-189 end-to-end `slip_cli::verify_job::verify` test:
+// - Observer 1 does not instantiate `pat` -> verify shard is `Verified` with section 42
+//   `relaxed` carrying `rows == 0`, so `Report` alone reports 1 unwitnessed site!
+// - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 42
+//   carrying `rows >= 1`, and folding BOTH observers covers the header pattern!
+#[test]
+fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
+    let dep = "namespace adl { struct S {}; int f(S) { return 7; } }\n\
+               namespace acme { struct D {}; int f(D) { return 9; } }\n";
+    let hdr_pre = "#include \"dep.h\"\n\
+                   namespace legacy {\n\
+                     template <class T> int pat(T x) { return f(x); }\n\
+                   }\n";
+    let hdr_post = "#include \"dep.h\"\n\
+                    namespace acme {\n\
+                      template <class T> int pat(T x) { return f(x); }\n\
+                    }\n";
+    let obs1_pre = "#include \"hdr.h\"\nint a() { return 1; }\n";
+    let obs1_post = obs1_pre;
+    let obs2_pre = "#include \"hdr.h\"\nint b() { return legacy::pat(adl::S{}); }\n";
+    let obs2_post = "#include \"hdr.h\"\nint b() { return acme::pat(adl::S{}); }\n";
+
+    let tree = Tree::new(
+        "wp189_e2e",
+        &[("dep.h", dep), ("hdr.h", hdr_pre), ("a.cpp", obs1_pre), ("b.cpp", obs2_pre)],
+    );
+    write(&tree.post.join("hdr.h"), hdr_post);
+    write(&tree.post.join("a.cpp"), obs1_post);
+    write(&tree.post.join("b.cpp"), obs2_post);
+
+    let o1 = tree.observer_of("a.cpp", &[]);
+    let o2 = tree.observer_of("b.cpp", &[]);
+    let m1 = tree.map(&o1);
+    let m2 = tree.map(&o2);
+    let m1_id = content_id(&m1.to_bytes()).unwrap();
+    let m2_id = content_id(&m2.to_bytes()).unwrap();
+
+    let owned_files = Ownership {
+        owned: vec![
+            tree.subject.join("hdr.h").to_str().unwrap().as_bytes().to_vec(),
+            tree.subject.join("a.cpp").to_str().unwrap().as_bytes().to_vec(),
+            tree.subject.join("b.cpp").to_str().unwrap().as_bytes().to_vec(),
+        ],
+        readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned_files));
+    let params = tree.params(declared.clone());
+    let v1 = tree.verify_with(&o1, &params).unwrap();
+    let v2 = tree.verify_with(&o2, &params).unwrap();
+    v1.validate().unwrap();
+    v2.validate().unwrap();
+
+    assert_eq!(kind(&v1), VerdictKind::Verified, "uninstantiated observer verifies via step 2r");
+    assert_eq!(kind(&v2), VerdictKind::Verified, "instantiated observer verifies via step 2r");
+    let r1 = v1.relaxed.as_ref().expect("v1 has section 42 relaxed");
+    let r2 = v2.relaxed.as_ref().expect("v2 has section 42 relaxed");
+    assert_eq!(r1.len(), 1);
+    assert_eq!(r2.len(), 1);
+    assert_eq!(r1[0].changed[0].rows, 0, "observer 1 did not instantiate pat");
+    assert!(r2[0].changed[0].rows >= 1, "observer 2 instantiated pat");
+    assert_eq!(r1[0].pattern, r2[0].pattern, "same header pattern digest across observers");
+
+    // Fold observer 1 alone -> unwitnessed == 1.
+    let header1 = slip_verify::run::Header {
+        plan: Digest([0; 32]),
+        round: 1,
+        declared: params.declared_id,
+        rules: declared.rules_id(),
+        image: vec![],
+        limit: params.limit as u64,
+        locate: params.locate as u64,
+        plan_observers: 1,
+        run: b"/run".to_vec(),
+    };
+    let mut rep1 = slip_verify::run::Report::new(header1, &declared);
+    rep1.add_at(
+        0,
+        &v1.observer,
+        &o1.main.path,
+        Some(&v1),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+    );
+    assert!(rep1.has_unwitnessed_patterns());
+    assert_eq!(rep1.patterns().unwitnessed.len(), 1);
+
+    // Fold BOTH observers -> unwitnessed == 0!
+    let header2 = slip_verify::run::Header {
+        plan: Digest([0; 32]),
+        round: 1,
+        declared: params.declared_id,
+        rules: declared.rules_id(),
+        image: vec![],
+        limit: params.limit as u64,
+        locate: params.locate as u64,
+        plan_observers: 2,
+        run: b"/run".to_vec(),
+    };
+    let mut rep2 = slip_verify::run::Report::new(header2, &declared);
+    rep2.add_at(
+        0,
+        &v1.observer,
+        &o1.main.path,
+        Some(&v1),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+    );
+    rep2.add_at(
+        1,
+        &v2.observer,
+        &o2.main.path,
+        Some(&v2),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m2_id }),
+    );
+    assert!(!rep2.has_unwitnessed_patterns(), "observer 2 witnesses observer 1's header pattern");
+    assert_eq!(rep2.patterns().accepted, 1);
+    assert_eq!(rep2.patterns().observers, 2);
 }
