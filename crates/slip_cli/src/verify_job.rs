@@ -1081,6 +1081,7 @@ fn publish_ownership_lists<S: BuildHasher>(
             as_: match f.as_ {
                 slip_digest::FixedAs::T => FixedAs::T,
                 slip_digest::FixedAs::M => FixedAs::M,
+                slip_digest::FixedAs::Unkeyable => FixedAs::Unkeyable,
             },
             line: f.line,
             column: f.column,
@@ -1095,6 +1096,7 @@ fn publish_ownership_lists<S: BuildHasher>(
     let mut ids: Vec<Digest> = Vec::with_capacity(groups.len());
     let mut made_total: u64 = 0;
     let mut fixed_total: u64 = 0;
+    let mut unkeyable_total: u64 = 0;
     let mut bytes_total: u64 = 0;
     let mut clipped_total: u64 = 0;
     for ((file, through), OwnershipGroup { made: mut made_entries, fixed: mut fixed_entries }) in
@@ -1126,6 +1128,8 @@ fn publish_ownership_lists<S: BuildHasher>(
         }
         made_total += list.made.len() as u64;
         fixed_total += list.fixed.len() as u64;
+        unkeyable_total += list.made.iter().filter(|m| m.post.is_none()).count() as u64
+            + list.fixed.iter().filter(|f| f.as_ == FixedAs::Unkeyable).count() as u64;
         bytes_total += bytes.len() as u64;
         ids.push(id);
     }
@@ -1137,6 +1141,7 @@ fn publish_ownership_lists<S: BuildHasher>(
         ("verify.ownership.fixed", fixed_total),
         ("verify.ownership.lists", ids.len() as u64),
         ("verify.ownership.made", made_total),
+        ("verify.ownership.unkeyable", unkeyable_total),
     ]
     .iter()
     .map(|&(name, value)| Counter { name: name.to_owned(), value })
@@ -1881,6 +1886,7 @@ mod tests {
             fixed_entry(slip_digest::FixedAs::T, 10, "old::f(int)"),
             fixed_entry(slip_digest::FixedAs::T, 11, "dup"),
             fixed_entry(slip_digest::FixedAs::M, 12, "old::f(int)"),
+            fixed_entry(slip_digest::FixedAs::Unkeyable, 13, "old::f(int)"),
         ];
 
         let (ids, counters) =
@@ -1893,14 +1899,20 @@ mod tests {
             list.made.iter().map(|m| m.post).collect::<Vec<_>>(),
             vec![None, Some(Digest([0x10; 32])), Some(Digest([0x20; 32]))]
         );
-        assert_eq!(list.fixed.len(), 2, "both T and M fixed entries for the same key kept");
+        assert_eq!(
+            list.fixed.len(),
+            3,
+            "T, M, and Unkeyable fixed entries for the same key are all kept"
+        );
         assert_eq!(list.fixed[0].as_, FixedAs::T);
         assert_eq!(list.fixed[1].as_, FixedAs::M);
+        assert_eq!(list.fixed[2].as_, FixedAs::Unkeyable);
         assert_eq!(counter_of(&counters, "verify.ownership.made"), Some(3));
-        assert_eq!(counter_of(&counters, "verify.ownership.fixed"), Some(2));
+        assert_eq!(counter_of(&counters, "verify.ownership.fixed"), Some(3));
         assert_eq!(counter_of(&counters, "verify.ownership.lists"), Some(1));
         assert_eq!(counter_of(&counters, "verify.ownership.bytes"), Some(bytes.len() as u64));
         assert_eq!(counter_of(&counters, "verify.ownership.clipped"), Some(0));
+        assert_eq!(counter_of(&counters, "verify.ownership.unkeyable"), Some(2));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -546,19 +546,21 @@ fn s9_3_combine_exhaustive() {
     for v in verdicts {
         for s in counts {
             for o in counts {
-                // The table of §9.3 written out, not derived from combine.
-                let expect = match (v, s, o) {
-                    (RunVerdict::NotVerified, _, _) => RunVerdict::NotVerified,
-                    (_, 1.., _) | (_, _, 1..) => RunVerdict::NotVerified,
-                    (RunVerdict::Verified, 0, 0) => RunVerdict::Verified,
-                    (RunVerdict::Incomplete, 0, 0) => RunVerdict::Incomplete,
-                };
-                assert_eq!(combine(v, s, o), expect, "{v:?} {s} {o}");
-                rows += 1;
+                for own in counts {
+                    // The table of §9.3 / §9.6 written out, not derived from combine.
+                    let expect = match (v, s, o, own) {
+                        (RunVerdict::NotVerified, _, _, _) => RunVerdict::NotVerified,
+                        (_, 1.., _, _) | (_, _, 1.., _) | (_, _, _, 1..) => RunVerdict::NotVerified,
+                        (RunVerdict::Verified, 0, 0, 0) => RunVerdict::Verified,
+                        (RunVerdict::Incomplete, 0, 0, 0) => RunVerdict::Incomplete,
+                    };
+                    assert_eq!(combine(v, s, o, own), expect, "{v:?} {s} {o} {own}");
+                    rows += 1;
+                }
             }
         }
     }
-    assert_eq!(rows, 48);
+    assert_eq!(rows, 192);
 }
 
 // §9.3, §9.5: `Report::verdict` is `combine` of the states' verdict: a

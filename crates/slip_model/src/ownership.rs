@@ -7,24 +7,28 @@
 use crate::Digest;
 
 /// Which test put a dependency entity in [`OwnershipList::fixed`]
-/// (`spec/landed/verify/WP-146.md` §3.1).
+/// (`spec/landed/verify/WP-146.md` §3.1; WP-150 stage 3 item 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FixedAs {
     /// Split test: its own key is one a rule could make.
     T = 0,
     /// Merge test: its key were it owned differs from its own key.
     M = 1,
+    /// Its as-if-owned (or namespace-chain) key could not be formed
+    /// (WP-150 item 9, fail closed).
+    Unkeyable = 2,
 }
 
 impl FixedAs {
     /// Every value, in code order.
-    pub const ALL: [FixedAs; 2] = [FixedAs::T, FixedAs::M];
+    pub const ALL: [FixedAs; 3] = [FixedAs::T, FixedAs::M, FixedAs::Unkeyable];
 
     /// Its name in JSON (`spec/model.md` §8.9).
     pub fn name(self) -> &'static str {
         match self {
             FixedAs::T => "t",
             FixedAs::M => "m",
+            FixedAs::Unkeyable => "unkeyable",
         }
     }
 }
