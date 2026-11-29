@@ -142,10 +142,27 @@ to their innermost opening (and into member-level `#include` directives when
 included). Units declared through a member-level `#include` (nested openings
 included) are recorded at the `#include` directive's file range; a nested
 opening written wholly by one macro invocation has its units recorded at the
-invocation's file range with a `macro_expansion` barrier:
+invocation's file range with a `macro_expansion` barrier.
+
+**Inclusions and views (WP-175 fix round 4).** An opening is read per
+**inclusion** (`entry_bounds`), not per file: a header included twice in
+one translation unit contributes the members of each inclusion. Inclusions
+with the same view `(namespace_path, in_included_root)` merge into one
+`NamespaceOpening` (members and barriers unioned, `has_skipped_group`
+or-ed); each distinct view keeps its own entry, so one `open_offset` may
+appear more than once. An owned opening whose path is **not** under `from`
+but some enclosing namespace of which is in an includer (`namespace other {
+#include "x.h" }`) is recorded as a view with `in_included_root == true`
+and no members or barriers. A unit under `from` written in this file
+outside every opening under `from` (a qualified file-scope declaration:
+`template <> struct legacy::P<int> { … };`, an explicit instantiation) is
+listed in `outside`: status `outside_opening` (`09` §5.1 M7). An entity
+tied to a class by a friend-first declaration (`09` §7 U4) is recorded as a
+member at each of its class's spans (and in `outside` with a class there):
 
 ```
-MembersFact      := openings: list<NamespaceOpening>   non-empty; strictly ascending by `open_offset`
+MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root)
+                    outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
                     is_inline:         bool
                     open_offset:       uv              file byte offset of opening start
@@ -168,7 +185,10 @@ Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
 
 Records S7 template dependency edges from explicit or partial specialisations,
 explicit instantiations and written deduction guides to their primary template
-(and any intermediate partial specialisation):
+(and any intermediate partial specialisation), and (WP-175 fix round 4, `09`
+§7 U4) one edge `dependent = entity, primary = class` for each entity whose
+first declaration is an unqualified friend declaration in a class under
+`from` (written to the file of the friend declaration):
 
 ```
 PrimariesFact := links: list<PrimaryLink>   non-empty; strictly ascending by (dependent, primary)
@@ -301,7 +321,10 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      bidirectionally (`09` §4 S7 "iff"): when a primary stays, every dependent
      stays (`S7Primary`); when a dependent (explicit specialisation, partial
      specialisation, or deduction guide) stays under S2–S6, its primary stays
-     (`S7Primary`) and all sibling dependents follow.
+     (`S7Primary`) and all sibling dependents follow. A friend-first entity and
+     its class (`09` §7 U4) are linked the same way. A key that already stays
+     for any reason gets no `S7Primary` from a neighbour (so a specialisation
+     held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
@@ -310,8 +333,9 @@ The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
 in `StaySetPart` are the stay set minus every entity that is a dependency
 entity in *every* observer that declares it (`ever_dependency && !ever_owned`),
 regardless of any other stay reasons. Every owned stay-set key (i.e. every key
-not excluded as an all-observer dependency) MUST appear as a `MemberUnit` in at
-least one `MembersFact`; otherwise the fold fails closed with
+not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
+`outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
+the fold fails closed with
 `FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
 entity.
 
@@ -336,12 +360,21 @@ child.close_offset <= parent.body_hi`):
 
 Block and member-level refusals (`BlockRefusal`):
 
+An opening none of whose views has a path under `from` (it is only ever
+included inside another namespace) is not a block of the migration and has no
+`BlockDecision`.
+
 - Mixed member-level `#include` -> `include_split` pinning its movers.
+- One member span (same `lo` and `hi`) holding a direct stayer and a direct
+  mover that no member-level `#include` or macro expansion explains (one text
+  read two ways by two inclusions or two observers, WP-175 fix round 4) ->
+  `include_split` pinning the movers at that span.
 - Mixed member-level macro expansion -> `macro_body` pinning its movers.
 - Owned included file with `in_included_root == true` and `Mixed` disposition,
   OR any non-`AllStayers` block whose observers disagree on
-  `(namespace_path, in_included_root)` -> `include_split` pinning the block's
-  subtree movers across every view.
+  `(namespace_path, in_included_root)` (the views of every inclusion, views
+  outside `from` included) -> `include_split` pinning the block's subtree
+  movers across every view.
 - Macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
   on a `Mixed` block or a root `AllMovers` block -> `macro_body` recorded on
   the block's **root opening**, pinning the root opening's subtree movers and

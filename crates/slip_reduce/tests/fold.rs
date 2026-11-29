@@ -222,6 +222,7 @@ fn fold_fixed_point_three_steps() {
 // ---------------------------------------------------------------------------
 // WP-175 named test: `basis-digest-stable-under-observer-order`
 
+#[allow(clippy::too_many_lines, reason = "two literal observer blobs, written out")]
 #[test]
 fn basis_digest_stable_under_observer_order() {
     let mut store = BTreeMap::new();

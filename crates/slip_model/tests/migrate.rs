@@ -258,6 +258,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     assert_eq!(back.row(7), Some(future.payload.as_slice()));
 }
 
+#[allow(clippy::too_many_lines, reason = "one guard per reader rule, listed together")]
 #[test]
 fn fact_blob_and_payload_reader_guards() {
     // Unsupported format version.

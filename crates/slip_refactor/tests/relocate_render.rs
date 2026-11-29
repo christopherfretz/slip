@@ -17,6 +17,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use slip_kiln::ParseOptions;
@@ -115,6 +116,9 @@ fn strip_marks(src: &str) -> (String, Vec<Mark>) {
     out.push_str(rest);
     (out, marks)
 }
+
+/// Per `(file, open_offset)`: the views `(namespace_path, in_included_root)` observed.
+type Views = BTreeMap<(Vec<u8>, u64), BTreeSet<(Vec<Vec<u8>>, bool)>>;
 
 struct Fixture {
     tree: Tree,
@@ -222,7 +226,7 @@ impl Fixture {
     }
 
     /// Per `(file, open_offset)`: the views `(namespace_path, in_included_root)` observed.
-    fn views(&self) -> BTreeMap<(Vec<u8>, u64), BTreeSet<(Vec<Vec<u8>>, bool)>> {
+    fn views(&self) -> Views {
         let mut m: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for obs in &self.extracted {
             for (blob, _) in obs.blobs.values() {
@@ -287,19 +291,20 @@ impl Done {
         let mut s = String::new();
         for e in &self.out.stay_set.entries {
             let n = by_key.get(&e.key).map_or_else(|| format!("{}", e.key), |n| (*n).clone());
-            s.push_str(&format!("stay {n} {:?}\n", e.reasons));
+            let _ = writeln!(s, "stay {n} {:?}", e.reasons);
         }
         for (i, r) in self.rounds.iter().enumerate() {
-            s.push_str(&format!("round {}: {r:?}\n", i + 1));
+            let _ = writeln!(s, "round {}: {r:?}", i + 1);
         }
         for (rel, _, _) in &self.fx.sources {
             for b in self.blocks(rel) {
-                s.push_str(&format!(
-                    "{rel}@{} {:?} runs={:?}\n",
+                let _ = writeln!(
+                    s,
+                    "{rel}@{} {:?} runs={:?}",
                     b.open_offset,
                     b.disposition,
                     b.runs.iter().map(|r| (r.lo, r.hi)).collect::<Vec<_>>()
-                ));
+                );
             }
         }
         s
@@ -405,15 +410,12 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
     }
     for m in marks {
         let moved = !done.out.stay_set.contains(&fx.key(&m.name));
-        let mut name = m.name.split('(').next().unwrap_or(&m.name).to_owned();
+        let full = m.name.split('(').next().unwrap_or(&m.name);
         // The declarator / use spelling: the name without any template arguments the
         // spelling leaves out.
-        if !m.spelling.contains('<') {
-            name = name.split('<').next().unwrap_or(&name).to_owned();
-        }
-        if moved {
-            name = name.replacen("legacy", "acme", 1);
-        }
+        let base =
+            if m.spelling.contains('<') { full } else { full.split('<').next().unwrap_or(full) };
+        let name = if moved { base.replacen("legacy", "acme", 1) } else { base.to_owned() };
         let qualified = m.spelling.starts_with("legacy") || m.spelling.starts_with("::");
         let text = if qualified { name } else { format!("::{name}") };
         edits.push((m.lo, m.hi - m.lo, text.into_bytes(), 3));
@@ -436,7 +438,7 @@ fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str)
     for _ in 0..4 {
         let mut opts = FoldOptions::new(rule());
         opts.policy = Policy::parse(policy).unwrap();
-        opts.pins = pins.clone();
+        opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
             .unwrap_or_else(|e| panic!("{tag}: fold: {e}"));
         let mut seen = Vec::new();
@@ -466,6 +468,9 @@ fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str)
         pins.extend(fresh);
     }
     let out = last.unwrap_or_else(|| panic!("{tag}: no convergence in 4 rounds: {rounds:?}"));
+    let kinds: Vec<Vec<BlockRefusalKind>> =
+        rounds.iter().map(|r| r.iter().map(|s| s.kind).collect()).collect();
+    eprintln!("render {tag}: {} round(s), refusals per round {kinds:?}", rounds.len());
     let done = Done { fx, out, rounds };
     check_images(tag, &done, obs);
     done
@@ -603,7 +608,7 @@ fn render_mf1_variants() {
     {
         let mut m = String::new();
         for &i in order {
-            m.push_str(&format!("#define DECL {}\n#include \"x.h\"\n#undef DECL\n", decls[i]));
+            let _ = write!(m, "#define DECL {}\n#include \"x.h\"\n#undef DECL\n", decls[i]);
         }
         m.push_str("void u() { $(legacy::sfn)(); $(legacy::Y) y; (void)y; $(legacy::E) ev{}; (void)ev; }\n");
         let tag = format!("mf1_three_{o}");

@@ -26,6 +26,9 @@ use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
 };
 
+/// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
+type ViewKey = (u64, Vec<Vec<u8>>, bool);
+
 /// One bucketed conditional directive record in a file.
 struct CondRecord {
     lo: u64,
@@ -482,7 +485,6 @@ pub(super) fn collect(
     // Pass 3c: binary-search bucketed PP records per opening and assemble `MembersFact` per file.
     // MF1: inclusions of one opening with the same view merge into one entry (members,
     // barriers and skipped groups unioned); each distinct view keeps its own entry.
-    type ViewKey = (u64, Vec<Vec<u8>>, bool);
     let mut by_file: BTreeMap<Vec<u8>, BTreeMap<ViewKey, NamespaceOpening>> = BTreeMap::new();
     for (cand, mut st) in candidates.into_iter().zip(states) {
         let file = cand.file;
