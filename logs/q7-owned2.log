@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.38s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-209/debug/deps/owned_lists-1a58c575c587bc11)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+

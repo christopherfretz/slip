@@ -1,0 +1,168 @@
+applied N4
+ crates/slip_digest/src/decl_scope.rs | 1 -
+ crates/slip_digest/src/ns_refs.rs    | 2 +-
+ 2 files changed, 1 insertion(+), 2 deletions(-)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.46s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-209/debug/deps/owned_lists-1a58c575c587bc11)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-209/debug/deps/rules-1ae60179a28a6a87)
+
+running 22 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp146_joins ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 801 run, 5 skipped, 16 failed
+
+thread 'rules' (44613) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+16 of 801 failed:
+rules/existing/zz_r209_q1b_file_scope_to_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q1c3_inline_existing_class_outer_to_inline: [expect.txt, All] differs: legacy
+differs: legacy::y()
+differs: acme::v1::C::f()
+
+rules/existing/zz_r209_q1c_inline_outer_to_inline: [expect.txt, All] differs: legacy::v1
+differs: legacy
+differs: legacy::v1::C
+differs: legacy::v1::C::f()
+
+rules/existing/zz_r209_q1d2_nested_two_view_outer_to_inner: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q1d4_nested_listed_whole_existing_class_moved_def: [expect.txt, All] differs: legacy
+differs: acme::d::C::f()
+differs: legacy::y()
+
+rules/existing/zz_r209_q1e_lookup_point_of_decl: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::h(int)
+
+rules/existing/zz_r209_q1f_lookup_using_directive_in_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::<using_directive other>
+
+rules/existing/zz_r209_q1g_existing_class_body_finds_moved: [expect.txt, All] differs: legacy
+differs: acme::C::f()
+differs: legacy::y()
+
+rules/existing/zz_r209_q1h_moved_class_body_finds_existing: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::h(int)
+
+rules/existing/zz_r209_q1i_class_moves_lexical_stays: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+
+rules/existing/zz_r209_q1j2_nested_holds_existing: [expect.txt, All] only in A: legacy::d::C
+only in A: legacy
+only in A: legacy::d::C::f()
+only in A: legacy::d
+only in B: acme::d::C
+only in B: acme::d::C::f()
+use 1: expected via 1 direct 0 kept_via 0, counted via 0 direct 0 kept_via 0
+
+rules/existing/zz_r209_q1k_deeper_target_outer_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q2h_extern_c_qualified: [expect.txt, All] differs: legacy::d::cfun()
+differs: legacy
+differs: legacy::d
+
+rules/existing/zz_r209_q5d_macro_opening_to_file_scope_qualifier: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q5e_macro_whole_opening_differ: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q5f_include_differ: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.28s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 1 target failed:
+    `-p slip_digest --test rules`
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 9.47s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-209/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 10 tests
+test decl_scope::tests::friend_target_of_another_kind_is_unaccounted ... ok
+test decl_scope::tests::asm_label_is_read_from_the_first_declaration ... ok
+test decl_scope::tests::gnu_lib_twin_is_written ... ok
+test decl_scope::tests::friends_are_sorted_and_deduplicated ... ok
+test decl_scope::tests::ctor_inits_of_an_instantiation_is_in_definition ... ok
+test decl_scope::tests::lexical_ctx_of_a_member_defined_on_use ... ok
+test decl_scope::tests::namespace_inline_is_merged_over_reopenings ... ok
+test decl_scope::tests::lexical_ctx_is_absent_through_transparent_scopes ... ok
+test decl_scope::tests::lexical_ctx_is_present_where_the_rule_says ... ok
+test decl_scope::tests::lexical_ctx_of_an_undefined_entity_ignores_declaration_order ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 356 filtered out; finished in 0.01s
+

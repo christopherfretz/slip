@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized] target(s) in 0.31s
+     Running tests/rules.rs (/build/slip-helper/target-rev-209/debug/deps/rules-1ae60179a28a6a87)
+
+running 2 tests
+test rules_txt_forms ... ok
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_r209: 47 of 806 directories
+rules: 47 run, 0 skipped, 1 failed
+
+thread 'rules' (80801) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 47 failed:
+rules/existing/zz_r209_q1j2_nested_holds_existing: [expect.txt, All] only in A: legacy::d::C
+only in A: legacy
+only in A: legacy::d::C::f()
+only in A: legacy::d
+only in B: acme::d::C
+only in B: acme::d::C::f()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.39s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

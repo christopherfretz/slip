@@ -1,0 +1,8 @@
+# EXPECT differ (acme::d listed whole: the moved class becomes existing, a key change)
+use 1 via 0 direct 0
+added acme::d::C
+added acme::d::C::f()
+removed legacy
+removed legacy::d
+removed legacy::d::C
+removed legacy::d::C::f()

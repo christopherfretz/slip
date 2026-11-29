@@ -1,0 +1,60 @@
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized] target(s) in 0.26s
+     Running tests/rules.rs (/build/slip-helper/target-rev-209/debug/deps/rules-1ae60179a28a6a87)
+
+running 2 tests
+test rules_txt_forms ... ok
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_r209_q1g: 1 of 802 directories
+=== rules/existing/zz_r209_q1g_existing_class_body_finds_moved post All
+  digests Digests { scheme: 3, tu: Digest(acf9b89f2961fd50e2e96496bd274705ada4f5fbc9ca8aa40a0d42c020c6e44f), groups: [Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 5, indeterminate: 0, digest: Digest(51fe993e3217ae349b96955e4141fe1bcb1032fda7f5d6975c1678cb4ca75dab), units: Some([Unit { key: Digest(2032b3534c68f4835cad2f9e14345d92c382489b1bd1f0ea440db73c540a4817), digest: Digest(579f11c6c6ea21df2c95b84d98f5165ddbeea2c852a57c15da7d3d3cea94031d), flags: 0 }, Unit { key: Digest(472a89753a54d748dfc8ac5afdab7376ee518c82a45e855bdc9d2b30c9fe2183), digest: Digest(f3401434ca6f56414797bc125c84469fe75adae0685d196af5ca9b948191e1d7), flags: 0 }, Unit { key: Digest(a0c19bd3ff7f1772963ff48b5c7704a1da42a1732acd910631864f0f6194249b), digest: Digest(fd3b9d620e9ee700d999fe44639135423cf0df8101b6c3e5a7a09bf34369c8c3), flags: 0 }, Unit { key: Digest(b3dbc76e45e7327d9c5f8ed496a27d08e82ff058e2639b94478e3d5cf70d6533), digest: Digest(160b4d36255fe9afaa5092ee1a13d15f86acc1d1c3dfb0939af02c438df71e8c), flags: 0 }, Unit { key: Digest(dea2c6581878bc8621b87567075d5b9163ad70602df9e2e6f247c98ee62eaaa6), digest: Digest(bf9d51e4c69d260f7562deef2b635ccf16e5c4b436f458ceaf11cf370d851670), flags: 0 }]) }, Group { class: Derived, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 2, indeterminate: 0, digest: Digest(c110b4d1d18e254f2ede25901db39a70c90701c2f551be2c03fef34d879db515), units: Some([Unit { key: Digest(4333c4f3412abc56e1e89af808dfa2ebd4263e4e48dcfba2e88eaed377cee858), digest: Digest(98e06780dc222771a9393b4f4957c6ef9a614c26f903a6ce3b36fcab7f45d5bc), flags: 0 }, Unit { key: Digest(b2ee7383b26d1b605ad5d75adfacd530414c3ad05dda1b8d61296e0902c5666f), digest: Digest(4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 0, digest: Digest(fa750ccf4c2eacb05b174f5bd2ebdc6f9dac0ebd018ce2bce84b041ed863086e), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0 }, Unit { key: Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 2076 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 3 }, Counter { name: "digest.indeterminate", value: 0 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.units", value: 10 }, Counter { name: "digest.units.derived", value: 2 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes []
+  names [(Digest(2032b3534c68f4835cad2f9e14345d92c382489b1bd1f0ea440db73c540a4817), "main()"), (Digest(4333c4f3412abc56e1e89af808dfa2ebd4263e4e48dcfba2e88eaed377cee858), "acme::C::C()"), (Digest(472a89753a54d748dfc8ac5afdab7376ee518c82a45e855bdc9d2b30c9fe2183), "y()"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "legacy (the moved part of acme)"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(a0c19bd3ff7f1772963ff48b5c7704a1da42a1732acd910631864f0f6194249b), "acme::C::f()"), (Digest(b2ee7383b26d1b605ad5d75adfacd530414c3ad05dda1b8d61296e0902c5666f), "acme::C::C()::<exception_spec>"), (Digest(b3dbc76e45e7327d9c5f8ed496a27d08e82ff058e2639b94478e3d5cf70d6533), "acme::C"), (Digest(dea2c6581878bc8621b87567075d5b9163ad70602df9e2e6f247c98ee62eaaa6), "acme::y()"), (Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8), "acme")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+  lists rules/existing/zz_r209_q1g_existing_class_body_finds_moved All: made acme::y()
+  lists rules/existing/zz_r209_q1g_existing_class_body_finds_moved All: fixed M acme::C
+--- rules/existing/zz_r209_q1g_existing_class_body_finds_moved: 1 rules, All
+  line 1: Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }
+  A Declared main() [32, 50, 179, 83] flags=0 None
+  A Derived acme::C::C() [67, 51, 196, 243] flags=0 None
+  A Declared y() [71, 42, 137, 117] flags=0 None
+  A Tu legacy [73, 66, 240, 94] flags=0 None
+  A Tu <order> [144, 229, 123, 231] flags=0 None
+  A Declared acme::C::f() [160, 193, 155, 211] flags=0 None
+  A Derived acme::C::C()::<exception_spec> [178, 238, 115, 131] flags=0 None
+  A Declared acme::C [179, 219, 199, 110] flags=0 None
+  A Declared legacy::y() [222, 162, 198, 88] flags=0 None
+  A Tu acme [252, 27, 41, 220] flags=0 None
+  B Declared main() [32, 50, 179, 83] flags=0 None
+  B Derived acme::C::C() [67, 51, 196, 243] flags=0 None
+  B Declared y() [71, 42, 137, 117] flags=0 None
+  B Tu legacy (the moved part of acme) [73, 66, 240, 94] flags=0 None
+  B Tu <order> [144, 229, 123, 231] flags=0 None
+  B Declared acme::C::f() [160, 193, 155, 211] flags=0 None
+  B Derived acme::C::C()::<exception_spec> [178, 238, 115, 131] flags=0 None
+  B Declared acme::C [179, 219, 199, 110] flags=0 None
+  B Declared acme::y() [222, 162, 198, 88] flags=0 None
+  B Tu acme [252, 27, 41, 220] flags=0 None
+rules: 1 run, 0 skipped, 1 failed
+
+thread 'rules' (7746) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 1 failed:
+rules/existing/zz_r209_q1g_existing_class_body_finds_moved: [expect.txt, All] differs: legacy
+differs: acme::C::f()
+differs: legacy::y()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

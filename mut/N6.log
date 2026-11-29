@@ -1,0 +1,387 @@
+applied N6
+ crates/slip_digest/src/refs.rs | 7 +++++++
+ 1 file changed, 7 insertions(+)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+warning: unnecessary qualification
+  --> crates/slip_digest/src/refs.rs:39:39
+   |
+39 |         if ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+   |
+39 -         if ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
+39 +         if ast.decls.get(d).kind() == DeclKind::Namespace
+   |
+
+warning: `slip_digest` (lib) generated 1 warning (run `cargo fix --lib -p slip_digest` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 7.23s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-209/debug/deps/owned_lists-1a58c575c587bc11)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-209/debug/deps/rules-1ae60179a28a6a87)
+
+running 22 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp146_joins ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 801 run, 5 skipped, 113 failed
+
+thread 'rules' (25485) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+113 of 801 failed:
+rules/disc/function-template-relocated-concept: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/alias-untouched-no-dependency: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/directive-existing-routes-unmapped: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/directive-untouched-no-dependency: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-abort-enclosing-holds0-r2: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-abort-enclosing-holds1-clean: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-abort-holds0-clean-r2: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-abort-holds0-r2: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-abort-holds1-r1-r2: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-abort-r1-direct-member: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-namespace-level-reference: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/probe-redirected: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/r2-part-on-staying-namespace: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/stays-propagates-to-parent: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/whole-namespace-empty: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/whole-namespace-empty-blocks-r2: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/zz_r209_q1b_file_scope_to_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q1c3_inline_existing_class_outer_to_inline: [expect.txt, All] differs: legacy
+differs: legacy::y()
+differs: acme::v1::C::f()
+
+rules/existing/zz_r209_q1c_inline_outer_to_inline: [expect.txt, All] differs: legacy::v1
+differs: legacy
+differs: legacy::v1::C
+differs: legacy::v1::C::f()
+
+rules/existing/zz_r209_q1d2_nested_two_view_outer_to_inner: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q1d4_nested_listed_whole_existing_class_moved_def: [expect.txt, All] differs: legacy
+differs: acme::d::C::f()
+differs: legacy::y()
+
+rules/existing/zz_r209_q1e_lookup_point_of_decl: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::h(int)
+
+rules/existing/zz_r209_q1f_lookup_using_directive_in_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::<using_directive other>
+
+rules/existing/zz_r209_q1g_existing_class_body_finds_moved: [expect.txt, All] differs: legacy
+differs: acme::C::f()
+differs: legacy::y()
+
+rules/existing/zz_r209_q1h_moved_class_body_finds_existing: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::h(int)
+
+rules/existing/zz_r209_q1i_class_moves_lexical_stays: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+
+rules/existing/zz_r209_q1j2_nested_holds_existing: [expect.txt, All] only in A: legacy::d::C
+only in A: legacy
+only in A: legacy::d::C::f()
+only in A: legacy::d
+only in B: acme::d::C
+only in B: acme::d::C::f()
+use 1: expected via 1 direct 0 kept_via 0, counted via 0 direct 0 kept_via 0
+
+rules/existing/zz_r209_q1k_deeper_target_outer_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q2h_extern_c_qualified: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/existing/zz_r209_q5d_macro_opening_to_file_scope_qualifier: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q5e_macro_whole_opening_differ: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q5f_include_differ: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/kinds/namespace_alias-in-namespace: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/kinds/using_declaration-in-namespace: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/kinds/using_directive-in-namespace: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/owned/rebuilt-opens-namespace-empty: [expect.txt, Rebuilt { readonly: [], rebuilt: ["gen.h"] }] every file read-only: the digests are not those under no rule
+
+rules/owned/rebuilt-using-directive: [expect.txt, Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }] every file read-only: the digests are not those under no rule
+
+rules/owned/using-directive-of-destination: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/stale/compat-using: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/a1-owned-and-read-only-directive: [expect.txt, Listed(["new_dep.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a1-owned-directive-to-std: [expect.txt, Listed(["new_dep.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a1-owned-reexport-of-std: [expect.txt, Listed(["new_dep.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a1-owned-reexport-with-overloads: [expect.txt, Listed(["new_dep.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a1-retarget-to-dependency-reexport: [expect.txt, Listed(["new_dep.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a2-concept-requires: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a2-concept-static-assert: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/a4-alias-both-parts-to-acme: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/alias-redirected: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/alias-to-dependency-untouched: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c1-central-both-directives: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c2-central-only-acme: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c4-central-both-directives-unneeded: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c5-only-acme-o0: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/c5-only-acme-o1: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c6-both-directives-untouched: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c7-both-directives-to-acme-o1: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/c8-acme-directive-gains-legacy: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/directive-redirected: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/directive-to-dependency-untouched: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/f3-both-guards-no-owned-acme: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/f3-missing-second-guard: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/f6-directive-owned-and-read-only-inclusion: [expect.txt, Listed(["new_dep.h", "ro_inc.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/f6-directive-whole-and-not-whole: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/g-directive-kept-both-no-dependency-acme: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-alias-not-made-whole-by-a-directive: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-extern-c-dependency-alias: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-extern-c-dependency-directive: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-extern-c-inline-child: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-extern-c-owned-using-declaration: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-extern-c-unnamed-child: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-extern-c-variable: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-read-only-opening-holds: [expect.txt, Listed(["old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/h-read-only-specialisation-of-owned-template: [expect.txt, Listed(["spec.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/n1-nested-directive-owned-only: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/n2-nested-directive-both: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/n3-inline-directive-redirected: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/n3-inline-directive-untouched: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/profile-qualifier-overloaded: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q-unknown-route-one-view: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/q-views-known-routes: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q10-qualifier-redirected-and-dependency: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q2-qualifier-dependency-untouched: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q4-qualifier-other-reexport: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q5-qualifier-owned-reexport-of-dependency: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q6-qualifier-now-finds-dependency: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q8-qualifier-both-parts-owned-reexport: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/q9-qualifiers-many: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/qualifier-dependent-overloaded: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/std-header-qualifier: [expect.txt, Listed(["std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/std-owned-only-qualifier: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/t4-whole-directive-later-in-file: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/t4-whole-directive-other-file: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/t4-whole-directive-other-scope: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/t5-replace-legacy-with-acme: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/t6-alternate-other-file: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/u2-using-declaration-dependency-untouched: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/u3-using-declaration-other-reexport: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/u4-using-declaration-both-parts-split: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/u5-using-declaration-both-parts-one-dropped: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/u6-using-declaration-also-dependency: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/using-declaration-redirected: [expect.txt, Listed(["dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/v1-header-directive-o0: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/v1-header-directive-o1: [expect.txt, Listed(["new_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/v2-header-central-o0: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/v2-header-central-o0-second-header: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/v2-header-central-o2: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/v3-header-central-o0: [expect.txt, All] every file read-only: the digests are not those under no rule
+
+rules/views/v3-header-central-o2: [expect.txt, Listed(["new_dep.h", "old_dep.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/wp144-directive-in-owned-header-direct-first: [expect.txt, Listed(["new_dep.h", "ro_inc.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/wp144-directive-in-owned-header-ro-first: [expect.txt, Listed(["new_dep.h", "ro_inc.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/wp144-directive-in-owned-header-ro-first-two-views: [expect.txt, Listed(["new_dep.h", "ro_inc.h", "std.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/wp144-opening-in-owned-header-direct-first: [expect.txt, Listed(["ro_inc.h"])] every file read-only: the digests are not those under no rule
+
+rules/views/wp144-opening-in-owned-header-ro-first: [expect.txt, Listed(["ro_inc.h"])] every file read-only: the digests are not those under no rule
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.43s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 1 target failed:
+    `-p slip_digest --test rules`
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+warning: unnecessary qualification
+  --> crates/slip_digest/src/refs.rs:39:39
+   |
+39 |         if ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+   |
+39 -         if ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
+39 +         if ast.decls.get(d).kind() == DeclKind::Namespace
+   |
+
+warning: `slip_digest` (lib test) generated 1 warning (run `cargo fix --lib -p slip_digest --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 11.47s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-209/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 10 tests
+test decl_scope::tests::asm_label_is_read_from_the_first_declaration ... ok
+test decl_scope::tests::gnu_lib_twin_is_written ... ok
+test decl_scope::tests::friend_target_of_another_kind_is_unaccounted ... ok
+test decl_scope::tests::friends_are_sorted_and_deduplicated ... ok
+test decl_scope::tests::ctor_inits_of_an_instantiation_is_in_definition ... ok
+test decl_scope::tests::lexical_ctx_of_a_member_defined_on_use ... ok
+test decl_scope::tests::lexical_ctx_is_present_where_the_rule_says ... ok
+test decl_scope::tests::lexical_ctx_is_absent_through_transparent_scopes ... ok
+test decl_scope::tests::namespace_inline_is_merged_over_reopenings ... ok
+test decl_scope::tests::lexical_ctx_of_an_undefined_entity_ignores_declaration_order ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 356 filtered out; finished in 0.02s
+

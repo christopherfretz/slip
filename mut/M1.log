@@ -1,0 +1,386 @@
+applied M1
+ crates/slip_digest/src/decl_scope.rs | 1 +
+ 1 file changed, 1 insertion(+)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.81s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-209/debug/deps/owned_lists-1a58c575c587bc11)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-209/debug/deps/rules-1ae60179a28a6a87)
+
+running 22 tests
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp146_joins ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 801 run, 5 skipped, 48 failed
+
+thread 'rules' (88788) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+48 of 801 failed:
+rules/existing/out-of-line-class-template-member-in-opening: [expect.txt, All] differs: legacy::Box::s::<operands>
+differs: legacy::Box<int>::s
+differs: legacy::Box
+differs: legacy
+differs: legacy::Box::f()::<operands>
+differs: legacy::Box::s
+differs: legacy::Box<int>::Box()::<exception_spec>
+differs: legacy::Box<int>::s::<definition>
+differs: legacy::Box::f()
+differs: legacy::Box<int>::<definition>
+differs: legacy::Box<int>
+differs: legacy::Box<int>::Box()
+differs: legacy::Box<int>::f()
+differs: legacy::Box<int>::f()::<definition>
+
+rules/existing/out-of-line-inline-namespace-in-opening: [expect.txt, All] differs: legacy::v1
+differs: legacy
+differs: legacy::v1::C
+differs: legacy::v1::C::f()
+
+rules/existing/out-of-line-member-class-in-opening: [expect.txt, All] differs: legacy::C
+differs: legacy
+differs: legacy::C::Inner
+differs: legacy::C::Inner::v
+
+rules/existing/out-of-line-member-in-opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/out-of-line-member-in-opening-include: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/out-of-line-member-in-opening-macro: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/out-of-line-member-nested-existing: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/out-of-line-member-template-in-opening: [expect.txt, All] differs: legacy::C
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::C::m<int>(int)
+differs: legacy::C::m<int>(int)::<definition>
+differs: template <class> int legacy::C::m(type-parameter-0-0)
+
+rules/existing/out-of-line-namespace-member-in-outer-opening: [expect.txt, All] differs: legacy
+differs: legacy::detail
+differs: legacy::detail::f()
+
+rules/existing/out-of-line-nested-openings: [expect.txt, All] differs: legacy::detail::C::f()
+differs: legacy
+differs: legacy::detail::C
+differs: legacy::detail
+differs: legacy::detail::C::g()
+
+rules/existing/out-of-line-static-data-member-in-opening: [expect.txt, All] differs: legacy::C
+differs: legacy
+differs: legacy::C::s
+
+rules/existing/out-of-line-template-spec-member-in-opening: [expect.txt, All] differs: legacy::Box<char>::<definition>
+differs: legacy::Box<char>::Box()
+differs: legacy::Box<char>::f()
+differs: legacy::Box<type-parameter-0-0 *>::f()::<operands>
+differs: legacy::Box<int *>
+differs: legacy::Box<int *>::f()
+differs: legacy::Box
+differs: legacy::Box<char>::f()::<operands>
+differs: legacy::Box<type-parameter-0-0 *>
+differs: legacy
+differs: legacy::Box::f()::<operands>
+differs: legacy::Box<int>::Box()::<exception_spec>
+differs: legacy::Box<int *>::f()::<definition>
+differs: legacy::Box<char>::Box()::<exception_spec>
+differs: legacy::Box<char>
+differs: legacy::Box<type-parameter-0-0 *>::f()
+differs: legacy::Box<int *>::<definition>
+differs: legacy::Box::f()
+differs: legacy::Box<int *>::Box()::<exception_spec>
+differs: legacy::Box<int>::<definition>
+differs: legacy::Box<int *>::Box()
+differs: legacy::Box<int>
+differs: legacy::Box<int>::Box()
+differs: legacy::Box<int>::f()
+differs: legacy::Box<int>::f()::<definition>
+
+rules/existing/zz_r209_q1a_two_openings_same_ns: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q1b_file_scope_to_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q1c2_inline_outer_both: [expect.txt, All] differs: legacy::v1
+differs: legacy
+differs: legacy::v1::C
+differs: legacy::v1::C::f()
+
+rules/existing/zz_r209_q1c3_inline_existing_class_outer_to_inline: [expect.txt, All] differs: legacy
+differs: legacy::y()
+differs: acme::v1::C::f()
+
+rules/existing/zz_r209_q1c_inline_outer_to_inline: [expect.txt, All] differs: legacy::v1
+differs: legacy
+differs: legacy::v1::C
+differs: legacy::v1::C::f()
+
+rules/existing/zz_r209_q1d2_nested_two_view_outer_to_inner: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q1d4_nested_listed_whole_existing_class_moved_def: [expect.txt, All] differs: legacy
+differs: acme::d::C::f()
+differs: legacy::y()
+
+rules/existing/zz_r209_q1d_nested_two_view_equal: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q1e_lookup_point_of_decl: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::h(int)
+
+rules/existing/zz_r209_q1f2_using_directive_other_opening_same_meaning: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::<using_directive other>
+
+rules/existing/zz_r209_q1f_lookup_using_directive_in_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::<using_directive other>
+
+rules/existing/zz_r209_q1g_existing_class_body_finds_moved: [expect.txt, All] differs: legacy
+differs: acme::C::f()
+differs: legacy::y()
+
+rules/existing/zz_r209_q1h_moved_class_body_finds_existing: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::C()
+differs: legacy::h(int)
+
+rules/existing/zz_r209_q1i_class_moves_lexical_stays: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+
+rules/existing/zz_r209_q1j2_nested_holds_existing: [expect.txt, All] only in A: legacy::d::C
+only in A: legacy
+only in A: legacy::d::C::f()
+only in A: legacy::d
+only in B: acme::d::C
+only in B: acme::d::C::f()
+use 1: expected via 1 direct 0 kept_via 0, counted via 0 direct 0 kept_via 0
+
+rules/existing/zz_r209_q1j_existing_nested_listed_one_observer: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q1k_deeper_target_outer_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q2a_enum_member: [expect.txt, All] differs: legacy::C
+differs: legacy
+differs: legacy::C::E::b
+differs: legacy::C::E
+differs: legacy::C::E::a
+
+rules/existing/zz_r209_q2b_partial_spec_nested_class_member: [expect.txt, All] differs: legacy::S<type-parameter-0-0 *>
+differs: legacy::S<type-parameter-0-0 *>::In::f()
+differs: legacy::S<int *>
+differs: legacy::S<int *>::In::In()::<exception_spec>
+differs: legacy::S<int *>::In::In()
+differs: legacy::S<int *>::In::f()::<definition>
+differs: legacy::S<int *>::In::f()
+differs: legacy
+differs: legacy::S<int *>::In::<definition>
+differs: legacy::S<type-parameter-0-0 *>::In
+differs: legacy::S<int *>::<definition>
+differs: legacy::S<int *>::In
+differs: legacy::S<type-parameter-0-0 *>::In::f()::<operands>
+differs: legacy::S
+
+rules/existing/zz_r209_q2c_member_template_of_member_class: [expect.txt, All] differs: legacy::C::In
+differs: legacy::C
+differs: legacy::C::In::In()
+differs: legacy
+differs: legacy::C::In::m<int>(int)::<definition>
+differs: template <class> int legacy::C::In::m(type-parameter-0-0)
+differs: legacy::C::In::In()::<exception_spec>
+differs: legacy::C::In::m<int>(int)
+
+rules/existing/zz_r209_q2d_friend_defined_in_outer_opening: [expect.txt, All] differs: legacy::d::C::<friend legacy::d::g(legacy::d::C)>
+differs: legacy::d::C
+differs: legacy
+differs: legacy::d::g(legacy::d::C)
+differs: legacy::d
+
+rules/existing/zz_r209_q2e_static_member_of_template_nested: [expect.txt, All] differs: legacy::d::B<int>::s
+differs: legacy::d::B::s::<operands>
+differs: legacy
+differs: legacy::d::B
+differs: legacy::d::B<int>::<definition>
+differs: legacy::d
+differs: legacy::d::B::s
+differs: legacy::d::B<int>
+differs: legacy::d::B<int>::s::<definition>
+
+rules/existing/zz_r209_q2f_fn_template_explicit_spec_outer: [expect.txt, All] differs: legacy
+differs: template <class> int legacy::d::g(type-parameter-0-0)
+differs: legacy::d
+differs: legacy::d::g<int>(int)
+
+rules/existing/zz_r209_q2g_nested_class_template_out_of_line: [expect.txt, All] differs: legacy::C::In<int *>
+differs: legacy::C
+differs: legacy::C::In<int>
+differs: legacy::C::In::v
+differs: legacy
+differs: legacy::C::In<type-parameter-0-0 *>::w
+differs: legacy::C::In
+differs: legacy::C::In<int *>::<definition>
+differs: legacy::C::In<int *>::w
+differs: legacy::C::In<int>::<definition>
+differs: legacy::C::In<type-parameter-0-0 *>
+differs: legacy::C::In<int>::v
+
+rules/existing/zz_r209_q2h_extern_c_qualified: [expect.txt, All] differs: legacy::d::cfun()
+differs: legacy
+differs: legacy::d
+
+rules/existing/zz_r209_q2i_namespace_var_outer_opening: [expect.txt, All] differs: legacy::d::v
+differs: legacy
+differs: legacy::d
+
+rules/existing/zz_r209_q2j_explicit_instantiation_outer_opening: [expect.txt, All] differs: legacy::d::S<int>::f()::<definition>
+differs: legacy::d::S::f()
+differs: legacy
+differs: legacy::d::S<int>::f()
+differs: legacy::d::S
+differs: legacy::d::S<int>
+differs: legacy::d
+
+rules/existing/zz_r209_q2l_explicit_spec_class_member_outer: [expect.txt, All] differs: legacy::d::S<int>::f()::<operands>
+differs: legacy
+differs: legacy::d::S<int>::f()
+differs: legacy::d::S
+differs: legacy::d::S<int>
+differs: legacy::d
+
+rules/existing/zz_r209_q2n_inline_ns_member_defined_in_outer: [expect.txt, All] differs: legacy::v1
+differs: legacy
+differs: legacy::v1::g()
+
+rules/existing/zz_r209_q5a_macro_whole_opening: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q5b_macro_opening_with_def: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q5d_macro_opening_to_file_scope_qualifier: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+
+rules/existing/zz_r209_q5e_macro_whole_opening_differ: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q5f_include_differ: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q5g_include_nested_equal: [expect.txt, All] differs: legacy::d::C
+differs: legacy
+differs: legacy::d::C::f()
+differs: legacy::d
+
+rules/existing/zz_r209_q5h_header_opens_namespace: [expect.txt, All] differs: legacy::C
+differs: legacy::C::f()
+differs: legacy
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.76s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 1 target failed:
+    `-p slip_digest --test rules`
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.45s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-209/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 10 tests
+test decl_scope::tests::friends_are_sorted_and_deduplicated ... ok
+test decl_scope::tests::ctor_inits_of_an_instantiation_is_in_definition ... ok
+test decl_scope::tests::asm_label_is_read_from_the_first_declaration ... ok
+test decl_scope::tests::gnu_lib_twin_is_written ... ok
+test decl_scope::tests::friend_target_of_another_kind_is_unaccounted ... ok
+test decl_scope::tests::lexical_ctx_of_a_member_defined_on_use ... ok
+test decl_scope::tests::lexical_ctx_is_absent_through_transparent_scopes ... ok
+test decl_scope::tests::lexical_ctx_is_present_where_the_rule_says ... ok
+test decl_scope::tests::lexical_ctx_of_an_undefined_entity_ignores_declaration_order ... ok
+test decl_scope::tests::namespace_inline_is_merged_over_reopenings ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 356 filtered out; finished in 0.02s
+

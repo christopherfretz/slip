@@ -1,0 +1,2 @@
+namespace acme { int x() { return 0; } }
+namespace acme { namespace d { struct C { int f(); }; } int d::C::f() { return 1; } }

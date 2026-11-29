@@ -1,0 +1,40 @@
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-209/debug/deps/slip_digest-ba9c4abacac9056b)
+    Finished `test` profile [unoptimized] target(s) in 14.32s
+    `-p slip_digest --test rules`
+    rules
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-209/crates/slip_digest)
+differs: acme::C::f()
+differs: acme::d::C::f()
+differs: acme::v1::C::f()
+differs: legacy
+differs: legacy::<using_directive other>
+differs: legacy::C::C()
+differs: legacy::C::C()::<exception_spec>
+differs: legacy::C::f()
+differs: legacy::d
+differs: legacy::d::C::f()
+differs: legacy::h(int)
+differs: legacy::v1::C
+differs: legacy::v1::C::f()
+differs: legacy::y()
+only in A: legacy
+only in A: legacy::d
+only in A: legacy::d::C::f()
+only in B: acme::d::C
+only in B: acme::d::C::f()
+rules/existing/zz_r209_q1b_file_scope_to_opening: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q1c3_inline_existing_class_outer_to_inline: [expect.txt, All] differs: legacy
+rules/existing/zz_r209_q1c_inline_outer_to_inline: [expect.txt, All] differs: legacy::v1
+rules/existing/zz_r209_q1d2_nested_two_view_outer_to_inner: [expect.txt, All] differs: legacy::d::C
+rules/existing/zz_r209_q1d4_nested_listed_whole_existing_class_moved_def: [expect.txt, All] differs: legacy
+rules/existing/zz_r209_q1e_lookup_point_of_decl: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q1f_lookup_using_directive_in_opening: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q1g_existing_class_body_finds_moved: [expect.txt, All] differs: legacy
+rules/existing/zz_r209_q1h_moved_class_body_finds_existing: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q1i_class_moves_lexical_stays: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q1j2_nested_holds_existing: [expect.txt, All] only in A: legacy::d::C
+rules/existing/zz_r209_q1k_deeper_target_outer_opening: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q2h_extern_c_qualified: [expect.txt, All] differs: legacy::d::cfun()
+rules/existing/zz_r209_q5d_macro_opening_to_file_scope_qualifier: [expect.txt, All] differs: legacy::C
+rules/existing/zz_r209_q5e_macro_whole_opening_differ: [expect.txt, All] differs: legacy::d::C
+rules/existing/zz_r209_q5f_include_differ: [expect.txt, All] differs: legacy::d::C

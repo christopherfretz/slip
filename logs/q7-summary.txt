@@ -1,0 +1,7 @@
+lib exit=0 test result: ok. 362 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 45.74s 
+rules exit=101 test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.78s 
+equal exit=0 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s 
+differ exit=0 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.88s 
+owned exit=101 test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s 
+cli exit=0 test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s 
+DONE
