@@ -2692,6 +2692,27 @@ that would pass a bound is indeterminate with the cause
 - The bounds and `STACK_SIZE` are part of the scheme (§11): a unit that
   is indeterminate for `walk/depth` under one value would have a digest
   under another.
+- **Warmth-independent `DEPTH_LIMIT` (height rule and abort-memo invariance,
+  WP-208):** whether a key, namespace view, probe key (`probe_u`, `listed`,
+  `existing`), type digest, content digest, or constant content digest hits
+  `DEPTH_LIMIT` must never depend on walk order or memo warmth. Every clean
+  memoised entry stores its intrinsic `DEPTH_LIMIT` height
+  `h = peak_depth - start_depth` (computed over the full computation window,
+  including `view_cause` for keys) and is reused at entry depth `d` iff
+  `d + h <= DEPTH_LIMIT`, updating `max_depth = max(max_depth, d + h)` so
+  enclosing callers record the exact cold-walk height; otherwise the entry
+  misses and falls through to a cold walk without altering clean accounting
+  (`rule_use`, `record_parents`, `content_operands`, `content_emits`). Pure
+  `DEPTH_LIMIT`-aborted results (no cycle hit, no `NODE_LIMIT` hit,
+  `self_rooted` unchanged, and per-unit when referencing a unit-local entity)
+  are memoised per walk (swapped with `ProbeMemos` in probe mode and not
+  discarded at key boundaries) keyed by `(entity/type/constant, view/mode,
+  entry_depth)` — plus `(entity, view)` for namespaces that hit `walk/depth`
+  at `depth == 0` (`depth_aborted_ns`, swapped with `ProbeMemos`) — bounding
+  shared-DAG work past `DEPTH_LIMIT` with memory bounded by
+  `entries × (DEPTH_LIMIT + 1) = entries × 201`. Under `NODE_LIMIT`,
+  memo-warmth dependence is the same defect class and remains open as a
+  documented limit (`docs/wp/WP-208.md`).
 
 ## 13. Completeness obligations
 

@@ -90,6 +90,41 @@ impl Walk<'_> {
     /// of its own (`DeclNode` `ty-type`). Memoised per parse, or per unit
     /// when the type holds a reference to one of the unit's local
     /// entities (digest §4.2).
+    fn lookup_type_memo(&mut self, raw: u32, unit_key: u64, no_exc: bool) -> Option<TypeRef> {
+        let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
+        if let Some(&(t, height)) = memo.get(&raw)
+            && self.fits_depth(height)
+        {
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        if let Some(&(t, height)) = self.unit.types.get(&unit_key)
+            && self.fits_depth(height)
+        {
+            self.unit.local_uses += 1;
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        if let Some(&t) = self.abort_memo.get(&(raw, no_exc, self.depth)) {
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        if let Some(&t) = self.unit.abort_types.get(&(raw, no_exc, self.depth)) {
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            self.unit.local_uses += 1;
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        None
+    }
+
     #[allow(
         clippy::many_single_char_names,
         reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
@@ -114,32 +149,8 @@ impl Walk<'_> {
         // non-dependent type was otherwise written once per use).
         let use_memo = self.head_depth_base.is_none()
             || !self.ast.types.flags(c.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
-        if use_memo {
-            let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
-            if let Some(&(t, height)) = memo.get(&raw)
-                && self.fits_depth(height)
-            {
-                self.left_out += u64::from(t.spelling);
-                self.op_refs += u64::from(t.refs);
-                return t;
-            }
-            if let Some(&(t, height)) = self.unit.types.get(&unit_key)
-                && self.fits_depth(height)
-            {
-                self.unit.local_uses += 1;
-                self.left_out += u64::from(t.spelling);
-                self.op_refs += u64::from(t.refs);
-                return t;
-            }
-            if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc, self.depth)) {
-                // Computed below a limit hit within this outermost call at this
-                // depth: the same result, the same hit (F4, WP-208).
-                self.aborts += 1;
-                self.unit.local_uses += u64::from(local);
-                self.left_out += u64::from(t.spelling);
-                self.op_refs += u64::from(t.refs);
-                return t;
-            }
+        if use_memo && let Some(t) = self.lookup_type_memo(raw, unit_key, no_exc) {
+            return t;
         }
         let h_mark = self.start_height();
         if !self.enter() {
@@ -152,6 +163,8 @@ impl Walk<'_> {
             };
         }
         let aborts = self.aborts;
+        let cycle_aborts = self.cycle_aborts;
+        let node_aborts = self.node_aborts;
         let uses = self.unit.local_uses;
         let rooted = self.local.self_rooted;
         let left_out = self.left_out;
@@ -181,7 +194,9 @@ impl Walk<'_> {
             spelling: self.left_out != left_out,
             refs: self.op_refs != refs,
         };
-        let local = self.unit.local_uses != uses || self.local.self_rooted != rooted;
+        let used_local = self.unit.local_uses != uses;
+        let same_root = self.local.self_rooted == rooted;
+        let local = used_local || !same_root;
         if use_memo {
             if self.aborts == aborts {
                 if local {
@@ -191,12 +206,16 @@ impl Walk<'_> {
                 } else {
                     self.type_memo.insert(raw, (t, height));
                 }
-            } else if self.type_nesting > 0 {
-                self.abort_memo.insert((raw, no_exc, h_mark.1), (t, local));
+            } else if self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && same_root
+            {
+                if used_local {
+                    self.unit.abort_types.insert((raw, no_exc, h_mark.1), t);
+                } else {
+                    self.abort_memo.insert((raw, no_exc, h_mark.1), t);
+                }
             }
-        }
-        if self.type_nesting == 0 {
-            self.abort_memo.clear();
         }
         t
     }
@@ -255,9 +274,6 @@ impl Walk<'_> {
         self.leave();
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
-        if self.type_nesting == 0 {
-            self.abort_memo.clear();
-        }
         Some(TypeRef { digest: h.digest, cause: h.cause, spelling: inner.spelling, refs: false })
     }
 

@@ -1463,12 +1463,38 @@ mod tests {
                 let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
 
                 let run = |warm: bool| {
-                    let mut w = Walk::new(&input, &rules);
-                    if warm {
-                        for &(nm, kd) in warm_first {
+                    if !warm {
+                        // True cold (deep-first): each target on a fresh `Walk`,
+                        // checking `expect_deep` before `expect_ok`.
+                        let mut deep_res = Vec::new();
+                        for &(nm, kd) in expect_deep {
+                            let mut w = Walk::new(&input, &rules);
                             let d = w.entity(named(&w, nm, kd));
-                            let _ = w.key(d);
+                            let r = w.key(d);
+                            assert_eq!(
+                                r,
+                                KeyRes::None(Some(crate::walk::TOO_DEEP)),
+                                "cold: expected TOO_DEEP for {nm}, got {r:?}"
+                            );
+                            deep_res.push(r);
                         }
+                        let mut ok_res = Vec::new();
+                        for &(nm, kd) in expect_ok {
+                            let mut w = Walk::new(&input, &rules);
+                            let d = w.entity(named(&w, nm, kd));
+                            let r = w.key(d);
+                            assert!(
+                                matches!(r, KeyRes::Key { cause: None, .. }),
+                                "cold: expected clean key for {nm}, got {r:?}"
+                            );
+                            ok_res.push(r);
+                        }
+                        return (ok_res, deep_res);
+                    }
+                    let mut w = Walk::new(&input, &rules);
+                    for &(nm, kd) in warm_first {
+                        let d = w.entity(named(&w, nm, kd));
+                        let _ = w.key(d);
                     }
                     let mut ok_res = Vec::new();
                     for &(nm, kd) in expect_ok {
@@ -1476,7 +1502,7 @@ mod tests {
                         let r = w.key(d);
                         assert!(
                             matches!(r, KeyRes::Key { cause: None, .. }),
-                            "warm={warm}: expected clean key for {nm}, got {r:?}"
+                            "warm: expected clean key for {nm}, got {r:?}"
                         );
                         ok_res.push(r);
                     }
@@ -1487,7 +1513,7 @@ mod tests {
                         assert_eq!(
                             r,
                             KeyRes::None(Some(crate::walk::TOO_DEEP)),
-                            "warm={warm}: expected TOO_DEEP for {nm}, got {r:?}"
+                            "warm: expected TOO_DEEP for {nm}, got {r:?}"
                         );
                         deep_res.push(r);
                     }
@@ -1520,23 +1546,48 @@ mod tests {
                 let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
 
                 let run = |warm: bool| {
-                    let mut w = Walk::new(&input, &rules);
-                    if warm {
-                        for &nm in warm_vars {
+                    if !warm {
+                        // True cold (deep-first): each target on a fresh `Walk`,
+                        // checking `expect_deep` before `expect_ok`.
+                        let mut deep_res = Vec::new();
+                        for &nm in expect_deep {
+                            let mut w = Walk::new(&input, &rules);
                             let d = named(&w, nm, DeclKind::Var);
                             let q = w.ast.decls.get(d).ty().expect("var type");
-                            let _ = w.type_digest(q, false);
+                            let t = w.type_digest(q, false);
+                            assert_eq!(
+                                t.cause,
+                                Some(crate::walk::TOO_DEEP),
+                                "cold: expected TOO_DEEP type for {nm}, got {t:?}"
+                            );
+                            deep_res.push(t);
                         }
+                        let mut ok_res = Vec::new();
+                        for &nm in expect_ok {
+                            let mut w = Walk::new(&input, &rules);
+                            let d = named(&w, nm, DeclKind::Var);
+                            let q = w.ast.decls.get(d).ty().expect("var type");
+                            let t = w.type_digest(q, false);
+                            assert_eq!(
+                                t.cause, None,
+                                "cold: expected clean type for {nm}, got {t:?}"
+                            );
+                            ok_res.push(t);
+                        }
+                        return (ok_res, deep_res);
+                    }
+                    let mut w = Walk::new(&input, &rules);
+                    for &nm in warm_vars {
+                        let d = named(&w, nm, DeclKind::Var);
+                        let q = w.ast.decls.get(d).ty().expect("var type");
+                        let _ = w.type_digest(q, false);
                     }
                     let mut ok_res = Vec::new();
                     for &nm in expect_ok {
                         let d = named(&w, nm, DeclKind::Var);
                         let q = w.ast.decls.get(d).ty().expect("var type");
                         let t = w.type_digest(q, false);
-                        assert_eq!(
-                            t.cause, None,
-                            "warm={warm}: expected clean type for {nm}, got {t:?}"
-                        );
+                        assert_eq!(t.cause, None, "warm: expected clean type for {nm}, got {t:?}");
                         ok_res.push(t);
                     }
                     let mut deep_res = Vec::new();
@@ -1547,7 +1598,7 @@ mod tests {
                         assert_eq!(
                             t.cause,
                             Some(crate::walk::TOO_DEEP),
-                            "warm={warm}: expected TOO_DEEP type for {nm}, got {t:?}"
+                            "warm: expected TOO_DEEP type for {nm}, got {t:?}"
                         );
                         deep_res.push(t);
                     }

@@ -98,9 +98,11 @@ struct Ctx {
     tainted: bool,
     /// Content digests are being computed ([`compute`]).
     computing: bool,
-    /// The names digests of the constants of `local` that have one
-    /// ([`Walk::const_names`] for those not memoised).
-    local_names: HashMap<u32, Digest>,
+    /// The names digests of the constants of `local` or `const_abort_memo`
+    /// (`Walk::const_names` for those cleanly memoised). `Some(None)` overrides
+    /// a shallower clean `const_names` entry when a depth-aborted re-walk
+    /// produced no names digest.
+    local_names: HashMap<u32, Option<Digest>>,
     /// Maximum `height - 1` of any child constant read from the walk memo
     /// while computing one constant in [`compute`] (WP-208).
     child_height: u32,
@@ -1023,7 +1025,11 @@ fn feed_const(w: &mut Walk<'_>, cx: &Ctx, c: ConstValueId) {
         return;
     }
     let i = c.index();
-    let Some(&d) = w.const_names.get(&i).or_else(|| cx.local_names.get(&i)) else { return };
+    let d = match cx.local_names.get(&i) {
+        Some(&opt) => opt,
+        None => w.const_names.get(&i).copied(),
+    };
+    let Some(d) = d else { return };
     if let Some(e) = w.feed() {
         e.uv(4).digest(&d);
     }
@@ -1085,6 +1091,29 @@ fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut HashMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &mut w.const_memo_by_value } else { &mut w.const_memo }
 }
 
+/// Looks up a depth-aborted constant digest at entry depth `d_outer`.
+fn lookup_const_abort(w: &mut Walk<'_>, cx: &mut Ctx, i: u32, d_outer: u32) -> Option<Hashed> {
+    let h = if w.by_value > 0 {
+        w.const_abort_memo_by_value.get(&(i, d_outer)).copied()?
+    } else {
+        let (h, names) = w.const_abort_memo.get(&(i, d_outer)).copied()?;
+        cx.local_names.insert(i, names);
+        h
+    };
+    w.aborts += 1;
+    w.max_depth = w.max_depth.max(crate::walk::DEPTH_LIMIT);
+    Some(h)
+}
+
+/// Whether constant `i` already has a depth-aborted entry at `d_outer`.
+fn has_const_abort(w: &Walk<'_>, i: u32, d_outer: u32) -> bool {
+    if w.by_value > 0 {
+        w.const_abort_memo_by_value.contains_key(&(i, d_outer))
+    } else {
+        w.const_abort_memo.contains_key(&(i, d_outer))
+    }
+}
+
 /// The content digest of constant `c` (`PtrBase/Const.0`): from the
 /// walk's memo, from this call's, or computed with every constant it
 /// reaches ([`compute`]).
@@ -1093,6 +1122,10 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
     if cx.computing {
         if let Some(&h) = cx.local.get(&i) {
             cx.tainted = true;
+            return h;
+        }
+        let d_outer = w.depth.saturating_sub(1);
+        if let Some(h) = lookup_const_abort(w, cx, i, d_outer) {
             return h;
         }
         if let Some(&(h, height)) = memo(w).get(&i) {
@@ -1108,6 +1141,9 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
     {
         return h;
     }
+    if let Some(h) = lookup_const_abort(w, cx, i, w.depth) {
+        return h;
+    }
     if let Some(&h) = cx.local.get(&i) {
         cx.tainted = true;
         return h;
@@ -1118,6 +1154,9 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
     }
     if let Some(&h) = cx.local.get(&i) {
         cx.tainted = true;
+        return h;
+    }
+    if let Some(h) = lookup_const_abort(w, cx, i, w.depth) {
         return h;
     }
     if let Some(&(h, height)) = memo(w).get(&i)
@@ -1147,7 +1186,7 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
         let warm = memo(w)
             .get(&i)
             .is_some_and(|&(_, h)| d_outer.saturating_add(h) <= crate::walk::DEPTH_LIMIT);
-        if warm || cx.local.contains_key(&i) || !seen.insert(i) {
+        if warm || has_const_abort(w, i, d_outer) || cx.local.contains_key(&i) || !seen.insert(i) {
             continue;
         }
         todo.push(v);
@@ -1166,7 +1205,8 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
         cx.budget = VALUE_BUDGET;
         cx.tainted = false;
         cx.child_height = 0;
-        let (aborts, rooted) = (w.aborts, w.local.self_rooted);
+        let (aborts, cycle_aborts, node_aborts, rooted) =
+            (w.aborts, w.cycle_aborts, w.node_aborts, w.local.self_rooted);
         let h_mark = w.start_height();
         let outer = symbolic.then(|| w.names_start());
         let mut s = Stream::new();
@@ -1175,11 +1215,21 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
         let h = w.hashed(s.finish(VALUE_TAG));
         let wv_h = w.finish_height(h_mark);
         let total_h = 1 + wv_h.max(cx.child_height);
-        if cx.tainted || w.aborts != aborts || w.local.self_rooted != rooted {
-            cx.local.insert(v.index(), h);
-            if let Some(d) = names {
-                cx.local_names.insert(v.index(), d);
+        let pure_depth_abort = !cx.tainted
+            && w.aborts != aborts
+            && w.cycle_aborts == cycle_aborts
+            && w.node_aborts == node_aborts
+            && w.local.self_rooted == rooted;
+        if pure_depth_abort {
+            if w.by_value > 0 {
+                w.const_abort_memo_by_value.insert((v.index(), d_outer), h);
+            } else {
+                w.const_abort_memo.insert((v.index(), d_outer), (h, names));
+                cx.local_names.insert(v.index(), names);
             }
+        } else if cx.tainted || w.aborts != aborts || w.local.self_rooted != rooted {
+            cx.local.insert(v.index(), h);
+            cx.local_names.insert(v.index(), names);
         } else {
             memo_mut(w).insert(v.index(), (h, total_h));
             if let Some(d) = names {
@@ -1931,16 +1981,68 @@ mod tests {
             // computation of its content digests the last: each constant's
             // own stream is cut there.
             w.depth = DEPTH_LIMIT - 2;
+            w.max_depth = DEPTH_LIMIT - 2;
             for v in [deep, deeper] {
                 assert_eq!(written(w, v).cause(), Some(TOO_DEEP));
                 assert_eq!(w.depth, DEPTH_LIMIT - 2, "every level entered is left");
             }
             assert!(w.const_memo.is_empty(), "nothing below a depth hit is memoised");
             w.depth = 0;
+            w.max_depth = 0;
             let (a, b) = (written(w, deep), written(w, deeper));
             assert_eq!((a.cause(), b.cause()), (None, None));
             assert_ne!(a.as_bytes(), b.as_bytes());
             assert_eq!(w.depth, 0);
+        });
+    }
+
+    // WP-208 FR1 (kills M-abort-val): repeated walks of a depth-aborted
+    // `PtrBase::Const` chain at the same entry depth hit `const_abort_memo` /
+    // `const_abort_memo_by_value` instead of re-walking the chain.
+    #[test]
+    fn const_abort_memo_reuses_depth_aborted_chain() {
+        let (mut ast, ty) = hand_built();
+        let mut v = ast.consts.push_scalar(Scalar::Int {
+            ty: QualType::INT,
+            signed: true,
+            bits: IntBits::from_i128(32, 7),
+        });
+        for _ in 0..250 {
+            let base = PtrBase::Const(v.expect("a value"));
+            v = ast.consts.push_scalar(Scalar::Pointer {
+                ty,
+                base,
+                offset: 0,
+                designated: None,
+                past: false,
+                unions: UnionPath::NONE,
+            });
+        }
+        let deep = v.expect("a value");
+        with_ast(&ast, |w| {
+            for by_val in [0u32, 1] {
+                w.by_value = by_val;
+                w.depth = DEPTH_LIMIT - 2;
+                w.max_depth = DEPTH_LIMIT - 2;
+                let b0 = w.bytes;
+                let first = written(w, deep);
+                let first_bytes = w.bytes - b0;
+                assert_eq!(first.cause(), Some(TOO_DEEP));
+                assert!(first_bytes > 200, "first walk hashed {first_bytes} bytes");
+
+                let b1 = w.bytes;
+                let second = written(w, deep);
+                let second_bytes = w.bytes - b1;
+                assert_eq!(second.cause(), Some(TOO_DEEP));
+                assert_eq!(first.as_bytes(), second.as_bytes());
+                assert_eq!(
+                    second_bytes, 0,
+                    "by_value={by_val}: second walk must hit const_abort_memo (hashed {second_bytes} bytes vs {first_bytes})"
+                );
+                w.depth = 0;
+                w.max_depth = 0;
+            }
+            w.by_value = 0;
         });
     }
 

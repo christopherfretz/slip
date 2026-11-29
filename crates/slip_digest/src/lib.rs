@@ -253,6 +253,8 @@ mod types;
 mod units;
 mod value;
 mod walk;
+#[cfg(test)]
+mod wp208_tests;
 
 #[cfg(test)]
 mod tests;

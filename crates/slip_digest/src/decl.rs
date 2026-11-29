@@ -51,13 +51,23 @@ impl Walk<'_> {
         if !self.content_in_progress.insert(e) {
             // Not memoised above this point (`Walk::aborts`).
             self.aborts += 1;
+            self.cycle_aborts += 1;
             return Hashed {
                 digest: slip_model::Digest([0; 32]),
                 cause: Some(CONTENT_CYCLE),
                 bytes: 0,
             };
         }
+        if let Some(&h) = self.content_abort_memo.get(&(e, self.depth)) {
+            self.content_in_progress.remove(&e);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            return h;
+        }
         let aborts = self.aborts;
+        let cycle_aborts = self.cycle_aborts;
+        let node_aborts = self.node_aborts;
+        let rooted = self.local.self_rooted;
         let h_mark = self.start_height();
         let read = crate::units::read_decl(self, e);
         // A unit digest of its own: a fresh unit state, and not inside the
@@ -101,6 +111,12 @@ impl Walk<'_> {
             if let Some(r) = relaxed {
                 self.content_relaxed.insert(e, r);
             }
+        } else if self.aborts != aborts
+            && self.cycle_aborts == cycle_aborts
+            && self.node_aborts == node_aborts
+            && self.local.self_rooted == rooted
+        {
+            self.content_abort_memo.insert((e, h_mark.1), h);
         }
         if !already_memoised && !emits.is_empty() {
             self.content_emits.insert(e, emits);

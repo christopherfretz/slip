@@ -629,7 +629,8 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     let saved = w.take_unit();
     let (depth, max_depth, node_depth, in_key, in_type) =
         (w.depth, w.max_depth, w.node_depth, w.in_key, w.local.in_type);
-    let (aborts, bytes) = (w.aborts, w.bytes);
+    let (aborts, cycle_aborts, node_aborts, bytes) =
+        (w.aborts, w.cycle_aborts, w.node_aborts, w.bytes);
     w.depth = 0;
     w.max_depth = 0;
     w.node_depth = 0;
@@ -656,6 +657,8 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     // A numbering is a function of its owner: its own aborts do not stop
     // the memo of what asked for it, and it writes no bytes.
     w.aborts = aborts;
+    w.cycle_aborts = cycle_aborts;
+    w.node_aborts = node_aborts;
     w.bytes = bytes;
     let mut n = Numbering { cut, ..Numbering::default() };
     for (i, &t) in record.types.iter().enumerate() {

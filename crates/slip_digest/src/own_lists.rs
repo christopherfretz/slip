@@ -464,8 +464,10 @@ mod tests {
                     }
                     let counting = w2.rule_use.take();
                     w2.depth = crate::walk::DEPTH_LIMIT;
+                    w2.max_depth = crate::walk::DEPTH_LIMIT;
                     let (made, _) = lists(&mut w2, counting.as_ref());
                     w2.depth = 0;
+                    w2.max_depth = 0;
                     made
                 });
                 let got_made: Vec<(String, bool)> = made
@@ -490,8 +492,10 @@ mod tests {
                 }
                 let counting = w_dep.rule_use.take();
                 w_dep.depth = crate::walk::DEPTH_LIMIT;
+                w_dep.max_depth = crate::walk::DEPTH_LIMIT;
                 let (_, fixed) = lists(&mut w_dep, counting.as_ref());
                 w_dep.depth = 0;
+                w_dep.max_depth = 0;
                 let got_fixed: Vec<(String, FixedAs)> = fixed
                     .iter()
                     .map(|f| (f.name.rsplit("::").next().unwrap_or("").to_owned(), f.as_))

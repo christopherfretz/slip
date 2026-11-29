@@ -256,7 +256,7 @@ impl Walk<'_> {
         view: Option<bool>,
         is_ns: bool,
     ) -> (Option<KeyRes>, bool) {
-        if is_ns && self.depth_aborted_ns.contains(&e) {
+        if is_ns && self.depth_aborted_ns.contains(&(e, view)) {
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
             return (Some(KeyRes::None(Some(TOO_DEEP))), false);
@@ -282,6 +282,42 @@ impl Walk<'_> {
         (None, memo.is_some())
     }
 
+    fn store_key_memo(
+        &mut self,
+        target: (DeclId, Option<bool>),
+        flags: (bool, bool),
+        depths: (u32, u32),
+        res: KeyRes,
+        keyed: Option<(bool, Key)>,
+        marks: (u64, u64, u64, u64),
+    ) {
+        let (e, view) = target;
+        let (is_ns, already_memoised) = flags;
+        let (entry_depth, height) = depths;
+        let (aborts, cycle_aborts, node_aborts, rooted) = marks;
+        if self.local.self_rooted != rooted {
+            return;
+        }
+        if !already_memoised && self.aborts == aborts {
+            match view {
+                None => self.keys.insert(e, (res, height)),
+                Some(b) => self.owned_state.views.insert((e, b), (res, height)),
+            };
+            if let Some(k) = keyed {
+                self.owned_state.keyed.insert(e, k);
+            }
+        } else if self.aborts != aborts
+            && self.cycle_aborts == cycle_aborts
+            && self.node_aborts == node_aborts
+        {
+            if is_ns && entry_depth == 0 && res == KeyRes::None(Some(TOO_DEEP)) {
+                self.depth_aborted_ns.insert((e, view));
+            } else if already_memoised || self.in_rewalk == 0 {
+                self.key_abort_memo.insert((e, view, entry_depth), res);
+            }
+        }
+    }
+
     fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
         // Numbering an owner reads no key (`local.rs`).
         if crate::local::numbering_mode(self) {
@@ -302,35 +338,36 @@ impl Walk<'_> {
             // What is computed above this point depends on the path that
             // reached the cycle: not memoised, as for a depth abort.
             self.aborts += 1;
+            self.cycle_aborts += 1;
             return KeyRes::None(Some(KEY_CYCLE));
         }
-        // WP-144: resolve `entity_view(e)` (which may run `probe_u(e)` or
-        // build `ns_table`) before marking `e` in `keys_in_progress`, so
-        // `probe_u(e)` does not mistake the outer `key_in(e, None)` for a
-        // cycle on `e`. Capture `aborts` first so a probe abort prevents
-        // path-dependent memoisation and attaches its cause to `e`'s key
-        // (WP-144 W1: fail closed with indeterminate, never `Verified`).
-        let aborts = self.aborts;
+        if let Some(&k) = self.key_abort_memo.get(&(e, view, self.depth)) {
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            return k;
+        }
+        // WP-144: resolve `entity_view(e)` before marking `e` in
+        // `keys_in_progress`, inside the key's height window (WP-208 SF1).
+        let (aborts, cycle_aborts, node_aborts) =
+            (self.aborts, self.cycle_aborts, self.node_aborts);
+        let h_mark = self.start_height();
         let view_cause = if view.is_none() && !self.rules.is_empty() && self.has_existing() {
             let (_, c) = self.entity_view_res(e);
             c.or_else(|| self.existing_state.probe_causes.get(&e).copied())
         } else {
             None
         };
-        // WP-208: if `e` was already cleanly memoised at a shallower depth and
-        // we fell through only because `self.depth + height > DEPTH_LIMIT`,
-        // put `rule_use` and `record_parents` aside so the depth-aborted
-        // re-walk cannot corrupt accounting for `e`'s clean key.
         let saved_rule_use = already_memoised.then(|| self.rule_use.take()).flatten();
         let saved_record_parents = if already_memoised {
+            self.in_rewalk += 1;
             std::mem::replace(&mut self.owned_state.record_parents, false)
         } else {
             false
         };
-        let h_mark = self.start_height();
         if !self.enter() {
             let _ = self.finish_height(h_mark);
             if already_memoised {
+                self.in_rewalk -= 1;
                 self.rule_use = saved_rule_use;
                 self.owned_state.record_parents = saved_record_parents;
             } else {
@@ -340,14 +377,9 @@ impl Walk<'_> {
         }
         let rooted = self.local.self_rooted;
         self.keys_in_progress.insert(e);
-        // A key does not depend on the unit that asks for it: the unit's
-        // local state is put aside (`Walk::in_key`).
         let saved = self.take_unit();
         let types = self.take_types();
         self.in_key += 1;
-        // Read from the representative: Kiln's first declaration may be
-        // one an instantiation made outside its class, whose template head
-        // is the instantiation's (WP-032).
         let computed = self.compute_key_in(self.representative(e), view);
         self.in_key -= 1;
         self.restore_types(types);
@@ -371,24 +403,18 @@ impl Walk<'_> {
         self.leave();
         let height = self.finish_height(h_mark);
         if already_memoised {
+            self.in_rewalk -= 1;
             self.rule_use = saved_rule_use;
             self.owned_state.record_parents = saved_record_parents;
         }
-        if !already_memoised && self.aborts == aborts && self.local.self_rooted == rooted {
-            match view {
-                None => self.keys.insert(e, (res, height)),
-                Some(b) => self.owned_state.views.insert((e, b), (res, height)),
-            };
-            if let Some(k) = keyed {
-                self.owned_state.keyed.insert(e, k);
-            }
-        } else if is_ns
-            && self.depth == 0
-            && res == KeyRes::None(Some(TOO_DEEP))
-            && self.local.self_rooted == rooted
-        {
-            self.depth_aborted_ns.insert(e);
-        }
+        self.store_key_memo(
+            (e, view),
+            (is_ns, already_memoised),
+            (h_mark.1, height),
+            res,
+            keyed,
+            (aborts, cycle_aborts, node_aborts, rooted),
+        );
         res
     }
 

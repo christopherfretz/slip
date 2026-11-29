@@ -340,11 +340,17 @@ pub(crate) struct ExistingState {
     /// Whether a namespace is listed (`Walk::existing`), paired with any
     /// probe-abort cause and its intrinsic `DEPTH_LIMIT` height (WP-208).
     listed: HashMap<DeclId, (bool, Option<Cause>, u32)>,
+    /// Depth-aborted `listed_res` results, keyed by `(entity, entry_depth)`
+    /// (WP-208 FR1).
+    listed_abort: HashMap<(DeclId, u32), (bool, Option<Cause>)>,
     pub(crate) listed_in_progress: HashSet<DeclId>,
     /// Whether an owned non-namespace entity is existing (`Walk::existing`),
     /// paired with any probe-abort cause and its intrinsic `DEPTH_LIMIT`
     /// height (WP-208).
     memo: HashMap<DeclId, (bool, Option<Cause>, u32)>,
+    /// Depth-aborted `existing_res` results, keyed by `(entity, entry_depth)`
+    /// (WP-208 FR1).
+    existing_abort: HashMap<(DeclId, u32), (bool, Option<Cause>)>,
     pub(crate) in_progress: HashSet<DeclId>,
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
@@ -352,6 +358,9 @@ pub(crate) struct ExistingState {
     /// Memo of probe keys `U(e)` (amendment 2), by entity, paired with
     /// intrinsic `DEPTH_LIMIT` height (WP-208).
     pub(crate) probe_u: HashMap<DeclId, (ProbeKey, u32)>,
+    /// Depth-aborted probe keys `U(e)`, keyed by `(entity, entry_depth)`
+    /// (WP-208 FR1).
+    pub(crate) probe_u_abort: HashMap<(DeclId, u32), ProbeKey>,
     /// Probe-abort causes recorded at top level (`depth == 0`) or during
     /// `ns_table` construction, so an entity whose probe aborted remains
     /// indeterminate even if `probe_memos` warms up later.
@@ -438,11 +447,18 @@ impl Walk<'_> {
         let h_mark = self.start_height();
         let res = if self.keys_in_progress.contains(&e) {
             self.aborts += 1;
+            self.cycle_aborts += 1;
             ProbeKey::Aborted(KEY_CYCLE)
+        } else if let Some(&u) = self.existing_state.probe_u_abort.get(&(e, self.depth)) {
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            u
         } else if !self.enter() {
             ProbeKey::Aborted(TOO_DEEP)
         } else {
             let aborts = self.aborts;
+            let cycle_aborts = self.cycle_aborts;
+            let node_aborts = self.node_aborts;
             let rooted = self.local.self_rooted;
             self.keys_in_progress.insert(e);
             let saved = self.take_unit();
@@ -460,8 +476,12 @@ impl Walk<'_> {
                 Ok((_, Some(c))) | Err(Some(c)) => ProbeKey::Aborted(c),
                 Ok((_, None)) | Err(None) => ProbeKey::Aborted(PROBE_ABORT),
             };
-            if self.aborts == aborts && self.local.self_rooted == rooted {
-                self.existing_state.probe_u.insert(e, (out, height));
+            if self.local.self_rooted == rooted {
+                if self.aborts == aborts {
+                    self.existing_state.probe_u.insert(e, (out, height));
+                } else if self.cycle_aborts == cycle_aborts && self.node_aborts == node_aborts {
+                    self.existing_state.probe_u_abort.insert((e, h_mark.1), out);
+                }
             }
             self.leave_probe(saved_probe);
             return out;
@@ -520,6 +540,7 @@ impl Walk<'_> {
             return (ans, cause);
         }
         if !self.existing_state.listed_in_progress.insert(n) {
+            self.cycle_aborts += 1;
             if let Some((default, flipped)) = &self.existing_state.probe_override {
                 let forced = if flipped.contains(&n) { !*default } else { *default };
                 self.existing_state.override_hits.insert(n);
@@ -530,8 +551,18 @@ impl Walk<'_> {
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
         }
+        if self.existing_state.probe_override.is_none()
+            && let Some(&(ans, cause)) = self.existing_state.listed_abort.get(&(n, self.depth))
+        {
+            self.existing_state.listed_in_progress.remove(&n);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            let cause = self.finish_probe_cause(n, ans, cause);
+            return (ans, cause);
+        }
         let cycles = self.existing_state.cycles;
-        let aborts = self.aborts;
+        let (aborts, cycle_aborts, node_aborts, rooted) =
+            (self.aborts, self.cycle_aborts, self.node_aborts, self.local.self_rooted);
         let h_mark = self.start_height();
         let unnamed =
             matches!(self.ast.names.view(self.ast.decls.get(n).name()), DeclNameView::Empty);
@@ -563,8 +594,16 @@ impl Walk<'_> {
         let height = self.finish_height(h_mark);
         self.existing_state.listed_in_progress.remove(&n);
         let cause = self.finish_probe_cause(n, ans, cause);
-        if self.existing_state.cycles == cycles && self.aborts == aborts {
-            self.existing_state.listed.insert(n, (ans, cause, height));
+        if self.existing_state.cycles == cycles {
+            if self.aborts == aborts {
+                self.existing_state.listed.insert(n, (ans, cause, height));
+            } else if self.existing_state.probe_override.is_none()
+                && self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && self.local.self_rooted == rooted
+            {
+                self.existing_state.listed_abort.insert((n, h_mark.1), (ans, cause));
+            }
         }
         (ans, cause)
     }
@@ -625,6 +664,7 @@ impl Walk<'_> {
             return (false, None);
         };
         if !self.existing_state.in_progress.insert(e) {
+            self.cycle_aborts += 1;
             if let Some((default, flipped)) = &self.existing_state.probe_override {
                 let forced = if flipped.contains(&e) { !*default } else { *default };
                 self.existing_state.override_hits.insert(e);
@@ -635,11 +675,40 @@ impl Walk<'_> {
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
         }
+        if self.existing_state.probe_override.is_none()
+            && let Some(&(ans, cause)) = self.existing_state.existing_abort.get(&(e, self.depth))
+        {
+            self.existing_state.in_progress.remove(&e);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            let cause = self.finish_probe_cause(e, ans, cause);
+            return (ans, cause);
+        }
         let cycles = self.existing_state.cycles;
-        let aborts = self.aborts;
+        let (aborts, cycle_aborts, node_aborts, rooted) =
+            (self.aborts, self.cycle_aborts, self.node_aborts, self.local.self_rooted);
         let h_mark = self.start_height();
+        let (ans, cause) = self.existing_res_body(e, n, aborts);
+        let height = self.finish_height(h_mark);
+        self.existing_state.in_progress.remove(&e);
+        let cause = self.finish_probe_cause(e, ans, cause);
+        if self.existing_state.cycles == cycles {
+            if self.aborts == aborts {
+                self.existing_state.memo.insert(e, (ans, cause, height));
+            } else if self.existing_state.probe_override.is_none()
+                && self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && self.local.self_rooted == rooted
+            {
+                self.existing_state.existing_abort.insert((e, h_mark.1), (ans, cause));
+            }
+        }
+        (ans, cause)
+    }
+
+    fn existing_res_body(&mut self, e: DeclId, n: DeclId, aborts: u64) -> (bool, Option<Cause>) {
         let (n_listed, n_cause) = self.listed_res(n);
-        let (ans, cause) = if n_listed {
+        if n_listed {
             (true, None)
         } else if self.candidate_namespace(e).is_none() {
             self.instantiated_existing_res(e, n_cause)
@@ -698,14 +767,7 @@ impl Walk<'_> {
             }
         } else {
             (false, n_cause)
-        };
-        let height = self.finish_height(h_mark);
-        self.existing_state.in_progress.remove(&e);
-        let cause = self.finish_probe_cause(e, ans, cause);
-        if self.existing_state.cycles == cycles && self.aborts == aborts {
-            self.existing_state.memo.insert(e, (ans, cause, height));
         }
-        (ans, cause)
     }
 
     /// `mapped(e) := owned(e) && !existing(e)` (WP-144 amendment 5),
