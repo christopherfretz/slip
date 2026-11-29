@@ -1,0 +1,2 @@
+# pending
+# needs: kiln / WP-156 (written_refs holder for friend class-template requires concept-id: N::X::<operands> on unqualified vs N::S::<operands> on qualified)

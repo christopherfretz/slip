@@ -1,0 +1,12 @@
+changed N::S1
+changed N::S2
+added N::X1
+added N::X1::m
+added N::X2
+added N::S1::<friend N::X1>
+added N::S2::<friend N::X2>
+removed N::X1
+removed N::X1::m
+removed N::X2
+removed N::S1::<friend N::X1>
+removed N::S2::<friend N::X2>
