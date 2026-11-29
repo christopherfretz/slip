@@ -986,16 +986,9 @@ pub(crate) fn run_relaxed<R>(
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
     let rebuilt =
         crate::rule_use::rebuilt(counting.as_ref(), &w.owned_state.cutters, w.subject_path);
-    let existing_use = if options.rule_use && !options.rules.is_empty() {
-        slip_model::ExistingUse {
-            existing: w.existing_state.used_existing.iter().map(|&i| i as u64).collect(),
-            local: w.existing_state.used_local.iter().map(|&i| i as u64).collect(),
-        }
-    } else {
-        slip_model::ExistingUse::default()
-    };
+    let existing_use = existing_use(&w, options);
     let (rule_use, kept) = crate::rule_use::finish(counting);
-    let output = Output {
+    let mut output = Output {
         digests,
         counters,
         causes,
@@ -1012,8 +1005,26 @@ pub(crate) fn run_relaxed<R>(
         existing_use,
         relaxed,
         relax_missing,
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
     };
+    // Structural inertness: `output` is already built before forming the owned
+    // lists, so nothing here can feed into any other field of `Output`.
+    if options.owned_lists {
+        (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
+    }
     f(&mut w, &written, output)
+}
+
+fn existing_use(w: &Walk<'_>, options: &Options<'_>) -> slip_model::ExistingUse {
+    if options.rule_use && !options.rules.is_empty() {
+        slip_model::ExistingUse {
+            existing: w.existing_state.used_existing.iter().map(|&i| i as u64).collect(),
+            local: w.existing_state.used_local.iter().map(|&i| i as u64).collect(),
+        }
+    } else {
+        slip_model::ExistingUse::default()
+    }
 }
 
 /// [`run_kept`]'s queue: each unit written with its operand and resolved

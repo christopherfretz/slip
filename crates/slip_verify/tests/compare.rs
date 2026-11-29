@@ -159,6 +159,7 @@ fn check_valid(v: &Verdict) {
         token_use: None,
         watched_rows: None,
         relaxed: None,
+        owned_lists: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");
