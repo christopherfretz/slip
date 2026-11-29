@@ -4106,7 +4106,6 @@ fn fr5_comment_before_a_hash_and_line_start_shapes() {
         ("e5-after-before-include", "int a;\n#include \"h.h\"\nint b = G;\n", true),
     ];
     for &(name, pre, after) in cases {
-        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
         let h = fr3_find(pre, "#");
         let ie = if after {
             ins(h, Side::After, 0, (5, 6), fr3_sp(0xf1, "int s = 0;"))
@@ -4196,8 +4195,50 @@ fn fr5_after_anchor_known_across_a_copy() {
             fr3_nest(0, &[(semi + 1, at)]),
             fr3_nest(0, &[(0, semi), (semi + 1, at)]),
             fr3_nest(0, &[(semi + 1, semi + 2), (semi + 2, at)]),
+            // The file's own text between the copy and the run.
+            fr3_nest(0, &[(semi + 1, semi + 2)]),
         ],
     );
     assert_eq!(String::from_utf8_lossy(&root), "int v = 2; // cm\nint s4 = 4;\nint w;\n");
     fr3_clang("anchor-across-a-copy", &[("a.cc", &root)], &["-std=c++20"]);
+}
+
+/// FR5 SF-1, the far edge: the bound token's end away from the run (its
+/// start for `after`, its end for `before`) inside a punctuator, read
+/// maximally, through a splice and as trigraphs, is refused at every inner
+/// offset, at the root and through an identity copy. Under the
+/// trigraphs-off reading `??=??=` and `??!??!` are single characters, so
+/// only the trigraphs-on reading refuses those. And an identifier that
+/// starts with a UCN, cut inside it.
+#[test]
+fn fr5_bound_token_far_edge_inside_a_punctuator_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    let mut cuts = 0;
+    for p in ["<=>", "->*", "<<=", "...", "%:%:", "<\\\n=", "??=??=", "??!??!"] {
+        let pre = format!("int v = a {p} b;\n");
+        let (s, len) = (10u64, p.len() as u64);
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        for k in 1..len {
+            for (side, at, tok) in
+                [(Side::After, s + len, (s + k, s + len)), (Side::Before, s, (s, s + k))]
+            {
+                let name = format!("far-{p:?}-{k}-{side:?}");
+                let inss = vec![ins(at, side, 0, tok, lit("int s = 0;"))];
+                for edits in [vec![], fr3_nest(0, &[(0, pre.len() as u64 - 1)])] {
+                    fr4_refused(&name, f, edits, inss.clone(), 0, FR4_INSIDE);
+                    cuts += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cuts, 4 * (2 + 2 + 2 + 2 + 3 + 3 + 5 + 5));
+    // An identifier that starts with a UCN, cut after its `\`, both sides.
+    let pre = "int \\u00e9t = 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let t = fr3_find(pre, "\\u");
+    let end = fr3_find(pre, " = ");
+    for (side, at, tok) in [(Side::After, t + 1, (t, t + 1)), (Side::Before, t + 1, (t + 1, end))] {
+        let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
+        fr4_refused(&format!("ucn-start-{side:?}"), f, vec![], inss, 0, FR4_INSIDE);
+    }
 }
