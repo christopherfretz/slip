@@ -60,7 +60,7 @@ use std::collections::{HashMap, HashSet};
 use crate::Unit;
 use crate::kiln::ast::Ast;
 use crate::kiln::ast::attr::AttrKind;
-use crate::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, FriendTarget};
+use crate::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits, FriendTarget};
 use crate::kiln::ast::expr::{BinaryOp, CastKind, ExprKind, GenericControl, UnaryOp};
 use crate::kiln::ast::ids::{AttrId, DeclId, ExprId, QualType, RawId, StmtId};
 use crate::kiln::ast::names::OverloadedOperator as OO;
@@ -409,6 +409,13 @@ struct OpWalker<'a, 'u> {
     /// Specialization currently being walked (phase 2), or `None` in phase 1
     /// (written non-instantiated declarations and template patterns).
     current_spec: Option<DeclId>,
+    /// The `SpecRef.spec` key Kiln files the rows of `current_spec` under
+    /// (WP-191 fix round 2 SF-1): `current_spec` itself, or, for a static
+    /// data member, enum or anonymous-union member instantiated with its
+    /// class, the enclosing class specialization (see `row_spec_for`).
+    /// Every Kiln row lookup in Phase 2 uses this key; the entries still
+    /// carry `current_spec`.
+    row_spec: Option<DeclId>,
     /// Template instantiations deferred from phase 1 to phase 2 so all pattern
     /// `ExprId`s enter `seen_exprs` first (shared non-dependent nodes under
     /// Kiln §21.2 are then skipped in phase 2, while rebuilt nodes are walked).
@@ -637,6 +644,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             pattern_kinds: HashMap::new(),
             phase1_no_row_builtins: HashSet::new(),
             current_spec: None,
+            row_spec: None,
             pending_insts: Vec::new(),
             begin_memo: FxHashMap::default(),
             assoc_cache: AssocCache::default(),
@@ -669,10 +677,12 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 continue;
             }
             self.current_spec = Some(inst);
+            self.row_spec = Some(self.row_spec_for(inst));
             self.work.push(WorkItem::Decl(inst));
             self.drain_work();
         }
         self.current_spec = None;
+        self.row_spec = None;
 
         // SF4: fail closed on any non-allocation `SpecRef` operator row that
         // Phase 2 did not match (e.g. an unqueued instantiation kind, a fold's
@@ -2175,8 +2185,49 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     // Helpers
     // -----------------------------------------------------------------------
 
+    /// WP-191 fix round 2 SF-1: the key of `inst`'s `SpecRef` rows. Kiln
+    /// instantiates the initialisers of a static data member (in-class
+    /// `static const` integral), of an enum's enumerators and of
+    /// anonymous-union members together with their class, and keys their
+    /// rows on the enclosing class specialization, while the walk visits
+    /// them under the member's own key. When `inst` owns no `SpecRef` row
+    /// itself and is a `Var`, `Field`, `Enum` or anonymous record whose
+    /// context chain reaches a named class through anonymous records only,
+    /// and that class owns rows, its rows are `inst`'s. A row is still
+    /// matched by its exact `(key, loc)` and entity (one token belongs to
+    /// one member's initialiser), so no check is loosened; a named nested
+    /// class, a function or anything else keeps its own key.
+    fn row_spec_for(&self, inst: DeclId) -> DeclId {
+        if self.kiln_spec_decls.contains(&inst) {
+            return inst;
+        }
+        let ast = self.ast;
+        let is_anon_record = |d: DeclId| {
+            ast.decls.record(d).is_some_and(|r| r.defn.contains(DefinitionBits::ANONYMOUS))
+        };
+        if !matches!(ast.decls.get(inst).kind(), DeclKind::Var | DeclKind::Field | DeclKind::Enum)
+            && !is_anon_record(inst)
+        {
+            return inst;
+        }
+        let mut d = inst;
+        while let Some(c) = ast.decls.get(d).ctx() {
+            if is_anon_record(c) {
+                d = c;
+                continue;
+            }
+            if matches!(ast.decls.get(c).kind(), DeclKind::CXXRecord)
+                && self.kiln_spec_decls.contains(&c)
+            {
+                return c;
+            }
+            break;
+        }
+        inst
+    }
+
     fn check_unplaceable(&mut self, op_loc: Loc) -> bool {
-        match self.current_spec {
+        match self.row_spec {
             None => self.kiln_unplaceable_ops.contains(&op_loc),
             Some(spec) => {
                 if self.kiln_spec_unplaceable.contains(&(spec, op_loc)) {
@@ -2190,14 +2241,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     }
 
     fn has_resolved_kiln_row(&self, op_loc: Loc) -> bool {
-        match self.current_spec {
+        match self.row_spec {
             None => self.kiln_ops.contains_key(&op_loc),
             Some(spec) => self.kiln_spec_ops.contains_key(&(spec, op_loc)),
         }
     }
 
     fn find_kiln_builtin(&mut self, op_loc: Loc) -> Option<KilnBuiltinRow> {
-        let row = match self.current_spec {
+        let row = match self.row_spec {
             None => self.kiln_builtin_ops.get(&op_loc).and_then(|v| v.first()).cloned(),
             Some(spec) => {
                 self.kiln_spec_builtins.get(&(spec, op_loc)).and_then(|v| v.first()).cloned()
@@ -2264,7 +2315,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         callee: DeclId,
         fallback_bounds: Option<RowFallbackBounds>,
     ) -> Option<KilnOpRow> {
-        let row = match self.current_spec {
+        let row = match self.row_spec {
             None => self.find_main_kiln_row(op_loc, callee, fallback_bounds),
             Some(spec) => {
                 if let Some(rows) = self.kiln_spec_ops.get(&(spec, op_loc))

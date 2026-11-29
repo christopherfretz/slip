@@ -4553,3 +4553,58 @@ bool y = he(1);
         }
     });
 }
+
+/// WP-191 fix round 2 SF-1: Kiln keys the `SpecRef` rows of an in-class
+/// `static const` member's initialiser and of an enum's enumerators on the
+/// enclosing class specialization; the walk visits them under the member's
+/// own key. The two keys are mapped, so these entries are Kiln-backed (they
+/// were `Unknown(no-kiln-row)`, and the class-keyed rows were reported as
+/// `unwalked-spec-row`). A `constexpr` static member and an anonymous-union
+/// member's NSDMI keep their own key. clang: dropping `q::operator*` makes
+/// `s` and `e1` 4, not 6 (`clang/sf1.cpp` in the FR2 scratch).
+#[test]
+fn wp191_fr2_sf1_class_keyed_member_rows() {
+    let src = r"
+namespace q { struct K { constexpr K(int) {} constexpr operator int() const { return 2; } };
+constexpr int operator*(K, K) { return 6; } }
+template<class T> struct N {
+  enum { w = sizeof(T)*8 };
+  static const int d = w - 1;
+  enum E { e1 = T(2) * T(3) };
+  static constexpr int s = T(1) * T(2);
+  union { int a = T(1) * T(4); };
+};
+N<q::K> nk; int n1 = N<int>::d; int n2 = N<q::K>::s + N<q::K>::e1 + nk.a;
+";
+    with_unit("wp191_fr2_sf1_class_keyed_member_rows", src, |u| {
+        let all = operator_exprs(u);
+        let unknown: Vec<_> =
+            all.iter().filter(|o| matches!(o.callee, OperatorCallee::Unknown(_))).collect();
+        assert!(unknown.is_empty(), "no Unknown entries: {unknown:#?}");
+        let n_rec = find_decl(u, DeclKind::CXXRecord, "N");
+        let ns_q = find_decl(u, DeclKind::Namespace, "q");
+        let k_rec = find_decl(u, DeclKind::CXXRecord, "K");
+        let minus: Vec<_> =
+            walked_with_text(u, src, "-").into_iter().filter(|o| o.spec.is_some()).collect();
+        assert_eq!(minus.len(), 2, "`w - 1` in N<q::K> and N<int>: {minus:#?}");
+        for o in &minus {
+            assert_eq!(o.callee, OperatorCallee::Builtin);
+            // `N<…>` (the specialization) and the unnamed enum of `w`.
+            assert!(
+                o.assoc.as_known().is_some_and(|a| a.classes.len() == 1
+                    && a.classes[0] != n_rec
+                    && a.enums.len() == 1),
+                "{o:#?}"
+            );
+        }
+        let stars: Vec<_> = walked_with_text(u, src, "*")
+            .into_iter()
+            .filter(|o| o.spec.is_some() && span_text(u, src, o.expr_range) != "sizeof(T)*8")
+            .collect();
+        assert_eq!(stars.len(), 3, "`e1`, `s` and `a` in N<q::K>: {stars:#?}");
+        for o in &stars {
+            assert!(matches!(o.callee, OperatorCallee::Function { .. }), "{o:#?}");
+            assert!(known_has(o, ns_q, k_rec), "{o:#?}");
+        }
+    });
+}
