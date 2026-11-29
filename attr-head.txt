@@ -1,0 +1,80 @@
+
+running 2 tests
+ZZSEEN n=150 m=0: deep-first deep_use ["94560edf None"] shallow_use ["94560edf None"] | shallow-first deep_use ["94560edf None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=1: deep-first deep_use ["751bf11e None"] shallow_use ["94560edf None"] | shallow-first deep_use ["751bf11e None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=2: deep-first deep_use ["81656366 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["81656366 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=3: deep-first deep_use ["49e0b19d None"] shallow_use ["94560edf None"] | shallow-first deep_use ["49e0b19d None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=4: deep-first deep_use ["22125fa4 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["22125fa4 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=5: deep-first deep_use ["44d4674d None"] shallow_use ["94560edf None"] | shallow-first deep_use ["44d4674d None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=6: deep-first deep_use ["f81e1e80 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["f81e1e80 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=7: deep-first deep_use ["72b8048a None"] shallow_use ["94560edf None"] | shallow-first deep_use ["72b8048a None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=8: deep-first deep_use ["a0366021 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["a0366021 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=9: deep-first deep_use ["7bb04a01 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["7bb04a01 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=10: deep-first deep_use ["83b00962 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["83b00962 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=11: deep-first deep_use ["2614a326 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["2614a326 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=12: deep-first deep_use ["1dab2107 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["1dab2107 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=13: deep-first deep_use ["61751ef6 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["61751ef6 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=14: deep-first deep_use ["50938343 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["f5078749 Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=15: deep-first deep_use ["a7e42dca Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["f486a172 Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=16: deep-first deep_use ["dd842b81 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["1c9aa83c Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=17: deep-first deep_use ["ab938b42 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["8d23fbef Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=18: deep-first deep_use ["977e0d16 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["f1efa799 Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=19: deep-first deep_use ["da0892da Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["7cae4ddc Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=20: deep-first deep_use ["29b6e4cd Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["fc2a92ea Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=14: deep-first deep_use ["50938343 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["f5078749 Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=15: deep-first deep_use ["a7e42dca Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["f486a172 Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=16: deep-first deep_use ["dd842b81 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["1c9aa83c Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=17: deep-first deep_use ["ab938b42 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["8d23fbef Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=18: deep-first deep_use ["977e0d16 Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["f1efa799 Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=19: deep-first deep_use ["da0892da Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["7cae4ddc Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+ZZPROB n=150 m=20: deep-first deep_use ["29b6e4cd Some(Unaccounted(\"value/order\"))"] shallow_use ["94560edf None"] | shallow-first deep_use ["fc2a92ea Some(Unaccounted(\"walk/depth\"))"] shallow_use ["94560edf None"]
+
+thread 'zz_const_dag_deep_child' (30774) panicked at crates/slip_digest/tests/zz_208b.rs:217:5:
+7 problems
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+zz_const_dag_deep_child --- FAILED
+ZZRU DIFF m=64 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 1, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU DIFF m=64 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 1, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=58 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=59 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=60 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=62 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=63 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=64 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 1, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+ZZRU m=66 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=10
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=12
+.
+failures:
+
+failures:
+    zz_const_dag_deep_child
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 9.52s
+
+error: test failed, to rerun pass `-p slip_digest --test zz_208b`

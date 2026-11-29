@@ -1,0 +1,134 @@
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+....................................................................................... 261/382
+....................................................................................... 348/382
+value::tests::nesting_is_bounded --- FAILED
+.............i........... 374/382
+wp208_tests::type_abort_memo_deep_then_shallow --- FAILED
+. 376/382
+wp208_tests::every_memo_at_every_depth_no_rules --- FAILED
+... 380/382
+wp208_tests::every_memo_at_every_depth_rules_existing --- FAILED
+.
+failures:
+
+---- value::tests::nesting_is_bounded stdout ----
+
+thread 'value::tests::nesting_is_bounded' (93974) panicked at crates/slip_digest/src/value.rs:1993:13:
+assertion `left == right` failed
+  left: (Some(Unaccounted("walk/depth")), Some(Unaccounted("walk/depth")))
+ right: (None, None)
+
+---- wp208_tests::type_abort_memo_deep_then_shallow stdout ----
+
+thread '<unnamed>' (94095) panicked at crates/slip_digest/src/wp208_tests.rs:362:13:
+assertion `left == right` failed: shallow T after deep abort must be clean
+  left: Some(Unaccounted("walk/depth"))
+ right: None
+
+thread '<unnamed>' (94095) panicked at crates/slip_digest/src/wp208_tests.rs:386:10:
+parses: "the callback panicked: assertion `left == right` failed: shallow T after deep abort must be clean\n  left: Some(Unaccounted(\"walk/depth\"))\n right: None"
+
+---- wp208_tests::every_memo_at_every_depth_no_rules stdout ----
+
+thread '<unnamed>' (94048) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+norules: 7377 problems (first 10):
+W1 Ty(104, false)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Ty(104, true)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Key(114)@80: warm Key { id: Digest(68c6094fedcc19ee8c4fecec389867be20c12728c9ed39125e6156cf82157fda), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) }
+W1 Ty(105, false)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Ty(105, true)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Key(115)@80: warm Key { id: Digest(e662543a347d46bf75f28f7aa8ca89b4edbaaa474291f153e60829f7daf49504), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) }
+W1 Ty(106, false)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Ty(106, true)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Key(116)@80: warm Key { id: Digest(15e8cdadfecb292eb1a31e3262e4325dd6e217f0b4fa1f0a0945047cd28c5b5c), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) }
+W1 Ty(107, false)@80: warm TypeRef { digest: Digest(98374796896b9ccaad6bbbe56a270fd0f53428d7ccb7caa75dfe4ef5a6af8c46), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+
+thread '<unnamed>' (94048) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: norules: 7377 problems (first 10):\nW1 Ty(104, false)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Ty(104, true)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Key(114)@80: warm Key { id: Digest(68c6094fedcc19ee8c4fecec389867be20c12728c9ed39125e6156cf82157fda), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) }\nW1 Ty(105, false)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Ty(105, true)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Key(115)@80: warm Key { id: Digest(e662543a347d46bf75f28f7aa8ca89b4edbaaa474291f153e60829f7daf49504), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) }\nW1 Ty(106, false)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Ty(106, true)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Key(116)@80: warm Key { id: Digest(15e8cdadfecb292eb1a31e3262e4325dd6e217f0b4fa1f0a0945047cd28c5b5c), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) }\nW1 Ty(107, false)@80: warm TypeRef { digest: Digest(98374796896b9ccaad6bbbe56a270fd0f53428d7ccb7caa75dfe4ef5a6af8c46), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }"
+
+---- wp208_tests::every_memo_at_every_depth_rules_existing stdout ----
+
+thread '<unnamed>' (94065) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+rules: 8011 problems (first 10):
+W1 Ty(118, false)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Ty(118, true)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Key(141)@80: warm Key { id: Digest(68c6094fedcc19ee8c4fecec389867be20c12728c9ed39125e6156cf82157fda), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) }
+W1 Ty(119, false)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Ty(119, true)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Key(142)@80: warm Key { id: Digest(e662543a347d46bf75f28f7aa8ca89b4edbaaa474291f153e60829f7daf49504), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) }
+W1 Ty(120, false)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Ty(120, true)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+W1 Key(143)@80: warm Key { id: Digest(15e8cdadfecb292eb1a31e3262e4325dd6e217f0b4fa1f0a0945047cd28c5b5c), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted("walk/depth")) }
+W1 Ty(121, false)@80: warm TypeRef { digest: Digest(98374796896b9ccaad6bbbe56a270fd0f53428d7ccb7caa75dfe4ef5a6af8c46), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted("walk/depth")), spelling: false, refs: true }
+
+thread '<unnamed>' (94065) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: rules: 8011 problems (first 10):\nW1 Ty(118, false)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Ty(118, true)@80: warm TypeRef { digest: Digest(de552d8d207b84884753a3f55c8b4cdab1dfef15802d29bc3cd8cb96d2aec94d), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Key(141)@80: warm Key { id: Digest(68c6094fedcc19ee8c4fecec389867be20c12728c9ed39125e6156cf82157fda), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) }\nW1 Ty(119, false)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Ty(119, true)@80: warm TypeRef { digest: Digest(3c64ff8c39d7d5038105a20679397a884b0386f4482944be08f8ed73285bb0d4), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Key(142)@80: warm Key { id: Digest(e662543a347d46bf75f28f7aa8ca89b4edbaaa474291f153e60829f7daf49504), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) }\nW1 Ty(120, false)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Ty(120, true)@80: warm TypeRef { digest: Digest(32e1f0e3f4a2058c5cab1d610304fbb7e7cf25c0c76b28394944e13f6690d5c3), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }\nW1 Key(143)@80: warm Key { id: Digest(15e8cdadfecb292eb1a31e3262e4325dd6e217f0b4fa1f0a0945047cd28c5b5c), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) } cold Key { id: Digest(6d6d7892fd171d71e526692d8075c5f07f71272e9ec4a9f7da7ae6ba66d775dc), kind: Specialisation, cause: Some(Unaccounted(\"walk/depth\")) }\nW1 Ty(121, false)@80: warm TypeRef { digest: Digest(98374796896b9ccaad6bbbe56a270fd0f53428d7ccb7caa75dfe4ef5a6af8c46), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true } cold TypeRef { digest: Digest(fa7307289fb79da40ee55756490cbe13f58f71168e9b5e81779e045c8774277f), cause: Some(Unaccounted(\"walk/depth\")), spelling: false, refs: true }"
+
+
+failures:
+    value::tests::nesting_is_bounded
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+    wp208_tests::type_abort_memo_deep_then_shallow
+
+test result: FAILED. 374 passed; 4 failed; 4 ignored; 0 measured; 0 filtered out; finished in 39.70s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.33s
+
+
+running 18 tests
+............... 15/18
+variant_3_decltype_dag --- FAILED
+..
+failures:
+
+---- variant_3_decltype_dag stdout ----
+VARIANT decltype: names=false max_elapsed=0.028s units=190 walk/depth=12
+VARIANT decltype: names=true max_elapsed=0.078s units=190 walk/depth=12
+
+thread 'variant_3_decltype_dag' (39733) panicked at crates/slip_digest/tests/depth_dag.rs:381:13:
+decltype: dt_exact (at-limit) must be clean, got [Some(Unaccounted("walk/depth"))]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    variant_3_decltype_dag
+
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+
+error: test failed, to rerun pass `-p slip_digest --test depth_dag`
+
+running 11 tests
+...........
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.41s
+
+
+running 8 tests
+........
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
+
+
+running 10 tests
+..........
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+
+
+running 9 tests
+.........
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.12s
+
+
+running 23 tests
+.......................
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.79s
+
+error: 2 targets failed:
+    `-p slip_digest --lib`
+    `-p slip_digest --test depth_dag`

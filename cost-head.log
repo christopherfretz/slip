@@ -1,0 +1,36 @@
+ZZCOST a n=66: 0.010s walk/depth=2 rss_before=14244kB hwm_before=14244kB hwm_after=17448kB
+rc=0 zz_cost_a 66
+ZZCOST a n=600: 0.781s walk/depth=536 rss_before=14760kB hwm_before=14760kB hwm_after=30564kB
+rc=0 zz_cost_a 600
+ZZCOST a n=2000: 2.824s walk/depth=1936 rss_before=15800kB hwm_before=15800kB hwm_after=71712kB
+rc=0 zz_cost_a 2000
+ZZCOST b n=66: 0.016s walk/depth=3 rss_before=15956kB hwm_before=16132kB hwm_after=19032kB
+rc=0 zz_cost_b 66
+ZZCOST b n=600: 1.670s walk/depth=1607 rss_before=17316kB hwm_before=17476kB hwm_after=36468kB
+rc=0 zz_cost_b 600
+ZZCOST b n=2000: 6.478s walk/depth=5807 rss_before=19880kB hwm_before=20160kB hwm_after=88792kB
+rc=0 zz_cost_b 2000
+ZZCOST c n=66: 0.006s walk/depth=2 rss_before=14488kB hwm_before=14788kB hwm_after=17568kB
+rc=0 zz_cost_c 66
+ZZCOST c n=600: 0.369s walk/depth=2 rss_before=14992kB hwm_before=17668kB hwm_after=24280kB
+rc=0 zz_cost_c 600
+ZZCOST c n=2000: 0.379s walk/depth=2 rss_before=15940kB hwm_before=24964kB hwm_after=25296kB
+rc=0 zz_cost_c 2000
+ZZCOST d n=66: 0.209s walk/depth=46 rss_before=14300kB hwm_before=14404kB hwm_after=20264kB
+rc=0 zz_cost_d 66
+ZZCOST d n=600: 2.300s walk/depth=580 rss_before=15372kB hwm_before=15372kB hwm_after=70420kB
+rc=0 zz_cost_d 600
+ZZCOST d n=2000: 8.610s walk/depth=1980 rss_before=16464kB hwm_before=16468kB hwm_after=124020kB
+rc=0 zz_cost_d 2000
+ZZCOST linear W66 uses=3000: 0.221s walk/depth=3003 rss_before=15776kB hwm_before=15776kB hwm_after=20500kB
+ZZCOST linear W60 uses=3000: 0.211s walk/depth=0 rss_before=19088kB hwm_before=20500kB hwm_after=21528kB
+ZZCOST linear W66 uses=12000: 1.012s walk/depth=12003 rss_before=23204kB hwm_before=23204kB hwm_after=34624kB
+ZZCOST linear W60 uses=12000: 0.869s walk/depth=0 rss_before=29040kB hwm_before=34624kB hwm_after=34624kB
+rc=0 zz_cost_linear_w66 66
+ZZCOST rewalk n=66: 0.159s walk/depth=56 rss_before=14100kB hwm_before=14404kB hwm_after=20108kB
+rc=0 zz_cost_rewalk 66
+ZZCOST rewalk n=600: 0.889s walk/depth=590 rss_before=14624kB hwm_before=14980kB hwm_after=30624kB
+rc=0 zz_cost_rewalk 600
+ZZCOST rewalk n=2000: 2.963s walk/depth=1990 rss_before=15992kB hwm_before=16324kB hwm_after=72324kB
+rc=0 zz_cost_rewalk 2000
+ALLDONE

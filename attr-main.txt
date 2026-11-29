@@ -1,0 +1,78 @@
+
+running 2 tests
+ZZSEEN n=150 m=0: deep-first deep_use ["94560edf None"] shallow_use ["94560edf None"] | shallow-first deep_use ["94560edf None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=1: deep-first deep_use ["751bf11e None"] shallow_use ["94560edf None"] | shallow-first deep_use ["751bf11e None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=2: deep-first deep_use ["81656366 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["81656366 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=3: deep-first deep_use ["49e0b19d None"] shallow_use ["94560edf None"] | shallow-first deep_use ["49e0b19d None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=4: deep-first deep_use ["22125fa4 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["22125fa4 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=5: deep-first deep_use ["44d4674d None"] shallow_use ["94560edf None"] | shallow-first deep_use ["44d4674d None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=6: deep-first deep_use ["f81e1e80 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["f81e1e80 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=7: deep-first deep_use ["72b8048a None"] shallow_use ["94560edf None"] | shallow-first deep_use ["72b8048a None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=8: deep-first deep_use ["a0366021 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["a0366021 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=9: deep-first deep_use ["7bb04a01 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["7bb04a01 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=10: deep-first deep_use ["83b00962 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["83b00962 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=11: deep-first deep_use ["2614a326 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["2614a326 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=12: deep-first deep_use ["1dab2107 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["1dab2107 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=13: deep-first deep_use ["61751ef6 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["61751ef6 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=14: deep-first deep_use ["bf12e782 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["bf12e782 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=15: deep-first deep_use ["8c79a1e3 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["8c79a1e3 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=16: deep-first deep_use ["0182df6c None"] shallow_use ["94560edf None"] | shallow-first deep_use ["0182df6c None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=17: deep-first deep_use ["770841cc None"] shallow_use ["94560edf None"] | shallow-first deep_use ["770841cc None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=18: deep-first deep_use ["f7af0e34 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["f7af0e34 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=19: deep-first deep_use ["9c0ed8a2 None"] shallow_use ["94560edf None"] | shallow-first deep_use ["9c0ed8a2 None"] shallow_use ["94560edf None"]
+ZZSEEN n=150 m=20: deep-first deep_use ["43f0960f None"] shallow_use ["94560edf None"] | shallow-first deep_use ["43f0960f None"] shallow_use ["94560edf None"]
+.ZZRU DIFF m=64 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU DIFF m=65 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU DIFF m=65 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU DIFF m=65 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU DIFF m=66 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU DIFF m=66 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU m=58 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+ZZRU m=59 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+ZZRU m=60 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+ZZRU m=62 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+ZZRU m=63 stars=1
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+ZZRU m=64 stars=2
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+ZZRU m=66 stars=0
+  control rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  between rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=0
+  after   rule_use=[Use { rule: 0, via: 1, direct: 2, kept_via: 0 }] kept=[] deep=2
+.
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 9.29s
+

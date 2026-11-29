@@ -1,0 +1,55 @@
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+....................................................................................... 261/382
+.................................................................................. 343/382
+value::tests::const_abort_memo_reuses_depth_aborted_chain --- FAILED
+...................i..... 369/382
+wp208_tests::abort_memos_populate_and_isolate_probes --- FAILED
+...........test expr_profile::tests::a_chain_at_the_depth_limit_is_linear has been running for over 60 seconds
+ 381/382
+expr_profile::tests::a_chain_at_the_depth_limit_is_linear --- FAILED
+
+failures:
+
+---- value::tests::const_abort_memo_reuses_depth_aborted_chain stdout ----
+
+thread 'value::tests::const_abort_memo_reuses_depth_aborted_chain' (96068) panicked at crates/slip_digest/src/value.rs:2038:17:
+assertion `left == right` failed: by_value=0: second walk must hit const_abort_memo (hashed 35 bytes vs 285)
+  left: 35
+ right: 0
+
+---- wp208_tests::abort_memos_populate_and_isolate_probes stdout ----
+
+thread '<unnamed>' (96141) panicked at crates/slip_digest/src/wp208_tests.rs:657:17:
+assertion `left == right` failed: abort_memo and key_abort_memo hits must hash 0 additional bytes
+  left: 28727
+ right: 28616
+
+thread '<unnamed>' (96141) panicked at crates/slip_digest/src/wp208_tests.rs:682:10:
+parses: "the callback panicked: assertion `left == right` failed: abort_memo and key_abort_memo hits must hash 0 additional bytes\n  left: 28727\n right: 28616"
+
+---- expr_profile::tests::a_chain_at_the_depth_limit_is_linear stdout ----
+
+thread 'expr_profile::tests::a_chain_at_the_depth_limit_is_linear' (95135) panicked at crates/slip_digest/src/expr_profile_tests.rs:609:33:
+n = 205: not done in 60 s
+
+
+failures:
+    expr_profile::tests::a_chain_at_the_depth_limit_is_linear
+    value::tests::const_abort_memo_reuses_depth_aborted_chain
+    wp208_tests::abort_memos_populate_and_isolate_probes
+
+test result: FAILED. 375 passed; 3 failed; 4 ignored; 0 measured; 0 filtered out; finished in 60.43s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.82s
+
+
+running 18 tests
+................test variant_5_function_types_dag has been running for over 60 seconds
+test variant_6_member_pointers_dag has been running for over 60 seconds

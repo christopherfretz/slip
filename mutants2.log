@@ -1,0 +1,94 @@
+== O2 rc=101 152s applied O2 local.rs
+    decl::tests::a_declaration_begins_with_its_kind
+    demand::tests::a_dropped_stream_holds_nothing
+    demand::tests::immediates_keep_the_walks_cause
+    expr_profile::tests::the_bytes_are_a_function_of_kilns_profile
+    keys_agree_with_the_walk_on_every_pair_test
+    local::tests::a_consteval_block_owns_its_closure
+    local::tests::the_order_of_units_does_not_matter
+    own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry
+    wp208_tests::max_depth_restored_across_local_and_alias_due
+== O3 rc=101 132s applied O3 own_spelling.rs
+    equal
+    expr_profile::tests::the_bytes_are_a_function_of_kilns_profile
+    keys_agree_with_the_walk_on_every_pair_test
+    keys_and_names_are_unique
+    local::tests::the_owner_of_each_closure
+    local::tests::the_owner_of_each_closure_more
+    local::tests::the_walk_declares_what_the_numbering_found
+    own_spelling::tests::a_list_changes_only_the_units_that_write_one
+    own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry
+    pair_tests_on_and_off
+    rules
+    wp208_tests::every_memo_at_every_depth_no_rules
+== O4 rc=101 170s applied O4 types.rs
+    value::tests::nesting_is_bounded
+    variant_3_decltype_dag
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+    wp208_tests::type_abort_memo_deep_then_shallow
+== O5 rc=101 165s applied O5 keys.rs
+    wp208_tests::deep_rewalk_keeps_class_rule_use
+== O6 rc=101 171s applied O6 keys.rs
+    records::tests::wp208_deep_nesting_order_independent
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+== O7 rc=101 182s applied O7 decl.rs
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+== O8 rc=101 191s applied O8 owned.rs
+    wp208_tests::every_memo_at_every_depth_rules_existing
+== MK rc=124 1200s applied MK keys.rs
+    wp208_tests::abort_memos_populate_and_isolate_probes
+.................test mf1_value_dag has been running for over 60 seconds
+== MT rc=124 1200s applied MT types.rs
+    expr_profile::tests::a_chain_at_the_depth_limit_is_linear
+    value::tests::const_abort_memo_reuses_depth_aborted_chain
+    wp208_tests::abort_memos_populate_and_isolate_probes
+................test variant_5_function_types_dag has been running for over 60 seconds
+...........test expr_profile::tests::a_chain_at_the_depth_limit_is_linear has been running for over 60 seconds
+test variant_6_member_pointers_dag has been running for over 60 seconds
+== MV rc=101 139s applied MV value.rs
+    value::tests::const_abort_memo_reuses_depth_aborted_chain
+== M1 rc=101 150s applied M1 walk.rs
+    deep_nesting_digest_matches_query_keys
+    deep_nesting_is_order_and_warmth_independent
+    mf1_linear_3000_uses_w66
+    mf1_typedef_dag_asymmetric
+    mf1_typedef_dag_symmetric
+    mf1_value_dag
+    records::tests::wp208_adversarial_depth_variants
+    records::tests::wp208_deep_nesting_order_independent
+    variant_1_base_classes_dag
+    variant_2_default_template_args_dag
+    variant_3_decltype_dag
+    variant_4_nttp_class_types_dag
+== O1 rc=124 1200s applied O1 walk.rs
+    expr_profile::tests::a_chain_at_the_depth_limit_is_linear
+    records::tests::wp208_adversarial_depth_variants
+    records::tests::wp208_deep_nesting_order_independent
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+...........test mf1_value_dag has been running for over 60 seconds
+.test expr_profile::tests::a_chain_at_the_depth_limit_is_linear has been running for over 60 seconds
+test variant_1_base_classes_dag has been running for over 60 seconds
+test variant_2_default_template_args_dag has been running for over 60 seconds
+test variant_3_decltype_dag has been running for over 60 seconds
+test variant_4_nttp_class_types_dag has been running for over 60 seconds
+test variant_6_member_pointers_dag has been running for over 60 seconds
+== R10 rc=101 128s applied R10 records.rs
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+== R11 rc=101 133s applied R11 records.rs
+    records::tests::counterfactual_oracle_toggles_beyond_16
+== R12 rc=101 126s applied R12 records.rs
+    records::tests::counterfactual_oracle_toggles_beyond_16
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+== X1 rc=101 128s applied X1 keys.rs
+    tests::a_key_below_a_cycle_is_not_memoised
+== X2 rc=0 164s applied X2 value.rs
+== X3 rc=101 152s applied X3 walk.rs
+    wp208_tests::abort_memos_populate_and_isolate_probes
+== X4 rc=0 170s applied X4 types.rs
+== X5 rc=0 180s applied X5 value.rs
+== X6 rc=0 160s applied X6 keys.rs
+EXIT

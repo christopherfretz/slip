@@ -1,0 +1,22 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_model)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_cdb)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_kiln)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_reduce)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_verify)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 27.95s
+  Executable unittests src/lib.rs (/build/slip-helper/target-rev-208/debug/deps/slip_digest-390313c6fb8ae802)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.27s
+  Executable tests/depth_dag.rs (/build/slip-helper/target-rev-208/debug/deps/depth_dag-a939220dee29abc8)
+  Executable tests/equal.rs (/build/slip-helper/target-rev-208/debug/deps/equal-98182dc304bb6ba2)
+  Executable tests/rules.rs (/build/slip-helper/target-rev-208/debug/deps/rules-a4dc3969f1103edb)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_exec)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_script)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_refactor)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_apply)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 11.45s
+  Executable tests/pitfalls.rs (/build/slip-helper/target-rev-208/debug/deps/pitfalls-e6b5645f21b1cb4a)
+done

@@ -1,0 +1,81 @@
+warning: unused variable: `height`
+   --> crates/slip_digest/src/owned.rs:473:17
+    |
+473 |             let height = self.finish_height(h_mark);
+    |                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_height`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+....................................................................................... 261/382
+....................................................................................... 348/382
+................i............ 377/382
+wp208_tests::every_memo_at_every_depth_rules_existing --- FAILED
+....
+failures:
+
+---- wp208_tests::every_memo_at_every_depth_rules_existing stdout ----
+
+thread '<unnamed>' (16962) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+rules: 929 problems (first 10):
+W1 Probe(130)@80: warm Key(Digest(807472a613502da3cfb6e79fdd0f362fec30eeac5cfb4088aa1303eb14408651)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(131)@80: warm Key(Digest(1cc564658e25f6a9a0fd3a803c595d47209fa6aa87eb422ed88f116d725834fd)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(132)@80: warm Key(Digest(2d95365b7571eb762641ec637a5c7b420bf97e3ff00099ac40a92c52f7454d18)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(133)@80: warm Key(Digest(9bd187abd595038f4eebd3ecf6aeedaa1e041e8953e2c8fe15e32a640ade837e)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(134)@80: warm Key(Digest(998958241b40f58cf5af8836ab273045be674ce789dfd8785cab9c80dd592387)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(135)@80: warm Key(Digest(a5cf1829383c1ab44867a8c304ac27af068335c3d7f8098109976ef9b08f17aa)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(136)@80: warm Key(Digest(dffd11df508d416d49a333fdaf7ae85ace0bb1e10249f5d289452b336c81d264)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(137)@80: warm Key(Digest(f27391919e89ba18575176900995c73c7f80c0dbc31cb19a5c04fdcca4916823)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(138)@80: warm Key(Digest(bba474c67455413c66340dbf1ccaef026a3ee7d692e55c9f9613aec48b90db7c)) cold Aborted(Unaccounted("walk/depth"))
+W1 Probe(139)@80: warm Key(Digest(530a890a6f45f4581c655792dc65c0bfb0060c8a14b991211527f1e107886e9b)) cold Aborted(Unaccounted("walk/depth"))
+
+thread '<unnamed>' (16962) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: rules: 929 problems (first 10):\nW1 Probe(130)@80: warm Key(Digest(807472a613502da3cfb6e79fdd0f362fec30eeac5cfb4088aa1303eb14408651)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(131)@80: warm Key(Digest(1cc564658e25f6a9a0fd3a803c595d47209fa6aa87eb422ed88f116d725834fd)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(132)@80: warm Key(Digest(2d95365b7571eb762641ec637a5c7b420bf97e3ff00099ac40a92c52f7454d18)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(133)@80: warm Key(Digest(9bd187abd595038f4eebd3ecf6aeedaa1e041e8953e2c8fe15e32a640ade837e)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(134)@80: warm Key(Digest(998958241b40f58cf5af8836ab273045be674ce789dfd8785cab9c80dd592387)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(135)@80: warm Key(Digest(a5cf1829383c1ab44867a8c304ac27af068335c3d7f8098109976ef9b08f17aa)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(136)@80: warm Key(Digest(dffd11df508d416d49a333fdaf7ae85ace0bb1e10249f5d289452b336c81d264)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(137)@80: warm Key(Digest(f27391919e89ba18575176900995c73c7f80c0dbc31cb19a5c04fdcca4916823)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(138)@80: warm Key(Digest(bba474c67455413c66340dbf1ccaef026a3ee7d692e55c9f9613aec48b90db7c)) cold Aborted(Unaccounted(\"walk/depth\"))\nW1 Probe(139)@80: warm Key(Digest(530a890a6f45f4581c655792dc65c0bfb0060c8a14b991211527f1e107886e9b)) cold Aborted(Unaccounted(\"walk/depth\"))"
+
+
+failures:
+    wp208_tests::every_memo_at_every_depth_rules_existing
+
+test result: FAILED. 377 passed; 1 failed; 4 ignored; 0 measured; 0 filtered out; finished in 48.60s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.01s
+
+
+running 18 tests
+..................
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+
+
+running 11 tests
+...........
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.05s
+
+
+running 8 tests
+........
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
+
+
+running 10 tests
+..........
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+
+running 9 tests
+.........
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.82s
+
+
+running 23 tests
+.......................
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.36s
+
+error: 1 target failed:
+    `-p slip_digest --lib`

@@ -1,0 +1,777 @@
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+........................... 201/382
+local::tests::the_owner_of_each_closure --- FAILED
+local::tests::the_owner_of_each_closure_more --- FAILED
+....................................................................................... 290/382
+........................................................................i.......... 373/382
+wp208_tests::max_depth_restored_across_local_and_alias_due --- FAILED
+.. 376/382
+wp208_tests::every_memo_at_every_depth_no_rules --- FAILED
+own_spelling::tests::a_list_changes_only_the_units_that_write_one --- FAILED
+local::tests::the_walk_declares_what_the_numbering_found --- FAILED
+expr_profile::tests::the_bytes_are_a_function_of_kilns_profile --- FAILED
+own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry --- FAILED
+wp208_tests::every_memo_at_every_depth_rules_existing --- FAILED
+
+failures:
+
+---- local::tests::the_owner_of_each_closure stdout ----
+
+thread '<unnamed>' (41014) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'local::tests::the_owner_of_each_closure' (41013) panicked at crates/slip_digest/src/local.rs:1742:21:
+the callback panicked: max_depth 0 < depth 2 on enter
+
+---- local::tests::the_owner_of_each_closure_more stdout ----
+
+thread '<unnamed>' (41019) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'local::tests::the_owner_of_each_closure_more' (41018) panicked at crates/slip_digest/src/local.rs:1742:21:
+the callback panicked: max_depth 0 < depth 1 on enter
+
+---- wp208_tests::max_depth_restored_across_local_and_alias_due stdout ----
+
+thread '<unnamed>' (41673) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 10 on enter
+
+thread '<unnamed>' (41673) panicked at crates/slip_digest/src/wp208_tests.rs:588:10:
+parses: "the callback panicked: max_depth 0 < depth 10 on enter"
+
+---- wp208_tests::every_memo_at_every_depth_no_rules stdout ----
+
+thread '<unnamed>' (41634) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+norules: 7 problems (first 10):
+W1 Content(70)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(70)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(70)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(70)@198: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(54d611b31202b679c8dc75683915c9c1b569fd2c103cf94a7298ead139bc1347), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(70)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(70)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(70)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+
+thread '<unnamed>' (41634) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: norules: 7 problems (first 10):\nW1 Content(70)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(70)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(70)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(70)@198: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(54d611b31202b679c8dc75683915c9c1b569fd2c103cf94a7298ead139bc1347), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(70)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(70)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(70)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }"
+
+---- own_spelling::tests::a_list_changes_only_the_units_that_write_one stdout ----
+
+thread 'own_spelling::tests::a_list_changes_only_the_units_that_write_one' (41088) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'own_spelling::tests::a_list_changes_only_the_units_that_write_one' (41088) panicked at crates/slip_digest/src/expr_profile_tests.rs:100:29:
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest/tests/differ/AttrKind/BUILTIN_ALIAS: the callback panicked: max_depth 0 < depth 1 on enter
+
+---- local::tests::the_walk_declares_what_the_numbering_found stdout ----
+
+thread '<unnamed>' (83697) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'local::tests::the_walk_declares_what_the_numbering_found' (41022) panicked at crates/slip_digest/src/local.rs:1742:21:
+the callback panicked: max_depth 0 < depth 1 on enter
+
+---- expr_profile::tests::the_bytes_are_a_function_of_kilns_profile stdout ----
+
+thread 'expr_profile::tests::the_bytes_are_a_function_of_kilns_profile' (40772) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'expr_profile::tests::the_bytes_are_a_function_of_kilns_profile' (40772) panicked at crates/slip_digest/src/expr_profile_tests.rs:100:29:
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest/tests/differ/_/name-value-default-lambda-in-default-by-value: the callback panicked: max_depth 0 < depth 2 on enter
+
+---- own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry stdout ----
+
+thread 'own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry' (41117) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry' (41117) panicked at crates/slip_digest/src/expr_profile_tests.rs:100:29:
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest/tests/differ/_/name-value-default-lambda-in-default-by-value: the callback panicked: max_depth 0 < depth 2 on enter
+
+---- wp208_tests::every_memo_at_every_depth_rules_existing stdout ----
+
+thread '<unnamed>' (41651) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+rules: 8 problems (first 10):
+W1 Content(76)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(76)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(76)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(76)@198: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(54d611b31202b679c8dc75683915c9c1b569fd2c103cf94a7298ead139bc1347), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(111)@198: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(54d611b31202b679c8dc75683915c9c1b569fd2c103cf94a7298ead139bc1347), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(111)@195: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(111)@140: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+shuf1 Content(111)@170: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+
+thread '<unnamed>' (41651) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: rules: 8 problems (first 10):\nW1 Content(76)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(76)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(76)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(76)@198: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(54d611b31202b679c8dc75683915c9c1b569fd2c103cf94a7298ead139bc1347), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(111)@198: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(54d611b31202b679c8dc75683915c9c1b569fd2c103cf94a7298ead139bc1347), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(111)@195: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(111)@140: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nshuf1 Content(111)@170: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }"
+
+
+failures:
+    expr_profile::tests::the_bytes_are_a_function_of_kilns_profile
+    local::tests::the_owner_of_each_closure
+    local::tests::the_owner_of_each_closure_more
+    local::tests::the_walk_declares_what_the_numbering_found
+    own_spelling::tests::a_list_changes_only_the_units_that_write_one
+    own_spelling::tests::left_out_is_raised_where_the_list_has_an_entry
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+    wp208_tests::max_depth_restored_across_local_and_alias_due
+
+test result: FAILED. 369 passed; 9 failed; 4 ignored; 0 measured; 0 filtered out; finished in 27.64s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+........................... 27/28
+keys_agree_with_the_walk_on_every_pair_test --- FAILED
+
+failures:
+
+---- keys_agree_with_the_walk_on_every_pair_test stdout ----
+
+thread 'walk' (26289) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'walk' (26292) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (26887) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (26889) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (28145) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (33207) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (33209) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (35136) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (35137) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (35139) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (35141) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (35764) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (35765) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (35906) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (35907) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (35919) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (35921) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (36113) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (36114) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (36300) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (36301) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (36371) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (36373) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (38563) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (38567) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (39271) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 5 on enter
+
+thread 'walk' (39281) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 5 on enter
+
+thread 'walk' (40296) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (40301) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (42791) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (42796) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (45353) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (45357) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (45381) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (45382) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (49535) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (49537) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (49956) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (49963) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (50233) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (50239) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+api_keys: 7226 sides (41 did not parse), 53965 units: 53174 keyed, 775 content, 16 indeterminate; 213494 declarations
+api_keys: derived gave 49727 keys; 17833 units of derived groups, not listed from a declared unit: 1695 declared by the compiler, 2 template parameter objects
+
+thread 'keys_agree_with_the_walk_on_every_pair_test' (25922) panicked at crates/slip_digest/tests/api_keys.rs:432:5:
+assertion `left == right` failed: every side parses
+  left: 41
+ right: 0
+
+
+failures:
+    keys_agree_with_the_walk_on_every_pair_test
+
+test result: FAILED. 27 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.13s
+
+error: test failed, to rerun pass `-p slip_digest --test api_keys`
+
+running 18 tests
+..................
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+
+
+running 11 tests
+......... 9/11
+keys_and_names_are_unique --- FAILED
+.
+failures:
+
+---- keys_and_names_are_unique stdout ----
+
+thread 'walk' (57732) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'walk' (57741) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (58300) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (58308) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (59501) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (63992) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (64000) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (65776) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (65777) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (65784) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (65785) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (66336) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (66349) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (66449) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66454) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66455) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66462) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66619) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66626) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66784) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66790) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66842) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (66850) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (68128) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (68153) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (68761) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 5 on enter
+
+thread 'walk' (68790) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 5 on enter
+
+thread 'walk' (69744) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (69759) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (72060) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (72083) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (74285) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (74303) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (74315) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (74332) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (78396) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (78418) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (78948) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (78968) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (79295) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (79315) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (81483) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (81504) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (83893) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (83899) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (83905) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (83917) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (84757) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (84776) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (89936) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (89951) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (89958) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (89967) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (89977) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (89985) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (90034) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (90051) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (90303) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (90323) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+keys: 4372 directories (62 pending), 15 sides listed as not digesting
+
+thread 'keys_and_names_are_unique' (57531) panicked at crates/slip_digest/tests/determinism.rs:214:5:
+59 problems:
+differ/AttrKind/BUILTIN_ALIAS side A panicked: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/AttrKind/BUILTIN_ALIAS side B panicked: side B (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/AttrNode/BUILTIN_ALIAS.a side A panicked: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/AttrNode/BUILTIN_ALIAS.a side B panicked: side B (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/ColdDeclData/binding_var side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/TemplateTables/size_of_pack_origin side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/TemplateTables/size_of_pack_origin side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/_/key-tuple-bindings-one-namespace side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/_/key-tuple-bindings-one-namespace side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/_/key-tuple-bindings-two-namespaces side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/_/key-tuple-bindings-two-namespaces side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+differ/_/name-value-default-lambda-in-default-by-value side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+differ/_/name-value-default-lambda-in-default-by-value side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+differ/_/name-value-lambda-in-constant-renamed side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/name-value-lambda-in-constant-renamed side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/name-value-local-lambda-pretty-respelled side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/name-value-local-lambda-pretty-respelled side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/name-value-template-lambda-pretty-respelled side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/name-value-template-lambda-pretty-respelled side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/operands-dropped-walk side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/operands-dropped-walk side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/operands-iife-bound-rebinds side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/operands-iife-bound-rebinds side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/rev112b-b04-local-class-array-bound side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/rev112b-b04-local-class-array-bound side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+differ/_/rev112b-i02-binding-get side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 5 on enter
+differ/_/rev112b-i02-binding-get side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 5 on enter
+differ/_/spelling-local-class-member side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+differ/_/spelling-local-class-member side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+equal/AttrNode/BUILTIN_ALIAS.b side A panicked: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+equal/AttrNode/BUILTIN_ALIAS.b side B panicked: side B (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+equal/_/operands-iife-bound-function side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+equal/_/operands-iife-bound-function side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+equal/_/operands-iife-local-class-bound side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+equal/_/operands-iife-local-class-bound side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+indeterminate/_/lambda-in-lambda-requires-clause side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+indeterminate/_/lambda-in-lambda-requires-clause side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+indeterminate/_/operands-unwalked-local-statement-expression side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+indeterminate/_/operands-unwalked-local-statement-expression side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+indeterminate/_/spelling-templated-lambda-in-concept side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+indeterminate/_/spelling-templated-lambda-in-concept side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/enclosing/implicit-align-val-t-beside-written side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+rules/enclosing/implicit-align-val-t-beside-written side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+rules/inert/lambda-after-discarded side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/inert/lambda-after-discarded side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/inert/local-class-after-discarded side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/inert/local-class-after-discarded side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/kinds/consteval_block-in-namespace side A panicked: side A (`kiln -std=c++26 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/kinds/consteval_block-in-namespace side B panicked: side B (`kiln -std=c++26 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/alignof side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/alignof side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/array-bound-conv side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/array-bound-conv side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/constexpr-if-conv side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/wp158/constexpr-if-conv side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/wp158/control-lambda-sizeof side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/control-lambda-sizeof side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+rules/wp158/requires-clause-lambda side A panicked: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+rules/wp158/requires-clause-lambda side B panicked: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+
+failures:
+    keys_and_names_are_unique
+
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.49s
+
+error: test failed, to rerun pass `-p slip_digest --test determinism`
+
+running 8 tests
+....... 7/8
+equal --- FAILED
+
+failures:
+
+---- equal stdout ----
+
+thread 'walk' (27848) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'walk' (30135) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (30154) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+skipped (pending): equal/_/wp126-fr3-fn-tmpl-in-class-tmpl-requalify
+skipped (pending): equal/_/wp126-fr3-fn-tmpl-requires-in-class-tmpl-requalify
+skipped (pending): equal/_/wp126-fr3-fn-trailing-requires-in-class-tmpl-requalify
+equal: 371 run, 15 skipped, 3 failed
+
+thread 'equal' (27479) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+3 of 371 failed:
+equal/AttrNode/BUILTIN_ALIAS.b: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+equal/_/operands-iife-bound-function: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+equal/_/operands-iife-local-class-bound: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+
+failures:
+    equal
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+
+running 10 tests
+..........
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+
+running 9 tests
+........ 8/9
+pair_tests_on_and_off --- FAILED
+
+failures:
+
+---- pair_tests_on_and_off stdout ----
+
+thread 'walk' (39091) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (39727) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (41099) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (46729) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (49257) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (49267) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+
+thread 'walk' (50106) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (50331) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (50891) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (51035) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (52466) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (52790) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 5 on enter
+
+thread 'walk' (53378) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (54800) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (56162) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (56176) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (58429) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (58713) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (58893) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+pairs: 3556 run, 0 skipped, 19 failed
+
+thread 'pair_tests_on_and_off' (33348) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+19 of 3556 failed:
+differ/AttrKind/BUILTIN_ALIAS: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+differ/AttrNode/BUILTIN_ALIAS.a: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+differ/ColdDeclData/binding_var: side B (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+
+differ/TemplateTables/size_of_pack_origin: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+
+differ/_/key-tuple-bindings-one-namespace: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+
+differ/_/key-tuple-bindings-two-namespaces: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+
+differ/_/name-value-default-lambda-in-default-by-value: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+differ/_/name-value-lambda-in-constant-renamed: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+differ/_/operands-dropped-walk: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+differ/_/operands-iife-bound-rebinds: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+differ/_/rev112b-b04-local-class-array-bound: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+differ/_/rev112b-i02-binding-get: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 5 on enter
+
+differ/_/spelling-local-class-member: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+equal/AttrNode/BUILTIN_ALIAS.b: side A (`kiln -std=c++20 --target=aarch64-unknown-linux-gnu -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+equal/_/operands-iife-bound-function: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+equal/_/operands-iife-local-class-bound: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+indeterminate/_/lambda-in-lambda-requires-clause: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+indeterminate/_/operands-unwalked-local-statement-expression: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+indeterminate/_/spelling-templated-lambda-in-concept: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+
+failures:
+    pair_tests_on_and_off
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.21s
+
+error: test failed, to rerun pass `-p slip_digest --test rule_use`
+
+running 23 tests
+..................... 21/23
+rules --- FAILED
+.
+failures:
+
+---- rules stdout ----
+
+thread 'walk' (63711) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 3 on enter
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'walk' (65353) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (65358) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (65937) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (73316) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (73329) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (73343) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+
+thread 'walk' (73484) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 1 on enter
+
+thread 'walk' (74270) panicked at crates/slip_digest/src/walk.rs:701:9:
+max_depth 0 < depth 2 on enter
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 754 run, 5 skipped, 9 failed
+
+thread 'rules' (62712) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+9 of 754 failed:
+rules/enclosing/implicit-align-val-t-beside-written: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 3 on enter
+
+rules/inert/lambda-after-discarded: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+rules/inert/local-class-after-discarded: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+rules/kinds/consteval_block-in-namespace: side A (`kiln -std=c++26 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+rules/wp158/alignof: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+rules/wp158/array-bound-conv: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+rules/wp158/constexpr-if-conv: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+rules/wp158/control-lambda-sizeof: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 1 on enter
+
+rules/wp158/requires-clause-lambda: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: max_depth 0 < depth 2 on enter
+
+
+failures:
+    rules
+
+test result: FAILED. 22 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.46s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 6 targets failed:
+    `-p slip_digest --lib`
+    `-p slip_digest --test api_keys`
+    `-p slip_digest --test determinism`
+    `-p slip_digest --test equal`
+    `-p slip_digest --test rule_use`
+    `-p slip_digest --test rules`

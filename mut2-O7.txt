@@ -1,0 +1,102 @@
+warning: unused variable: `height`
+   --> crates/slip_digest/src/decl.rs:107:13
+    |
+107 |         let height = self.finish_height(h_mark);
+    |             ^^^^^^ help: if this is intentional, prefix it with an underscore: `_height`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+....................................................................................... 261/382
+....................................................................................... 348/382
+..............i............. 376/382
+wp208_tests::every_memo_at_every_depth_no_rules --- FAILED
+... 380/382
+wp208_tests::every_memo_at_every_depth_rules_existing --- FAILED
+.
+failures:
+
+---- wp208_tests::every_memo_at_every_depth_no_rules stdout ----
+
+thread '<unnamed>' (40252) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+norules: 41 problems (first 10):
+W1 Content(128)@80: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(1547905c2c517f181415b9b56158f7c6ebb7836394262eba3672504e5a687fe6), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(70)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(94)@140: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(128)@140: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(70)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(94)@170: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(128)@170: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(209)@170: warm Hashed { digest: Digest(5f8216d9ef66276afc3637b028ef82bd0186a4fdba1a36e70f80fde0957e2317), cause: None, bytes: 71 } cold Hashed { digest: Digest(4b6b92656870fc692662e5492cf2106b5c814d20d5c6fdb423eddc3c4edfae77), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+W1 Content(70)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(94)@195: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+
+thread '<unnamed>' (40252) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: norules: 41 problems (first 10):\nW1 Content(128)@80: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(1547905c2c517f181415b9b56158f7c6ebb7836394262eba3672504e5a687fe6), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(70)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(94)@140: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(128)@140: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(70)@170: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(94)@170: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(128)@170: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(1b80a9e0da6acf98d9d49ca8ba1f53323d80f5f5e1c49cfef5531bf3db0ceeae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(209)@170: warm Hashed { digest: Digest(5f8216d9ef66276afc3637b028ef82bd0186a4fdba1a36e70f80fde0957e2317), cause: None, bytes: 71 } cold Hashed { digest: Digest(4b6b92656870fc692662e5492cf2106b5c814d20d5c6fdb423eddc3c4edfae77), cause: Some(Unaccounted(\"walk/depth\")), bytes: 39 }\nW1 Content(70)@195: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(94)@195: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(e16da66be2933482b309f37f7271ad6c0ca7940d0122349a0e3befbcdc81b72a), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }"
+
+---- wp208_tests::every_memo_at_every_depth_rules_existing stdout ----
+
+thread '<unnamed>' (40305) panicked at crates/slip_digest/src/wp208_tests.rs:228:9:
+rules: 100 problems (first 10):
+W1 Content(156)@80: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(1547905c2c517f181415b9b56158f7c6ebb7836394262eba3672504e5a687fe6), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(164)@80: warm Hashed { digest: Digest(f3596d057964a7499ffca8114c0946dc53b89946062a786684f2cdc691e380ae), cause: None, bytes: 72 } cold Hashed { digest: Digest(20d04045cb71d5cc4391fff3b489c1c940b36b517e2f33a8109e63474896bf2d), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+W1 Content(170)@80: warm Hashed { digest: Digest(34c6e835f82b8c5bcf9e4b5a37e4cb41dce9d3cd79e5db8198812fdd9ff63ead), cause: None, bytes: 71 } cold Hashed { digest: Digest(55716c1c8402976b84feab46145fd012e1dec3cd6f99eb9cc1bae9a124baca4d), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+W1 Content(76)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(84)@140: warm Hashed { digest: Digest(d2561c36a8367fd57cfbc7f9cbbfd53115e56c757735fce36218d2eee34b3256), cause: None, bytes: 72 } cold Hashed { digest: Digest(ff3fd1eb7fde3fac7dbab8437ad3451cf9c6e2b03a15bb05b5f34911e0f314ca), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+W1 Content(90)@140: warm Hashed { digest: Digest(c0c8e65005ae4948b4f8cbfe1b3ca0e07beb1a6b52b02d9932f6801337d66558), cause: None, bytes: 71 } cold Hashed { digest: Digest(ad6975a6eabf78ae249aa43d8fe16f3eb81c498b1304e404032ada01cb4cdade), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+W1 Content(111)@140: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+W1 Content(119)@140: warm Hashed { digest: Digest(ed26d527fb87c5955ca8fb76d1c0939ec907081678a8fb0d2357a0b58a4f6e5d), cause: None, bytes: 72 } cold Hashed { digest: Digest(bd5f000c9f3e8a816b08f4206d084cc9ffce314d88a13e6ddb3ed88bffecf3ae), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+W1 Content(125)@140: warm Hashed { digest: Digest(cd6747f2c40e0bdaa2bcd0aea59aba14cc4c441bfa1241e5a1e6af0efae948f6), cause: None, bytes: 71 } cold Hashed { digest: Digest(82af064e0a93401eec37879effd1e4edc3cbf91ac021bcac788ffa1a13bdd022), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+W1 Content(156)@140: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted("walk/depth")), bytes: 320 }
+
+thread '<unnamed>' (40305) panicked at crates/slip_digest/src/wp208_tests.rs:235:6:
+parses: "the callback panicked: rules: 100 problems (first 10):\nW1 Content(156)@80: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(1547905c2c517f181415b9b56158f7c6ebb7836394262eba3672504e5a687fe6), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(164)@80: warm Hashed { digest: Digest(f3596d057964a7499ffca8114c0946dc53b89946062a786684f2cdc691e380ae), cause: None, bytes: 72 } cold Hashed { digest: Digest(20d04045cb71d5cc4391fff3b489c1c940b36b517e2f33a8109e63474896bf2d), cause: Some(Unaccounted(\"walk/depth\")), bytes: 72 }\nW1 Content(170)@80: warm Hashed { digest: Digest(34c6e835f82b8c5bcf9e4b5a37e4cb41dce9d3cd79e5db8198812fdd9ff63ead), cause: None, bytes: 71 } cold Hashed { digest: Digest(55716c1c8402976b84feab46145fd012e1dec3cd6f99eb9cc1bae9a124baca4d), cause: Some(Unaccounted(\"walk/depth\")), bytes: 71 }\nW1 Content(76)@140: warm Hashed { digest: Digest(203a254d08dc1bfc70891d23155fed8ccf0a42f8facd593da13bee7432cc8d35), cause: None, bytes: 320 } cold Hashed { digest: Digest(80c5274fcffe79d737f93fa060c060837a2a27f8667828b5f6d6e93f8c5be423), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(84)@140: warm Hashed { digest: Digest(d2561c36a8367fd57cfbc7f9cbbfd53115e56c757735fce36218d2eee34b3256), cause: None, bytes: 72 } cold Hashed { digest: Digest(ff3fd1eb7fde3fac7dbab8437ad3451cf9c6e2b03a15bb05b5f34911e0f314ca), cause: Some(Unaccounted(\"walk/depth\")), bytes: 72 }\nW1 Content(90)@140: warm Hashed { digest: Digest(c0c8e65005ae4948b4f8cbfe1b3ca0e07beb1a6b52b02d9932f6801337d66558), cause: None, bytes: 71 } cold Hashed { digest: Digest(ad6975a6eabf78ae249aa43d8fe16f3eb81c498b1304e404032ada01cb4cdade), cause: Some(Unaccounted(\"walk/depth\")), bytes: 71 }\nW1 Content(111)@140: warm Hashed { digest: Digest(0130d6aa51ff6af58507f3c271fdcc454e6786fe8c5a968937e393e828ca8b83), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }\nW1 Content(119)@140: warm Hashed { digest: Digest(ed26d527fb87c5955ca8fb76d1c0939ec907081678a8fb0d2357a0b58a4f6e5d), cause: None, bytes: 72 } cold Hashed { digest: Digest(bd5f000c9f3e8a816b08f4206d084cc9ffce314d88a13e6ddb3ed88bffecf3ae), cause: Some(Unaccounted(\"walk/depth\")), bytes: 72 }\nW1 Content(125)@140: warm Hashed { digest: Digest(cd6747f2c40e0bdaa2bcd0aea59aba14cc4c441bfa1241e5a1e6af0efae948f6), cause: None, bytes: 71 } cold Hashed { digest: Digest(82af064e0a93401eec37879effd1e4edc3cbf91ac021bcac788ffa1a13bdd022), cause: Some(Unaccounted(\"walk/depth\")), bytes: 71 }\nW1 Content(156)@140: warm Hashed { digest: Digest(ad7c8e96bc3b19872f2a42eebf1278b3a14c1ffd42c0ade54b580569bc0c4757), cause: None, bytes: 320 } cold Hashed { digest: Digest(9ef190f5cd4fb4d56df3ec6ad0c96aa5041e62b114bea6d4d2cba36a329c3e30), cause: Some(Unaccounted(\"walk/depth\")), bytes: 320 }"
+
+
+failures:
+    wp208_tests::every_memo_at_every_depth_no_rules
+    wp208_tests::every_memo_at_every_depth_rules_existing
+
+test result: FAILED. 376 passed; 2 failed; 4 ignored; 0 measured; 0 filtered out; finished in 41.35s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.55s
+
+
+running 18 tests
+..................
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.73s
+
+
+running 11 tests
+...........
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.79s
+
+
+running 8 tests
+........
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+
+
+running 10 tests
+..........
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+
+
+running 9 tests
+.........
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.76s
+
+
+running 23 tests
+.......................
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.43s
+
+error: 1 target failed:
+    `-p slip_digest --lib`

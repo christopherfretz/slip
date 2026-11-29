@@ -1,0 +1,36 @@
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+....................................................................................... 261/382
+....................................................................................... 348/382
+..............i....... 370/382
+wp208_tests::abort_memos_populate_and_isolate_probes --- FAILED
+...........
+failures:
+
+---- wp208_tests::abort_memos_populate_and_isolate_probes stdout ----
+
+thread '<unnamed>' (92218) panicked at crates/slip_digest/src/wp208_tests.rs:657:17:
+assertion `left == right` failed: abort_memo and key_abort_memo hits must hash 0 additional bytes
+  left: 28699
+ right: 28619
+
+thread '<unnamed>' (92218) panicked at crates/slip_digest/src/wp208_tests.rs:682:10:
+parses: "the callback panicked: assertion `left == right` failed: abort_memo and key_abort_memo hits must hash 0 additional bytes\n  left: 28699\n right: 28619"
+
+
+failures:
+    wp208_tests::abort_memos_populate_and_isolate_probes
+
+test result: FAILED. 377 passed; 1 failed; 4 ignored; 0 measured; 0 filtered out; finished in 37.96s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.27s
+
+
+running 18 tests
+.................test mf1_value_dag has been running for over 60 seconds

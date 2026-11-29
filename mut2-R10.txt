@@ -1,0 +1,78 @@
+warning: variable does not need to be mutable
+   --> crates/slip_digest/src/records.rs:336:33
+    |
+336 |     let (none_keys, none_views, mut aborted) = eval(false, HashSet::new());
+    |                                 ----^^^^^^^
+    |                                 |
+    |                                 help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `all_hits`
+   --> crates/slip_digest/src/records.rs:368:31
+    |
+368 |     let (all_keys, all_views, all_hits) = eval(true, HashSet::new());
+    |                               ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_all_hits`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+
+running 382 tests
+....................................................................................... 87/382
+.......i.........................i.i................................................... 174/382
+....................................................................................... 261/382
+. 262/382
+records::tests::counterfactual_oracle_unions_cf_all_hits --- FAILED
+....................................................................................... 350/382
+............i...................
+failures:
+
+---- records::tests::counterfactual_oracle_unions_cf_all_hits stdout ----
+
+thread 'records::tests::counterfactual_oracle_unions_cf_all_hits' (43594) panicked at crates/slip_digest/src/records.rs:1300:18:
+stripping ns_y cause must be caught via cf_all hit y: true
+
+
+failures:
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+
+test result: FAILED. 377 passed; 1 failed; 4 ignored; 0 measured; 0 filtered out; finished in 26.28s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.92s
+
+
+running 18 tests
+..................
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+
+
+running 11 tests
+...........
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.58s
+
+
+running 8 tests
+........
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+
+running 10 tests
+..........
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+
+running 9 tests
+.........
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.83s
+
+
+running 23 tests
+.......................
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.09s
+
+error: 1 target failed:
+    `-p slip_digest --lib`
