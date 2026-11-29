@@ -145,6 +145,7 @@ fn walk_observer(
     });
     let mut parse_opts = ParseOptions::default();
     parse_opts.pp_record = pp_record;
+    parse_opts.written = true;
     let identity = |path: &[u8]| path.to_vec();
     let started = Instant::now();
     parse_observer_with(observer, Phase::Map, 0, parse_opts, |unit| {

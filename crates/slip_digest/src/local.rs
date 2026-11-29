@@ -635,7 +635,11 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     w.local.in_type = 0;
     w.local.record = Record { owner: Some(owner), ..Record::default() };
     let mut sink = Stream::new();
+    // The operands its operand unit walks (`operands.rs`, WP-156): the
+    // local types and objects in them are the owner's too.
+    crate::operands::begin(w, owner, Some(from));
     w.decl_stream(&mut sink, from, owner);
+    crate::operands::number(w);
     // Then the streams of its units that hold what the own stream leaves
     // out (`demand::number_parts`).
     crate::demand::number_parts(w, &mut sink, owner);
@@ -1308,6 +1312,13 @@ pub(crate) fn write_type_names(w: &mut Walk<'_>, s: &mut Stream, q: QualType) {
 fn member(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     if numbering_mode(w) {
         call_op_prototype(w, d);
+        // The operands of its signature, which the writing walk gives the
+        // operand unit of the unit being written (WP-156): a lambda in
+        // them is the owner's (a closure's call operator's `noexcept`).
+        let e = w.entity(d);
+        if let Role::Entity(_) = info(w.ast.decls.get(e).kind()).role {
+            crate::operands::member(w, e);
+        }
         return;
     }
     let e = w.entity(d);
@@ -1337,7 +1348,7 @@ fn member(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// parameters' default arguments, walked as its stream walks them. Its
 /// body is the call operator's own; a lambda in its trailing
 /// requires-clause is in its key (`LAMBDA_IN_KEY`), and one in a
-/// noexcept operand is written as the operand's value only.
+/// noexcept operand is the operand unit's (`operands::member`).
 fn call_op_prototype(w: &mut Walk<'_>, d: DeclId) {
     let ast = w.ast;
     let f = match ast.decls.get(d).kind() {
@@ -1694,29 +1705,28 @@ mod tests {
                         include: &[""],
                         std,
                     };
-                    slip_kiln::snippet::parse(&snippet, |p| {
-                        if p.errors > 0 {
-                            return None;
-                        }
-                        let path = |_| Vec::new();
-                        let input = Input {
-                            ast: p.ast,
-                            sm: p.sm,
-                            subject_path: &path,
-                            inclusions: Some(p.inclusions()),
-                        };
-                        let rules = RuleTable::empty();
-                        let options = Options {
-                            rules: &rules,
-                            read_only: crate::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            detail: Detail::None,
-                            names: true,
-                            rule_use: false,
-                        };
-                        Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
-                    })
+                    slip_kiln::snippet::parse_with_tables(
+                        &snippet,
+                        &slip_kiln::snippet::Extra::default(),
+                        |p| {
+                            if p.errors > 0 {
+                                return None;
+                            }
+                            let path = |_| Vec::new();
+                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                            let rules = RuleTable::empty();
+                            let options = Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: Detail::None,
+                                names: true,
+                                rule_use: false,
+                            };
+                            Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
+                        },
+                    )
                 })
                 .expect("a thread")
                 .join()
@@ -2053,19 +2063,38 @@ mod tests {
         }
         let mut written = Vec::new();
         let mut i = 0;
-        while i < w.queue.len() {
+        // `<order>`'s names once the queue is drained, then the units
+        // their references demand, as `run_kept` does.
+        crate::operands::ensure_ledger(w);
+        let mut order_names = false;
+        loop {
+            if i == w.queue.len() {
+                if order_names {
+                    break;
+                }
+                order_names = true;
+                crate::operands::order_names(w);
+                continue;
+            }
             let (e, class) = w.queue[i];
             i += 1;
             if let Some(mut u) = crate::units::write(w, e, class) {
-                // Its resolved units after it, as `run_with` writes them.
+                // Its operand unit and resolved units after it, as
+                // `run_with` writes them.
+                let operands = w.pending_operands.take();
                 let mut resolved = Vec::new();
                 crate::demand::resolved_units(w, e, &u, &mut resolved);
                 crate::emitted::mark(w, e, &mut u, &mut resolved);
+                let operands = operands.map(|h| crate::operands::unit(w, e, &u, h));
                 written.push(u);
+                written.extend(operands);
                 written.append(&mut resolved);
             }
         }
-        written.push(crate::units::order_unit(w));
+        let order = crate::units::order_unit(w);
+        let order_operands = crate::operands::order(w, &order);
+        written.push(order);
+        written.extend(order_operands);
         keys_and_digests(&written)
     }
 
@@ -2098,49 +2127,49 @@ mod tests {
                         include: &[""],
                         std: "c++20",
                     };
-                    slip_kiln::snippet::parse(&snippet, |p| {
-                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
-                        let path = |_| Vec::new();
-                        let input = Input {
-                            ast: p.ast,
-                            sm: p.sm,
-                            subject_path: &path,
-                            inclusions: Some(p.inclusions()),
-                        };
-                        let rules = RuleTable::empty();
-                        let options = Options {
-                            rules: &rules,
-                            read_only: crate::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            detail: Detail::None,
-                            names: false,
-                            rule_use: false,
-                        };
-                        let normal =
-                            crate::walk::run_with(&input, &options, |_, u, _| keys_and_digests(u));
-                        let mut w = Walk::new(&input, &rules);
-                        let forward = walk_by_hand(
-                            &mut w,
-                            |w| {
-                                let ast = w.ast;
-                                for d in ast.decls.ids() {
-                                    if super::is_local_type(w, d) {
-                                        let _ = super::type_number(w, d);
+                    slip_kiln::snippet::parse_with_tables(
+                        &snippet,
+                        &slip_kiln::snippet::Extra::default(),
+                        |p| {
+                            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                            let path = |_| Vec::new();
+                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                            let rules = RuleTable::empty();
+                            let options = Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: Detail::None,
+                                names: false,
+                                rule_use: false,
+                            };
+                            let normal = crate::walk::run_with(&input, &options, |_, u, _| {
+                                keys_and_digests(u)
+                            });
+                            let mut w = Walk::new(&input, &rules);
+                            let forward = walk_by_hand(
+                                &mut w,
+                                |w| {
+                                    let ast = w.ast;
+                                    for d in ast.decls.ids() {
+                                        if super::is_local_type(w, d) {
+                                            let _ = super::type_number(w, d);
+                                        }
                                     }
-                                }
-                                assert!(w.local.numbered >= 6, "{}", w.local.numbered);
-                            },
-                            false,
-                        );
-                        let mut w = Walk::new(&input, &rules);
-                        let backward = walk_by_hand(&mut w, |_| {}, true);
-                        assert!(w.local.numbered >= 6, "numbered inside the walk");
-                        let mut w = Walk::new(&input, &rules);
-                        let lazy = walk_by_hand(&mut w, |_| {}, false);
-                        assert_eq!(lazy, backward);
-                        (normal, forward, backward)
-                    })
+                                    assert!(w.local.numbered >= 6, "{}", w.local.numbered);
+                                },
+                                false,
+                            );
+                            let mut w = Walk::new(&input, &rules);
+                            let backward = walk_by_hand(&mut w, |_| {}, true);
+                            assert!(w.local.numbered >= 6, "numbered inside the walk");
+                            let mut w = Walk::new(&input, &rules);
+                            let lazy = walk_by_hand(&mut w, |_| {}, false);
+                            assert_eq!(lazy, backward);
+                            (normal, forward, backward)
+                        },
+                    )
                     .expect("parses")
                 })
                 .expect("a thread")
@@ -2187,46 +2216,46 @@ mod tests {
                         include: &[""],
                         std: "c++20",
                     };
-                    slip_kiln::snippet::parse(&snippet, |p| {
-                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
-                        let path = |_| Vec::new();
-                        let input = Input {
-                            ast: p.ast,
-                            sm: p.sm,
-                            subject_path: &path,
-                            inclusions: Some(p.inclusions()),
-                        };
-                        let rules = RuleTable::empty();
-                        let options = Options {
-                            rules: &rules,
-                            read_only: crate::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            detail: Detail::None,
-                            names: false,
-                            rule_use: false,
-                        };
-                        let normal =
-                            crate::walk::run_with(&input, &options, |_, u, _| keys_and_digests(u));
-                        let mut w = Walk::new(&input, &rules);
-                        let backward = walk_by_hand(&mut w, |_| {}, true);
-                        // The friend's type, asked first from M's stream
-                        // and first from h's, in fresh walks.
-                        let digest_from = |holder: &str, kind: DeclKind| {
+                    slip_kiln::snippet::parse_with_tables(
+                        &snippet,
+                        &slip_kiln::snippet::Extra::default(),
+                        |p| {
+                            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                            let path = |_| Vec::new();
+                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                            let rules = RuleTable::empty();
+                            let options = Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: Detail::None,
+                                names: false,
+                                rule_use: false,
+                            };
+                            let normal = crate::walk::run_with(&input, &options, |_, u, _| {
+                                keys_and_digests(u)
+                            });
                             let mut w = Walk::new(&input, &rules);
-                            let ty = befriended_type(&w);
-                            let h = named(&w, holder, kind)[0];
-                            w.unit.local.holder = Some(h);
-                            let t = w.type_digest(ty, false);
-                            assert_eq!(t.cause, None, "the friend's type is written");
-                            t.digest
-                        };
-                        assert_eq!(
-                            digest_from("M", DeclKind::ClassTemplate),
-                            digest_from("h", DeclKind::Function)
-                        );
-                        (normal, backward)
-                    })
+                            let backward = walk_by_hand(&mut w, |_| {}, true);
+                            // The friend's type, asked first from M's stream
+                            // and first from h's, in fresh walks.
+                            let digest_from = |holder: &str, kind: DeclKind| {
+                                let mut w = Walk::new(&input, &rules);
+                                let ty = befriended_type(&w);
+                                let h = named(&w, holder, kind)[0];
+                                w.unit.local.holder = Some(h);
+                                let t = w.type_digest(ty, false);
+                                assert_eq!(t.cause, None, "the friend's type is written");
+                                t.digest
+                            };
+                            assert_eq!(
+                                digest_from("M", DeclKind::ClassTemplate),
+                                digest_from("h", DeclKind::Function)
+                            );
+                            (normal, backward)
+                        },
+                    )
                     .expect("parses")
                 })
                 .expect("a thread")

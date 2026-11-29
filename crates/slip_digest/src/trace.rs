@@ -84,6 +84,11 @@ use crate::{Input, Options, Output};
 /// declarations begin (§6.1): neither a node kind nor a key kind.
 pub const DECLARATIONS: &str = "declarations";
 
+/// The `node` of the mark where a site-9 entry of an operand unit begins
+/// (§6.1, WP-156 fix round 3): at the written name, neither a node kind
+/// nor a key kind.
+pub const WRITTEN_NAME: &str = "written name";
+
 /// Where the walk began to write a node of a unit's stream (§6.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
@@ -177,7 +182,13 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
             continue;
         }
         let again = match (u.entity, u.owner) {
+            (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
             (None, _) => Some(order(w)),
+            (Some(e), Some(parent))
+                if u.operands.is_some() && u.resolved.is_none() && u.default_argument.is_none() =>
+            {
+                operand_unit(w, written, u, parent, e)
+            }
             (Some(e), Some(_)) => part(w, written, &mut parts, u, e),
             (Some(e), None) if content(w, Some(e)) => Some(content_unit(w, e)),
             (Some(e), None) => Some(entity_unit(w, u, e)),
@@ -189,7 +200,9 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
         if tagged_digest(UNIT_TAG, &again.bytes) != u.digest {
             continue;
         }
-        let first_only = u.entity.is_none() || (u.owner.is_none() && content(w, u.entity));
+        // `<order>`'s operand unit has its site-9 entries' marks.
+        let first_only = (u.entity.is_none() && u.operands.is_none())
+            || (u.owner.is_none() && content(w, u.entity));
         out.push(made(w, u, again, first_only, &unit_keys));
         #[cfg(test)]
         tests::panic_at(tests::IN_THE_LOOP);
@@ -203,24 +216,49 @@ fn content(w: &Walk<'_>, e: Option<DeclId>) -> bool {
 
 /// The second writing of the unit of entity `e` (`units::write`).
 fn entity_unit(w: &mut Walk<'_>, u: &Written, e: DeclId) -> Recording {
+    entity_again(w, u, e, false)
+}
+
+/// The writing of [`entity_unit`]; with `operands`, as the first writing
+/// was, with its operand unit (`operands.rs`) after it and the stream
+/// module armed by the caller ([`operand_unit`]): the unit's stream is
+/// then an ordinary one, finished before the operand unit's begins, and
+/// what is returned is not the unit's.
+fn entity_again(w: &mut Walk<'_>, u: &Written, e: DeclId, operands: bool) -> Recording {
     let outside = crate::units::outside_only(w, e);
     let from = if outside { u.read.unwrap_or(e) } else { crate::units::read_decl(w, e) };
     let saved = w.take_unit();
     w.unit.local.holder = Some(e);
-    let mut s = Stream::traced();
+    if operands {
+        crate::operands::begin(w, e, Some(from));
+    }
+    let mut s = if operands { Stream::new() } else { Stream::traced() };
     w.decl_stream(&mut s, from, e);
     #[cfg(test)]
     tests::panic_at(tests::IN_A_TRACED_STREAM);
     crate::enclosing::write(w, &mut s, e);
     crate::own_spelling::write_unit_list(w, &mut s);
+    let rec = if operands {
+        let _ = s.finish(UNIT_TAG);
+        let _ = crate::operands::finish(w);
+        Recording { bytes: Vec::new(), marks: Vec::new(), digests: Vec::new() }
+    } else {
+        s.into_recording()
+    };
     w.unit = saved;
-    s.into_recording()
+    rec
 }
 
 /// The second writing of the content-keyed entity `e`
 /// (`Walk::content_hash`): as the first, which met no memo entry of `e`
 /// and found `e` in progress inside its own writing.
 fn content_unit(w: &mut Walk<'_>, e: DeclId) -> Recording {
+    content_again(w, e, false)
+}
+
+/// The writing of [`content_unit`]; with `operands`, as
+/// [`entity_again`]'s.
+fn content_again(w: &mut Walk<'_>, e: DeclId, operands: bool) -> Recording {
     let read = crate::units::read_decl(w, e);
     let memo = w.content.remove(&e);
     let fresh = w.content_in_progress.insert(e);
@@ -229,9 +267,19 @@ fn content_unit(w: &mut Walk<'_>, e: DeclId) -> Recording {
     let in_key = std::mem::take(&mut w.in_key);
     let keys = std::mem::take(&mut w.keys_in_progress);
     w.unit.local.content = Some(e);
-    let mut s = Stream::traced();
+    if operands {
+        crate::operands::begin(w, e, Some(read));
+    }
+    let mut s = if operands { Stream::new() } else { Stream::traced() };
     w.decl_stream(&mut s, read, e);
     crate::own_spelling::write_unit_list(w, &mut s);
+    let rec = if operands {
+        let _ = s.finish(UNIT_TAG);
+        let _ = crate::operands::finish(w);
+        Recording { bytes: Vec::new(), marks: Vec::new(), digests: Vec::new() }
+    } else {
+        s.into_recording()
+    };
     w.keys_in_progress = keys;
     w.in_key = in_key;
     w.restore_types(types);
@@ -242,7 +290,29 @@ fn content_unit(w: &mut Walk<'_>, e: DeclId) -> Recording {
     if let Some(h) = memo {
         w.content.insert(e, h);
     }
-    s.into_recording()
+    rec
+}
+
+/// The second writing of the operand unit `u` (`operands.rs`, WP-156)
+/// of the entity or content-keyed unit of `e`, whose key is `parent`: the
+/// parent's writing again with its operand unit after it, the stream
+/// module armed, and the kept stream that hashes to `u`'s digest. `None`
+/// if the parent is not among `written` or no kept stream hashes so.
+fn operand_unit(
+    w: &mut Walk<'_>,
+    written: &[Written],
+    u: &Written,
+    parent: Digest,
+    e: DeclId,
+) -> Option<Recording> {
+    let p = written.iter().find(|p| p.key == parent && p.operands.is_none())?;
+    let armed = Armed::new();
+    if content(w, Some(e)) {
+        content_again(w, e, true);
+    } else {
+        entity_again(w, p, e, true);
+    }
+    armed.take().into_iter().find(|r| tagged_digest(UNIT_TAG, &r.bytes) == u.digest)
 }
 
 /// The second writing of the order unit (`units::order_unit`).
@@ -351,6 +421,7 @@ fn made(
                     (names.stmt(stmt.kind()), stmt.loc())
                 }
                 Hook::Decls(e) => (DECLARATIONS, entity_place(w, e)),
+                Hook::Name(loc) => (WRITTEN_NAME, loc),
             };
             let (file, line, column) = located(w, loc);
             marks.push(Mark { offset, node, file, line, column });
@@ -528,17 +599,16 @@ int v = h(1);
             include: &[""],
             std: "c++20",
         };
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input {
-                ast: p.ast,
-                sm: p.sm,
-                subject_path: &path,
-                inclusions: Some(p.inclusions()),
-            };
-            f(&input)
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                f(&input)
+            },
+        )
         .expect("the snippet parses")
     }
 

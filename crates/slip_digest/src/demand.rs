@@ -129,6 +129,8 @@ pub(crate) fn resolved_units(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: 
         }
     }
     default_arguments(w, e, owner, out);
+    // The parts' operand units, after the parts (`operands.rs`).
+    out.append(&mut w.part_operands);
 }
 
 /// Writes one resolved unit of `owner` (the unit of entity `e`): the
@@ -144,9 +146,8 @@ pub(crate) fn write_resolved(
     body: impl FnOnce(&mut Walk<'_>, &mut Stream),
 ) -> Written {
     let name = Name::Property(u64::from(p.number()));
-    let mut u = write_part(w, e, owner, KeyKind::Resolved, name, disc, body);
-    u.resolved = Some(Resolved { property: p, disc });
-    u
+    let what = Part::Resolved(Resolved { property: p, disc });
+    write_part(w, e, owner, KeyKind::Resolved, name, disc, what, body)
 }
 
 /// Writes the `default_argument` unit (digest-kinds §11.4) of parameter
@@ -162,15 +163,24 @@ pub(crate) fn write_default_argument(
     body: impl FnOnce(&mut Walk<'_>, &mut Stream),
 ) -> Written {
     let name = Name::Parameter(index);
-    let mut u = write_part(w, e, owner, KeyKind::DefaultArgument, name, None, body);
-    u.default_argument = Some(index);
-    u
+    let what = Part::DefaultArgument(index);
+    write_part(w, e, owner, KeyKind::DefaultArgument, name, None, what, body)
+}
+
+/// What a part is ([`write_part`]): its `Written::resolved` or
+/// `Written::default_argument`, set before its operand unit copies them
+/// (`operands::unit`).
+#[derive(Clone, Copy)]
+enum Part {
+    Resolved(Resolved),
+    DefaultArgument(u64),
 }
 
 /// A derived unit keyed under `owner` (a resolved or `default_argument`
 /// unit): key `kind` / `Parent::Unit(owner.key)` / `name` / the `uv`
 /// discriminator `disc`, whose stream `body` writes with a fresh unit
-/// state.
+/// state; `what` says which part it is.
+#[allow(clippy::too_many_arguments, reason = "the key's fields, the part and its body")]
 fn write_part(
     w: &mut Walk<'_>,
     e: DeclId,
@@ -178,19 +188,38 @@ fn write_part(
     kind: KeyKind,
     name: Name,
     disc: Option<u64>,
+    what: Part,
     body: impl FnOnce(&mut Walk<'_>, &mut Stream),
 ) -> Written {
     let saved = w.take_unit();
+    crate::operands::begin(w, e, None);
+    crate::operands::set_part(
+        w,
+        match what {
+            Part::Resolved(Resolved { property: Property::ExceptionSpec, .. }) => {
+                crate::operands::ledger::PartOf::ExceptionSpec
+            }
+            Part::Resolved(Resolved { property: Property::Definition, .. }) => {
+                crate::operands::ledger::PartOf::Definition
+            }
+            Part::Resolved(_) => crate::operands::ledger::PartOf::Other,
+            Part::DefaultArgument(i) => crate::operands::ledger::PartOf::DefaultArgument(i),
+        },
+    );
     let mut stream = Stream::new();
     w.relax_begin(&stream);
     body(w, &mut stream);
     w.relax_mark_stream_end(&stream);
     let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
+    // The part's stream ends before its operand unit's begins (an armed
+    // stream module records one stream at a time, `trace.rs`).
+    let finished = stream.finish(UNIT_TAG);
+    // Its operand unit, in its state (`operands.rs`, S6).
+    let operands = crate::operands::finish(w);
     w.unit = saved;
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
     let emitted = crate::emitted::written(w, e, emits);
-    let finished = stream.finish(UNIT_TAG);
     let h = w.hashed(finished);
     let disc_digest = disc.map(|n| {
         let d = disc_hashed(n);
@@ -215,7 +244,7 @@ fn write_part(
             crate::units::origin_file(w, owner.read.unwrap_or(e))
         }
     };
-    Written {
+    let u = Written {
         entity: Some(e),
         read: owner.read,
         key: key.id(),
@@ -224,17 +253,31 @@ fn write_part(
         cause,
         class: GroupClass::Derived,
         file,
-        resolved: None,
-        default_argument: owner.default_argument,
+        resolved: match what {
+            Part::Resolved(r) => Some(r),
+            Part::DefaultArgument(_) => None,
+        },
+        default_argument: match what {
+            Part::DefaultArgument(i) => Some(i),
+            Part::Resolved(_) => owner.default_argument,
+        },
         owner: Some(owner.key),
         collided: false,
         view: None,
         stays: false,
         denotes: None,
         emitted,
+        operands: None,
         relaxed,
         alternates: Vec::new(),
+    };
+    // The part's operand unit, which the arm's caller takes
+    // (`Walk::part_operands`).
+    if let Some(h) = operands {
+        let unit = crate::operands::unit(w, e, &u, h);
+        w.part_operands.push(unit);
     }
+    u
 }
 
 /// The discriminator stream of a part unit: one `uv`.
@@ -247,11 +290,12 @@ fn disc_hashed(n: u64) -> crate::stream::Hashed {
 /// The mapped `Key` of the written part unit `u` (a resolved or
 /// `default_argument` unit), computed again from `entity`, the mapped key
 /// of its entity, as [`write_part`] builds it: the `default_argument` unit
-/// first if `u` is one or is under one, then the resolved unit. `None` for
-/// a unit that is neither (its key is `entity`). For unit records
+/// first if `u` is one or is under one, then the resolved unit, then the
+/// operand unit if `u` is one (`operands::unit`). `None` for a unit that
+/// is none of these (its key is `entity`). For unit records
 /// (`records.rs`); hashes into no unit.
 pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
-    if u.default_argument.is_none() && u.resolved.is_none() {
+    if u.default_argument.is_none() && u.resolved.is_none() && u.operands.is_none() {
         return None;
     }
     let mut key = entity;
@@ -270,6 +314,16 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             parent: Parent::Unit(key.id()),
             name: Name::Property(u64::from(r.property.number())),
             disc: r.disc.map(|n| disc_hashed(n).digest),
+        };
+        key = w.rules.map(k);
+    }
+    // An operand unit is keyed under its parent (`operands::unit`).
+    if u.operands.is_some() {
+        let k = Key {
+            kind: KeyKind::Operands,
+            parent: Parent::Unit(key.id()),
+            name: Name::Operands,
+            disc: None,
         };
         key = w.rules.map(k);
     }
@@ -317,7 +371,9 @@ pub(crate) fn number_parts(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
     let ast = w.ast;
     if let Some(def) = defining_declaration(w, e) {
         drop(w.take_unit());
+        crate::operands::begin(w, e, None);
         definition_stream(w, s, e, def);
+        crate::operands::number(w);
     }
     let d = crate::units::read_decl(w, e);
     if let Some(f) = ast.decls.field(d)
@@ -326,7 +382,9 @@ pub(crate) fn number_parts(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
     {
         drop(w.take_unit());
         w.unit.local.holder = Some(e);
+        crate::operands::begin(w, e, None);
         crate::expr::child(w, s, x);
+        crate::operands::number(w);
     }
 }
 
@@ -679,6 +737,7 @@ fn subject(w: &Walk<'_>, d: DeclId) -> DeclId {
 /// of the deferrable class, `enum ExcSpec` in normal form, present when
 /// its type no longer holds `Deferred`.
 fn exception_spec(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Written>) {
+    // `exception_spec_operand` reads the same facts, for the ledger.
     let ast = w.ast;
     let f = subject(w, read_of(w, e, owner));
     if ast.decls.function(f).is_none() || !deferrable(w, f) {
@@ -695,8 +754,28 @@ fn exception_spec(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Wr
     }
     let u = write_resolved(w, e, owner, Property::ExceptionSpec, None, |w, s| {
         w.write_exc_spec(s, spec, true);
+        // S4: its `noexcept(e)` is its operand unit's only.
+        crate::operands::exception_spec(w, spec);
     });
     out.push(u);
+}
+
+/// The `noexcept` operand the resolved unit `exception_spec` of the unit
+/// read from `from` writes, as [`exception_spec`] decides it (WP-156 fix
+/// round 3, L3 "deferred"): the operand of a written `noexcept(e)` of a
+/// function of the deferrable class whose specification is no longer
+/// `Deferred`.
+pub(crate) fn exception_spec_operand(w: &Walk<'_>, from: DeclId) -> Option<ExprId> {
+    let ast = w.ast;
+    let f = subject(w, from);
+    if ast.decls.function(f).is_none() || !deferrable(w, f) {
+        return None;
+    }
+    let proto = w.own_proto(f)?;
+    match ast.types.exc_spec(&proto) {
+        ExcSpec::NoexceptExpr { expr, .. } => Some(expr),
+        _ => None,
+    }
 }
 
 /// Property 2, `value` (§11.3): what the Oven found for a variable
@@ -906,28 +985,53 @@ pub(crate) fn record_immediate(w: &mut Walk<'_>, _: &mut Stream, e: ExprId) {
 fn default_arguments(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Written>) {
     let ast = w.ast;
     let d = read_of(w, e, owner);
+    let found = default_argument_exprs(w, e, d);
+    if found.is_empty() {
+        return;
+    }
+    if ast.decls.function(d).is_some() {
+        let params = chain_params(w, e);
+        for (i, x) in found {
+            default_argument(w, e, owner, i, &params, x, Some(i), out);
+        }
+    } else {
+        for (_, x) in found {
+            default_argument(w, e, owner, 0, &[], x, None, out);
+        }
+    }
+}
+
+/// The `default_argument` units [`default_arguments`] writes for the unit
+/// of entity `e` read from `d`: each one's index (0 for a field) and
+/// expression (also the ledger's roots, WP-156 fix round 3 L3).
+pub(crate) fn default_argument_exprs(w: &Walk<'_>, e: DeclId, d: DeclId) -> Vec<(u64, ExprId)> {
+    let ast = w.ast;
+    let mut out = Vec::new();
     if ast.decls.function(d).is_some() {
         let mut chain = w.redecls(ast.first(e));
         chain.reverse();
         let decls: Vec<DeclId> =
             chain.into_iter().filter(|&x| crate::decl_func::instantiated_decl(w, x)).collect();
-        let params = chain_params(w, e);
-        for i in 0..params.len() {
+        if decls.is_empty() {
+            return out;
+        }
+        for i in 0..chain_params(w, e).len() {
             let default = decls.iter().find_map(|&x| {
                 let func = ast.decls.function(x)?;
                 let param = ast.lists.iter::<DeclId>(func.params).nth(i)?;
                 ast.decls.param(param)?.default_arg
             });
             if let Some(x) = default {
-                default_argument(w, e, owner, i as u64, &params, x, Some(i as u64), out);
+                out.push((i as u64, x));
             }
         }
     } else if let Some(f) = ast.decls.field(d)
         && let Some(x) = f.init
         && crate::decl_class::instantiated_field(w, d)
     {
-        default_argument(w, e, owner, 0, &[], x, None, out);
+        out.push((0, x));
     }
+    out
 }
 
 /// The `default_argument` units of every local function that is no unit
@@ -1057,6 +1161,7 @@ pub(crate) fn unheld(w: &Walk<'_>) -> u64 {
 /// writes for it (`trace.rs` writes them again).
 pub(crate) fn local_parts(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Written>) {
     default_arguments(w, e, owner, out);
+    out.append(&mut w.part_operands);
 }
 
 /// Whether `e` (a first declaration) is a function [`local_default_arguments`]
@@ -1114,6 +1219,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        operands: None,
         relaxed: None,
         alternates: Vec::new(),
     }
@@ -1333,35 +1439,34 @@ mod tests {
             std: "c++26",
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input {
-                ast: p.ast,
-                sm: p.sm,
-                subject_path: &path,
-                inclusions: Some(p.inclusions()),
-            };
-            let options = crate::Options {
-                rules: &rules,
-                read_only: crate::ReadOnly::NO_FILE,
-                existing: &[],
-                existing_local: &[],
-                detail: crate::Detail::All,
-                names: true,
-                rule_use: false,
-            };
-            let o = crate::digest(&input, &options);
-            let names: BTreeMap<Digest, String> = o.names.iter().cloned().collect();
-            let mut out = BTreeMap::new();
-            for g in &o.digests.groups {
-                for u in g.units.iter().flatten() {
-                    let name = names.get(&u.key).cloned().unwrap_or_default();
-                    out.insert(name, (g.class, g.file.clone(), u.key, u.digest));
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                let options = crate::Options {
+                    rules: &rules,
+                    read_only: crate::ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: crate::Detail::All,
+                    names: true,
+                    rule_use: false,
+                };
+                let o = crate::digest(&input, &options);
+                let names: BTreeMap<Digest, String> = o.names.iter().cloned().collect();
+                let mut out = BTreeMap::new();
+                for g in &o.digests.groups {
+                    for u in g.units.iter().flatten() {
+                        let name = names.get(&u.key).cloned().unwrap_or_default();
+                        out.insert(name, (g.class, g.file.clone(), u.key, u.digest));
+                    }
                 }
-            }
-            out
-        })
+                out
+            },
+        )
         .expect("the snippet parses")
     }
 

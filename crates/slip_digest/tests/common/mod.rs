@@ -7,8 +7,10 @@
 //! `side.h`, empty for side A and `#define B 1` for side B) or `a.cpp` and
 //! `b.cpp`; any other file is a header both sides see. The main file's
 //! header lines ([`header`]) choose the standard, the driver arguments
-//! and the target it is parsed under (`slip_kiln::snippet::parse_with`)
-//! and whether errors are allowed. Both sides' main file is parsed under
+//! and the target it is parsed under (`slip_kiln::snippet::parse_with_tables`:
+//! every side is parsed with Kiln's written-reference table recorded, as
+//! every digested parse is, WP-156 fix round 3) and whether errors are
+//! allowed. Both sides' main file is parsed under
 //! the path `main.cpp`, so that their groups have the same subject path.
 
 #![allow(dead_code, reason = "each runner uses a part")]
@@ -408,6 +410,15 @@ enum Tables<'a> {
     Renamed(Vec<slip_model::keys::Rule>, &'a [Rename]),
 }
 
+/// The counter `name` of `output` is there and 0.
+fn zero(output: &Output, side: Side, name: &str) -> Result<(), String> {
+    let c = output.counters.iter().find(|c| c.name == name);
+    if c.is_none_or(|c| c.value != 0) {
+        return Err(format!("side {side:?}: {name} is {c:?}, not 0"));
+    }
+    Ok(())
+}
+
 fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Digested, String> {
     let (list, head) = side_files(&files(dir)?, side)?;
     // `// module:` (WP-048): each file is another file of the snippet.
@@ -437,7 +448,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
     };
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
     let extra = slip_kiln::snippet::Extra { args: &args, target: head.target.as_deref() };
-    let out = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+    let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         // `Parsed` is not `Sync`: the walk's thread gets the AST, the
         // source manager and the paths.
         let paths: Vec<Vec<u8>> =
@@ -522,6 +533,9 @@ fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<
     if unheld.is_none_or(|c| c.value != 0) {
         return Err(format!("side {side:?}: digest.instantiated.unheld is {unheld:?}, not 0"));
     }
+    // WP-156 fix round 3 (L6): every written name of the ledger is
+    // decided by the unit that holds it, in every fixture of every runner.
+    zero(output, side, "digest.operands.names.unclaimed")?;
     // WP-136 (`spec/digest.md` §10, §12): an observer with no error
     // diagnostic must have no invalid declaration without Kiln's
     // `subst_failed` mark.
@@ -555,7 +569,7 @@ pub fn with_side<R: Send>(
     };
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
     let extra = slip_kiln::snippet::Extra { args: &args, target: head.target.as_deref() };
-    let out = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+    let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())

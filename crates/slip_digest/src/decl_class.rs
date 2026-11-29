@@ -209,6 +209,9 @@ pub(crate) fn enum_definition(w: &mut Walk<'_>, s: &mut Stream, def: DeclId) {
     };
     enum_rows(w, s, def, int_type, promotion_type);
     s.flags(FlagWord::new().bit(flags & EnumData::FIXED != 0).bit(flags & EnumData::COMPLETE != 0));
+    // Its fixed underlying type's operands are this unit's operand unit's
+    // (`operands.rs`).
+    crate::operands::underlying(w, def);
 }
 
 /// `EnumeratorData`.
@@ -267,6 +270,8 @@ pub(crate) fn record_definition(w: &mut Walk<'_>, s: &mut Stream, def: DeclId) {
     };
     members(w, s, def);
     bases(w, s, def, tag);
+    // Their operands are this unit's operand unit's (`operands.rs`).
+    crate::operands::bases(w, def);
     definition_bits(s, defn);
     crate::decl_scope::class_definition(w, s, def);
 }
@@ -401,11 +406,17 @@ pub(crate) fn ctor_init(w: &mut Walk<'_>, s: &mut Stream, init: &CtorInit) {
 /// (§5.5): each member in exactly one list, the lists holding exactly the
 /// members that are declared units (`units::unit_class`), so that they
 /// agree with the units and do not depend on which implicit members Kiln
-/// declared. A local class writes them in place (§2.4).
+/// declared, and, of a class made by instantiation, its member templates
+/// (derived units, in `members-other`: WP-156 item 5, B3). A local class
+/// writes them in place (§2.4).
 fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let class = w.entity(d);
     let local = w.is_local(d);
+    // B3: a member template's signature an instantiation substituted
+    // without making it non-dependent is in its key alone; listing the
+    // key here makes a moved binding a change of this unit.
+    let instantiated = !local && crate::templ::made_by_instantiation(w, d);
     let mut seen: HashSet<DeclId> = HashSet::new();
     let (mut fields, mut virtuals, mut others) = (Vec::new(), Vec::new(), Vec::new());
     for m in members_of(w, s, d) {
@@ -421,7 +432,11 @@ fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         let listed = if local {
             local_member(w, e)
         } else {
-            crate::units::unit_class(w, e) == Some(UnitClass::Declared)
+            match crate::units::unit_class(w, e) {
+                Some(UnitClass::Declared) => true,
+                Some(UnitClass::Derived) => instantiated && member_template(w, e),
+                Some(UnitClass::OnDemand) | None => false,
+            }
         };
         if !listed {
             continue;
@@ -486,6 +501,18 @@ fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     for e in &encoded {
         s.raw(e);
     }
+}
+
+/// Whether member `e` of a class made by instantiation is a member
+/// template (B3): a class, function, variable or alias template.
+fn member_template(w: &Walk<'_>, e: DeclId) -> bool {
+    matches!(
+        w.ast.decls.get(e).kind(),
+        DeclKind::ClassTemplate
+            | DeclKind::FunctionTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::TypeAliasTemplate
+    )
 }
 
 /// The lexical members of `d`, bounded by [`MEMBER_LIMIT`].
@@ -624,18 +651,17 @@ mod tests {
             std: "c++20",
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input {
-                ast: p.ast,
-                sm: p.sm,
-                subject_path: &path,
-                inclusions: Some(p.inclusions()),
-            };
-            let mut w = Walk::new(&input, &rules);
-            f(&mut w)
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                let mut w = Walk::new(&input, &rules);
+                f(&mut w)
+            },
+        )
         .expect("the snippet parses")
     }
 
@@ -819,18 +845,17 @@ mod tests {
             std: &std,
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}: {}", dir.display(), p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input {
-                ast: p.ast,
-                sm: p.sm,
-                subject_path: &path,
-                inclusions: Some(p.inclusions()),
-            };
-            let mut w = Walk::new(&input, &rules);
-            f(&mut w)
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}: {}", dir.display(), p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                let mut w = Walk::new(&input, &rules);
+                f(&mut w)
+            },
+        )
         .expect("the pair test parses")
     }
 
@@ -1163,25 +1188,24 @@ mod tests {
             std: "c++20",
         };
         let rules = RuleTable::empty();
-        slip_kiln::snippet::parse(&snippet, |p| {
-            assert!(p.errors > 0, "the second `x` is an error");
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input {
-                ast: p.ast,
-                sm: p.sm,
-                subject_path: &path,
-                inclusions: Some(p.inclusions()),
-            };
-            let mut w = Walk::new(&input, &rules);
-            let ss = named(&w, "S", DeclKind::CXXRecord);
-            assert_eq!(ss.len(), 1);
-            let d = ss[0];
-            assert!(!w.ast.decls.get(d).has(DeclFlags::INVALID), "S itself is valid");
-            assert!(w.ast.members(d).any(|m| w.ast.decls.get(m).has(DeclFlags::INVALID)));
-            let mut s = Stream::new();
-            record_data(&mut w, &mut s, d);
-            assert_eq!(s.cause(), Some(Cause::Error));
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert!(p.errors > 0, "the second `x` is an error");
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path , inclusions: Some(p.inclusions())};
+                let mut w = Walk::new(&input, &rules);
+                let ss = named(&w, "S", DeclKind::CXXRecord);
+                assert_eq!(ss.len(), 1);
+                let d = ss[0];
+                assert!(!w.ast.decls.get(d).has(DeclFlags::INVALID), "S itself is valid");
+                assert!(w.ast.members(d).any(|m| w.ast.decls.get(m).has(DeclFlags::INVALID)));
+                let mut s = Stream::new();
+                record_data(&mut w, &mut s, d);
+                assert_eq!(s.cause(), Some(Cause::Error));
+            },
+        )
         .expect("the snippet parses");
     }
 
