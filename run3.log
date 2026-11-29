@@ -1,0 +1,61 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.46s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_: 48 of 404 directories
+equal: 48 run, 0 skipped, 10 failed
+
+thread 'equal' (31392) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+10 of 48 failed:
+equal/_/zz_b_o2_requal_requires: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_b_o2b_requal_constrained: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_e07_ttp_own_requires: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_e07b_requires_on_ttp_use: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_q3a_pending_pair: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_q3b_in_tmpl_S: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_q3c_constrained_param: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_q3g_concept_requalify: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_q3i_no_default_target: only in A: N::X::<operands>
+only in B: N::S::<operands>
+
+equal/_/zz_c_q3m_concept_in_N_requal: only in A: N::X::<operands>
+only in B: N::S::<operands>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101

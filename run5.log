@@ -1,0 +1,54 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 8.40s
+     Running tests/differ.rs (/build/slip-helper/target-rev-126b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_c_: 24 of 2808 directories
+differ: 24 run, 0 skipped, 5 failed
+
+thread 'differ' (56808) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+5 of 24 failed:
+differ/_/zz_c_k2_self_friend_kind: side B (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:5:16: error: template parameter has a different kind in template redeclaration
+    5 |   template<int U> friend struct X;
+      |                ^
+main.cpp:10:8: note: in instantiation of template class 'X<int>' requested here
+   10 | X<int> x;
+      |        ^
+main.cpp:3:16: note: previous template declaration is here
+    3 | template<class T> struct X {
+      |                ^
+
+
+differ/_/zz_c_k2b_self_friend_kind_qual: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("X"), Added("X::<friend X>"), Removed("X::<friend X>")]
+
+differ/_/zz_c_r4_requires_nttp_differs: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("N::S"), Added("N::S::<friend N::X>"), Removed("N::S::<friend N::X>")]
+
+differ/_/zz_c_u1_using_decl: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("N::S"), Added("N::S::<friend M::X>"), Removed("N::S::<friend N::X>"), Removed("N::X")]
+
+differ/_/zz_c_u2_new_vs_other_ns: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("N::S"), Added("N::S::<friend M::X>"), Removed("N::S::<friend N::X>"), Removed("N::X")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+### status 101

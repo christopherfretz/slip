@@ -1,0 +1,44 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.08s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_c_: 29 of 396 directories
+equal: 29 run, 0 skipped, 3 failed
+
+thread 'equal' (11663) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+3 of 29 failed:
+equal/_/zz_c_r1_requires_nttp_ref: only in A: N::X::<operands>
+only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+only in B: N::S::<operands>
+
+equal/_/zz_c_r2_decltype_nttp: differs: N::X::<operands>
+only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+only in B: N::S::<operands>
+
+equal/_/zz_c_r3_member_requires_nttp: differs: O::S
+only in A: O::S::<friend O::In>
+only in B: O::S::<friend O::In>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101

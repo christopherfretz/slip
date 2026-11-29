@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized] target(s) in 0.96s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_p_fctl18: 1 of 410 directories
+equal: 1 run, 0 skipped, 1 failed
+
+thread 'equal' (34049) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+1 of 1 failed:
+equal/_/zz_p_fctl18: differs: N::S
+only in A: N::S::a
+only in B: N::S::b
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`

@@ -1,0 +1,13 @@
+// std: c++20
+#include "side.h"
+namespace N {
+template<template<template<class> class> class TT> struct X;
+template<class V> struct S {
+#ifdef B
+  template<template<template<class> class> class TT> friend struct N::X;
+#else
+  template<template<template<class> class> class TT> friend struct X;
+#endif
+};
+S<int> s;
+}

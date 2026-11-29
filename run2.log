@@ -1,0 +1,74 @@
+    Finished `test` profile [unoptimized] target(s) in 1.54s
+     Running tests/differ.rs (/build/slip-helper/target-rev-126b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_c_q3: 13 of 2855 directories
+differ: 13 run, 0 skipped, 13 failed
+
+thread 'differ' (72554) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+13 of 13 failed:
+differ/_/zz_c_q3a_pending_pair: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3b_in_tmpl_S: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3c_constrained_param: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3d_unq_C_vs_q_D: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("N::S"), Added("N::S::<friend N::X>"), Removed("N::S::<friend N::X>")]
+
+differ/_/zz_c_q3e_q_C_vs_q_D: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("N::S"), Added("N::S::<friend N::X>"), Removed("N::S::<friend N::X>")]
+
+differ/_/zz_c_q3f_unq_C_vs_unq_D: side B (`kiln -std=c++20 -fsyntax-only`) has 1 error(s):
+main.cpp:9:30: error: requires clause differs in template redeclaration
+    9 |   template<class U> requires D<U> friend class X;
+      |                              ^
+main.cpp:6:28: note: previous template declaration is here
+    6 | template<class U> requires C<U> class X;
+      |                            ^
+
+
+differ/_/zz_c_q3g_concept_requalify: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3h_other_concept_same_def: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: [Changed("N::S"), Added("N::S::<friend N::X>"), Removed("N::S::<friend N::X>")]
+
+differ/_/zz_c_q3i_no_default_target: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3j_sizeof_requires: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3k_member_concept: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3l_both_unq_ctrl: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+
+differ/_/zz_c_q3m_concept_in_N_requal: expected but not seen: [Changed("ZZZ_NONE")]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+### status 101

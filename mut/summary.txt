@@ -1,0 +1,18 @@
+base: ### status 0 for all 
+B2:     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s ### status 101 for all 
+R2: ### status 0 for all 
+R3: ### status 0 for all 
+WA1b:     differ test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.04s ### status 101 for all 
+MF-nested-key-mode:     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s ### status 101 for all 
+MF-relative-depth:     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.68s ### status 101 for all 
+SF1:     own_spelling::tests::friend_form_every_spec_resolved_is_indeterminate test result: FAILED. 364 passed; 1 failed; 4 ignored; 0 measured; 0 filtered out; finished in 87.06s ### status 101 for all 
+SF2:     own_spelling::tests::friend_form_class_requires_is_indeterminate test result: FAILED. 364 passed; 1 failed; 4 ignored; 0 measured; 0 filtered out; finished in 85.84s ### status 101 for all 
+M1-memo-always:     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.70s ### status 101 for all 
+M2-no-outer-flag:     differ test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.14s ### status 101 for all 
+M3-refs-raw: ### status 0 for all 
+M4-profile-raw: ### status 0 for all 
+M5-canon-ttp-raw:     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.96s ### status 101 for all 
+M6-base-zero:     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s ### status 101 for all 
+ALLDONE
+M4b-nttp-profile-raw: test result: FAILED. 364 passed; 1 failed; 4 ignored; 0 measured; 0 filtered out; finished in 73.96s     differ test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.55s     equal test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s ### status 101 for all 
+ALLDONE
