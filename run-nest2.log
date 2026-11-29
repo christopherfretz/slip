@@ -1,0 +1,13 @@
+staticassert 600 rc 0: NEST staticassert depth 600: cause Some(Unaccounted("tree/nesting-limit")) tree depth 5121 nodes 8194 (0.41s) 
+staticassert 3000 rc 0: NEST staticassert depth 3000: cause Some(Unaccounted("tree/nesting-limit")) tree depth 5121 nodes 8194 (1.14s) 
+tryhandler 600 rc 0: NEST tryhandler depth 600: cause Some(Unaccounted("tree/nesting-limit")) tree depth 2048 nodes 2562 (0.08s) 
+tryhandler 3000 rc 0: NEST tryhandler depth 3000: cause Some(Unaccounted("tree/nesting-limit")) tree depth 2048 nodes 2562 (0.11s) 
+lambdaparam 600 rc 0: NEST lambdaparam depth 600: cause None tree depth 5403 nodes 9005 (0.63s) 
+lambdaparam 3000 rc 0: NEST lambdaparam depth 3000: cause None tree depth 27003 nodes 45005 (4.83s) 
+requiresC 600 rc 0: NEST requiresC depth 600: cause None tree depth 601 nodes 603 (0.02s) 
+requiresC 3000 rc 0: NEST requiresC depth 3000: cause None tree depth 3001 nodes 3003 (0.10s) 
+rangedesig 600 rc 0: NEST rangedesig depth 600: parse failed: parse errors: | main.cpp:1:7813: warning: array designators are a C99 extension [-Wc99-designator] | main.cpp:1:7800: warning: array designators are a C99 extension [-Wc99-designator] 
+rangedesig 3000 rc 0: NEST rangedesig depth 3000: parse failed: parse errors: | main.cpp:1:39013: warning: array designators are a C99 extension [-Wc99-designator] | main.cpp:1:39000: warning: array designators are a C99 extension [-Wc99-designator] 
+rangeforinit 600 rc 0: NEST rangeforinit depth 600: cause None tree depth 7204 nodes 26403 (1.98s) 
+rangeforinit 3000 rc 0: NEST rangeforinit depth 3000: cause None tree depth 36004 nodes 132003 (54.55s) 
+DONE

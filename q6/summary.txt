@@ -1,0 +1,7 @@
+--lib rc=0 55s test result: ok. 382 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 37.12s 
+--test tree_spine rc=0 120s test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.61s 
+--test tree_spine_corpus rc=0 45s test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.45s 
+--test map rc=0 60s test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.96s 
+--test differ rc=0 11s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.83s 
+--test equal rc=0 6s test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s 
+DONE

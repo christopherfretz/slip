@@ -1,0 +1,73 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.13s
+     Running tests/tree_spine.rs (/build/slip-helper/target-rev-185/debug/deps/tree_spine-ce819eb1af8fbebb)
+
+running 65 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left ... ok
+test fr2_mf2_child_count_bombs_refused_at_the_head ... ok
+test fr2_mf1_root_children_pruned_bounds_forgery_rejected ... ok
+test fr2_mf1_arg_list_pruned_bounds_forgery_rejected ... ok
+test fr2_o3_sf_d_indeterminate_refused_without_places_and_in_locate ... ok
+test fr2_sf_c_trees_without_decl_extents_are_refused ... ok
+test holed_digest_container_shallow_kept ... ok
+test holed_digest_expression_hole_type ... ok
+test holed_digest_hole_count_irrelevant ... ok
+test indeterminate_tree_refused_by_all_apis ... ok
+test node_digest_local_by_place ... ok
+test node_digest_shape_and_names ... ok
+test r10_rule_a_implicit_node_never_returned_as_hole ... ok
+test r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected ... ok
+test r9_expr_hole_distinguishes_value_category ... ok
+test sf3_spine_places_bound_by_key_and_ignored_by_verify ... ok
+test sf4_l2r_absorbed_through_transparent_paren_chain ... ok
+test fr2_mf3_builder_nesting_is_bounded ... ok
+test fr2_mf1_pruned_metadata_sweep_rejected ... ok
+test site_claim_names_larger_node_gets_smaller_hole ... ok
+test site_equal_extent_outermost_written_node ... ok
+test site_implicit_node_is_never_a_hole ... ok
+test site_insertion_at_first_byte_is_a_gap ... ok
+test site_insertion_at_last_byte_is_a_gap ... ok
+test site_one_macro_extent_outermost_written_node ... ok
+test site_range_spelling_two_nodes_unaligned ... ok
+test site_smallest_covering_node ... ok
+test sl2_copy_source_run_forgery_rejected ... ok
+test sl2_pruned_siblings_malleable_forgery_rejected ... ok
+test sf6_fallback_rule_is_exact ... ok
+test spine_altered_rejected ... ok
+test spine_content_addressed_equal_claims_one_spine ... ok
+test spine_extent_altered_rejected ... ok
+test spine_copy_source_altered_rejected ... ok
+test spine_hashed_by_position_shared_node ... ok
+test fr2_mf3_deep_spine_node_clone_eq_debug_on_2_mib ... ok
+test spine_of_another_entity_rejected ... ok
+test fr2_mf3_long_hole_path_on_2_mib ... ok
+test spine_reaches_copy_sources_inside_site ... ok
+test spine_per_specialisation_content_addressed ... ok
+test spine_root_equals_stored_tree_digest ... ok
+test spine_stops_above_the_edit_rejected ... ok
+test spine_size_bound ... ok
+test wa1_adversarial_variants_rejected ... ok
+test wa2_lambda_bodies_and_captures_in_tree_digest ... ok
+test wa3_concept_constraint_in_tree_digest ... ok
+test wa4_local_class_names_in_predefined_and_source_loc ... ok
+test wa5_block_scope_param_attr_and_default ... ok
+test wa6_param_list_and_variants_never_swallow_body ... ok
+test wa6_rewritten_operator_k1_k8_never_enlarges_hole ... ok
+test wa6_vardecl_k10_full_extent_and_fallback_unaligned ... ok
+test spine_subset_equals_direct ... ok
+test fr2_o4_decode_depth_bound_is_exact ... ok
+test spine_larger_than_tree_stores_tree ... ok
+test spine_fan_out_bounded ... ok
+test sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements ... ok
+test fr2_mf3_deep_honest_full_tree_on_8_mib ... ok
+test wa7_deep_400k_spine_normal_thread_no_overflow ... ok
+test fr2_mf3_fifty_thousand_term_chain_through_spine_on_8_mib ... ok
+
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.61s
+

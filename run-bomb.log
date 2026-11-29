@@ -1,0 +1,14 @@
+places 400000 rc 0: BOMB places n 400000: input 1583529 B, result Ok(false), 0.036s, VmHWM 7836 -> 11508 kB, delta 3672 kB, ratio 2.37 x input 
+types 30000 rc 0: BOMB types n 30000: input 960041 B, result Ok(false), 0.002s, VmHWM 6632 -> 8260 kB, delta 1628 kB, ratio 1.74 x input 
+pruned_leafnodes 25000 rc 0: BOMB pruned_leafnodes n 25000: input 925040 B, result Ok(false), 0.024s, VmHWM 6492 -> 17844 kB, delta 11352 kB, ratio 12.57 x input 
+pruned_blocks 14000 rc 0: BOMB pruned_blocks n 14000: input 966039 B, result Ok(false), 0.009s, VmHWM 6560 -> 11704 kB, delta 5144 kB, ratio 5.45 x input 
+full_wide 28000 rc 0: BOMB full_wide n 28000: input 980041 B, result Ok(true), 1.039s, VmHWM 6600 -> 18768 kB, delta 12168 kB, ratio 12.71 x input 
+full_binary 28000 rc 0: BOMB full_binary n 28000: input 980004 B, result Ok(true), 0.776s, VmHWM 6604 -> 13060 kB, delta 6456 kB, ratio 6.75 x input 
+full_bomb_nested 1 rc 0: BOMB full_bomb_nested n 1: input 41 B, result Err(Malformed("child count exceeds the bytes left")), 0.000s, VmHWM 4600 -> 6012 kB, delta 1412 kB, ratio 35265.56 x input 
+full_bomb_nested 4 rc 0: BOMB full_bomb_nested n 4: input 152 B, result Err(Malformed("child count exceeds the bytes left")), 0.000s, VmHWM 4612 -> 6024 kB, delta 1412 kB, ratio 9512.42 x input 
+full_bomb_nested 1000 rc 0: BOMB full_bomb_nested n 1000: input 37004 B, result Err(Malformed("child count exceeds the bytes left")), 0.000s, VmHWM 4688 -> 6100 kB, delta 1412 kB, ratio 39.07 x input 
+pruned_leafnodes 600000 rc 0: BOMB pruned_leafnodes n 600000: input 22200040 B, result Ok(false), 0.585s, VmHWM 48044 -> 302020 kB, delta 253976 kB, ratio 11.71 x input 
+full_wide 1999999 rc 0: BOMB full_wide n 1999999: input 70000006 B, result Ok(true), 73.004s, VmHWM 141404 -> 861452 kB, delta 720048 kB, ratio 10.53 x input 
+full_binary 1999999 rc 0: BOMB full_binary n 1999999: input 69999969 B, result Ok(true), 55.295s, VmHWM 142688 -> 518896 kB, delta 376208 kB, ratio 5.50 x input 
+places 2000000 rc 0: BOMB places n 2000000: input 7983529 B, result Ok(false), 0.171s, VmHWM 20736 -> 37012 kB, delta 16276 kB, ratio 2.09 x input 
+DONE

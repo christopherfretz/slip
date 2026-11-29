@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized] target(s) in 1.91s
+     Running tests/zz_review185c.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185c-2834daf7eaa597d8)
+
+running 3 tests
+PLACES: results changed 0; keys equal for different places 0
+test zz_c_places_forgery ... ok
+LEAF-RULE: ok 960 bad 0 of 960 candidates
+test zz_c_leaf_rule_every_depth ... ok
+MULTI: trees 29377 single 184988 single_bad 0 sets 115732 too_shallow 0 other 0
+test zz_c_honest_multi_place_spines ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 52.57s
+

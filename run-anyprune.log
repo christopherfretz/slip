@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized] target(s) in 1.33s
+     Running tests/zz_review185c.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185c-2834daf7eaa597d8)
+
+running 1 test
+test zz_c_any_pruning_agrees_with_tree has been running for over 60 seconds
+ANY-PRUNING: trees 29377 comparisons 1395340 ok_same 592676 spine_err_tree_ok 179896 wrong 0 (300.3s)
+ZERO-LEN extents 0; zero-len list children with bounds.lo < extent.lo 0
+test zz_c_any_pruning_agrees_with_tree ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 300.34s
+
+EXIT 0

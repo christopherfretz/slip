@@ -1,0 +1,29 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running tests/map.rs (/build/slip-helper/target-rev-185/debug/deps/map-4008692e3ac38551)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_cause_word ... ok
+test s8_5_cause_counters ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test s8_5_subject_maps_a_root ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test s8_5_too_little_stack_is_err ... ok
+test s8_5_cause_word_on_every_cause_text ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.96s
+

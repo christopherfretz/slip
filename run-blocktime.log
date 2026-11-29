@@ -1,0 +1,15 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 6.37s
+     Running tests/zz_review185c.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185c-2834daf7eaa597d8)
+
+running 1 test
+FLAT 10000: 0.22s causes []
+BF block 10000: parse 0.27s ctx 0.00s entities 0.00s tree 3.47s cause None
+FLAT 20000: 0.45s causes []
+BF block 20000: parse 0.56s ctx 0.00s entities 0.00s tree 10.33s cause None
+FLAT 40000: 0.99s causes []
+BF block 40000: parse 1.18s ctx 0.00s entities 0.00s tree 33.96s cause None
+test zz_c_blockfn_timing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 49.84s
+

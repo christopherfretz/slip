@@ -1,0 +1,12 @@
+FLAT 10000: 0.05s causes []
+BF initarr 10000: parse 0.07s ctx 0.00s entities 0.00s tree 0.64s cause None
+FLAT 20000: 0.09s causes []
+BF initarr 20000: parse 0.12s ctx 0.00s entities 0.00s tree 1.63s cause None
+FLAT 10000: 0.18s causes []
+BF manyexprs 10000: parse 0.21s ctx 0.00s entities 0.00s tree 2.59s cause None
+FLAT 20000: 0.35s causes []
+BF manyexprs 20000: parse 0.40s ctx 0.00s entities 0.00s tree 7.80s cause None
+FLAT 10000: 0.19s causes []
+BF manylocals 10000: parse 0.31s ctx 0.00s entities 0.00s tree 1.75s cause None
+FLAT 20000: 0.42s causes []
+BF manylocals 20000: parse 0.81s ctx 0.00s entities 0.00s tree 4.73s cause None

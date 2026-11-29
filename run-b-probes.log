@@ -1,0 +1,233 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 6.77s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-0e7049d303a2e9f9)
+
+running 27 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test zz_b_chain_step ... ok
+[[nodiscard]] int f(int x) { int y = x; g(y); return y; }: base 12 vs 30; t equal false; a equal false
+[00] noexcept(expr): f (Function) flat_eq true t_eq true holed_eq true def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+template <class T> int f(T x) { T y = x; g(y); return y; }: base 12 vs 35; t equal false; a equal false
+static inline int f(int x) { for (int e = 0; e < x; ++e) g(e); return x; }: base 12 vs 30; t equal false; a equal false
+[01] explicit(expr): ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+struct S { int m; explicit S(int v) : m(v) { int w = v; g(w); } };: base 12 vs 19; t equal true; a equal false
+test zz_b_decl_extents_stability ... ok
+[02] explicit(expr) value: ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+cause unsupported TypeView/VariableArray: locate Err(Indeterminate(Unsupported("TypeView/VariableArray"))) holed Err(Indeterminate(Unsupported("TypeView/VariableArray"))) at_places Err(Indeterminate(Unsupported("TypeView/VariableArray"))) spine Err(Indeterminate(Unsupported("TypeView/VariableArray"))) copy Err(Indeterminate(Unsupported("TypeView/VariableArray"))) | FullTree check Err(Indeterminate(Unaccounted("tree/indeterminate"))) holed_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) copy_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) locate_in_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) | flag stripped: check Err(AuthRootMismatch)
+[03] noexcept(expr) value: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+cause undeclared_local: locate Err(Indeterminate(UndeclaredLocal)) holed Err(Indeterminate(UndeclaredLocal)) at_places Err(Indeterminate(UndeclaredLocal)) spine Err(Indeterminate(UndeclaredLocal)) copy Err(Indeterminate(UndeclaredLocal)) | FullTree check Err(Indeterminate(Unaccounted("tree/indeterminate"))) holed_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) copy_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) locate_in_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) | flag stripped: check Err(AuthRootMismatch)
+[04] noexcept(expr) dependent: f (FunctionTemplate) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+cause unsupported kiln/pattern-mem-initializers: locate Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) holed Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) at_places Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) spine Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) copy Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) | FullTree check Err(Indeterminate(Unaccounted("tree/indeterminate"))) holed_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) copy_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) locate_in_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) | flag stripped: check Err(AuthRootMismatch)
+[05] explicit(expr) dependent: ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause Some("unsupported kiln/pattern-mem-initializers")/Some("unsupported kiln/pattern-mem-initializers") holed Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers")))/Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) -> ok
+no cause: int f() { g(1); return ({ 1; }); }
+test zz_b_indeterminate_paths ... ok
+SF1 path [] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[06] local class DMI: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[07] structured binding by ref: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[08] structured binding names: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[09] static_assert message: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[10] static_assert message (local class): f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1, 0] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[11] asm label (block-scope extern): f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1, 0] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[12] asm label (block-scope function): f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1, 0, 0] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[13] asm goto labels: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1, 0, 0] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[14] asm operand: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1, 0, 0] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0, 0] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+[15] [[assume]]: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF1 path [1, 0, 0] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+test zz_b_sf1_fulltree_caches ... ok
+include entity: cause None, root any_unknown true
+  stmt 0: ext Some((17, 22)) bounds Some((17, 22)) written true any_unknown false
+  stmt 1: ext None bounds None written true any_unknown true
+  stmt 2: ext None bounds None written true any_unknown true
+  stmt 3: ext Some((45, 50)) bounds Some((45, 50)) written true any_unknown false
+  stmt 4: ext Some((53, 62)) bounds Some((53, 62)) written true any_unknown false
+  range ByteRange { offset: 23, len: 19 } `#include "body.inc"`: tree Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); spine Ok(Ok(()))
+[16] coroutine promise type: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+  range ByteRange { offset: 23, len: 0 } ``: tree Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); spine Ok(Ok(()))
+[17] nested lambda in default argument: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+  range ByteRange { offset: 42, len: 0 } ``: tree Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); spine Ok(Ok(()))
+[18] lambda in block-scope fn default arg: f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause Some("undeclared_local")/Some("undeclared_local") holed Err(Indeterminate(UndeclaredLocal))/Err(Indeterminate(UndeclaredLocal)) -> ok
+  range ByteRange { offset: 45, len: 4 } `g(2)`: tree Ok(Node { path: NodePath([1, 3, 0]) }); spine Ok(Ok(()))
+[19] requires nested requirement (fn): f (FunctionTemplate) key only on side A
+  range ByteRange { offset: 19, len: 1 } `1`: tree Ok(Node { path: NodePath([1, 0, 0, 1, 0]) }); spine Ok(Ok(()))
+[20] requires nested requirement (concept): C (Concept) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Err(OutOfBounds)/Err(OutOfBounds) -> ok
+  spine for `1`: pruned blocks with any_unknown 2
+    locate_in_spine(spine for `1`, ByteRange { offset: 23, len: 19 }) = Err(SpineTooShallow); holed_from_spine Err(SpineTooShallow)
+    locate_in_spine(spine for `1`, ByteRange { offset: 23, len: 0 }) = Err(SpineTooShallow); holed_from_spine Err(SpineTooShallow)
+[21] requires simple requirement (concept): C (Concept) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Err(OutOfBounds)/Err(OutOfBounds) -> ok
+    locate_in_spine(spine for `1`, ByteRange { offset: 42, len: 0 }) = Err(SpineTooShallow); holed_from_spine Err(SpineTooShallow)
+    locate_in_spine(spine for `1`, ByteRange { offset: 26, len: 2 }) = Err(SpineTooShallow); holed_from_spine Err(SpineTooShallow)
+[22] test zz_b_sf2_any_unknown ... okrequires compound requirement noexcept: 
+C (Concept) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Err(OutOfBounds)/Err(OutOfBounds) -> ok
+[23] decltype(auto) return: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[24] decltype(auto) local: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[25] decltype((x)) vs decltype(x): f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF3 places []: check Ok(()); key changes true
+[26] lambda template param default: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[27] lambda template requires: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[28] lambda template param kind: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF3 places [ByteRange { offset: 0, len: 1 }]: check Ok(()); key changes true
+[29] capture init: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[30] capture init by ref: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[31] capture default: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF3 places [ByteRange { offset: 25, len: 4 }]: check Ok(()); key changes true
+[32] local class method body: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[33] local class method default arg: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[34] local enum value: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF3 places [ByteRange { offset: 0, len: 0 }, ByteRange { offset: 9999, len: 3 }]: check Ok(()); key changes true
+SF3: 0 differing locate/holed/copy results over 64 ranges x 4 place sets
+[35test zz_b_sf3_places_flip ... ok] 
+local using alias: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((x))) site `x` vs g(((42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+[36] lambda default param: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((short)(x))) site `x` vs g(((short)(42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+[37] lambda trailing return: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g((short)((x))) site `x` vs g((short)((42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+SF4 g(static_cast<int>((x))) site `x` vs g(static_cast<int>((42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+[38] lambda noexcept: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g((+(x))) site `x` vs g((+(42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+[39] lambda mutable: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((x))) site `(x)` vs g(((42))) site `(42)`: holed equal true (Ok(())/Ok(())); spine agrees true
+[40] lambda attribute: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((x))) site `((x))` vs g(((42))) site `((42))`: holed equal true (Ok(())/Ok(())); spine agrees true
+[41] alignas local: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((r))) site `r` vs g(((42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+[42] local class base: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((v))) site `v` vs g(((42))) site `42`: holed equal true (Ok(())/Ok(())); spine agrees true
+[43] block-scope fn noexcept: f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((x))) site `x` vs g(((y))) site `y`: holed equal true (Ok(())/Ok(())); spine agrees true
+[44] block-scope fn return type: f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+SF4 g(((x))) site `x` vs g(((l))) site `l`: holed equal false (Ok(())/Ok(())); spine agrees true
+test zz_b_sf4_paren_casts ... ok
+[45] goto target: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[46] static local init: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[47] thread_local: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[48] local class member type: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[49] local class bitfield width: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[50] local class access: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[51] local class final: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[52] local class virtual: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[53] local class implicit ctor (DMI vs none): f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[54] generic lambda auto param: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[55] new placement: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[56] if constexpr discarded: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[57] consteval if: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[58] unused label name: f (Function) flat_eq true t_eq true holed_eq true def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[59] case range: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[60] try catch type: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[61] function-try ctor: ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[62] vla bound: f (Function) flat_eq true t_eq true holed_eq false def_t_eq true cause Some("unsupported TypeView/VariableArray")/Some("unsupported TypeView/VariableArray") holed Err(Indeterminate(Unsupported("TypeView/VariableArray")))/Err(Indeterminate(Unsupported("TypeView/VariableArray"))) -> ok
+[63] function-try free fn: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[64] typeid: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+attribution pair misses: []
+test zz_b_attribution_pairs ... ok
+  S site `2`: FullTree, skipped
+  S site `g(3)`: FullTree, skipped
+  S site `a + b`: FullTree, skipped
+WA1 sweep: 1163 mutations; accepted by check: {}
+accepted mutations that change locate/holed (0):
+test zz_b_wa1_field_sweep ... ok
+  no places: depth 0 node with whole-children Pruned count 2 bounds Some((6, 19)) unk false
+no places: forged 1 blocks -> check Err(AuthRootMismatch)
+    holed_from_spine(forged, `12`) == holed(other entity, root hole): false
+    `12`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+    `g(12)`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+    `g`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+    `{ g(12); }`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+  whole body: depth 1 node with whole-children Pruned count 1 bounds Some((11, 17)) unk false
+whole body: forged 1 blocks -> check Err(AuthRootMismatch)
+    holed_from_spine(forged, `12`) == holed(other entity, root hole): false
+    `12`: honest Err(SpineTooShallow) forged Ok(ListRun { path: NodePath([1]), start: 1, end: 1 })
+    `g(12)`: honest Err(SpineTooShallow) forged Ok(ListRun { path: NodePath([1]), start: 1, end: 1 })
+    `g`: honest Err(SpineTooShallow) forged Ok(ListRun { path: NodePath([1]), start: 1, end: 1 })
+    `{ g(12); }`: honest Ok(Node { path: NodePath([1]) }) forged Ok(Node { path: NodePath([1]) })
+test zz_b_wa1_root_and_single_child_forgery ... ok
+honest spine for `g(12)`, site `12`: Err(SpineTooShallow)
+  call children: one Pruned block, count 2, bounds Some((11, 16))
+forged (bounds None): check Err(AuthRootMismatch); locate(`12`) Ok(Node { path: NodePath([1, 0, 0]) }); honest tree locate Ok(Node { path: NodePath([1, 0, 0, 1, 0]) })
+  holed_from_spine(forged, `12`) == holed_at_places(tree, `g(12)`): false
+  arg list children: one Pruned block, count 1, bounds (14, 16)
+variadic: honest direct == post false; honest via spine Err(SpineTooShallow) == post false; forged check Err(AuthRootMismatch), locate Err(SpineTooShallow), holed == post false
+test zz_b_wa1_whole_merkle_bounds_forgery ... ok
+plain tables=true: 195 ranges: node 123 run 67 unaligned 2 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+plain tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+chain 5000: Kiln written_extent over 19999 exprs (19999 some) 155.631459ms; entity_tree 670.533834ms; full tree 617828 B; [innermost: pruned 577837 B, rule ok true, spine 159.403625ms, decode+holed Ok(true) in 248.842ms] [middle: pruned 290652 B, rule ok true, spine 77.188333ms, decode+holed Ok(true) in 125.145959ms] [outermost: pruned 435 B, rule ok true, spine 764.292µs, decode+holed Ok(true) in 258.584µs]
+ctor tables=true: 5 ranges: node 2 run 0 unaligned 0 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+ctor tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+macros tables=true: 83 ranges: node 40 run 32 unaligned 8 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+macros tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+include tables=true: 53 ranges: node 26 run 24 unaligned 0 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+include tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+lambda tables=true: 126 ranges: node 79 run 35 unaligned 9 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+lambda tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+template tables=true: 56 ranges: node 32 run 19 unaligned 2 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+template tables=true: 15 ranges: node 7 run 5 unaligned 0 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+template tables=true: 49 ranges: node 30 run 16 unaligned 0 oob 3 other 0; LARGER 0; spine disagreements 0 (too shallow 0)
+template tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+template tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+template tables=false: cause Some(Unaccounted("tree/no-decl-extents"))
+test zz_b_wa6_boundary_sweep ... ok
+FullTree child-count bomb k=1: 41 input bytes -> Err(Malformed("child count exceeds the bytes left")) in 9µs; RSS before 25104 kB, HWM 39324 -> 39324 kB
+FullTree child-count bomb k=2: 78 input bytes -> Err(Malformed("child count exceeds the bytes left")) in 7µs; RSS before 25108 kB, HWM 39324 -> 39324 kB
+FullTree child-count bomb k=4: 152 input bytes -> Err(Malformed("child count exceeds the bytes left")) in 8.917µs; RSS before 25108 kB, HWM 39324 -> 39324 kB
+test zz_b_wa7_child_count_bomb ... ok
+chain 10000: Kiln written_extent over 39999 exprs (39999 some) 601.542833ms; entity_tree 1.718438834s; full tree 1247828 B; [innermost: pruned 1167837 B, rule ok true, spine 322.124334ms, decode+holed Ok(true) in 520.096416ms] [middle: pruned 590435 B, rule ok true, spine 155.957709ms, decode+holed Ok(true) in 259.441708ms] [outermost: pruned 435 B, rule ok true, spine 1.390792ms, decode+holed Ok(true) in 258.458µs]
+20k chain FullTree holed_from_spine on 2 MiB: Ok(true)
+20k chain FullTree holed_from_spine on 8 MiB: Ok(true)
+test zz_b_wa7_deep_hole_trie_drop_small_stack ... ok
+deep FullTree 10000 levels, stack 2 MiB: Ok((true, 240.839667ms))
+deep FullTree 10000 levels, stack 8 MiB: Ok((true, 238.08875ms))
+chain 20000: Kiln written_extent over 79999 exprs (79999 some) 2.334140376s; entity_tree 4.893779669s; full tree 2507828 B; [innermost: pruned 2347837 B, rule ok true, spine 642.265376ms, decode+holed Ok(true) in 1.045321709s] [middle: pruned 1180435 B, rule ok true, spine 312.149292ms, decode+holed Ok(true) in 524.343626ms] [outermost: pruned 435 B, rule ok true, spine 2.830834ms, decode+holed Ok(true) in 282.209µs]
+deep FullTree 30000 levels, stack 2 MiB: Ok((true, 723.245833ms))
+deep FullTree 30000 levels, stack 8 MiB: Ok((true, 714.945417ms))
+deep FullTree 65000 levels, stack 2 MiB: Ok((true, 1.558793126s))
+deep FullTree 65000 levels, stack 8 MiB: Ok((true, 1.563136209s))
+test zz_b_wa7_deep_honest_fulltree_on_small_stacks ... ok
+test zz_b_wa7_deep_step ... ok
+test zz_b_sf6_sf7_chains has been running for over 60 seconds
+chain 50000: Kiln written_extent over 199999 exprs (199999 some) 14.986240715s; entity_tree 22.967238761s; full tree 6287828 B; [innermost: full 6287830 B, rule ok true, spine 1.543316418s, decode+holed Ok(true) in 8.271624421s] [middle: full 6287832 B, rule ok true, spine 795.171375ms, decode+holed Ok(true) in 8.029106962s] [outermost: pruned 435 B, rule ok true, spine 6.746291ms, decode+holed Ok(true) in 303.25µs]
+test zz_b_sf6_sf7_chains ... ok
+test zz_b_wa7_long_sibling_list has been running for over 60 seconds
+list 250000: decode 10.690503337s
+list 500000: decode 21.350141552s
+test zz_b_wa7_sibling_list_scaling ... ok
+10M-level spine: 360000003 bytes made in 493.455125ms; decode Err(Malformed("spine exceeds max depth")) in 7.96ms; HWM 1257844 -> 1257844 kB
+32000-level spine: decode Ok(()) in 12.777958ms; check Ok(Err(TreeRootMismatch)); locate Ok(Err(OutOfBounds)) in 686.370417ms
+32768-level spine: decode Ok(()) in 12.386458ms; check Ok(Err(TreeRootMismatch)); locate Ok(Err(OutOfBounds)) in 686.012459ms
+32769-level spine: decode Ok(()) in 12.353792ms; check Ok(Err(TreeRootMismatch)); locate Ok(Err(OutOfBounds)) in 688.403917ms
+test zz_b_wa7_ten_million_levels ... ok
+10k block, 100 places: spine 95793 B full=false built 295.002708ms; holed_from_spine 29.783542ms ok=true ; direct 90.071959ms
+10k block, 1000 places: spine 605999 B full=false built 539.942417ms; holed_from_spine 247.333667ms ok=true ; direct 322.719917ms
+10k block, 5000 places: spine 1769509 B full=false built 1.657246126s; holed_from_spine 1.056952584s ok=true ; direct 1.340898626s
+holed with 200k node holes (dup) over 10k statements: Ok(()) in 685.933125ms
+holed with nested node holes + gap runs at every statement: Ok(()) in 44.96475ms
+holed with 200k overlapping runs: Ok(()) in 27.299959ms
+test zz_b_wa7_wide_trie_and_deep_pruned ... ok
+FullTree list of 1999999: 79983489 bytes, decode 85.546067164s, check Ok(()) 86.06874354s, holed Err(Unaligned) 86.185936872s; HWM 162580 -> 1256836 kB
+test zz_b_wa7_long_sibling_list ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 281.72s
+
+rc 0
