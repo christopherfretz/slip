@@ -2295,7 +2295,8 @@ impl UnitLocator {
         let Some((rows, off)) = self.locate_rows(w, loc) else { return Vec::new() };
         let Some(LocateHit::Unit(_, best)) = pick_tightest(rows, off) else { return Vec::new() };
         let covering = || rows.iter().filter(|&&(lo, hi, _)| lo <= off && off <= hi);
-        let width = covering().map(|&(lo, hi, _)| (hi.saturating_sub(lo), off.saturating_sub(lo))).min();
+        let width =
+            covering().map(|&(lo, hi, _)| (hi.saturating_sub(lo), off.saturating_sub(lo))).min();
         let mut v: Vec<usize> = covering()
             .filter(|&&(lo, hi, _)| Some((hi.saturating_sub(lo), off.saturating_sub(lo))) == width)
             .filter_map(|&(_, _, t)| match t {
@@ -2319,8 +2320,8 @@ impl UnitLocator {
 fn extent_spans(
     ext: &slip_kiln::kiln::ast::decl_extents::DeclExtent,
 ) -> impl Iterator<Item = Span> {
-    let own = (ext.own.lo.is_valid() && ext.own.hi.is_valid() && ext.own != ext.full)
-        .then_some(ext.own);
+    let own =
+        (ext.own.lo.is_valid() && ext.own.hi.is_valid() && ext.own != ext.full).then_some(ext.own);
     std::iter::once(ext.full).chain(own)
 }
 
@@ -2380,10 +2381,7 @@ fn inclusion_pos(sm: &slip_kiln::kiln::source::SourceManager, loc: Loc) -> Optio
 /// ([`inclusion_pos`]) and the position in it (`loc`'s own offset, then the
 /// offset of the `#include` that entered the inclusion below). `None` when
 /// a position is unknown or the chain is deeper than the bound.
-fn include_chain(
-    sm: &slip_kiln::kiln::source::SourceManager,
-    loc: Loc,
-) -> Option<Vec<(u32, u32)>> {
+fn include_chain(sm: &slip_kiln::kiln::source::SourceManager, loc: Loc) -> Option<Vec<(u32, u32)>> {
     let mut chain = Vec::new();
     let mut cur = loc;
     for _ in 0..64 {
@@ -2431,9 +2429,10 @@ fn record_locator_span(
     let (Some(lo_chain), Some(hi_chain)) = (include_chain(sm, lo), include_chain(sm, hi)) else {
         return false;
     };
-    let common = lo_chain.iter().enumerate().find_map(|(i, &(base, _))| {
-        hi_chain.iter().position(|&(b, _)| b == base).map(|j| (i, j))
-    });
+    let common = lo_chain
+        .iter()
+        .enumerate()
+        .find_map(|(i, &(base, _))| hi_chain.iter().position(|&(b, _)| b == base).map(|j| (i, j)));
     let Some((i, j)) = common else { return false };
     if lo_chain[i].1 > hi_chain[j].1 {
         return false;
@@ -2457,7 +2456,6 @@ fn function_body_locs(ast: &Ast, d: DeclId) -> Option<(Loc, Loc)> {
     }
     Some((ast.stmts.get(body).loc(), ast.stmts.rbrace(body)))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -4748,9 +4746,9 @@ MultiOwn<> mo;
                     continue;
                 }
                 v.push(
-                    locator
-                        .unit_at(w, n.loc())
-                        .map(|(_, i)| names.get(&written[i].key).copied().unwrap_or("?").to_owned()),
+                    locator.unit_at(w, n.loc()).map(|(_, i)| {
+                        names.get(&written[i].key).copied().unwrap_or("?").to_owned()
+                    }),
                 );
             }
         });
@@ -4777,8 +4775,12 @@ MultiOwn<> mo;
     fn fr3_mf3_pieces_below_the_common_inclusion() {
         let req = "requires (sizeof(f(T())) == 1)";
         let main = "int f(int);\n#include \"x.inc\"\nstruct S;\n};\n}\n";
-        let default_arg = format!("namespace ns {{\ntemplate <bool V = true> struct O {{\ntemplate <class T> {req}\n");
-        let alignas = format!("namespace ns {{\nstruct alignas(true ? 8 : 4) O {{\ntemplate <class T> {req}\n");
+        let default_arg = format!(
+            "namespace ns {{\ntemplate <bool V = true> struct O {{\ntemplate <class T> {req}\n"
+        );
+        let alignas = format!(
+            "namespace ns {{\nstruct alignas(true ? 8 : 4) O {{\ntemplate <class T> {req}\n"
+        );
         for (what, inc) in [("default argument", &default_arg), ("alignas", &alignas)] {
             parse_files_and_tables(&[("main.cpp", main), ("x.inc", inc)], |input| {
                 let lookups = located_lookups(input);
@@ -4808,7 +4810,10 @@ MultiOwn<> mo;
         let shared = "int f(int);\ndecltype(f(7)) a = 1, b = 2;\n";
         parse_and_tables(shared, |input| {
             let ints = located_kind(input, ExprKind::IntegerLiteral);
-            assert_eq!(ints, vec![Some("a".to_owned()), Some("a".to_owned()), Some("b".to_owned())]);
+            assert_eq!(
+                ints,
+                vec![Some("a".to_owned()), Some("a".to_owned()), Some("b".to_owned())]
+            );
             let rules = RuleTable::empty();
             crate::walk::run_with_reach(input, &opts(&rules, false), |w, written, output| {
                 let names: HashMap<Digest, &str> =
@@ -4860,14 +4865,17 @@ int u = sizeof(C<int>().g()) + sizeof(C<int>().h());\n";
         let post = "#ifndef B\nchar f(long);\n#endif\n\
 namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n}\n";
         let req = "requires (sizeof(f(T())) == 1)";
-        let two = format!("{pre}namespace ns {{\n#include \"head.inc\"\n{req} struct S;\n}}\n{post}");
+        let two =
+            format!("{pre}namespace ns {{\n#include \"head.inc\"\n{req} struct S;\n}}\n{post}");
         let nested = format!("{pre}namespace ns {{\n#include \"a.inc\"\nstruct S;\n}}\n{post}");
-        let siblings = format!("{pre}namespace ns {{\n#include \"a.inc\"\n#include \"c.inc\"\n}}\n{post}");
+        let siblings =
+            format!("{pre}namespace ns {{\n#include \"a.inc\"\n#include \"c.inc\"\n}}\n{post}");
         let macro_head = format!(
             "{pre}#define HEAD template <class T> {req}\nnamespace ns {{\n#include \"m.inc\"\nstruct S;\n}}\n{post}"
         );
         let opened = format!("{pre}#include \"open.inc\"\nstruct S;\n}}\n{post}");
-        let closed = format!("{pre}namespace ns {{\ntemplate <class T>\n#include \"close.inc\"\n{post}");
+        let closed =
+            format!("{pre}namespace ns {{\ntemplate <class T>\n#include \"close.inc\"\n{post}");
         let b_inc = format!("{req}\n");
         let c_inc = format!("{req} struct S;\n");
         let open_inc = format!("namespace ns {{\ntemplate <class T> {req}\n");
@@ -4890,15 +4898,25 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             // The pieces below the common inclusion: a namespace opened in
             // the header holding the head, or closed in the header holding
             // the tail, has a wider piece there than `ns::S`'s.
-            ("namespace opened in the head's file", vec![("main.cpp", &opened), ("open.inc", &open_inc)]),
-            ("namespace closed in the tail's file", vec![("main.cpp", &closed), ("close.inc", &close_inc)]),
+            (
+                "namespace opened in the head's file",
+                vec![("main.cpp", &opened), ("open.inc", &open_inc)],
+            ),
+            (
+                "namespace closed in the tail's file",
+                vec![("main.cpp", &closed), ("close.inc", &close_inc)],
+            ),
         ];
         for (what, files) in &cases {
             parse_files_and_tables(files, |input| {
                 let located = located_lookups(input);
                 assert_eq!(located.len(), 2, "{what}: two lookups of f");
                 for l in &located {
-                    assert_eq!(l.as_deref(), Some("ns::S"), "{what}: MF3 must locate to ns::S: {located:?}");
+                    assert_eq!(
+                        l.as_deref(),
+                        Some("ns::S"),
+                        "{what}: MF3 must locate to ns::S: {located:?}"
+                    );
                 }
                 let rules = RuleTable::empty();
                 crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
@@ -4957,7 +4975,10 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v);\nint u = (g(1)
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
         for (src, unit) in [
             (e12g, "template <class> requires (X<f>::v) int h(type-parameter-0-0)"),
-            (e12a, "template <class> void g(type-parameter-0-0) requires (sizeof(T) > 0 && X<f>::v)"),
+            (
+                e12a,
+                "template <class> void g(type-parameter-0-0) requires (sizeof(T) > 0 && X<f>::v)",
+            ),
         ] {
             parse_and_tables(src, |input| {
                 let rules = RuleTable::empty();
@@ -4965,7 +4986,10 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                 let on = crate::digest(input, &opts(&rules, true));
                 crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
                 let refused = refused_names(&on, SPELLING_UNREACHED);
-                assert!(refused.iter().any(|n| n == unit), "MF2: {unit} must be refused: {refused:?}");
+                assert!(
+                    refused.iter().any(|n| n == unit),
+                    "MF2: {unit} must be refused: {refused:?}"
+                );
                 audit(input, &opts(&rules, false)).check_accounted().expect("Rule 13 on accounts");
                 let on13 = crate::digest(input, &opts(&rules, true));
                 assert!(refused_names(&on13, SPELLING_UNREACHED).is_empty(), "MF2: Rule 13 on");
@@ -5058,11 +5082,7 @@ int y = C<int>().m(1);\n";
             // for another cause may report either (the first cause met).
             for (k, c) in &on.causes {
                 let before = off.causes.iter().find(|(o, _)| o == k).map(|(_, c)| *c);
-                assert!(
-                    *c == REACH_NO_EXTENTS || Some(*c) == before,
-                    "SF4: {:?}",
-                    on.causes
-                );
+                assert!(*c == REACH_NO_EXTENTS || Some(*c) == before, "SF4: {:?}", on.causes);
             }
         });
         parse_and_tables(src, |input| {
@@ -5080,7 +5100,8 @@ int y = C<int>().m(1);\n";
     fn fr3_mf3_unrecordable_extent_breaks_the_locator() {
         let depth = 66;
         let names: Vec<String> = (1..=depth).map(|i| format!("l{i}.inc")).collect();
-        let mut texts: Vec<String> = (1..depth).map(|i| format!("#include \"l{}.inc\"\n", i + 1)).collect();
+        let mut texts: Vec<String> =
+            (1..depth).map(|i| format!("#include \"l{}.inc\"\n", i + 1)).collect();
         texts.push("template <class T>\n".to_owned());
         let main = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n\
 namespace ns {\n#include \"l1.inc\"\nrequires (sizeof(f(T())) == 1) struct S;\n}\n\
@@ -5090,7 +5111,10 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         files.extend(names.iter().map(String::as_str).zip(texts.iter().map(String::as_str)));
         parse_files_and_tables(&files, |input| {
             let located = located_lookups(input);
-            assert!(located.iter().all(Option::is_none), "broken locator places nothing: {located:?}");
+            assert!(
+                located.iter().all(Option::is_none),
+                "broken locator places nothing: {located:?}"
+            );
             let rules = RuleTable::empty();
             crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
             let on = crate::digest(input, &opts(&rules, true));

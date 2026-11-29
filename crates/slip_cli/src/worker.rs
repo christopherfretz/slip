@@ -594,8 +594,7 @@ mod tests {
         files: &[(&str, &str)],
         argv: &[&str],
     ) -> Result<slip_model::Shard, String> {
-        let dir: PathBuf =
-            test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
+        let dir: PathBuf = test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();

@@ -554,11 +554,7 @@ impl<'a> Walk<'a> {
     /// Records a site-9 entry written into the operands of `unit`'s unit
     /// ([`crate::reach::ReachBits`], WP-122 FR3 MF2), under the same guards
     /// as [`Walk::record_reach`].
-    pub(crate) fn record_site9(
-        &mut self,
-        lo: slip_kiln::kiln::source::Loc,
-        unit: Option<DeclId>,
-    ) {
+    pub(crate) fn record_site9(&mut self, lo: slip_kiln::kiln::source::Loc, unit: Option<DeclId>) {
         if self.reach.is_some()
             && !crate::local::numbering_mode(self)
             && self.dropped == 0
