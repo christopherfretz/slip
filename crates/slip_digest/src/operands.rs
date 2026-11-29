@@ -273,9 +273,9 @@ impl Counts {
         let holder = holder.map_or_else(|| "none".to_owned(), |k| snake(&format!("{k:?}")));
         let role = snake(&format!("{role:?}"));
         let mut bump = |k: String| *self.names.entry(k).or_insert(0) += 1;
-        if why == "unmet" {
-            bump("unmet".to_owned());
-            bump(format!("unmet.{role}.{holder}"));
+        if why == "unmet" || why == "unjoined" {
+            bump(why.to_owned());
+            bump(format!("{why}.{role}.{holder}"));
         } else {
             bump(format!("trigger.{why}"));
         }
@@ -1557,7 +1557,13 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                 }
                 if !row.joined {
                     row.claim = Claim::Claimed;
-                    if let Some(why) = triggers.covers(ranges, refs, row) {
+                    // A specialisation's own row no join takes is written
+                    // whatever its slot (WP-156 fix round 6, ruling 1):
+                    // which stream would meet it is not known.
+                    let why = triggers
+                        .covers(ranges, refs, row)
+                        .or_else(|| row.spec.map(|_| "unjoined"));
+                    if let Some(why) = why {
                         write_row(w, count.then_some(why), row, &mut out);
                     }
                     continue;
@@ -1716,11 +1722,11 @@ enum Keyed {
 ///
 /// T2, T4 and T5's ranges are a holder's, built once over the whole table
 /// (`ledger::Ledger::ranges`). A specialisation's own row (Kiln §18.9) is
-/// decided on its pattern entry's holders (WP-156 fix round 5, the
-/// coordinator's ruling 2): written when the pattern entry is in a range
-/// of one of them, or when the pattern entry has no holder, whose range
-/// is not known (the fallback: written, never claimed silently). T1b is
-/// the unit's own class and decides the main table's entries only.
+/// counted under the trigger of its pattern entry's holders' range (WP-156
+/// fix round 5, the coordinator's ruling 2) and, in none, written all the
+/// same (`unjoined`, fix round 6, ruling 1): no specialisation's row that
+/// no join takes is claimed silently. T1b is the unit's own class and
+/// decides the main table's entries only.
 #[derive(Debug, Default)]
 struct Triggers {
     /// T1, T3, T4 for `new`, T5 for the befriending class: every entry
@@ -1778,8 +1784,7 @@ impl Triggers {
 
     /// The trigger whose range row `r` is in, if any: of `ledger`'s
     /// ranges (T2, T4, T5) for the row's holder, or for a
-    /// specialisation's own row its pattern entry's holders (`fallback`
-    /// when the pattern entry has none).
+    /// specialisation's own row its pattern entry's holders.
     fn covers(
         &self,
         ledger: &HashMap<DeclId, ledger::Range>,
@@ -1794,11 +1799,7 @@ impl Triggers {
             range.and_then(|&(lo, hi, which)| (lo <= i && i <= hi).then_some(which))
         };
         if r.spec.is_some() {
-            let holders = refs.holders(r.entry);
-            if holders.is_empty() {
-                return Some("fallback");
-            }
-            return holders.iter().find_map(|h| within(ledger.get(h)));
+            return refs.holders(r.entry).iter().find_map(|h| within(ledger.get(h)));
         }
         let h = r.holder?;
         within(self.ranges.get(&h)).or_else(|| within(ledger.get(&h)))
@@ -2429,7 +2430,10 @@ mod tests {
     // friend's T5 range. Every friend of a class template is
     // indeterminate at the pin (`spelling/friend-name`), so no `differ`
     // pair reaches the decision with a determinate unit: it is pinned on
-    // the counters.
+    // the counters. The friend's `G *` (role `type`; `typename T::X` is
+    // `elaborated`) has a row per
+    // specialisation too, in no trigger's range: since fix round 6 it is
+    // written as `unjoined` (ruling 1, option (b)).
     #[test]
     fn a_specialisation_row_is_decided_on_its_pattern_entrys_holder() {
         let cs = counters_of(
@@ -2441,7 +2445,8 @@ G<n::S> gs;
 G<n::R> gr;
 ",
         );
-        assert_eq!(counter(&cs, "digest.operands.names.spec"), 2, "{cs:?}");
+        assert_eq!(counter(&cs, "digest.operands.names.spec"), 4, "{cs:?}");
         assert!(counter(&cs, "digest.operands.names.trigger.t5") >= 2, "{cs:?}");
+        assert_eq!(counter(&cs, "digest.operands.names.unjoined.type.none"), 2, "{cs:?}");
     }
 }

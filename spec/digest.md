@@ -426,8 +426,7 @@ name, each pinned by an equal pair whose comment names it
 
 | Limit | Why | Asked of Kiln |
 |---|---|---|
-| a type name alone in an array bound (`int buf[sizeof(X)]`) | Kiln keeps a constant bound as a value only, for every declarator; the site (3) is reserved. A name in a bound's expression (`sizeof(make(x))`) is a site-9 entry and is written (§2.4, WP-156 fix round 3; a dependent one, in a specialisation, by its own row: fix round 4), so the limit narrows to a type name alone | the bound as written (KR9 §5.11) |
-| a type name alone in a pack index after substitution (`T...[sizeof(typename S::Y) - 4]`) | absent after substitution; site 5 is reserved. A name in the index's expression (`sizeof(make(x))`) is a specialisation's own row (Kiln §18.9), a site-9 entry (§2.4, WP-156 fix round 4), so the limit narrows to a type name alone | (asked, low) |
+| a type name alone in an array bound (`int buf[sizeof(X)]`), not substituted by a specialisation | Kiln keeps a constant bound as a value only, for every declarator; the site (3) is reserved. A name in a bound's expression (`sizeof(make(x))`) is a site-9 entry and is written (§2.4, WP-156 fix round 3; a dependent one, in a specialisation, by its own row: fix round 4), and so is a dependent type name a specialisation substituted (its own row, written whatever its slot: fix round 6, `tests/differ/_/operands-array-bound-type-name-in-specialisation`), so the limit narrows to a type name alone that no specialisation substituted | the bound as written (KR9 §5.11) |
 | `explicit(e)` of a function template specialisation | the stored value only; the pattern's own stream walks the written operand | |
 | a template candidate that lost to a non-template | no declaration in the parse: Kiln did not instantiate it (the compatibility level of `docs/wp/WP-155.md`) | whether it deduces there |
 
@@ -559,7 +558,7 @@ gives every stored written type of Kiln's role tables a row. Inside a written ty
 | 2 | `typeof(e)` (`__typeof__`) |
 | 3 | reserved: an array bound (a value only at the pin; the limit of §2.3) |
 | 4 | an expression template argument |
-| 5 | reserved: a pack index (absent after substitution at the pin; §2.3) |
+| 5 | reserved: a pack index (absent after substitution at the pin; its names are site-9 entries, §2.4) |
 | 6 | `noexcept(e)` of a function type |
 | 7 | reserved: `explicit(e)`, which the unit's own stream walks |
 | 8 | the written argument list of an alias template specialisation |
@@ -709,11 +708,14 @@ In a trigger's range a name of the unit is written by its entity, so
 a transform that changes which names are written there (a typedef
 replaced by its type) changes the operand unit; a rename or a
 relocation does not. T2, T4 and T5's ranges are a holder's, read once
-over the whole table. A specialisation's own row of such a role is
-decided on its pattern entry's holders (WP-156 fix round 5, the
-coordinator's ruling 2): written when the pattern entry is in a range of
-one of them, and written when the pattern entry has no holder (the
-fallback: its range is not known, so it is never claimed silently).
+over the whole table. A specialisation's own row that no join takes is
+written whatever its slot (WP-156 fix round 6, the coordinator's
+ruling 1): which stream would meet a name a specialisation substituted
+is not known, so none is claimed silently (a dependent name in a
+lambda's constrained parameter, or in the requires-clause of a function
+or class template, is in no trigger's range). It is counted under the trigger whose range
+of one of its pattern entry's holders holds the pattern entry (fix
+round 5, the coordinator's ruling 2), else as `unjoined`.
 
 Kiln records no specialisation's row for a dependent type or template
 named in a placeholder's type-constraint (`C<typename T::X> auto v`, a
@@ -773,9 +775,13 @@ operand writes it by its depth and index (S6;
 **Named limits that stay `equal`**, each with a pinned pair
 (`tests/equal/_/limit-operands-*`): a type name alone in an operand
 Kiln does not keep, in a slot no trigger names (the class is closed
-by Kiln, KT1 2.8); a type name alone in an array bound or in a pack
-index (§2.3; a name in a bound's or an index's expression is unmet and
-written, a dependent one by its specialisation's own row); a member
+by Kiln, KT1 2.8); a type name alone in an array bound that no
+specialisation substituted (§2.3; a name in a bound's expression is
+unmet and written, a dependent one by its specialisation's own row; a
+type name in a pack index is no longer a limit since WP-156 fix round
+6: a dependent one is its specialisation's own row, written whatever
+its slot, `tests/differ/_/operands-pack-index-type-name`, and another is
+the pattern's, `operands-pack-index-type-name-not-dependent`); a member
 template name after `.template` in an expression no stream walks. A
 concept-id or a deduced class template name alone in a bound is no
 such limit: both are joined (WP-156 fix round 4, ruling 2;
@@ -2343,7 +2349,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.undemanded` | entries deferred to a part that was never written (§2.4 "Conservation"), no cause |
 | `digest.operands.names.spec` | site-9 entries that are a specialisation's own rows (Kiln §18.9; §2.4 "A specialisation's own rows"), whatever the reason they are written |
 | `digest.operands.names.self_contained` | site-9 entries not written because their entity is a local declared in the same unwalked expression (§2.4 "Named limits that fail closed") |
-| `digest.operands.names.unmet`, `digest.operands.names.trigger.<t>` | site-9 entries by why they are written: a name a join takes that no stream met (L3), or a name a trigger covers (`t1`, `t1b`, `t2`, `t3`, `t4`, `t5`; `<order>`'s are `t1`), or a specialisation's own row whose pattern entry has no holder (`fallback`, WP-156 fix round 5) |
+| `digest.operands.names.unmet`, `digest.operands.names.trigger.<t>` | site-9 entries by why they are written: a name a join takes that no stream met (L3), or a name a trigger covers (`t1`, `t1b`, `t2`, `t3`, `t4`, `t5`; `<order>`'s are `t1`); `digest.operands.names.unjoined` and `unjoined.<role>.<holder>`: a specialisation's own row no join takes and no trigger covers (WP-156 fix round 6) |
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |

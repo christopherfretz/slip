@@ -1,0 +1,11 @@
+# R28 (WP-156 fix round 6, ruling 1, option (b)): a dependent name in a specialisation's own operand that no join takes, `typename T::X` in a constrained parameter of a generic lambda (subject 1), in a trailing requires-clause (subject 2) and in a class template's requires-clause, read for `RQ<n::S>` (subject 3; a noexcept operand is not a third shape: the `<exception_spec>` slot already takes it). Renaming `n::S::X` to `h` makes `T::X` find `Base::X`; the specialisation's row is written whatever its slot, so the wrong rename is not verified.
+# The good trees edit the use, a dependent name: the template's pattern (and in subjects 2 and 3 its key, which spells the requires-clause) differs until WP-154 maps edited dependent names; the specialisation's operand unit is not among their findings.
+good: verified
+xfail good: WP-154: the function template's pattern spells the edited dependent name T::X, so fb and fb<n::S>()'s definition differ until a holder is compared with its edited dependent names mapped
+bad: mismatch derived_changed fb<n::S>()::<operands> @ main.cpp:4
+good-2: verified
+xfail good-2: WP-154: the function template's key spells its requires-clause, with the edited dependent name, so the template is removed and added
+bad-2: mismatch derived_changed template <class> int fb() requires C<int, typename T::X>::<operands> @ main.cpp:4
+good-3: verified
+xfail good-3: WP-154: as good-2, for the class template RQ
+bad-3: mismatch derived_changed RQ::<operands> @ main.cpp:4

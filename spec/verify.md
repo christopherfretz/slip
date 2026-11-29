@@ -1236,18 +1236,26 @@ given (§4.1's restriction to the groups whose sums differ) is in both
 images with equal units, so its one-sided operand unit is a finding as
 well.
 
-**Named limit.** Two correct transforms are refused by this rule, as a
+**Named limit.** Three correct transforms are refused by this rule, as a
 finding, rather than verified:
 
 - replacing an operand with its value (`decltype(make(x))` replaced by
   `int`, `void_t<int>` by `void`), which leaves the operand unit on the
   pre-image's side only;
-- removing a redeclaration that wrote an operand, while the parent stays.
+- removing a redeclaration that wrote an operand, while the parent stays;
+- removing a failed attempt (WP-156 fix round 6, the coordinator's
+  ruling 2): a substitution that fails on one side only (an unqualified
+  call whose argument-dependent lookup tries a candidate template, made
+  qualified) leaves that side a specialisation's row, a built-in
+  operator in a closure the attempt instantiated, that the other side
+  never makes. The operand unit of the candidate's namespace is then on
+  one side only (`crates/slip_digest/tests/differ/_/subst-failed-closure-default-arg`).
 
-A transform that needs either declares it through a later package,
+A transform that needs one of them declares it through a later package,
 which says what is compared instead
 (pitfall N56, `crates/slip_verify/tests/pitfalls/n56-operand-replaced-or-redeclaration-removed`,
-pins both refusals, so a change to them is made on purpose).
+pins the first two refusals and the `differ` pair the third, so a change
+to them is made on purpose).
 
 ### 4.1 Through groups
 
