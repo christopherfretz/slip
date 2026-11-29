@@ -1,0 +1,14 @@
+base done
+applied M3-refs-raw to refs.rs
+M3-refs-raw done
+applied D1-at-least-one to operands/ledger.rs
+D1-at-least-one done
+applied D3-bypass-dependent-only to types.rs
+D3-bypass-dependent-only done
+applied D4-mark-in-types to operands.rs
+D4-mark-in-types done
+applied D5-spans-dependent-rows to operands/ledger.rs
+D5-spans-dependent-rows done
+applied D6-redecl-any-form to operands/ledger.rs
+D6-redecl-any-form done
+SV-ALLDONE

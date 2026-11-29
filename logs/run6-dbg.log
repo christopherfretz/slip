@@ -1,0 +1,40 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.00s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_d_: 2 of 388 directories
+ZZDBG friend_name d=DeclId(26) unit_level=true in_key=0 target=Decl DeclId(25) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG2 heads depth=1 base=Some(1) unit=true params=["DeclId(23) kind=NonTypeTemplateParm ty=Some(QualType(107))"]
+ZZDBG friend_name d=DeclId(30) unit_level=true in_key=0 target=Decl DeclId(25) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG2 heads depth=1 base=Some(1) unit=true params=["DeclId(23) kind=NonTypeTemplateParm ty=Some(QualType(107))"]
+ZZDBG friend_name d=DeclId(24) unit_level=true in_key=0 target=Decl DeclId(19) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(16)) form=Row kind=Class flags=FriendFormFlags(0) entity=None
+ZZDBG2 heads depth=1 base=Some(1) unit=true params=["DeclId(23) kind=NonTypeTemplateParm ty=Some(QualType(107))"]
+ZZDBG friend_name d=DeclId(27) unit_level=true in_key=0 target=Decl DeclId(19) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(16)) form=None
+ZZDBG2 heads depth=0 base=Some(0) unit=true params=["DeclId(17) kind=NonTypeTemplateParm ty=Some(QualType(12))"]
+ZZDBG friend_name d=DeclId(26) unit_level=true in_key=0 target=Decl DeclId(25) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG2 heads depth=1 base=Some(1) unit=true params=["DeclId(23) kind=NonTypeTemplateParm ty=Some(QualType(107))"]
+ZZDBG friend_name d=DeclId(24) unit_level=true in_key=0 target=Decl DeclId(19) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(16)) form=Row kind=Class flags=FriendFormFlags(0) entity=None
+ZZDBG2 heads depth=1 base=Some(1) unit=true params=["DeclId(23) kind=NonTypeTemplateParm ty=Some(QualType(107))"]
+equal: 2 run, 0 skipped, 1 failed
+
+thread 'equal' (93479) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 2 failed:
+equal/_/zz_d_eq_q1_spec_rows_outer_nttp_type_V: only in A: N::S<int>::<friend N::Y>
+only in B: N::S<int>::<friend N::Y>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.31s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

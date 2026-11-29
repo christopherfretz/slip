@@ -1,0 +1,42 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 16.94s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_d_: 11 of 397 directories
+equal: 11 run, 0 skipped, 7 failed
+
+thread 'equal' (77754) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+7 of 11 failed:
+equal/_/zz_d_eq_q2v10_decltypeK_Yd_plain: differs: N::S::<friend N::X>::<operands>
+differs: N::X::<operands>
+
+equal/_/zz_d_eq_q2v11_decltypeK_Yd_tmpl_noinst: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v1_decltypeK_tmpl_inst_members: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v3_decltypeK_plain: differs: N::X::<operands>
+differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v4_decltypeK_tmpl_noinst: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v5_decltypeK_tmpl_inst: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v8_decltypeK_plain_members: differs: N::X::<operands>
+differs: N::S::<friend N::X>::<operands>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

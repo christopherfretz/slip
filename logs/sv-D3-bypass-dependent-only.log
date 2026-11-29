@@ -1,0 +1,129 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 9.85s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_d_: 81 of 467 directories
+equal: 81 run, 0 skipped, 31 failed
+
+thread 'equal' (76692) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+31 of 81 failed:
+equal/_/zz_d_df_q1_concept_outer_macro_arg: differs: N::S
+only in A: N::S::<friend N::X>
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_df_q1_constant_differs_same_value_outer: differs: N::S
+only in A: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>
+
+equal/_/zz_d_df_q1_constant_outer_include_twice: only in A: N::S2::<friend N::Y>
+differs: N::S1
+differs: N::S2
+only in A: N::S1::<friend N::Y>
+only in B: N::S2::<friend N::Y>
+only in B: N::S1::<friend N::Y>
+
+equal/_/zz_d_df_q1_head_also_in_body_change_head_only: differs: N::S
+only in A: N::S::<friend N::X>
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_df_q1_nttp_type_outer_in_two_friend_macro: differs: N::S
+only in A: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>
+
+equal/_/zz_d_df_q1_nttp_type_unqualified_both: differs: N::S
+only in A: N::S::<friend N::Y>
+only in B: N::S::<friend N::Y>
+
+equal/_/zz_d_df_q1_ttp_concept_outer_unresolved_neighbour: differs: N::S
+only in A: N::S::<friend N::Z>
+only in B: N::S::<friend N::Z>
+
+equal/_/zz_d_df_q2_inst_dependent_decltype_differs: differs: N::S
+only in A: N::S::<friend N::X>
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_dfre_q3d_unq_C_vs_q_D: only in A: N::S::<friend N::X>
+differs: N::S
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_dfre_q3e_q_C_vs_q_D: only in A: N::S::<friend N::X>
+differs: N::S
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_dfre_q3h_other_concept_same_def: only in A: N::S::<friend N::X>
+differs: N::S
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_dfre_r4_requires_nttp_differs: only in A: N::S::<friend N::X>
+differs: N::S
+only in B: N::S::<friend N::X>
+
+equal/_/zz_d_eq_q1_include_mid_head: only in B: N::S::<operands>
+
+equal/_/zz_d_eq_q1_spec_rows_dependent_nttp_type: only in A: N::S<A>::<friend N::Y>
+only in A: N::Y::<operands>
+only in B: N::S<A>::<friend N::Y>
+
+equal/_/zz_d_eq_q1_spec_rows_outer_nttp_type_V: only in A: N::S<int>::<friend N::Y>
+only in B: N::S<int>::<friend N::Y>
+
+equal/_/zz_d_eq_q1_two_friends_one_macro: only in B: N::S::<operands>
+
+equal/_/zz_d_eq_q1_two_friends_one_macro_param: only in B: N::S::<operands>
+
+equal/_/zz_d_eq_q1_unresolved_and_resolved_one_macro: only in A: N::S::<operands>
+only in B: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2_nondep_decltype_and_default_arg: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v10_decltypeK_Yd_plain: differs: N::S::<friend N::X>::<operands>
+differs: N::X::<operands>
+
+equal/_/zz_d_eq_q2v11_decltypeK_Yd_tmpl_noinst: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v1_decltypeK_tmpl_inst_members: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v3_decltypeK_plain: differs: N::X::<operands>
+differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v4_decltypeK_tmpl_noinst: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v5_decltypeK_tmpl_inst: differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q2v8_decltypeK_plain_members: differs: N::X::<operands>
+differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_q4_fn_nontmpl_unq_to_qual_in_tmpl: differs: N::S
+only in A: N::S::friend N::g(int)
+only in A: N::S::<friend N::g(int)>
+only in B: N::S::<friend N::g(int)>
+
+equal/_/zz_d_eq_q4_fn_tmpl_unq_to_qual_in_tmpl: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_d_eq_q4_fn_tmpl_unq_to_qual_in_tmpl_inst: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_d_eq_ty3_arg_constant: differs: N::X::<operands>
+differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_ty7_decltypeK_member_form: only in B: O::S::<friend O::In>::<operands>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

@@ -1,0 +1,31 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.97s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_d_: 7 of 393 directories
+equal: 7 run, 0 skipped, 2 failed
+
+thread 'equal' (30550) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 7 failed:
+equal/_/zz_d_eq_ty3_arg_constant: differs: N::X::<operands>
+differs: N::S::<friend N::X>::<operands>
+
+equal/_/zz_d_eq_ty7_decltypeK_member_form: only in B: O::S::<friend O::In>::<operands>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

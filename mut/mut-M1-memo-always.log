@@ -1,0 +1,225 @@
+applied M1-memo-always to types.rs
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 30.23s
+     Running tests/differ.rs (/build/slip-helper/target-rev-126b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.30s
+
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp126_fr3_fpow_22_is_fast ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+skipped (pending): equal/_/wp126-fr3-fn-tmpl-in-class-tmpl-requalify
+skipped (pending): equal/_/wp126-fr3-fn-tmpl-requires-in-class-tmpl-requalify
+skipped (pending): equal/_/wp126-fr3-fn-trailing-requires-in-class-tmpl-requalify
+equal: 371 run, 15 skipped, 22 failed
+
+thread 'equal' (85257) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+22 of 371 failed:
+equal/_/wp126-fr3-member-requires-sizeof-pack: only in A: O::S::<friend O::In>
+differs: O::S
+only in B: O::S::<friend O::In>
+
+equal/_/wp126-fr3-member-type-constraint-arg: differs: O::S
+only in A: O::S::<friend O::In>
+only in B: O::S::<friend O::In>
+
+equal/_/wp126-fr3-requalify-decltype-nttp: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-requalify-requires-on-ttp-use: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-requalify-ttp-own-requires: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-requires-sizeof-ttp-in-tmpl: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-type-constraint-arg-param: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-var-class-tmpl-with-member: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-var-include-every-shape: only in A: N::O<int>::T<long>::<friend N::X3>
+only in B: N::O<int>::T<long>::<friend N::X3>
+
+equal/_/wp126-fr3-var-macro-every-shape: only in A: N::O<int>::T<long>::<friend N::X3>
+only in B: N::O<int>::T<long>::<friend N::X3>
+
+equal/_/wp126-fr3-var-nested-class-tmpl: only in A: N::O<int>::S<long>::<friend N::X>
+only in B: N::O<int>::S<long>::<friend N::X>
+
+equal/_/wp126-friend-member-requalify-in-tmpl: differs: O::S
+only in A: O::S::<friend O::In>
+only in B: O::S::<friend O::In>
+
+equal/_/wp126-friend-member-requalify-outer-tmpl: only in A: O::S::<friend O::In>
+differs: O::S
+only in B: O::S::<friend O::In>
+
+equal/_/wp126-sweep-anon-ns-requalify: differs: (anonymous namespace)::sub::O::S
+only in A: (anonymous namespace)::sub::O<int>::S<char>::<friend (anonymous namespace)::sub::X>
+only in A: (anonymous namespace)::sub::O::S::<friend (anonymous namespace)::sub::O::In>
+only in B: (anonymous namespace)::sub::O::S::<friend (anonymous namespace)::sub::O::In>
+only in B: (anonymous namespace)::sub::O<int>::S<char>::<friend (anonymous namespace)::sub::X>
+
+equal/_/wp126-sweep-constraint-requires-expr: only in A: O::S::<friend O::In>
+differs: O::S
+only in B: O::S::<friend O::In>
+
+equal/_/wp126-sweep-deep-nested-inst: only in A: Outer::Mid::Inner::<friend Outer::Mid::Target>
+differs: Outer::Mid::Inner
+only in B: Outer::Mid::Inner::<friend Outer::Mid::Target>
+
+equal/_/wp126-sweep-include-friend-in-header: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-sweep-include-requalify: only in A: N::S<int>::<friend N::X>
+differs: N::S
+only in A: N::O::S::<friend N::O::In>
+differs: N::O::S
+only in A: N::S::<friend N::X>
+only in B: N::S::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+only in B: N::O::S::<friend N::O::In>
+
+equal/_/wp126-sweep-inline-ns-requalify: only in A: N::V1::O<int>::S<long>::<friend N::V1::X>
+differs: N::V1::O::S
+only in A: N::V1::O::S::<friend N::V1::O::In>
+only in B: N::V1::O::S::<friend N::V1::O::In>
+only in B: N::V1::O<int>::S<long>::<friend N::V1::X>
+
+equal/_/wp126-sweep-macro-requalify: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-sweep-order-reversed: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-sweep-ttp-outer-param-depth: only in A: Outer::Mid::Inner::<friend Outer::Mid::Target>
+differs: Outer::Mid::Inner
+only in B: Outer::Mid::Inner::<friend Outer::Mid::Target>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-126b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.88s
+
+     Running tests/operands.rs (/build/slip-helper/target-rev-126b/debug/deps/operands-6cb4bdb93724e227)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test operands ... FAILED
+
+failures:
+
+---- operands stdout ----
+operands: 18 run, 0 skipped, 1 failed
+
+thread 'operands' (95772) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 18 failed:
+operands/_/wp126-fr3-friend-head-names-met: only in A: N::T<int>::<friend N::X1> (not the operand unit of a unit both sides have)
+only in B: N::T<int>::<friend N::X1> (not the operand unit of a unit both sides have)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    operands
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p slip_digest --test operands`
+     Running tests/tables.rs (/build/slip-helper/target-rev-126b/debug/deps/tables-9ef0b0a68c4c9d7e)
+
+running 30 tests
+test unit::descriptors ... ok
+test unit::generator_golden ... ok
+test unit::s1_1_descriptor_kinds ... ok
+test unit::s1_1_duplicate_short_name ... ok
+test unit::s1_1_wrong_pin ... ok
+test extra_registrations_are_current ... ok
+test unit::s1_2_bad_rows_are_errors ... ok
+test unit::s1_2_fact_row_and_own_row ... ok
+test unit::s1_2_field_row_that_does_not_exist ... ok
+test grammar ... ok
+test unit::s1_2_field_without_row ... ok
+test unit::s1_2_in_row_without_encoding ... ok
+test unit::s1_2_kind_prefix_not_a_variant ... ok
+test unit::s1_2_out_row_with_encoding ... ok
+test unit::s1_3_encodings ... ok
+test unit::s1_3_enum_names_no_table ... ok
+test unit::s1_4_as_names_no_variant ... ok
+test unit::s1_4_base_ranges_disjoint ... ok
+test summary ... ok
+test unit::s1_4_retired_row_names_nothing ... ok
+test against_kiln ... ok
+test unit::s1_4_tag_out_of_step ... ok
+test unit::s1_5_ratchet ... ok
+test recorded_pins_are_current ... ok
+test unit::s1_7_the_walks_rows ... ok
+test unit::s1_the_small_file_is_clean ... ok
+test unpinned_only_when_blessing ... ok
+test unit::snake_case ... ok
+test generated_file_is_current ... ok
+test rows_against_tests ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+
+error: 2 targets failed:
+    `-p slip_digest --test equal`
+    `-p slip_digest --test operands`
+### status 101 for all

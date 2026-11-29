@@ -1,0 +1,102 @@
+applied D5-spans-dependent-rows to operands/ledger.rs
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+warning: unused import: `FriendFormFlags`
+  --> crates/slip_digest/src/operands/ledger.rs:13:59
+   |
+13 | use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
+   |                                                           ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib) generated 1 warning (run `cargo fix --lib -p slip_digest` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 34.37s
+     Running tests/differ.rs (/build/slip-helper/target-rev-126b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.39s
+
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp126_fr3_fpow_22_is_fast ... ok
+test equal ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-126b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.48s
+
+     Running tests/operands.rs (/build/slip-helper/target-rev-126b/debug/deps/operands-6cb4bdb93724e227)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test operands ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/tables.rs (/build/slip-helper/target-rev-126b/debug/deps/tables-9ef0b0a68c4c9d7e)
+
+running 30 tests
+test unit::descriptors ... ok
+test unit::generator_golden ... ok
+test unit::s1_1_descriptor_kinds ... ok
+test unit::s1_1_duplicate_short_name ... ok
+test unit::s1_1_wrong_pin ... ok
+test extra_registrations_are_current ... ok
+test grammar ... ok
+test unit::s1_2_bad_rows_are_errors ... ok
+test unit::s1_2_fact_row_and_own_row ... ok
+test unit::s1_2_field_row_that_does_not_exist ... ok
+test unit::s1_2_field_without_row ... ok
+test against_kiln ... ok
+test summary ... ok
+test recorded_pins_are_current ... ok
+test unit::s1_2_in_row_without_encoding ... ok
+test unit::s1_2_kind_prefix_not_a_variant ... ok
+test unit::s1_2_out_row_with_encoding ... ok
+test generated_file_is_current ... ok
+test unit::s1_3_encodings ... ok
+test unit::s1_3_enum_names_no_table ... ok
+test unit::s1_4_as_names_no_variant ... ok
+test unit::s1_4_base_ranges_disjoint ... ok
+test unit::s1_4_retired_row_names_nothing ... ok
+test unit::s1_4_tag_out_of_step ... ok
+test unit::s1_5_ratchet ... ok
+test unit::s1_7_the_walks_rows ... ok
+test unit::s1_the_small_file_is_clean ... ok
+test unit::snake_case ... ok
+test unpinned_only_when_blessing ... ok
+test rows_against_tests ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.65s
+
+### status 0 for all

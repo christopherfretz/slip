@@ -1,0 +1,58 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 17.11s
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 1 test
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+SLIP_DIGEST_ONLY=zz_d_: 6 of 392 directories
+ZZDBG friend_name d=DeclId(26) unit_level=true in_key=0 target=Decl DeclId(25) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG friend_name d=DeclId(24) unit_level=true in_key=0 target=Decl DeclId(23) kind=Function ctx=Some(DeclId(16)) lex=Some(DeclId(20)) form=None
+ZZDBG friend_name d=DeclId(26) unit_level=true in_key=0 target=Decl DeclId(25) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG friend_name d=DeclId(30) unit_level=true in_key=0 target=Decl DeclId(25) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG friend_name d=DeclId(28) unit_level=true in_key=0 target=Decl DeclId(27) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(22)) form=None
+ZZDBG friend_name d=DeclId(24) unit_level=true in_key=0 target=Decl DeclId(19) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(16)) form=Row kind=Class flags=FriendFormFlags(0) entity=None
+ZZDBG friend_name d=DeclId(27) unit_level=true in_key=0 target=Decl DeclId(19) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(16)) form=None
+ZZDBG friend_name d=DeclId(24) unit_level=true in_key=0 target=Decl DeclId(19) kind=ClassTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(16)) form=Row kind=Class flags=FriendFormFlags(0) entity=None
+ZZDBG friend_name d=DeclId(24) unit_level=true in_key=0 target=Decl DeclId(23) kind=Function ctx=Some(DeclId(16)) lex=Some(DeclId(20)) form=Row kind=Function flags=FriendFormFlags(0) entity=None
+ZZDBG friend_name d=DeclId(28) unit_level=true in_key=0 target=Decl DeclId(27) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(22)) form=Row kind=Function flags=FriendFormFlags(8) entity=Some(DeclId(20))
+ZZDBG friend_name d=DeclId(26) unit_level=true in_key=0 target=Decl DeclId(25) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=None
+ZZDBG friend_name d=DeclId(26) unit_level=true in_key=0 target=Decl DeclId(25) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(21)) form=Row kind=Function flags=FriendFormFlags(0) entity=None
+ZZDBG friend_name d=DeclId(28) unit_level=true in_key=0 target=Decl DeclId(27) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(22)) form=None
+ZZDBG friend_name d=DeclId(35) unit_level=true in_key=0 target=Decl DeclId(34) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(29)) form=None
+ZZDBG friend_name d=DeclId(28) unit_level=true in_key=0 target=Decl DeclId(27) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(22)) form=Row kind=Function flags=FriendFormFlags(8) entity=Some(DeclId(20))
+ZZDBG friend_name d=DeclId(35) unit_level=true in_key=0 target=Decl DeclId(34) kind=FunctionTemplate ctx=Some(DeclId(16)) lex=Some(DeclId(29)) form=None
+equal: 6 run, 0 skipped, 4 failed
+
+thread 'equal' (30249) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+4 of 6 failed:
+equal/_/zz_d_eq_q1_spec_rows_outer_nttp_type_V: only in A: N::S<int>::<friend N::Y>
+only in B: N::S<int>::<friend N::Y>
+
+equal/_/zz_d_eq_q4_fn_nontmpl_unq_to_qual_in_tmpl: differs: N::S
+only in A: N::S::friend N::g(int)
+only in A: N::S::<friend N::g(int)>
+only in B: N::S::<friend N::g(int)>
+
+equal/_/zz_d_eq_q4_fn_tmpl_unq_to_qual_in_tmpl: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+
+equal/_/zz_d_eq_q4_fn_tmpl_unq_to_qual_in_tmpl_inst: only in A: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+differs: N::S
+only in B: N::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.38s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+### status 101
+RUN-DONE

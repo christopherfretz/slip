@@ -1,0 +1,22 @@
+base: ### status 0 for all 
+B2:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s ### status 101 for all 
+M1-memo-always:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s ### status 101 for all 
+M2-no-outer-flag:     differ test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.13s ### status 101 for all 
+M3-refs-raw: ### status 0 for all 
+M4-profile-raw:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s ### status 101 for all 
+M4b-nttp-profile-raw:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s ### status 101 for all 
+M5-canon-ttp-raw:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s ### status 101 for all 
+WA1b:     differ test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.46s     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s ### status 101 for all 
+FR3-MF1a-no-redecl:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s ### status 101 for all 
+FR3-MF1a-no-spans:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.18s     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s ### status 101 for all 
+FR3-MF1a-raw-loc:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.37s ### status 101 for all 
+FR3-MF1b-no-claims:     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s ### status 101 for all 
+FR3-MF1b-no-mark:     operands test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s ### status 101 for all 
+FR3-SF1-bypass-all:     wp126_fr3_fpow_22_is_fast test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 139.55s ### status 101 for all 
+D1-at-least-one: ### status 0 for all 
+D2b-spelling-spans:     equal test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.96s ### status 101 for all 
+D3-bypass-dependent-only: ### status 0 for all 
+D4-mark-in-types: ### status 0 for all 
+D5-spans-dependent-rows: ### status 0 for all 
+D6-redecl-any-form: ### status 0 for all 
+ALLDONE

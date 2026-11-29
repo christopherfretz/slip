@@ -1,0 +1,129 @@
+applied M5-canon-ttp-raw to types.rs
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 21.00s
+     Running tests/differ.rs (/build/slip-helper/target-rev-126b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.67s
+
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp126_fr3_fpow_22_is_fast ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+skipped (pending): equal/_/wp126-fr3-fn-tmpl-in-class-tmpl-requalify
+skipped (pending): equal/_/wp126-fr3-fn-tmpl-requires-in-class-tmpl-requalify
+skipped (pending): equal/_/wp126-fr3-fn-trailing-requires-in-class-tmpl-requalify
+equal: 371 run, 15 skipped, 2 failed
+
+thread 'equal' (83649) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 371 failed:
+equal/_/wp126-fr3-requalify-requires-on-ttp-use: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+
+equal/_/wp126-fr3-requires-sizeof-ttp-in-tmpl: only in A: N::S<int>::<friend N::X>
+only in B: N::S<int>::<friend N::X>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-126b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.04s
+
+     Running tests/operands.rs (/build/slip-helper/target-rev-126b/debug/deps/operands-6cb4bdb93724e227)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test operands ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/tables.rs (/build/slip-helper/target-rev-126b/debug/deps/tables-9ef0b0a68c4c9d7e)
+
+running 30 tests
+test unit::descriptors ... ok
+test unit::generator_golden ... ok
+test unit::s1_1_descriptor_kinds ... ok
+test unit::s1_1_duplicate_short_name ... ok
+test unit::s1_1_wrong_pin ... ok
+test unit::s1_2_bad_rows_are_errors ... ok
+test unit::s1_2_fact_row_and_own_row ... ok
+test extra_registrations_are_current ... ok
+test unit::s1_2_field_row_that_does_not_exist ... ok
+test grammar ... ok
+test unit::s1_2_field_without_row ... ok
+test unit::s1_2_in_row_without_encoding ... ok
+test unit::s1_2_kind_prefix_not_a_variant ... ok
+test unit::s1_2_out_row_with_encoding ... ok
+test unit::s1_3_encodings ... ok
+test unit::s1_3_enum_names_no_table ... ok
+test unit::s1_4_as_names_no_variant ... ok
+test unit::s1_4_base_ranges_disjoint ... ok
+test unit::s1_4_retired_row_names_nothing ... ok
+test unit::s1_4_tag_out_of_step ... ok
+test summary ... ok
+test unit::s1_5_ratchet ... ok
+test unit::s1_7_the_walks_rows ... ok
+test recorded_pins_are_current ... ok
+test against_kiln ... ok
+test unit::s1_the_small_file_is_clean ... ok
+test unit::snake_case ... ok
+test unpinned_only_when_blessing ... ok
+test generated_file_is_current ... ok
+test rows_against_tests ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+error: 1 target failed:
+    `-p slip_digest --test equal`
+### status 101 for all

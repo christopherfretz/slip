@@ -1,0 +1,155 @@
+applied M2-no-outer-flag to templ.rs
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-126b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 26.87s
+     Running tests/differ.rs (/build/slip-helper/target-rev-126b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+skipped (pending): differ/DeclFlags/0-injected
+skipped (pending): differ/DeclNode/LifetimeExtendedTemporary.data
+skipped (pending): differ/DeclNode/flags
+skipped (pending): differ/ExcSpec/DependentNoexcept.0
+skipped (pending): differ/ExprNode/ConstantExpr.b
+skipped (pending): differ/ExprNode/FloatingLiteral.a
+skipped (pending): differ/ExprNode/IntegerLiteral.a-wide
+skipped (pending): differ/ExprNode/StringLiteral.a
+skipped (pending): differ/FieldData/flags-no-unique-address
+skipped (pending): differ/NoexceptValue/Dependent.0
+skipped (pending): differ/Owner/unit
+skipped (pending): differ/TemplateTables/pack_index_origin
+skipped (pending): differ/TemplateTables/pseudo_dtor_first-type
+skipped (pending): differ/TemplateTables/pseudo_dtor_name
+skipped (pending): differ/UnitInfo/imports
+skipped (pending): differ/UnitKind/Header
+skipped (pending): differ/UnitKind/Implementation
+skipped (pending): differ/_/decltype-pseudo-dtor-name
+skipped (pending): differ/_/decltype-pseudo-dtor-param
+skipped (pending): differ/_/dtor-noexcept
+skipped (pending): differ/_/mem-initializer-base-in-template
+skipped (pending): differ/_/mem-initializer-in-template
+skipped (pending): differ/_/mem-initializer-operand-in-template
+skipped (pending): differ/_/module-explicit-def-across-units
+skipped (pending): differ/_/module-import-added
+skipped (pending): differ/_/module-imported-unit-as-main
+skipped (pending): differ/_/name-value-cost-plain-added-earlier
+skipped (pending): differ/_/name-value-local-lambda-pretty-respelled
+skipped (pending): differ/_/name-value-template-lambda-pretty-respelled
+skipped (pending): differ/_/param-attr-nested-declarator
+skipped (pending): differ/_/spelling-prefix-array-bound
+skipped (pending): differ/_/value-pointer-to-union-members
+skipped (pending): differ/_/wp126-friend-ctor-constexpr
+skipped (pending): differ/_/wp126-friend-unqual-member-count
+skipped (pending): differ/_/wp126-friend-unqual-member-head-in-tmpl
+skipped (pending): differ/_/wp126-friend-unqual-member-head-kind
+skipped (pending): differ/_/wp126-friend-unqual-member-pack
+skipped (pending): differ/_/wp126-friend-unqual-member-requires
+differ: 2765 run, 38 skipped, 3 failed
+
+thread 'differ' (33578) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+3 of 2765 failed:
+differ/_/wp126-fr3-member-nested-outer-vs-own: expected but not seen: [Changed("O::S"), Added("O::S::<friend O::In>"), Removed("O::S::<friend O::In>")]
+seen but not expected: []
+
+differ/_/wp126-fr3-outer-vs-own-param: expected but not seen: [Changed("N::S"), Added("N::S::<friend N::X>"), Removed("N::S::<friend N::X>")]
+seen but not expected: []
+
+differ/_/wp126-fr3-type-constraint-arg-outer: expected but not seen: [Changed("N::S"), Added("N::S::<friend N::X>"), Removed("N::S::<friend N::X>")]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.13s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+     Running tests/equal.rs (/build/slip-helper/target-rev-126b/debug/deps/equal-318d2cc2392083ff)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp126_fr3_fpow_22_is_fast ... ok
+test equal ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.21s
+
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-126b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.29s
+
+     Running tests/operands.rs (/build/slip-helper/target-rev-126b/debug/deps/operands-6cb4bdb93724e227)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test operands ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/tables.rs (/build/slip-helper/target-rev-126b/debug/deps/tables-9ef0b0a68c4c9d7e)
+
+running 30 tests
+test unit::descriptors ... ok
+test unit::generator_golden ... ok
+test unit::s1_1_descriptor_kinds ... ok
+test unit::s1_1_duplicate_short_name ... ok
+test unit::s1_1_wrong_pin ... ok
+test unit::s1_2_bad_rows_are_errors ... ok
+test unit::s1_2_fact_row_and_own_row ... ok
+test unit::s1_2_field_row_that_does_not_exist ... ok
+test extra_registrations_are_current ... ok
+test unit::s1_2_field_without_row ... ok
+test unit::s1_2_in_row_without_encoding ... ok
+test grammar ... ok
+test unit::s1_2_kind_prefix_not_a_variant ... ok
+test unit::s1_2_out_row_with_encoding ... ok
+test unit::s1_3_encodings ... ok
+test summary ... ok
+test against_kiln ... ok
+test unit::s1_3_enum_names_no_table ... ok
+test unit::s1_4_as_names_no_variant ... ok
+test unit::s1_4_base_ranges_disjoint ... ok
+test unit::s1_4_retired_row_names_nothing ... ok
+test unit::s1_4_tag_out_of_step ... ok
+test unit::s1_5_ratchet ... ok
+test recorded_pins_are_current ... ok
+test unit::s1_7_the_walks_rows ... ok
+test unit::s1_the_small_file_is_clean ... ok
+test unit::snake_case ... ok
+test unpinned_only_when_blessing ... ok
+test generated_file_is_current ... ok
+test rows_against_tests ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+error: 1 target failed:
+    `-p slip_digest --test differ`
+### status 101 for all
