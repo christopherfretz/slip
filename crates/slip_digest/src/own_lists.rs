@@ -273,7 +273,7 @@ fn own_key(w: &mut Walk<'_>, e: DeclId) -> Option<Key> {
 fn as_if_owned(w: &mut Walk<'_>, e: DeclId) -> Option<Digest> {
     let rep = w.representative(e);
     let key = apart(w, |w| w.compute_view_key(rep, true).ok().map(|(k, _)| k)).flatten()?;
-    Some(w.rules.map(key).id())
+    Some(w.map_rule(key).id())
 }
 
 /// The id of owned entity `e`'s key were it a dependency's: formed with

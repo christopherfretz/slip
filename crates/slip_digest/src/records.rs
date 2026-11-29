@@ -446,7 +446,7 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             // The order unit: the key `units::order_unit` builds, mapped;
             // its operand unit (`operands::order`) is keyed under it.
             None => {
-                let k = w.rules.map(Key {
+                let k = w.map_rule(Key {
                     kind: KeyKind::Order,
                     parent: Parent::Root,
                     name: Name::Order,

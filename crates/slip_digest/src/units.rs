@@ -1130,7 +1130,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
     crate::order::write(w, &mut s);
     let h = s.finish(UNIT_TAG);
     let h = w.hashed(h);
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     let bytes = key.to_bytes();
     w.bytes += bytes.len() as u64;
     Written {

@@ -375,7 +375,12 @@ impl Walk<'_> {
     /// (rule 1: the entity is owned, or `view` says so), else as it is.
     /// Every place that applies the rules to an entity's key calls this.
     pub(crate) fn map_key(&mut self, d: DeclId, view: Option<bool>, key: Key) -> Key {
-        if self.rule_applies(d, view) { self.rules.map(key) } else { key }
+        if self.rule_applies(d, view) {
+            self.map_rule(key)
+        } else {
+            self.note_key(&key);
+            key
+        }
     }
 
     /// The bytes of the mapped key of `d`'s entity, which `canonical_decl`
@@ -628,7 +633,7 @@ impl Walk<'_> {
         if !self.rule_applies(e, None) {
             return Ok((followed, cause));
         }
-        match self.rules.map_traced(key.clone()) {
+        match self.map_rule_traced(key.clone()) {
             // A rule on the plain key that gives exactly the followed key
             // (parent, kind, name and discriminator: a rule keeps kind and
             // discriminator, so parent and name) says what the pattern says
@@ -645,7 +650,7 @@ impl Walk<'_> {
             // No rule on the plain key: a rule on the followed key alone is
             // a second step after the pattern's, which no source can carry
             // out apart from the pattern (WP-119 item 2).
-            (_, None) if self.rules.map_traced(followed.clone()).1.is_some() => {
+            (_, None) if self.map_rule_traced(followed.clone()).1.is_some() => {
                 Err(Some(RULE_ON_INSTANTIATED_MEMBER))
             }
             (_, None) => Ok((followed, cause)),

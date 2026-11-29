@@ -332,6 +332,14 @@ pub(crate) struct OwnedState {
     /// When `<order>` is tainted with `SKIPPED_GROUP_IN_TAINTED` (WP-180 W1),
     /// the `(subject_path, line, column)` of the skipped group's opener.
     pub(crate) skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
+    /// The skipped-group `<order>` causes (`SKIPPED_GROUP_IN_TAINTED`,
+    /// `SKIPPED_GROUP_READS_OWNED_MACRO`) and their opener, pending until
+    /// the walk knows whether a rule matched a key of the translation unit
+    /// (`spec/digest.md` §3.4, WP-180 fix round 3; `Walk::apply_pending_taints`).
+    pub(crate) pending: Vec<Cause>,
+    pending_opener: Option<(Vec<u8>, u64, u64)>,
+    /// The pending causes were applied.
+    pub(crate) pending_applied: bool,
     /// The sets of `rebuilt` entries of the chains (WP-118).
     pub(crate) sets: Sets,
     /// The read-only files that cut a chain (WP-118 R1.3 rule 3): the
@@ -1259,7 +1267,7 @@ impl Walk<'_> {
             }
         }
         if let Some(loc) = opener {
-            self.taints.push((None, SKIPPED_GROUP_IN_TAINTED));
+            self.owned_state.pending.push(SKIPPED_GROUP_IN_TAINTED);
             self.record_skipped_group_opener(loc);
         }
     }
@@ -1350,7 +1358,7 @@ impl Walk<'_> {
             }
         }
         if let Some(loc) = opener {
-            self.taints.push((None, SKIPPED_GROUP_READS_OWNED_MACRO));
+            self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
             self.record_skipped_group_opener(loc);
         }
     }
@@ -1448,11 +1456,27 @@ impl Walk<'_> {
     }
 
     fn record_skipped_group_opener(&mut self, loc: Loc) {
-        if self.owned_state.skipped_group_opener.is_none()
+        if self.owned_state.pending_opener.is_none()
             && let Some(p) = self.sm.line_col(loc)
         {
-            self.owned_state.skipped_group_opener =
+            self.owned_state.pending_opener =
                 Some(((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)));
+        }
+    }
+
+    /// Applies the pending skipped-group causes to `<order>` and keeps
+    /// their opener, as they were applied when found before the deferral
+    /// (`units::apply_taints` reads `Walk::taints`). Once.
+    pub(crate) fn apply_pending_taints(&mut self) {
+        if self.owned_state.pending_applied {
+            return;
+        }
+        self.owned_state.pending_applied = true;
+        for &c in &self.owned_state.pending {
+            self.taints.push((None, c));
+        }
+        if self.owned_state.skipped_group_opener.is_none() {
+            self.owned_state.skipped_group_opener = self.owned_state.pending_opener.clone();
         }
     }
 

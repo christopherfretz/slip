@@ -226,7 +226,7 @@ fn write_part(
         w.hashed(d).digest
     });
     let key = Key { kind, parent: Parent::Unit(owner.key), name, disc: disc_digest };
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     w.bytes += key.to_bytes().len() as u64;
     // The cause the owner's key carries, which its parent passes on.
     let key_cause = match w.key(e) {
@@ -306,7 +306,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Parameter(i),
             disc: None,
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     if let Some(r) = u.resolved {
         let k = Key {
@@ -315,7 +315,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Property(u64::from(r.property.number())),
             disc: r.disc.map(|n| disc_hashed(n).digest),
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     // An operand unit is keyed under its parent (`operands::unit`).
     if u.operands.is_some() {
@@ -325,7 +325,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Operands,
             disc: None,
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     Some(key)
 }

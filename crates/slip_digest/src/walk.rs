@@ -9,7 +9,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::source::SourceManager;
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
-use slip_model::keys::RuleTable;
+use slip_model::keys::{Key, RuleTable};
 use slip_model::wire::Encoder;
 
 use crate::keys::KeyRes;
@@ -262,6 +262,16 @@ pub(crate) struct Walk<'a> {
     /// Declarations of a kind with no key kind, with the entity around
     /// them (`None`: the top level) and their cause (`units::apply_taints`).
     pub taints: Vec<(Option<DeclId>, Cause)>,
+    /// Some rule matched a key of this translation unit (`spec/digest.md`
+    /// §3.4): set by [`Walk::map_rule`], [`Walk::map_rule_traced`] and
+    /// [`Walk::note_key`], the only routes by which the walk asks the
+    /// table. The pending ownership taints (`OwnedState::pending`) apply
+    /// only when it is set.
+    pub rule_matched: std::cell::Cell<bool>,
+    /// Set once the walk has decided the pending taints (`run_decided`):
+    /// a first match after it would be a cause decided before every match
+    /// was known (debug assertion in [`Walk::note_match`]).
+    pub rule_decided: std::cell::Cell<bool>,
     /// Entities queued as units.
     pub queued: HashSet<DeclId>,
     /// The worklist, in the order units are written.
@@ -484,6 +494,8 @@ impl<'a> Walk<'a> {
             ordinal_scopes: HashSet::new(),
             ordinal_of: HashMap::new(),
             taints: Vec::new(),
+            rule_matched: std::cell::Cell::new(false),
+            rule_decided: std::cell::Cell::new(false),
             queued: HashSet::new(),
             queue: Vec::new(),
             unit: UnitState::default(),
@@ -838,6 +850,10 @@ impl<'a> Walk<'a> {
 }
 
 #[cfg(test)]
+#[path = "late_tests.rs"]
+mod late_tests;
+
+#[cfg(test)]
 #[path = "backref_tests.rs"]
 mod backref_tests;
 
@@ -908,6 +924,43 @@ pub(crate) enum Hold {
     Type(DeclId),
 }
 
+impl Walk<'_> {
+    /// [`RuleTable::map`], noting a match (`Walk::rule_matched`).
+    pub(crate) fn map_rule(&self, key: Key) -> Key {
+        self.map_rule_traced(key).0
+    }
+
+    /// [`RuleTable::map_traced`], noting a match (`Walk::rule_matched`).
+    pub(crate) fn map_rule_traced(&self, key: Key) -> (Key, Option<usize>) {
+        let r = self.rules.map_traced(key);
+        if r.1.is_some() {
+            self.note_match();
+        }
+        r
+    }
+
+    /// Notes a match of `key`, which the walk does not map (a dependency
+    /// entity's key, a namespace's in a dependency view): a rule matching
+    /// it matches a key of the translation unit all the same (§3.4).
+    pub(crate) fn note_key(&self, key: &Key) {
+        if self.rules.matching(key).is_some() {
+            self.note_match();
+        }
+    }
+
+    fn note_match(&self) {
+        #[cfg(test)]
+        if late_tests::hide(self) {
+            return;
+        }
+        debug_assert!(
+            self.rule_matched.get() || !self.rule_decided.get(),
+            "a rule matched a key after the walk decided its pending taints"
+        );
+        self.rule_matched.set(true);
+    }
+}
+
 /// [`run_with`], counting rule use with `Declared.kept` (`kept`,
 /// ascending; `spec/verify.md` §9.2).
 #[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
@@ -929,6 +982,32 @@ pub(crate) fn run_relaxed<R>(
     relax: Option<crate::relax::Relax<'_>>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
+    run_decided(input, options, kept, relax, false, f)
+}
+
+/// The walk, deciding the pending skipped-group causes of `<order>`
+/// (`OwnedState::pending`; `spec/digest.md` §3.4, `spec/verify.md` §2.1
+/// rule (2), WP-180 fix round 3). They depend on whether a rule matched a
+/// key of the translation unit, which is known only once the last key is
+/// formed. At `units::apply_taints` they are applied if a rule has matched
+/// already (or `force`); at the end, after the last route that maps a key,
+/// the walk decides: no match, and they are dropped (the walk under a
+/// table that matches nothing is the walk under none); a match only after
+/// `apply_taints` (a view unit, an alternate, the own lists), and the
+/// whole walk runs again with `force`, so they have the effect they have
+/// when a rule matched early. Never a determinate unit from a cause
+/// decided before every match was known.
+#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
+fn run_decided<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    force: bool,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    #[cfg(test)]
+    late_tests::start();
     let mut w = Walk::new(input, options.rules);
     w.read_only = options.read_only;
     w.existing = options.existing;
@@ -968,7 +1047,12 @@ pub(crate) fn run_relaxed<R>(
     if !w.rules.is_empty() {
         w.init_inclusions();
     }
+    if force || w.rule_matched.get() {
+        w.apply_pending_taints();
+    }
     crate::units::apply_taints(&w, &mut written);
+    #[cfg(test)]
+    late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
     let collisions = crate::units::mark_collisions(&mut written)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
@@ -1003,7 +1087,17 @@ pub(crate) fn run_relaxed<R>(
     } else {
         slip_model::ExistingUse::default()
     };
-    let (rule_use, kept) = crate::rule_use::finish(counting);
+    let (rule_use, kept_use) = crate::rule_use::finish(counting);
+    // The decision: no route below maps a key (`Walk::note_match` asserts it).
+    w.rule_decided.set(true);
+    if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
+        debug_assert!(!force, "a forced walk applies its pending causes at apply_taints");
+        #[cfg(test)]
+        late_tests::rerun();
+        drop(w);
+        return run_decided(input, options, kept, relax, true, f);
+    }
+    let kept = kept_use;
     let output = Output {
         digests,
         counters,

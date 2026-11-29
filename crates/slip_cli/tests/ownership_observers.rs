@@ -1752,3 +1752,53 @@ fn wp180_fr3_cross_tu_external_guard_and_launder() {
         }
     }
 }
+
+// WP-180 fix round 3, the deferral of the skipped-group causes
+// (`spec/digest.md` §3.4; the coordinator's variant (c)): two translation
+// units share read-only `dep/dep.h`, whose `#ifndef DEP_SKIP_Y` is
+// skipped by a macro derived from the owned `Y_H`. u1 declares `old`
+// (the rule matches a key of it) and is refused; u2 defines `Y_H` itself
+// and declares nothing a rule matches, so it is the walk under no rule
+// and verified. The fold does not launder u1's refusal, in either order.
+fn wp180_fr3_shared_header(
+    observers: &'static [(&'static str, &'static [&'static str])],
+) -> Shape<'static> {
+    let dep = "#ifdef Y_H\n#define DEP_SKIP_Y 1\n#endif\n#ifndef DEP_SKIP_Y\nnamespace depns { int off(); }\n#endif\nnamespace depns { void consume(int); }\n";
+    let u2 = "#define Y_H 1\n#include \"dep/dep.h\"\nint user2() { return 2; }\n";
+    let pre: &'static [(&str, &str)] = Box::leak(Box::new([
+        (
+            "own/user_types.h",
+            "#ifndef Y_H\n#define Y_H\nnamespace old { struct UserData { int v; }; }\n#endif\n",
+        ),
+        ("dep/dep.h", dep),
+        (
+            "u1.cpp",
+            "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nint user1(old::UserData* p) { return p->v; }\n",
+        ),
+        ("u2.cpp", u2),
+    ]));
+    let post: &'static [(&str, &str)] = Box::leak(Box::new([
+        (
+            "own/user_types.h",
+            "#ifndef Y_H\n#define Y_H\nnamespace fresh { struct UserData { int v; }; }\n#endif\n",
+        ),
+        (
+            "u1.cpp",
+            "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nint user1(fresh::UserData* p) { return p->v; }\n",
+        ),
+        ("u2.cpp", u2),
+    ]));
+    Shape { name: "fr3_shared", pre, post, declared: None, readonly: RO, observers }
+}
+
+const U1_U2: &[(&str, &[&str])] = &[("u1.cpp", &[]), ("u2.cpp", &[])];
+const U2_U1: &[(&str, &[&str])] = &[("u2.cpp", &[]), ("u1.cpp", &[])];
+
+#[test]
+fn wp180_fr3_shared_header_refuses_only_the_matching_tu() {
+    let u1 = "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\n";
+    let u2 = "u2.cpp: Verified\n";
+    let run = "run: NotVerified stale 0 unused 0\n";
+    pin(wp180_fr3_shared_header(U1_U2), &format!("{u1}{u2}{run}"));
+    pin(wp180_fr3_shared_header(U2_U1), &format!("{u2}{u1}{run}"));
+}

@@ -2242,7 +2242,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         name: Name::Operands,
         disc: None,
     };
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     w.bytes += key.to_bytes().len() as u64;
     w.op_counts.units += 1;
     let file = match parent.class {
