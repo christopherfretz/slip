@@ -531,6 +531,8 @@ fn sample() -> Edits {
                 subjects: Vec::new(),
             },
         ],
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     }
 }
 
@@ -561,6 +563,8 @@ fn failed_run() -> Edits {
         changed: Vec::new(),
         renamed: Vec::new(),
         instances: Vec::new(),
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     }
 }
 

@@ -239,6 +239,7 @@ fn edit_set(plan: Digest, counters: Vec<Counter>) -> EditSet {
         counters,
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 

@@ -1219,3 +1219,54 @@ fn s9_2_namespace_rule_stale_permits_nothing() {
         }
     }
 }
+
+/// WP-174 FR1 (S2 D5/D6): an `Accepted` edit set whose only refusal is an
+/// insertion refusal (`set.refusals` empty, `set.insertions.refusals` non-empty)
+/// concludes `VerifiedWithResidue` (D5) and is gated by `allow.residue` (D6),
+/// rejecting a forged `Verified` result even with all allowances.
+#[test]
+fn wp174_insertion_refusal_reaches_conclude_and_permits() {
+    let mut s = set(SetFacts::default());
+    assert!(s.refusals.is_empty());
+    s.insertions.refusals.push(slip_model::editset::InsertRefusal {
+        cause: slip_model::editset::Cause::SiteRefused,
+        file: 0,
+        at: 0,
+        side: slip_model::edits::Side::Before,
+        rank: 0,
+        reason: slip_model::edits::Reason::Directive,
+        subject: None,
+        display: None,
+        macro_site: None,
+        other: None,
+        other_insert: None,
+        observers: 1,
+        first: vec![d(0xa0)],
+    });
+    assert_eq!(s.validate(), Ok(()));
+    assert!(s.has_refusals());
+
+    let (r, o) = report(RunVerdict::Verified, &s);
+    let f = Facts {
+        set: &s,
+        selected: 2,
+        report: Some(&r),
+        allow_unparsed: false,
+        scan: Scan::Done(&[]),
+    };
+    // D5: state & conclude must report VerifiedWithResidue, never Verified.
+    assert_eq!(state(&f), State::VerifiedWithResidue);
+    let c = conclude(&f, Some(&o));
+    assert_eq!(c.state, State::VerifiedWithResidue);
+
+    // D6: permits requires allow.residue and refuses a forged State::Verified.
+    let result = result_of(&c, &s, false, false, &[]);
+    assert_eq!(result.validate(), Ok(()));
+    assert!(!permits(&result, &s, Allow::default()));
+    assert!(!permits(&result, &s, Allow { errors: true, partial: true, residue: false }));
+    assert!(permits(&result, &s, Allow { residue: true, ..Allow::default() }));
+
+    let mut forged = result;
+    forged.state = State::Verified;
+    assert!(!permits(&forged, &s, ALL_ALLOWED));
+}

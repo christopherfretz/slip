@@ -1,0 +1,7 @@
+spec: namespace-migration §2
+spec: namespace-migration §5.1
+spec: namespace-migration §6.2
+spec: namespace-migration §17.4
+run: migrate --from legacy --to acme
+state: verified
+xfail: needs M4-R1a
