@@ -1,0 +1,2 @@
+# WP-172 F2 (review-probes/wp172c zz_c_q1l3_block_extern_moved_template): block-scope extern in a moved template moves with it (kills R1).
+use 1 via 1 direct 0
