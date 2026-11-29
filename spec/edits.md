@@ -1608,14 +1608,16 @@ readings, and refuses the set as `Invalid` when a run would land:
   holds. Named over-refusals of this rule, which hold where they land:
   a copy of a whole template-id (`c<n>>`, `B<c<n>>`), the requalifying
   wrap `[literal("::"), copy(A<int>)]` inside `A<A<int>>` with the run
-  at the split, a header copied into its includer, and a rename or
-  requalification of the token just before the split. No insertion of
-  the namespace migration is bound at a `>` split
+  at the split, a header copied into its includer, a macro argument
+  copied elsewhere (the edit set has only `copy`, so a producer's
+  macro-argument or `#include` copy is a copy like any other), and a
+  rename or requalification of the token just before the split. No
+  insertion of the namespace migration is bound at a `>` split
   (`docs/design/09-namespace-migration.md` §5.1, M3 and M4, and §5.4:
-  its insertions are the wrap halves around runs of namespace members). An edit that changes
-  the context before the token before (the `<` the split closes), its
-  bytes staying in place, is not refused by this rule
-  (`spec/landed/edits/WP-174.md`, fix round 7);
+  its insertions are the wrap halves around runs of namespace members).
+  An edit that changes the context before the token before (the `<`
+  the split closes), its bytes staying in place, is not refused by this
+  rule (`spec/landed/edits/WP-174.md`, fix round 7);
 - at the end of a comment, a literal or a directive that holds the
   bound token of one of its `after` insertions (a `//` comment, an
   unterminated literal, a directive at its line's end; a block comment
@@ -1736,7 +1738,10 @@ version 2 iff at least one file carries a `Span` (as `slip_apply` does for
 every applied edit, one span per landed top-level edit — the edit's own
 pre/post byte ranges, never a minimised diff; a multi-piece edit therefore
 produces one span covering all its pieces and is never markable by G-str;
-WP-188), and version 1 otherwise (preserving version 1 bytes and content ids). Invariants, checked in this order, each over
+WP-188; with insertions, each batch of insertions at one offset is one span
+too, its `pre` empty or the `[ \t]*` its run moves after it, and edits and
+batches whose runs meet, or that the moved white space reaches, are one span;
+WP-174), and version 1 otherwise (preserving version 1 bytes and content ids). Invariants, checked in this order, each over
 its whole list: `files` not empty; every `path` canonical
 (`transform::is_canonical`); `files` strictly ascending by path; a version 1
 container has no span and a version 2 container has at least one span; every
