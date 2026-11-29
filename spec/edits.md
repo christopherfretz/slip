@@ -635,7 +635,14 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
   as `<` then `::` unless `:` or `>` follows), identifiers with their
   universal character names, all through line splices and under both
-  trigraph readings. One cut inside a punctuator is allowed here: right
+  trigraph readings. Line splices are read as clang reads them: `\` or
+  `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
+  Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
+  line ending of its own; that narrow reading is checked too, and a
+  failure under either reading refuses the set, except that the rule on
+  directives is checked under the narrow reading only (fix round 9 of
+  `spec/landed/edits/WP-174.md`).
+  One cut inside a punctuator is allowed here: right
   after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
   that closes a template argument list into two tokens (apply does not
   parse, so it takes such a cut for that split). A run of insertions
@@ -1536,9 +1543,13 @@ the set as `Invalid` if one fails. The check lexes the file: comments
 raw string literals (with their prefixes), pp-numbers (with digit
 separators) and other tokens. It reads a line splice as `\` or `??/`,
 then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
-a line ending. Apply does not know whether trigraphs are on, so it lexes
-the file twice, once reading `??/` and `??=` as trigraphs and once not; a
-failure under either reading refuses the set. An insertion travels with every copy whose range
+a line ending (the narrow reading), and, when the file holds a `\n\r`,
+also with `\n\r` as the splice's line ending, as clang reads it (the
+wide reading; §4.2). Apply does not know whether trigraphs are on, so it
+lexes the file under each splice reading twice, once reading `??/` and
+`??=` as trigraphs and once not; a failure under any reading refuses the
+set; §4.2's rule on directives is checked under the narrow readings
+only. An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
@@ -1575,7 +1586,9 @@ keeps both places.
 *Context.* A run of insertions is written as code, on lines of its own.
 Apply lexes the post-image (and each insertion's own text, when a copy
 in it carries insertions) without its runs, under both trigraph
-readings, and refuses the set as `Invalid` when a run would land:
+readings and both splice readings (§4.2: the wide one only matters where
+the text holds a `\n\r`), and refuses the set as `Invalid` when, under
+any reading, a run would land:
 
 - inside a preprocessing directive after its first byte, its
   continuation lines included;

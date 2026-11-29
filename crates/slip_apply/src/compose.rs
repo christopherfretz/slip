@@ -759,8 +759,11 @@ impl Level {
 ///
 /// Each level (the post-image, and each insertion's own text, which holds
 /// runs when a copy in it carries insertions) is lexed without its runs,
-/// under both trigraph readings ([`scan`]), and each run's offset `p` in it
-/// is looked at. The set is refused, as `Invalid`, when:
+/// under both trigraph readings and both splice readings
+/// ([`Reading::ALL`], [`scan`]: `\n\r` after a backslash is one splice for
+/// clang, and two line endings for Kiln and GCC; fix round 9, WA-i1), and
+/// each run's offset `p` in it is looked at. The set is refused, as
+/// `Invalid`, when any reading finds that:
 ///
 /// - a directive holds `p` after its first byte: `lo < p < hi`, the
 ///   directive's continuation lines included;
@@ -842,8 +845,8 @@ fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError
             String::from_utf8_lossy(path)
         )))
     };
-    for trigraphs in [false, true] {
-        let lexed = scan(&text, trigraphs, &keep);
+    for &rd in Reading::of(&text) {
+        let lexed = scan(&text, rd, &keep);
         for &(p, (a0, a1)) in &l.runs {
             let p = p as u64;
             // The bound token of an `after` insertion of the run ends inside
@@ -864,7 +867,7 @@ fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError
             }
             let first = lexed.near.partition_point(|e| e.1 < p);
             for &(lo, hi, kind) in lexed.near[first..].iter().take_while(|e| e.0 < p) {
-                if p < hi && kind == Lex::Token && kiln_split(&text, lo, p, trigraphs) {
+                if p < hi && kind == Lex::Token && kiln_split(&text, lo, p, rd) {
                     return Err(ApplyError::Invalid(format!(
                         "{}: a run of insertions would land inside a `>>`, `>=` or `>>=` of the \
                          post-image, right after one of its `>`s, where a Kiln split is never \
@@ -1261,12 +1264,13 @@ fn gap(ie: &InsertEdit) -> (u64, u64) {
 
 /// The source checks of the insertions of file `file_idx`, made where its
 /// bytes are read (`spec/edits.md` §4.2, §7.1), under both trigraph
-/// readings (apply does not know whether trigraphs are on; either reading's
-/// finding counts):
+/// readings (apply does not know whether trigraphs are on) and both splice
+/// readings ([`Reading::of`]); any reading's finding counts:
 ///
 /// - WP-174 decision 4: no preprocessing directive lies between the offset
 ///   and the bound token, nor strictly contains the offset
-///   ([`check_directives`]);
+///   ([`check_directives`]; under the narrow readings only, as before fix
+///   round 9);
 /// - the bytes between the offset and the bound token are white space:
 ///   no token or literal, and no comment or literal across either end
 ///   ([`check_gaps`]);
@@ -1314,10 +1318,12 @@ fn check_file_insertions(
             })
             .collect(),
     );
-    for trigraphs in [false, true] {
-        let lexed = scan(bytes, trigraphs, &keep);
-        check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
-        check_gaps(bytes, trigraphs, &lexed.near, lo, &ins_ed[lo..hi])?;
+    for &rd in Reading::of(bytes) {
+        let lexed = scan(bytes, rd, &keep);
+        if !rd.wide {
+            check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
+        }
+        check_gaps(bytes, rd, &lexed.near, lo, &ins_ed[lo..hi])?;
         check_clamps(bytes, &lexed.near, &clamps)?;
     }
     Ok(())
@@ -1362,7 +1368,7 @@ fn check_directives(dirs: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Resul
 /// never honoured in the post-image).
 fn check_gaps(
     bytes: &[u8],
-    trigraphs: bool,
+    rd: Reading,
     near: &[(u64, u64, Lex)],
     lo: usize,
     ins: &[InsertEdit],
@@ -1375,9 +1381,7 @@ fn check_gaps(
             // An empty gap is never in an element: one around it is across.
             let in_gap = e_lo < g_hi && e_hi > g_lo && g_lo < g_hi;
             let across = |x: u64| {
-                e_lo < x
-                    && x < e_hi
-                    && !(kind == Lex::Token && kiln_split(bytes, e_lo, x, trigraphs))
+                e_lo < x && x < e_hi && !(kind == Lex::Token && kiln_split(bytes, e_lo, x, rd))
             };
             if across(g_lo) || across(g_hi) || across(ie.token.lo) || across(ie.token.hi) {
                 return Err(ApplyError::Invalid(format!(
@@ -1457,13 +1461,51 @@ impl Near<'_> {
     }
 }
 
-/// The length of the line splice at `p` (`\\` or, with `trigraphs`,
+/// How the lexer reads the bytes: with or without trigraphs, and with the
+/// narrow or the wide line splice ([`splice_len`]). Apply does not know
+/// whether trigraphs are on, nor which compiler reads the image, so a check
+/// counts the finding of each reading it is made under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Reading {
+    trigraphs: bool,
+    /// `\n\r` after a backslash is one splice, as clang reads it (fix
+    /// round 9, WA-i1); otherwise the splice ends at the `\n`, as Kiln and
+    /// GCC read it, and the `\r` is a line ending of its own.
+    wide: bool,
+}
+
+impl Reading {
+    /// The narrow readings, trigraphs off and on: directive finding
+    /// ([`check_directives`], [`starts_directive`]), which keeps the
+    /// narrow splice (a `\r` it reads as a line ending may start one).
+    const NARROW: [Reading; 2] =
+        [Reading { trigraphs: false, wide: false }, Reading { trigraphs: true, wide: false }];
+    /// Every reading: the gap and clamp checks of the source
+    /// ([`check_file_insertions`]) and the post-image check
+    /// ([`check_level`]), where a set is refused when any reading refuses
+    /// it.
+    const ALL: [Reading; 4] = [
+        Reading { trigraphs: false, wide: false },
+        Reading { trigraphs: true, wide: false },
+        Reading { trigraphs: false, wide: true },
+        Reading { trigraphs: true, wide: true },
+    ];
+
+    /// The readings worth making of `bytes`: [`Reading::ALL`], or only the
+    /// narrow ones when `bytes` holds no `\n\r`, where the wide reading is
+    /// the narrow one.
+    fn of(bytes: &[u8]) -> &'static [Reading] {
+        if bytes.windows(2).any(|w| w == b"\n\r") { &Reading::ALL } else { &Reading::NARROW }
+    }
+}
+
+/// The length of the line splice at `p` (`\\` or, with `rd.trigraphs`,
 /// `??/`, then `[ \t\f\v]*`, then `\r\n`, `\n` or `\r`, as Kiln and clang
-/// read them), or 0.
-fn splice_len(bytes: &[u8], p: usize, trigraphs: bool) -> usize {
+/// read them, and with `rd.wide` `\n\r` too, as clang reads it), or 0.
+fn splice_len(bytes: &[u8], p: usize, rd: Reading) -> usize {
     let after = if bytes.get(p) == Some(&b'\\') {
         p + 1
-    } else if trigraphs && bytes[p..].starts_with(b"??/") {
+    } else if rd.trigraphs && bytes[p..].starts_with(b"??/") {
         p + 3
     } else {
         return 0;
@@ -1473,19 +1515,19 @@ fn splice_len(bytes: &[u8], p: usize, trigraphs: bool) -> usize {
         q += 1;
     }
     match (bytes.get(q), bytes.get(q + 1)) {
-        // Not `\n\r`: clang pairs it, Kiln reads the `\r` as a line
-        // ending that a directive may follow, and the narrower splice is
-        // the one that finds every directive.
+        // `\n\r` only in the wide reading: clang pairs it, Kiln reads the
+        // `\r` as a line ending that a directive may follow.
         (Some(b'\r'), Some(b'\n')) => q + 2 - p,
+        (Some(b'\n'), Some(b'\r')) if rd.wide => q + 2 - p,
         (Some(b'\n' | b'\r'), _) => q + 1 - p,
         _ => 0,
     }
 }
 
 /// The first index at or after `i` that does not start a line splice.
-fn skip_splices(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
+fn skip_splices(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
     while i < bytes.len() {
-        let n = splice_len(bytes, i, trigraphs);
+        let n = splice_len(bytes, i, rd);
         if n == 0 {
             break;
         }
@@ -1495,8 +1537,8 @@ fn skip_splices(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
 }
 
 /// The logical byte at `i` (after any splices) and the index after it.
-fn logical(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(u8, usize)> {
-    let i = skip_splices(bytes, i, trigraphs);
+fn logical(bytes: &[u8], i: usize, rd: Reading) -> Option<(u8, usize)> {
+    let i = skip_splices(bytes, i, rd);
     bytes.get(i).map(|&b| (b, i + 1))
 }
 
@@ -1510,10 +1552,10 @@ fn ident_char(b: u8) -> bool {
 
 /// The logical character at `i`: [`logical`], with a trigraph (`??=` for
 /// `#`, `??/` for `\`, and the other seven) read as its character when
-/// `trigraphs` is on.
-fn pchar(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(u8, usize)> {
-    let i = skip_splices(bytes, i, trigraphs);
-    if trigraphs && bytes[i..].starts_with(b"??") {
+/// `rd.trigraphs` is on.
+fn pchar(bytes: &[u8], i: usize, rd: Reading) -> Option<(u8, usize)> {
+    let i = skip_splices(bytes, i, rd);
+    if rd.trigraphs && bytes[i..].starts_with(b"??") {
         let c = match bytes.get(i + 2) {
             Some(b'=') => b'#',
             Some(b'/') => b'\\',
@@ -1536,9 +1578,9 @@ fn pchar(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(u8, usize)> {
 /// The end of the universal character name at `i` (`\u` and 4 hex
 /// digits, `\U` and 8, `\u{…}` or `\N{…}`), read through splices,
 /// or `None`.
-fn ucn_end(bytes: &[u8], i: usize, trigraphs: bool) -> Option<usize> {
-    let (b'\\', j) = pchar(bytes, i, trigraphs)? else { return None };
-    let (k, mut j) = pchar(bytes, j, trigraphs)?;
+fn ucn_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
+    let (b'\\', j) = pchar(bytes, i, rd)? else { return None };
+    let (k, mut j) = pchar(bytes, j, rd)?;
     let digits = match k {
         b'u' => 4,
         b'U' => 8,
@@ -1546,10 +1588,10 @@ fn ucn_end(bytes: &[u8], i: usize, trigraphs: bool) -> Option<usize> {
         _ => return None,
     };
     if k != b'U'
-        && let Some((b'{', after)) = pchar(bytes, j, trigraphs)
+        && let Some((b'{', after)) = pchar(bytes, j, rd)
     {
         j = after;
-        while let Some((c, next)) = pchar(bytes, j, trigraphs) {
+        while let Some((c, next)) = pchar(bytes, j, rd) {
             j = next;
             match c {
                 b'}' => return Some(j),
@@ -1563,7 +1605,7 @@ fn ucn_end(bytes: &[u8], i: usize, trigraphs: bool) -> Option<usize> {
         return None;
     }
     for _ in 0..digits {
-        let (c, next) = pchar(bytes, j, trigraphs)?;
+        let (c, next) = pchar(bytes, j, rd)?;
         if !c.is_ascii_hexdigit() {
             return None;
         }
@@ -1575,12 +1617,12 @@ fn ucn_end(bytes: &[u8], i: usize, trigraphs: bool) -> Option<usize> {
 /// The identifier starting at `i` (an [`ident_start`] byte or a UCN), read
 /// through splices: its end, and its first 8 logical bytes (a UCN is a 0)
 /// with its logical length.
-fn identifier(bytes: &[u8], i: usize, trigraphs: bool) -> (usize, [u8; 8], usize) {
+fn identifier(bytes: &[u8], i: usize, rd: Reading) -> (usize, [u8; 8], usize) {
     let (mut word, mut len, mut end) = ([0u8; 8], 0usize, i);
     loop {
-        let (c, next) = match logical(bytes, end, trigraphs) {
+        let (c, next) = match logical(bytes, end, rd) {
             Some((c, next)) if ident_char(c) => (c, next),
-            _ => match ucn_end(bytes, end, trigraphs) {
+            _ => match ucn_end(bytes, end, rd) {
                 Some(next) => (0, next),
                 None => break,
             },
@@ -1603,14 +1645,14 @@ const PUNCTUATORS: &[&[u8]] = &[
 ];
 
 /// The end of the punctuator (or other single character) at `i`, read
-/// maximally through splices and, with `trigraphs`, trigraphs ([lex.pptoken]
+/// maximally through splices and, with `rd.trigraphs`, trigraphs ([lex.pptoken]
 /// /3, with its `<::` rule: `<` alone when `<::` is followed by neither `:`
 /// nor `>`).
-fn punctuator_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
+fn punctuator_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
     let mut chars = [(0u8, 0usize); 4];
     let (mut n, mut j) = (0, i);
     while n < chars.len()
-        && let Some(c) = pchar(bytes, j, trigraphs)
+        && let Some(c) = pchar(bytes, j, rd)
     {
         chars[n] = c;
         j = c.1;
@@ -1642,13 +1684,13 @@ fn punctuator_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
 /// parse, so a cut there is taken for such a split: allowed as a bound
 /// token's end in the source ([`check_gaps`]), and the named cause of a
 /// run refused there in the post-image ([`check_level`]).
-fn kiln_split(bytes: &[u8], lo: u64, x: u64, trigraphs: bool) -> bool {
+fn kiln_split(bytes: &[u8], lo: u64, x: u64, rd: Reading) -> bool {
     let (x, mut i) = (x as usize, lo as usize);
-    while let Some((b'>', next)) = pchar(bytes, i, trigraphs) {
+    while let Some((b'>', next)) = pchar(bytes, i, rd) {
         if next > x {
             return false;
         }
-        if x <= skip_splices(bytes, next, trigraphs) {
+        if x <= skip_splices(bytes, next, rd) {
             return true;
         }
         i = next;
@@ -1660,15 +1702,15 @@ fn kiln_split(bytes: &[u8], lo: u64, x: u64, trigraphs: bool) -> bool {
 /// read through splices), and whether it holds a line ending. A line
 /// comment ends before its line ending; a block comment that is not closed
 /// runs to the end.
-fn comment_at(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(usize, bool)> {
+fn comment_at(bytes: &[u8], i: usize, rd: Reading) -> Option<(usize, bool)> {
     if bytes.get(i) != Some(&b'/') {
         return None;
     }
-    let (second, mut j) = logical(bytes, i + 1, trigraphs)?;
+    let (second, mut j) = logical(bytes, i + 1, rd)?;
     match second {
         b'/' => {
             while j < bytes.len() {
-                let sl = splice_len(bytes, j, trigraphs);
+                let sl = splice_len(bytes, j, rd);
                 if sl > 0 {
                     j += sl;
                 } else if matches!(bytes[j], b'\n' | b'\r') {
@@ -1687,7 +1729,7 @@ fn comment_at(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(usize, bool)> 
                         saw_eol = true;
                         j += 1;
                     }
-                    b'*' => match logical(bytes, j + 1, trigraphs) {
+                    b'*' => match logical(bytes, j + 1, rd) {
                         Some((b'/', after)) => return Some((after, saw_eol)),
                         _ => j += 1,
                     },
@@ -1702,17 +1744,17 @@ fn comment_at(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(usize, bool)> 
 
 /// The end of the string or character literal whose quote is at `i`: its
 /// closing quote, or the line ending that ends it unclosed. An escape
-/// (`\`, or `??/` with `trigraphs`) takes the next character.
-fn quoted_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
+/// (`\`, or `??/` with `rd.trigraphs`) takes the next character.
+fn quoted_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
     let q = bytes[i];
     let mut j = i + 1;
     loop {
-        let at = skip_splices(bytes, j, trigraphs);
-        let Some((c, next)) = pchar(bytes, at, trigraphs) else {
+        let at = skip_splices(bytes, j, rd);
+        let Some((c, next)) = pchar(bytes, at, rd) else {
             return at;
         };
         j = match c {
-            b'\\' => match pchar(bytes, next, trigraphs) {
+            b'\\' => match pchar(bytes, next, rd) {
                 Some((escaped, after)) if !matches!(escaped, b'\n' | b'\r') => after,
                 _ => next,
             },
@@ -1756,17 +1798,17 @@ fn raw_string_end(bytes: &[u8], q: usize) -> Option<usize> {
 /// digits, letters, `_`, `.`, `'` before a digit or letter (a digit
 /// separator, not a character literal), and `e`, `E`, `p` or `P` with a
 /// sign.
-fn pp_number_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
+fn pp_number_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
     let mut end = i + 1;
-    while let Some((c, next)) = logical(bytes, end, trigraphs) {
+    while let Some((c, next)) = logical(bytes, end, rd) {
         if matches!(c, b'e' | b'E' | b'p' | b'P')
-            && let Some((b'+' | b'-', after)) = logical(bytes, next, trigraphs)
+            && let Some((b'+' | b'-', after)) = logical(bytes, next, rd)
         {
             end = after;
         } else if ident_char(c) || c == b'.' {
             end = next;
         } else if c == b'\''
-            && let Some((d, after)) = logical(bytes, next, trigraphs)
+            && let Some((d, after)) = logical(bytes, next, rd)
             && (d.is_ascii_alphanumeric() || d == b'_')
         {
             end = after;
@@ -1780,14 +1822,14 @@ fn pp_number_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
 /// The index of the first byte of the next token at or after `i` on its
 /// logical line, past `[ \t\f\v]`, splices and block comments; `None` at
 /// a line ending, a line comment or the end.
-fn next_token(bytes: &[u8], mut i: usize, trigraphs: bool) -> Option<usize> {
+fn next_token(bytes: &[u8], mut i: usize, rd: Reading) -> Option<usize> {
     loop {
-        i = skip_splices(bytes, i, trigraphs);
+        i = skip_splices(bytes, i, rd);
         match *bytes.get(i)? {
             b' ' | b'\t' | 0x0b | 0x0c => i += 1,
             b'\n' | b'\r' => return None,
-            b'/' => match comment_at(bytes, i, trigraphs) {
-                Some((end, _)) if logical(bytes, i + 1, trigraphs).map(|c| c.0) == Some(b'*') => {
+            b'/' => match comment_at(bytes, i, rd) {
+                Some((end, _)) if logical(bytes, i + 1, rd).map(|c| c.0) == Some(b'*') => {
                     i = end;
                 }
                 Some(_) => return None,
@@ -1800,23 +1842,23 @@ fn next_token(bytes: &[u8], mut i: usize, trigraphs: bool) -> Option<usize> {
 
 /// Whether a logical line whose first token starts at `i` is a
 /// preprocessing directive ([cpp.pre]): it starts with `#`, `%:` or (with
-/// `trigraphs`) `??=`; or with `import` followed by `<`, a string, an
+/// `rd.trigraphs`) `??=`; or with `import` followed by `<`, a string, an
 /// identifier or `:`; or with `module` followed by an identifier, `:` or
 /// `;`; or with `export` followed by `import` or `module` (taken as a
 /// directive whatever follows: the wider reading).
-fn introduces_directive(bytes: &[u8], i: usize, trigraphs: bool) -> bool {
+fn introduces_directive(bytes: &[u8], i: usize, rd: Reading) -> bool {
     match bytes.get(i) {
         Some(b'#') => return true,
-        Some(b'%') if logical(bytes, i + 1, trigraphs).is_some_and(|c| c.0 == b':') => {
+        Some(b'%') if logical(bytes, i + 1, rd).is_some_and(|c| c.0 == b':') => {
             return true;
         }
-        Some(b'?') if trigraphs && bytes[i..].starts_with(b"??=") => return true,
+        Some(b'?') if rd.trigraphs && bytes[i..].starts_with(b"??=") => return true,
         Some(&b) if ident_start(b) => {}
         _ => return false,
     }
-    let (end, word, len) = identifier(bytes, i, trigraphs);
+    let (end, word, len) = identifier(bytes, i, rd);
     let word = &word[..len.min(8)];
-    let next = next_token(bytes, end, trigraphs).map(|j| (j, bytes[j]));
+    let next = next_token(bytes, end, rd).map(|j| (j, bytes[j]));
     match word {
         b"import" => {
             matches!(next, Some((_, c)) if c == b'<' || c == b'"' || c == b':' || ident_start(c))
@@ -1824,7 +1866,7 @@ fn introduces_directive(bytes: &[u8], i: usize, trigraphs: bool) -> bool {
         b"module" => matches!(next, Some((_, c)) if c == b':' || c == b';' || ident_start(c)),
         b"export" => next.is_some_and(|(j, c)| {
             ident_start(c) && {
-                let (_, w, l) = identifier(bytes, j, trigraphs);
+                let (_, w, l) = identifier(bytes, j, rd);
                 matches!(&w[..l.min(8)], b"import" | b"module")
             }
         }),
@@ -1833,20 +1875,21 @@ fn introduces_directive(bytes: &[u8], i: usize, trigraphs: bool) -> bool {
 }
 
 /// Whether text that starts a line at `i` would begin a directive under
-/// either trigraph reading (WP-174 fix round 4, N-2).
+/// either trigraph reading, with the narrow splice (WP-174 fix round 4,
+/// N-2).
 fn starts_directive(bytes: &[u8], i: usize) -> bool {
-    [false, true].into_iter().any(|trigraphs| {
-        next_token(bytes, i, trigraphs).is_some_and(|j| introduces_directive(bytes, j, trigraphs))
-    })
+    Reading::NARROW
+        .into_iter()
+        .any(|rd| next_token(bytes, i, rd).is_some_and(|j| introduces_directive(bytes, j, rd)))
 }
 
 /// The end of the directive starting at `i`: its line ending, `\n` or
 /// `\r\n` (one line ending, as `\n` is: fix round 6, SF-2), read through
 /// splices, comments and quotes. A lone `\r` is taken not to end it,
 /// which only widens it.
-fn directive_end(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
+fn directive_end(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
     while i < bytes.len() {
-        let sl = splice_len(bytes, i, trigraphs);
+        let sl = splice_len(bytes, i, rd);
         if sl > 0 {
             i += sl;
             continue;
@@ -1854,32 +1897,33 @@ fn directive_end(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
         match bytes[i] {
             b'\n' => break,
             b'\r' if bytes.get(i + 1) == Some(&b'\n') => break,
-            b'/' => i = comment_at(bytes, i, trigraphs).map_or(i + 1, |c| c.0),
-            b'"' | b'\'' => i = quoted_end(bytes, i, trigraphs),
+            b'/' => i = comment_at(bytes, i, rd).map_or(i + 1, |c| c.0),
+            b'"' | b'\'' => i = quoted_end(bytes, i, rd),
             _ => i += 1,
         }
     }
     i
 }
 
-/// Scans `bytes` as C/C++ under one trigraph reading: every preprocessing
+/// Scans `bytes` as C/C++ under one [`Reading`]: every preprocessing
 /// directive, as sorted, disjoint spans `[lo, hi)` (from its first token to
 /// its line's `\n`), and the comments, literals and tokens that meet one of
 /// `keep`'s closed intervals. A directive starts at a logical line start
-/// ([`introduces_directive`]); a line splice (`\\` or, with `trigraphs`,
-/// `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`) joins lines, and a
-/// lone `\r` ends one, as Kiln and clang read them. Comments, string,
+/// ([`introduces_directive`]); a line splice (`\\` or, with `rd.trigraphs`,
+/// `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`, and with `rd.wide`
+/// `\n\r`: [`splice_len`]) joins lines, and a lone `\r` ends one, as Kiln
+/// and clang read them. Comments, string,
 /// character and raw string literals and pp-numbers (with digit
 /// separators) are read whole, two-byte openers and closers through
 /// splices.
-fn scan(bytes: &[u8], trigraphs: bool, keep: &[(u64, u64)]) -> Lexed {
+fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)]) -> Lexed {
     let n = bytes.len();
     let mut directives = Vec::new();
     let mut near = Near { keep, k: 0, out: Vec::new() };
     let mut i = 0usize;
     let mut at_bol = true;
     while i < n {
-        let sl = splice_len(bytes, i, trigraphs);
+        let sl = splice_len(bytes, i, rd);
         if sl > 0 {
             i += sl;
             continue;
@@ -1894,24 +1938,24 @@ fn scan(bytes: &[u8], trigraphs: bool, keep: &[(u64, u64)]) -> Lexed {
             i += 1;
             continue;
         }
-        if let Some((end, saw_eol)) = comment_at(bytes, i, trigraphs) {
+        if let Some((end, saw_eol)) = comment_at(bytes, i, rd) {
             near.emit(Lex::Comment, i, end);
             at_bol |= saw_eol;
             i = end;
             continue;
         }
-        if at_bol && introduces_directive(bytes, i, trigraphs) {
-            let end = directive_end(bytes, i, trigraphs);
+        if at_bol && introduces_directive(bytes, i, rd) {
+            let end = directive_end(bytes, i, rd);
             directives.push((i as u64, end as u64));
             i = end;
             continue;
         }
         at_bol = false;
-        if ident_start(b) || ucn_end(bytes, i, trigraphs).is_some() {
-            let (end, word, len) = identifier(bytes, i, trigraphs);
+        if ident_start(b) || ucn_end(bytes, i, rd).is_some() {
+            let (end, word, len) = identifier(bytes, i, rd);
             let raw_prefix = matches!(&word[..len.min(8)], b"R" | b"uR" | b"UR" | b"LR" | b"u8R");
             if raw_prefix
-                && let Some((b'"', after)) = logical(bytes, end, trigraphs)
+                && let Some((b'"', after)) = logical(bytes, end, rd)
                 && let Some(lit_end) = raw_string_end(bytes, after - 1)
             {
                 near.emit(Lex::Literal, i, lit_end);
@@ -1923,20 +1967,20 @@ fn scan(bytes: &[u8], trigraphs: bool, keep: &[(u64, u64)]) -> Lexed {
             continue;
         }
         if b.is_ascii_digit()
-            || (b == b'.' && logical(bytes, i + 1, trigraphs).is_some_and(|c| c.0.is_ascii_digit()))
+            || (b == b'.' && logical(bytes, i + 1, rd).is_some_and(|c| c.0.is_ascii_digit()))
         {
-            let end = pp_number_end(bytes, i, trigraphs);
+            let end = pp_number_end(bytes, i, rd);
             near.emit(Lex::Token, i, end);
             i = end;
             continue;
         }
         if b == b'"' || b == b'\'' {
-            let end = quoted_end(bytes, i, trigraphs);
+            let end = quoted_end(bytes, i, rd);
             near.emit(Lex::Literal, i, end);
             i = end;
             continue;
         }
-        let end = punctuator_end(bytes, i, trigraphs);
+        let end = punctuator_end(bytes, i, rd);
         near.emit(Lex::Token, i, end);
         i = end;
     }
@@ -2120,5 +2164,42 @@ mod tests {
         assert!(matches!(work.post_image(0, &files), Err(ApplyError::TooLarge(_))));
         let mut work = Work::with_max(&lay, 90);
         assert_eq!(work.post_image(0, &files).unwrap().0.len(), 90);
+    }
+
+    /// Fix round 9 (WA-i1): the wide reading takes `\n\r` after `\\` (or
+    /// `??/` with trigraphs) and `[ \t\f\v]*` as one splice, as clang
+    /// does, so a punctuator, an identifier and a number continue through
+    /// it; the narrow reading takes it as a splice then a line ending, as
+    /// Kiln and GCC do. Other line endings are read alike, and only bytes
+    /// with a `\n\r` are read both ways.
+    #[test]
+    fn wide_reading_pairs_lf_cr_after_a_splice() {
+        let tokens = |b: &[u8], rd: Reading| -> Vec<Vec<u8>> {
+            let lexed = scan(b, rd, &[(0, b.len() as u64)]);
+            lexed.near.iter().map(|&(lo, hi, _)| b[lo as usize..hi as usize].to_vec()).collect()
+        };
+        for (s, trigraphs) in [("\\", false), ("\\", true), ("\\ \t", false), ("??/", true)] {
+            for e in ["\n", "\r\n", "\n\r", "\r"] {
+                let sp = format!("{s}{e}");
+                let src = format!("z = n>{sp}>1 + a{sp}b + 1{sp}0;\n");
+                let joined: Vec<Vec<u8>> = ["z", "=", "n", &format!(">{sp}>"), "1", "+"]
+                    .into_iter()
+                    .chain([&*format!("a{sp}b"), "+", &format!("1{sp}0"), ";"])
+                    .map(|t| t.as_bytes().to_vec())
+                    .collect();
+                let split: Vec<Vec<u8>> =
+                    ["z", "=", "n", ">", ">", "1", "+", "a", "b", "+", "1", "0", ";"]
+                        .into_iter()
+                        .map(|t| t.as_bytes().to_vec())
+                        .collect();
+                let b = src.as_bytes();
+                let wide = tokens(b, Reading { trigraphs, wide: true });
+                let narrow = tokens(b, Reading { trigraphs, wide: false });
+                assert_eq!(wide, joined, "{src:?} wide");
+                assert_eq!(narrow, if e == "\n\r" { split } else { joined }, "{src:?} narrow");
+                let readings = if e == "\n\r" { &Reading::ALL[..] } else { &Reading::NARROW[..] };
+                assert_eq!(Reading::of(b), readings, "{src:?}");
+            }
+        }
     }
 }

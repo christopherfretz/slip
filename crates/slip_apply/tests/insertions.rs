@@ -5383,3 +5383,151 @@ fn fr8_split_variants() {
     assert_eq!(String::from_utf8_lossy(&img), "int a[1] = {4};\nbool b = a<:0:>\n/*INS*/\n>1;\n");
     fr5_clang_e("fr8-n1", &img, &["-std=c++20"], "bool b = a<:0:> >1;");
 }
+
+/// The set is refused, `Invalid`, with one of `needles` in the message.
+fn fr9_refused(
+    name: &str,
+    files: &[(&[u8], &[u8])],
+    edits: Vec<Edit>,
+    inss: Vec<InsertEdit>,
+    needles: &[&str],
+) {
+    match fr3_image(files, edits, inss, 0) {
+        Err(ApplyError::Invalid(m)) => {
+            assert!(needles.iter().any(|n| m.contains(n)), "{name}: {m}");
+        }
+        Ok((post, _)) => panic!("{name}: not refused: {:?}", String::from_utf8_lossy(&post)),
+        Err(e) => panic!("{name}: refused otherwise: {e:?}"),
+    }
+}
+
+/// The causes of a run refused inside a token of the post-image, or of an
+/// insertion refused at the source (§4.2).
+const FR9_CAUSES: [&str; 3] = [FR8_SPLIT, FR6_POST, "(spec/edits.md §4.2)"];
+
+/// Fix round 9, WA-i1 (the re-check's `zz_i_q1_lf_cr_splice` and
+/// `zz_i_q1_lf_cr_others`): clang reads `\` (or `??/` with trigraphs),
+/// `[ \t\f\v]*` and `\n\r` as one line splice, where Kiln and GCC end the
+/// splice at the `\n` and read the `\r` as a line ending. So clang reads
+/// `n>\⏎␍>1` as `n >> 1`, and FR8 accepted `0` inserted between the two
+/// `>`s, an image clang compiled as `n > 0 > 1`. Each shape is refused,
+/// with the operand and with a comment, for `>>`, `<<`, `&&` and `||`,
+/// a spaced splice and `??/` (trigraphs on); the CRLF control stays
+/// refused. A `\⏎␍` between two tokens is accepted, and the image keeps
+/// clang's tokens.
+#[test]
+fn fr9_lf_cr_splice_read_as_clang_reads_it() {
+    let path: &[u8] = b"/src/a.cc";
+    for text in FR8_TEXTS {
+        for mid in ["\\\n\r", "\\ \n\r", "??/\n\r", "\\\r\n"] {
+            let pre = format!(
+                "constexpr int n = 8;\nconstexpr int z = 8 + n>{mid}>1;\n\
+                 static_assert(z == 8, \"shift\");\n"
+            );
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let g = fr3_find(&pre, &format!(">{mid}"));
+            let ml = mid.len() as u64;
+            let g2 = g + 1 + ml;
+            let shapes = [
+                ("after-at-gt", Side::After, g + 1, (g, g + 1)),
+                ("after-at-end", Side::After, g2, (g, g + 1)),
+                ("after-mid", Side::After, g + ml, (g, g + 1)),
+                ("before-at-gt2", Side::Before, g2, (g2, g2 + 1)),
+                ("before-at-gt", Side::Before, g + 1, (g2, g2 + 1)),
+            ];
+            for (shape, side, at, tok) in shapes {
+                let name = format!("gg-{mid:?}-{shape}-{text}");
+                fr9_refused(&name, f, vec![], vec![ins(at, side, 0, tok, lit(text))], &FR9_CAUSES);
+            }
+        }
+        for op in ["<", "&", "|", ">"] {
+            for mid in ["\\\n\r", "\\ \n\r", "??/\n\r"] {
+                let pre =
+                    format!("constexpr int a = 2, b = 3;\nconstexpr int z = a {op}{mid}{op} b;\n");
+                let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+                let g = fr3_find(&pre, &format!("{op}{mid}"));
+                let g2 = g + 1 + mid.len() as u64;
+                let after = ins(g + 1, Side::After, 0, (g, g + 1), lit(text));
+                let before = ins(g2, Side::Before, 0, (g2, g2 + 1), lit(text));
+                for (side, ie) in [("after", after), ("before", before)] {
+                    let name = format!("{op}{op}-{mid:?}-{side}-{text}");
+                    fr9_refused(&name, f, vec![], vec![ie], &FR9_CAUSES);
+                }
+            }
+        }
+    }
+    // A `\⏎␍` between two tokens: clang reads `constexpr int`, and each
+    // insertion lands between them.
+    for mid in ["\\\n\r", "\\ \n\r", "??/\n\r"] {
+        let pre = format!("int a = 1;\nconstexpr {mid}int k = 1;\nstatic_assert(k == 1);\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let c = fr3_find(&pre, "constexpr");
+        let i = fr3_find(&pre, "int k");
+        for text in ["/*INS*/", "inline"] {
+            for ie in [
+                ins(c + 10, Side::After, 0, (c, c + 9), lit(text)),
+                ins(i, Side::Before, 0, (i, i + 3), lit(text)),
+            ] {
+                let (img, _) = fr3_image(f, vec![], vec![ie], 0)
+                    .unwrap_or_else(|e| panic!("between {mid:?} {text}: {e:?}"));
+                let name = format!("fr9-between-{}-{text}", mid.len());
+                fr3_clang(&name, &[("a.cc", &img)], &["-std=c++20", "-trigraphs"]);
+                if let Some(e) = fr4_preprocess(&name, &img, &["-std=c++20", "-trigraphs"]) {
+                    let want = format!("constexpr {} int k = 1;", text.replace("/*INS*/", ""));
+                    assert!(fr5_tokens(&e).contains(&fr5_tokens(&want)), "{name}: {e:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Fix round 9, WA-i1's class beyond punctuators, and the source checks
+/// read the wide splice too: an identifier, a number, a string and a line
+/// comment that clang continues through a `\⏎␍`, and a block comment that
+/// clang closes at `*\⏎␍/`, so that `+ 2` after it is code in the gap of
+/// an insertion. Each is refused; with the narrow reading alone each was
+/// accepted.
+#[test]
+fn fr9_lf_cr_splice_continues_elements() {
+    let path: &[u8] = b"/src/a.cc";
+    for text in FR8_TEXTS {
+        for mid in ["\\\n\r", "??/\n\r"] {
+            let ml = mid.len() as u64;
+            for (fam, pre, needle) in [
+                ("ident", format!("int ab = 1;\nint z = a{mid}b;\n"), "a"),
+                ("num", format!("int z = 1{mid}0;\n"), "1"),
+            ] {
+                let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+                let g = pre.rfind(&format!("{needle}{mid}")).unwrap() as u64;
+                let g2 = g + 1 + ml;
+                for (side, ie) in [
+                    ("after", ins(g + 1, Side::After, 0, (g, g + 1), lit(text))),
+                    ("before", ins(g2, Side::Before, 0, (g2, g2 + 1), lit(text))),
+                ] {
+                    let name = format!("{fam}-{mid:?}-{side}-{text}");
+                    fr9_refused(&name, f, vec![], vec![ie], &FR9_CAUSES);
+                }
+            }
+            let pre = format!("const char *s = \"ab{mid}cd\";\n");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let c = fr3_find(&pre, "cd");
+            let ie = ins(c, Side::Before, 0, (c, c + 2), lit(text));
+            fr9_refused(&format!("str-{mid:?}-{text}"), f, vec![], vec![ie], &FR9_CAUSES);
+            let pre = format!("int a = 1; // c{mid}int b = 2;\nint c = 3;\n");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let c = fr3_find(&pre, "int b");
+            let ie = ins(c, Side::Before, 0, (c, c + 3), lit(text));
+            fr9_refused(&format!("lcmt-{mid:?}-{text}"), f, vec![], vec![ie], &FR9_CAUSES);
+        }
+        let pre = "int a = 1 /* x *\\\n\r/ + 2 /* */;\n";
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let one = fr3_find(pre, "1 /*");
+        let semi = fr3_find(pre, ";");
+        for (side, ie) in [
+            ("after", ins(semi, Side::After, 0, (one, one + 1), lit(text))),
+            ("before", ins(one + 1, Side::Before, 0, (semi, semi + 1), lit(text))),
+        ] {
+            fr4_refused(&format!("gap-{side}-{text}"), f, vec![], vec![ie], 0, FR4_TOKEN);
+        }
+    }
+}
