@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::{
     AnnId, ArgListId, Ast, DeclId, ExprId, LambdaId, ListId, NnsId, QualType, StmtId,
     TemplateParamListId, TypeId,
 };
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::source::{Loc, Span};
 use slip_model::Digest;
 
 use crate::demand::Property;
@@ -598,8 +598,10 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
             continue;
         }
         if let Some(unit_idx) = r.unit_idx {
-            let u = &mut written[unit_idx];
-            u.cause = Some(crate::units::merge(u.cause, SPELLING_UNREACHED));
+            for &idx in std::iter::once(&unit_idx).chain(&r.tied_units) {
+                let u = &mut written[idx];
+                u.cause = Some(crate::units::merge(u.cause, SPELLING_UNREACHED));
+            }
             counts.unit_triggers += 1;
         } else {
             counts.unowned_unaccounted += 1;
@@ -625,6 +627,10 @@ struct RawUnreached {
     line: u64,
     column: u64,
     unit_idx: Option<usize>,
+    /// The other units whose row at the node is as tight as `unit_idx`'s
+    /// (the shared part of a declaration of several entities); filled only
+    /// for an unaccounted node, and refused with it.
+    tied_units: Vec<usize>,
     unit_key: Option<Digest>,
     unit_indeterminate: bool,
     unit_templated: bool,
@@ -1814,6 +1820,11 @@ fn audit_one_unreached(
         unit_state,
     });
     let parent_summary = summarize_parents(ast, e, sema_ctx.expr_parents, sema_ctx.reach);
+    let tied_units = if class == Class::Unaccounted {
+        sema_ctx.locator.units_tied_at(w, loc)
+    } else {
+        Vec::new()
+    };
     RawUnreached {
         expr: e,
         kind,
@@ -1824,6 +1835,7 @@ fn audit_one_unreached(
         line,
         column,
         unit_idx,
+        tied_units,
         unit_key,
         unit_indeterminate,
         unit_templated,
@@ -2159,14 +2171,16 @@ impl UnitLocator {
                 let mut has_extent_row = false;
                 for ext in ast.decl_extents.rows_of(d) {
                     has_extent_row = true;
-                    broken |= !record_locator_span(
-                        sm,
-                        ext.full.lo,
-                        ext.full.hi,
-                        LocateHit::Skipped,
-                        &mut by_file,
-                        &mut by_macro,
-                    );
+                    for span in extent_spans(ext) {
+                        broken |= !record_locator_span(
+                            sm,
+                            span.lo,
+                            span.hi,
+                            LocateHit::Skipped,
+                            &mut by_file,
+                            &mut by_macro,
+                        );
+                    }
                 }
                 if has_extent_row && let Some((lb, rb)) = function_body_locs(ast, d) {
                     broken |= !record_locator_span(
@@ -2185,14 +2199,16 @@ impl UnitLocator {
             let mut has_extent_row = false;
             for ext in ast.decl_extents.rows_of(d) {
                 has_extent_row = true;
-                broken |= !record_locator_span(
-                    sm,
-                    ext.full.lo,
-                    ext.full.hi,
-                    LocateHit::Unit(d, main_idx),
-                    &mut by_file,
-                    &mut by_macro,
-                );
+                for span in extent_spans(ext) {
+                    broken |= !record_locator_span(
+                        sm,
+                        span.lo,
+                        span.hi,
+                        LocateHit::Unit(d, main_idx),
+                        &mut by_file,
+                        &mut by_macro,
+                    );
+                }
             }
 
             // An explicit instantiation carries its pattern's body locations
@@ -2225,13 +2241,10 @@ impl UnitLocator {
         Self { by_file, by_macro, broken }
     }
 
-    fn unit_at_exact(&self, w: &Walk<'_>, loc: Loc) -> Option<LocateHit> {
-        let (base, off) = inclusion_pos(w.sm, loc)?;
-        let rows = self.by_file.get(&base)?;
-        pick_tightest(rows, off)
-    }
-
-    fn unit_at(&self, w: &Walk<'_>, loc: Loc) -> Option<(DeclId, usize)> {
+    /// The rows and offset at which `loc` is placed: the innermost macro
+    /// expansion with a row covering it, else the inclusion holding it, else
+    /// each `#include` line outward.
+    fn locate_rows(&self, w: &Walk<'_>, loc: Loc) -> Option<(&[FileSpan], u32)> {
         if self.broken {
             return None;
         }
@@ -2243,22 +2256,19 @@ impl UnitLocator {
             }
             let Some(info) = sm.expansion_info(cur) else { break };
             if let Some(rows) = self.by_macro.get(&info.base)
-                && let Some(hit) = pick_tightest(rows, cur.to_raw())
+                && pick_tightest(rows, cur.to_raw()).is_some()
             {
-                return match hit {
-                    LocateHit::Unit(d, idx) => Some((d, idx)),
-                    LocateHit::Skipped => None,
-                };
+                return Some((rows, cur.to_raw()));
             }
             cur = info.expansion.lo;
         }
         cur = sm.expansion_loc(cur);
         for _ in 0..8 {
-            if let Some(hit) = self.unit_at_exact(w, cur) {
-                return match hit {
-                    LocateHit::Unit(d, idx) => Some((d, idx)),
-                    LocateHit::Skipped => None,
-                };
+            if let Some((base, off)) = inclusion_pos(sm, cur)
+                && let Some(rows) = self.by_file.get(&base)
+                && pick_tightest(rows, off).is_some()
+            {
+                return Some((rows, off));
             }
             let inc = sm.include_loc(cur);
             if !inc.is_valid() {
@@ -2268,6 +2278,50 @@ impl UnitLocator {
         }
         None
     }
+
+    fn unit_at(&self, w: &Walk<'_>, loc: Loc) -> Option<(DeclId, usize)> {
+        let (rows, off) = self.locate_rows(w, loc)?;
+        match pick_tightest(rows, off)? {
+            LocateHit::Unit(d, idx) => Some((d, idx)),
+            LocateHit::Skipped => None,
+        }
+    }
+
+    /// The other units whose row at `loc` is as tight as the one
+    /// [`Self::unit_at`] picked: the entities of one declaration share its
+    /// `full` extent, so a node in the shared part (outside each one's
+    /// `own`) is every one of theirs, and the net refuses them all.
+    fn units_tied_at(&self, w: &Walk<'_>, loc: Loc) -> Vec<usize> {
+        let Some((rows, off)) = self.locate_rows(w, loc) else { return Vec::new() };
+        let Some(LocateHit::Unit(_, best)) = pick_tightest(rows, off) else { return Vec::new() };
+        let covering = || rows.iter().filter(|&&(lo, hi, _)| lo <= off && off <= hi);
+        let width = covering().map(|&(lo, hi, _)| (hi.saturating_sub(lo), off.saturating_sub(lo))).min();
+        let mut v: Vec<usize> = covering()
+            .filter(|&&(lo, hi, _)| Some((hi.saturating_sub(lo), off.saturating_sub(lo))) == width)
+            .filter_map(|&(_, _, t)| match t {
+                LocateHit::Unit(_, idx) if idx != best => Some(idx),
+                _ => None,
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// The spans of one extent row the locator records: `full`, shared by
+/// every entity one declaration declares (`struct P { .. } p{..}, q{..};`),
+/// and `own`, the entity's alone (its init-declarator, class-specifier, ..),
+/// when it is narrower. Without `own` every entity of the declaration had
+/// the same row and the first recorded took every node, so a node in `q`'s
+/// initialiser was charged to `P` (WP-122 FR3). A node in the shared part
+/// (outside every `own`) is every one of theirs: [`UnitLocator::units_tied_at`].
+fn extent_spans(
+    ext: &slip_kiln::kiln::ast::decl_extents::DeclExtent,
+) -> impl Iterator<Item = Span> {
+    let own = (ext.own.lo.is_valid() && ext.own.hi.is_valid() && ext.own != ext.full)
+        .then_some(ext.own);
+    std::iter::once(ext.full).chain(own)
 }
 
 fn pick_tightest(rows: &[FileSpan], off: u32) -> Option<LocateHit> {
@@ -4676,6 +4730,10 @@ MultiOwn<> mo;
     }
 
     fn located_lookups(input: &Input<'_>) -> Vec<Option<String>> {
+        located_kind(input, ExprKind::UnresolvedLookupExpr)
+    }
+
+    fn located_kind(input: &Input<'_>, kind: ExprKind) -> Vec<Option<String>> {
         let rules = RuleTable::empty();
         let o = opts(&rules, false);
         let mut v = Vec::new();
@@ -4686,7 +4744,7 @@ MultiOwn<> mo;
             for raw in 1..=w.ast.exprs.len() as u32 {
                 let e = ExprId::new(raw);
                 let n = w.ast.exprs.get(e);
-                if n.kind() != ExprKind::UnresolvedLookupExpr {
+                if n.kind() != kind {
                     continue;
                 }
                 v.push(
@@ -4706,6 +4764,71 @@ MultiOwn<> mo;
     // inclusion. Every lookup in `ns::S`'s declaration locates to `ns::S`,
     // never to the enclosing `ns`, and with Rule 13 off the net refuses
     // `ns::S` alone (reviewer's m5b).
+    // FR3 MF3 (kills MF3-no-outer-pieces): the pieces below the common
+    // inclusion. `ns::O`'s own node in the header that holds both heads (a
+    // default template argument, an `alignas`), before `ns::O::S`'s head,
+    // lies in `O`'s piece there and in none of `S`'s. Without those pieces
+    // the node falls back to the `#include` line, which `S`'s piece in the
+    // common inclusion covers, and `O`'s node is charged to `S`. (The
+    // pieces above, `hi`'s side, are kept by symmetry; no node of an
+    // enclosing declaration follows a member's tail outside some member's
+    // own row, so their mutant MF3-no-inner-pieces is not observable.)
+    #[test]
+    fn fr3_mf3_pieces_below_the_common_inclusion() {
+        let req = "requires (sizeof(f(T())) == 1)";
+        let main = "int f(int);\n#include \"x.inc\"\nstruct S;\n};\n}\n";
+        let default_arg = format!("namespace ns {{\ntemplate <bool V = true> struct O {{\ntemplate <class T> {req}\n");
+        let alignas = format!("namespace ns {{\nstruct alignas(true ? 8 : 4) O {{\ntemplate <class T> {req}\n");
+        for (what, inc) in [("default argument", &default_arg), ("alignas", &alignas)] {
+            parse_files_and_tables(&[("main.cpp", main), ("x.inc", inc)], |input| {
+                let lookups = located_lookups(input);
+                assert_eq!(lookups.len(), 1, "{what}");
+                assert_eq!(lookups[0].as_deref(), Some("ns::O::S"), "{what}");
+                let bools = located_kind(input, ExprKind::CXXBoolLiteralExpr);
+                assert_eq!(bools.len(), 1, "{what}");
+                assert_eq!(bools[0].as_deref(), Some("ns::O"), "{what}: O's node is not O::S's");
+            });
+        }
+    }
+
+    // FR3 (kills OWN-OFF and TIES-OFF): one declaration of several entities
+    // shares its `full` extent; each entity's `own` part routes its nodes to
+    // it, and a node in the shared part (no `own` around it) is every one of
+    // theirs, never only the first entity recorded's.
+    #[test]
+    fn fr3_multi_entity_declaration_routes_by_own_extent() {
+        let src = "struct P { int m; } p{true}, q{false};\nint g() { return p.m; }\n";
+        parse_and_tables(src, |input| {
+            let bools = located_kind(input, ExprKind::CXXBoolLiteralExpr);
+            assert_eq!(bools, vec![Some("p".to_owned()), Some("q".to_owned())]);
+        });
+        // The shared part: `decltype(f(7))` is both `a`'s and `b`'s; the
+        // locator gives it to one and names the other as tied, and the net
+        // refuses both.
+        let shared = "int f(int);\ndecltype(f(7)) a = 1, b = 2;\n";
+        parse_and_tables(shared, |input| {
+            let ints = located_kind(input, ExprKind::IntegerLiteral);
+            assert_eq!(ints, vec![Some("a".to_owned()), Some("a".to_owned()), Some("b".to_owned())]);
+            let rules = RuleTable::empty();
+            crate::walk::run_with_reach(input, &opts(&rules, false), |w, written, output| {
+                let names: HashMap<Digest, &str> =
+                    output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                let locator = UnitLocator::build(w, written);
+                let seven = (1..=w.ast.exprs.len() as u32)
+                    .map(ExprId::new)
+                    .find(|&e| w.ast.exprs.get(e).kind() == ExprKind::IntegerLiteral)
+                    .expect("7");
+                let loc = w.ast.exprs.get(seven).loc();
+                let tied: Vec<&str> = locator
+                    .units_tied_at(w, loc)
+                    .into_iter()
+                    .map(|i| names.get(&written[i].key).copied().unwrap_or("?"))
+                    .collect();
+                assert_eq!(tied, vec!["b"]);
+            });
+        });
+    }
+
     #[test]
     fn fr3_mf3_split_extent_locates_per_inclusion() {
         let pre = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n";
