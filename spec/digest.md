@@ -1937,16 +1937,27 @@ same candidates and of the exact same kinds, and equal `sel`:
      own stream), so it emits no site byte; the outer `stream'` sees only its
      fixed-size digest or strict bytes.
    - **Same-stream states determined by grammar position.** `spelling_off`,
-     `profile` (`unit.expr.profile.is_some()`), and `numbering`
-     (`local::numbering_mode`) can suppress site bytes while writing into the
-     same stream. This is sound because each of these states is uniquely
-     determined by grammar position in the stream: `spelling_off` and `profile`
-     are entered and exited only at fixed, tagged profile-expression productions
-     (`expr_dep::profile_expr`), so the decoder knows from enclosing grammar
-     position alone that strict bytes with no site byte appear throughout that
-     sub-production; and `numbering` runs only during the `local::number_all`
-     pre-pass (before any kept unit stream is opened), never inside a kept unit
-     stream. Hence at every byte offset of `stream'` the decoder knows
+     `profile` (`unit.expr.profile.is_some()`), `detached`
+     (`unit.local.detached`), and `numbering` (`local::numbering_mode`) can
+     suppress site bytes while writing into the same stream. This is sound
+     because each of these states is uniquely determined by grammar position in
+     the stream:
+     - `spelling_off` is raised and lowered only around fixed, grammar-determined
+       canonical sub-productions: canonical profile expressions and
+       requires-clauses (`expr_dep::profile_expr`, `expr_dep.rs:442`, `:475`),
+       canonical nested-name-specifiers (`Walk::write_written_nns`,
+       `types.rs:748`), canonical template argument lists (`Walk::write_args`,
+       `types.rs:829`), template-parameter default canonical writes
+       (`templ::decl_maps`, `templ.rs:609`), and own-spelling profile writes
+       (`own_spelling.rs:864`, `:887`, which also write into fresh streams);
+     - `profile` is entered and exited only at `expr_dep::profile_expr`;
+     - `detached` (`local::detached`) is entered and exited only when walking
+       dependent expressions inside types (`Walk::write_type_expr`,
+       `types.rs:929`, `:931`, which also runs under `type_nesting > 0` in a
+       type stream);
+     - `numbering` runs only during the `local::number_all` pre-pass (before
+       any kept unit stream is opened), never inside a kept unit stream.
+     Hence at every byte offset of `stream'` the decoder knows
      deterministically whether a candidate carries a site byte or raw strict
      bytes.
 9. **Conclusion and strict-equality corollary.** By structural induction over
@@ -2199,12 +2210,65 @@ The names digest is never part of a unit's digest, a group's or `tu`:
 no unit digest changes by it. Its mutations and the cases that pin each
 decision are in `spec/landed/verify/WP-112.md`.
 
-**Stringised literal candidate (`Relax`).** Under `Relax` (§8.1), every
-`StringLiteral` written into a unit's own stream is an `(L)` candidate spanning
-its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte `0`
-keeps the strict payload; byte `2` replaces it with marked content carrying the
-literal's `StringKind`, element type without array bound, part count, and
-length-prefixed unmarked stretches (`uv 0`) and marked runs (`uv 1`).
+**Stringised literal candidate (`Relax`, G-str; WP-188).** Under `Relax` (§8.1),
+every `StringLiteral` written into a unit's own stream is an `(L)` candidate
+spanning its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte
+`0` keeps the strict payload; byte `2` replaces it with marked content carrying
+the literal's `StringKind` tag, element type digest (without array bound, read
+from `type_memo` with no side effect on the strict walk), part count, and in
+order `uv 0, uv len, bytes` for each maximal unmarked stretch and
+`uv 1, uv len, payload` for each marked run (`marks` records the claim ids in
+order).
+
+A **markable edit** (WP-188: claim kind 1 only; kinds 2 and 3 come with WP-190)
+is a span of an `OVLY` version 2 overlay (`edits.md` §7.1) with a non-empty pre
+range (`pre_lo < pre_hi`) whose post range `[post_lo, post_hi)` is **exact**ly
+the range of one spelled obligation `(file, lo, hi, key)` and no second
+obligation at that range; its marker payload is `uv 1, key`. `Relax.edits` is
+empty without a namespace rule, for a version 1 overlay, or in the tree form;
+the pre-image walk reads `[pre_lo, pre_hi)` and the post-image walk reads
+`[post_lo, post_hi)`.
+
+A `StringLiteral` candidate is admitted as a **string site** (byte `2`) iff all
+five conditions hold (any failure keeps byte `0`, strict):
+
+1. **Decayed.** Operand, through parentheses only, of an `ArrayToPointerDecay`
+   written in the same stream (`decayed && by_value == 0`). A literal whose
+   array bound or object is read (`sizeof`, array initialisation, reference to
+   array, `constexpr` pointer) is strict.
+2. **Stringise origin.** Ordinary `StringKind`; `pp.origin(sm, loc)` is
+   `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`;
+   `pp.made(sm, loc)` has `arg` and neither `va_opt` nor `invalid`; `e` is not
+   `REGROUPED`.
+3. **One token (KG1 interim).** `ast.exprs.end_loc(expr)` is absent or equal to
+   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, loc)`
+   succeeds as an ordinary string with no ud-suffix whose bytes equal the AST
+   `StringLiteral`'s bytes. Adjacent concatenation (`"x" #e`, `#e ""`) fails
+   here.
+4. **Alignment (KG5 interim).** With `t_1 … t_n` the tokens of `args(e)[arg]`
+   (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location
+   (measured by `kiln_lex::token_end` with a fresh interner, none beginning with
+   `' '`), the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
+   `s_j` empty or one ASCII space.
+5. **Edited tokens and run boundaries.** Each `t_j` spelled in a real,
+   un-recoded file (`!is_written_in_scratch_space`, `load_report.is_clean()`)
+   matching a markable edit `m` whose range for this image contains `t_j`
+   completely is edited by `m`; a partly covered token fails closed. Each
+   maximal monotonic run of consecutive tokens edited by one `m` must begin at
+   `m`'s `lo` and end at `m`'s `hi` (else the literal is strict). At least one
+   marked run is required. Every separator `s_j` outside a marked run (between
+   unmarked tokens, immediately before or after a marked run, and between two
+   adjacent marked runs) is written into unmarked content so that no byte
+   outside the markable spans is dropped; only separators strictly inside one
+   marked run are absorbed into that marker.
+
+Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
+`legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
+full `::legacy::g` matches `whole_written_range`), a span covering a full
+template-id such as `legacy::f<int>` (only a span covering the template name
+`legacy::f` matches the written reference), and a requalified macro body
+forwarded through `XSTR` (the edited tokens sit on a `#define` directive line,
+which produces no written-reference file range).
 
 ## 10. Indeterminate units
 

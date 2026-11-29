@@ -19,6 +19,8 @@ use slip_exec::signals;
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::Post;
 use slip_model::declared::Declared;
+use slip_model::formats::content_id;
+use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::{Digest, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
@@ -42,8 +44,8 @@ fn input(message: impl std::fmt::Display) -> Failure {
 
 /// Checks that `plan_id` has a map run record in `store` and that its
 /// `tool_kiln` matches this binary's [`slip_kiln::kiln_version`] (naming both
-/// Kiln identities on mismatch).
-fn check_map_run(store: &Store, plan_id: &Digest) -> Result<()> {
+/// Kiln identities on mismatch), returning the map run record's content id.
+fn check_map_run(store: &Store, plan_id: &Digest) -> Result<Digest> {
     let Some(map_bytes) = store
         .latest_run(plan_id, Phase::Map)
         .map_err(|e| commands::store_failure(store.root(), &e))?
@@ -63,6 +65,39 @@ fn check_map_run(store: &Store, plan_id: &Digest) -> Result<()> {
             map_run.run.tool_kiln,
         )));
     }
+    content_id(&map_bytes)
+        .map_err(|e| input(format!("plan {plan_id}'s latest map run record: {e}")))
+}
+
+/// Checks `<store>/existing/<declared id>` (WP-172, `spec/exec.md` §8.7):
+/// if a staleness record exists for this `DECL`, it must decode and name the
+/// plan's latest map run `map_run_id`. A `DECL` with no record runs as it is.
+fn check_existing_staleness(
+    store: &Store,
+    declared_id: &Digest,
+    declared_path: Option<&Path>,
+    map_run_id: &Digest,
+) -> Result<()> {
+    let Some(bytes) =
+        store.read_existing(declared_id).map_err(|e| commands::store_failure(store.root(), &e))?
+    else {
+        return Ok(());
+    };
+    let rec = ExistingRecord::from_bytes(&bytes).map_err(|e| {
+        input(format!(
+            "{}: invalid existing record: {e}",
+            store.existing_path(declared_id).display()
+        ))
+    })?;
+    if rec.map_run != *map_run_id {
+        let shown =
+            declared_path.map_or_else(|| declared_id.to_string(), |p| p.display().to_string());
+        return Err(input(format!(
+            "the existing entries of {shown} were enumerated from map run {}; \
+             the plan's latest map run is {map_run_id}; run slip declare again",
+            rec.map_run
+        )));
+    }
     Ok(())
 }
 
@@ -77,7 +112,8 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
 
     let image = Image::from_args(&a.image).map_err(input)?;
 
-    check_map_run(&store, &plan_id)?;
+    let map_run_id = check_map_run(&store, &plan_id)?;
+    check_existing_staleness(&store, &declared_id, a.declared.as_deref(), &map_run_id)?;
     if store
         .is_transform_round(&plan_id, a.round)
         .map_err(|e| commands::store_failure(store.root(), &e))?
@@ -138,6 +174,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     if a.strict_names {
         // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
         report.strict_names();
+    }
+    if a.strict_strings {
+        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
+        report.strict_strings();
     }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
