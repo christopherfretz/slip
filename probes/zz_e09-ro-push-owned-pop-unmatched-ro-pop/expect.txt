@@ -1,0 +1,4 @@
+# review D e09: read-only push, owned pop takes it, read-only redefine, read-only pop unmatched here (restores DEP_V 1 in the dependency build)
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

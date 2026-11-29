@@ -1,0 +1,286 @@
+    Finished `test` profile [unoptimized] target(s) in 0.30s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-5f15d95bd1c69ac0)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-b961a50e0ba098eb)
+
+running 47 tests
+test s15_no_observer_includes_the_header_today ... ok
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_stage3 ... ok
+test s12_third_observer_today ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s10_mirror_stage3 ... ok
+test s10_mirror_today ... ok
+test s19_internal_linkage_today ... ok
+test s18_name_token_both_ways_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_stage3 ... ok
+test s21_alias_today ... ok
+test s1_hook_pair_stage3 ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_today ... ok
+test s22_friend_of_class_template_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s23_own_key_rule_pair_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s3_extern_variable_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_stage3 ... ok
+test s4_function_template_today ... ok
+test s5_namespace_today ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test s7_specialisation_today ... ok
+test s9_owned_header_both_ways_today ... ok
+test s6_inline_function_today ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+ZZROW x1 u0u2
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+ZZROW x1c u0u2
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+ZZROW e05 u1u2
+u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+ZZROW x1 u2u0
+u2.cpp: Verified
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZROW x1c u2u0
+u2.cpp: Verified
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_d_x1c_dependency_signature_in_skipped_group ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+ZZROW e05 u2u1
+u2.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0
+run: NotVerified stale 0 unused 0
+
+test zz_d_e05_cleared_in_one_tu ... ok
+ZZROW x1b u0u2
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+test zz_d_x1_deferral_drops_the_only_witness ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/pitfalls.rs (/build/slip-helper/target-rev-180d/debug/deps/pitfalls-2ebf9c76ab37c63e)
+
+running 21 tests
+test directory_without_row ... ok
+test malformed_expect ... ok
+test mismatch_alone_needs_a_finding_that_is_not_indeterminate ... ok
+test multi_observer_and_ownership_lines ... ok
+test outcome_table ... ok
+test malformed_layout ... ok
+test place_absent_is_met_only_when_advisory ... ok
+test place_of_a_step_4_changed_is_the_pre_side ... ok
+test place_one_line_off_in_either_state ... ok
+test row_without_directory ... ok
+test summary_lines ... ok
+test unverifiable_meets_no_line ... ok
+test wp167_compile_isolates_tmp_and_disables_crash_diagnostics ... ok
+test dep_changed ... ok
+test xfail_covers_a_declare_refusal_only_when_it_quotes_it ... ok
+test bad_tree_that_verifies_fails_even_with_xfail ... ok
+test compiler_disagreement_is_an_error ... ok
+test created_line_unresolved_in_a_bad_tree_is_left_out ... ok
+test outcomes_end_to_end_and_pre_2 ... ok
+test wp171_compiler_crash_fails_the_run ... ok
+pitfalls: 112 rows, 518 trees: PASS 494 XFAIL 24 FAIL 0 XPASS 0 ERROR 0 SKIP(T2) 0
+pitfalls: places mandatory
+pitfalls: 9 rows caught only by a failed parse
+  XFAIL e24-qualified-call-drops-a-candidate/good-4: verified / verdict not_verified, mismatch, 1 group(s): [derived_only_pre Tr<lib::X>::r::<definition> @ main.cpp:3]
+  XFAIL e24-qualified-call-drops-a-candidate/good-8: verified / verdict not_verified, mismatch, 1 group(s): [derived_only_post Tr<lib::X>::r::<definition> @ main.cpp:3]
+  XFAIL n29-specialisations-stay/good-5: verified / verdict not_verified, mismatch, 1 group(s): [indeterminate template <class> legacy::wrap::wrap<T>(type-parameter-1-0) @ dep/dep.h:3 (unsupported kiln/pattern-mem-initializers)]
+  XFAIL r16-deduction-guide/good: verified / verdict not_verified, mismatch, 2 group(s): [indeterminate Box::Box<T>(type-parameter-0-0) @ main.cpp:3 (unsupported kiln/pattern-mem-initializers)] [derived_indeterminate Box::Box<T>(type-parameter-0-0)::<operands> @ main.cpp:3 (unsupported kiln/pattern-mem-initializers)]
+  XFAIL r25-instantiation-reached-without-call/good: verified / verdict not_verified, mismatch, 1 group(s): [changed w() @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-2: verified / verdict not_verified, mismatch, 1 group(s): [changed w() @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-3: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-4: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-5: verified / verdict not_verified, mismatch, 2 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8] [derived_changed c<X>(X)::<definition> @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-6: verified / verdict not_verified, mismatch, 2 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8] [derived_changed c<X>(X)::<definition> @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-7: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:9]
+  XFAIL r25-instantiation-reached-without-call/good-8: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8]
+  XFAIL r26-friend-definition-not-instantiated/good: verified / verdict not_verified, mismatch, 1 group(s): [changed B::friend fr(X, D *) @ main.cpp:8]
+  XFAIL r26-friend-definition-not-instantiated/good-2: verified / verdict not_verified, mismatch, 1 group(s): [changed B::friend fr(X, D *) @ main.cpp:9]
+  XFAIL r27-placeholder-constraint-in-a-specialisation/good: verified / verdict not_verified, mismatch, 2 group(s): [changed template <class> int fb() @ main.cpp:4] [derived_indeterminate fb<n::S>()::<operands> @ main.cpp:4 (unsupported kiln/placeholder-constraint-spec-rows)]
+  XFAIL r27-placeholder-constraint-in-a-specialisation/good-2: verified / verdict not_verified, mismatch, 2 group(s): [changed vt @ main.cpp:4] [derived_indeterminate vt<n::S>::<operands> @ main.cpp:4 (unsupported kiln/placeholder-constraint-spec-rows)]
+  XFAIL r28-dependent-name-in-a-constraint-of-a-specialisation/good: verified / verdict not_verified, mismatch, 3 group(s): [changed template <class> int fb() @ main.cpp:4] [derived_changed fb<n::S>()::<definition> @ main.cpp:4] [derived_changed fb<n::S>()::<definition>::<operands> @ main.cpp:4]
+  XFAIL r28-dependent-name-in-a-constraint-of-a-specialisation/good-2: verified / verdict not_verified, mismatch, 3 group(s): [changed u @ main.cpp:5] [removed template <class> int fb() requires C<int, typename T::X> @ main.cpp:4] [added template <class> int fb() requires C<int, typename T::h> @ main.cpp:4]
+  XFAIL r28-dependent-name-in-a-constraint-of-a-specialisation/good-3: verified / verdict not_verified, mismatch, 5 group(s): [changed rq @ main.cpp:5] [removed RQ @ main.cpp:4] [removed RQ::a @ main.cpp:4] [added RQ @ main.cpp:4] …
+  XFAIL r28-dependent-name-in-a-constraint-of-a-specialisation/good-4: verified / verdict not_verified, mismatch, 3 group(s): [changed UDO @ main.cpp:3] [removed UDO::<using T::X> @ main.cpp:3] [added UDO::<using T::h> @ main.cpp:3]
+  XFAIL r28-dependent-name-in-a-constraint-of-a-specialisation/good-5: verified / verdict not_verified, mismatch, 1 group(s): [changed M::a @ main.cpp:3]
+  XFAIL r29-dependent-name-in-a-template-head/good: verified / verdict not_verified, mismatch, 5 group(s): [changed u @ main.cpp:5] [removed template <class, C<typename type-parameter-0-0::X> auto> int ntf() @ main.cpp:4] [added template <class, C<typename type-parameter-0-0::h> auto> int ntf() @ main.cpp:4] [derived_indeterminate ntf<n::S, 1>()::<operands> @ main.cpp:4 (unsupported kiln/template-head-spec-rows)] …
+  XFAIL r29-dependent-name-in-a-template-head/good-2: verified / verdict not_verified, mismatch, 2 group(s): [changed template <class> DE<type-parameter-0-0> <deduction guide for DE>(type-parameter-0-0) @ main.cpp:5] [derived_indeterminate <deduction guide for DE><n::S>(n::S)::<operands> @ main.cpp:5 (unsupported kiln/template-head-spec-rows)]
+  XFAIL r29-dependent-name-in-a-template-head/good-4: verified / verdict not_verified, mismatch, 4 group(s): [removed AT @ main.cpp:5] [added AT @ main.cpp:5] [derived_indeterminate AT::<operands> @ main.cpp:5 (unsupported kiln/template-head-spec-rows)] [derived_indeterminate AT::<operands> @ main.cpp:5 (unsupported kiln/template-head-spec-rows)]
+pitfalls: note e12-inserted-shadow/bad: declared line 1 left out (no unit in this tree): created inner::spare()
+pitfalls: note n05-operator-from-dependency/bad: declared line 2 left out (no unit in this tree): created acme::<using legacy::operator==>
+pitfalls: note n05-operator-from-dependency/bad: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> bool legacy::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)>
+pitfalls: note n05-operator-from-dependency/bad-2: declared line 2 left out (no unit in this tree): created acme::<using legacy::operator==>
+pitfalls: note n05-operator-from-dependency/bad-2: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> bool legacy::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)>
+pitfalls: note n09-namespace-alias/bad: declared line 2 left out (no unit in this tree): created A
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::Mine>
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::Mine>
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::Mine>
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::Mine>
+pitfalls: note n22-existing-destination-entity/bad: declared line 1 left out (no unit in this tree): relocate legacy::g() => acme :: =
+pitfalls: note n32-dependency-using-directive/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::make(int)>
+pitfalls: note n32-dependency-using-directive/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::make(int)>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 2 left out (no unit in this tree): created legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::make(int)>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 4 left out (no unit in this tree): kept legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::make(int)>
+pitfalls: note n37-dependency-call-macro/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::run>
+pitfalls: note n37-dependency-call-macro/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::run(int)>
+pitfalls: note n37-dependency-call-macro/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::run>
+pitfalls: note n37-dependency-call-macro/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::run(int)>
+pitfalls: note n38-c-function-in-destination/bad-2: declared line 3 left out (no unit in this tree): relocate legacy::Mine => acme :: =
+pitfalls: note n40-dependent-call-in-moved-template/bad: declared line 2 left out (no unit in this tree): created acme::<using legacy::helper>
+pitfalls: note n40-dependent-call-in-moved-template/bad: declared line 3 left out (no unit in this tree): created acme::<shadow legacy::helper(int)>
+pitfalls: note n40-dependent-call-in-moved-template/bad-2: declared line 2 left out (no unit in this tree): created acme::<using legacy::helper>
+pitfalls: note n40-dependent-call-in-moved-template/bad-2: declared line 3 left out (no unit in this tree): created acme::<shadow legacy::helper(int)>
+pitfalls: note n53-dependent-name-in-a-specialisation-bound/bad: declared line 2 left out (no unit in this tree): created acme::<using legacy::make>
+pitfalls: note n53-dependent-name-in-a-specialisation-bound/bad: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> int legacy::make(type-parameter-0-0 *)>
+pitfalls: note n53-dependent-name-in-a-specialisation-bound/bad-2: declared line 2 left out (no unit in this tree): created acme::<using legacy::make>
+pitfalls: note n53-dependent-name-in-a-specialisation-bound/bad-2: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> int legacy::make(type-parameter-0-0 *)>
+pitfalls: note n54-built-in-operator-against-a-function/bad-4: declared line 2 left out (no unit in this tree): created acme::<using legacy::operator+>
+pitfalls: note n54-built-in-operator-against-a-function/bad-4: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> int legacy::operator+(type-parameter-0-0, type-parameter-0-0)>
+pitfalls: note n54-built-in-operator-against-a-function/bad-5: declared line 2 left out (no unit in this tree): created acme::<using legacy::operator+>
+pitfalls: note n54-built-in-operator-against-a-function/bad-5: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> int legacy::operator+(type-parameter-0-0, type-parameter-0-0)>
+pitfalls: note n55-unresolved-name-against-a-resolved-one/bad: declared line 2 left out (no unit in this tree): created acme::<using legacy::mk>
+pitfalls: note n55-unresolved-name-against-a-resolved-one/bad: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> int legacy::mk(type-parameter-0-0 *)>
+pitfalls: note r06-token-pasted-name/bad: declared line 1 left out (no unit in this tree): relocate app::audio_init() => app :: sound_init
+pitfalls: note r14-cleanup-attribute/bad: declared line 1 left out (no unit in this tree): relocate app::release(int *) => app :: drop
+pitfalls: wall 34.572 s
+test pitfalls ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.58s
+
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-c499993f7c01f6c9)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test a7_precompiled_header_observer ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_7_the_command_line ... ok
+test t_cli_5_the_hint ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... ok
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... ok
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.10s
+
+     Running tests/verify.rs (/build/slip-helper/target-rev-180d/debug/deps/verify-6e27a22bdd4a07cd)
+
+running 49 tests
+test s11_5_work_root ... ok
+test s2_1_refused_rule_is_an_input_error ... ok
+test g6_link_in_subject_directory_in_post_end_to_end ... ok
+test s2_2_created_resolved_under_the_rules_and_files ... ok
+test s2_1_readonly_in_another_case_is_read_only ... ok
+test s2_1_rule_naming_a_dependency_entity_matches_nothing ... ok
+test g6_route_leaving_the_root_end_to_end ... ok
+test s2_2_exemption_through_the_whole_path ... ok
+test s2_1_read_only_file_through_a_link_under_the_owned_root ... ok
+test s2_3_declare_one_way_to_each_key ... ok
+test s4_4_names_note_for_a_respelled_template_parameter ... ok
+test s5_1_a_job_whose_roots_are_in_another_case_is_refused ... ok
+test s2_3_dependency_entity_through_a_link_each_way ... ok
+test s2_3_declare_errors ... ok
+test s2_3_relocate_into_a_parent_of_the_post_image ... ok
+test s7_1_strict_names_on_the_command_line ... ok
+test s7_failed_by_the_memory_cap ... ok
+test s7_changed_callee_mismatch_localised ... ok
+test s2_1_declared_files_spelled_on_disk ... ok
+test s7_never_parsed_is_incomplete ... ok
+test s5_1_report_names_the_roots_as_on_disk ... ok
+test s2_relocation_through_the_whole_path ... ok
+test s7_identity_verified_one_parse_each ... ok
+test s8_7_empty_selection_is_incomplete ... ok
+test s7_unverifiable_without_a_map_shard ... ok
+test s7_not_parsed ... ok
+test s5_1_roots_in_another_case ... ok
+test s8_7_findings_and_locate ... ok
+test s8_8_declare_output ... ok
+test s8_7_a_round_run_again ... ok
+test s8_7_report_replaced_whole ... ok
+test s8_7_input_errors ... ok
+test s8_8_declare_files ... ok
+test s8_8_declare_owned_entry_that_covers_nothing ... ok
+test s8_9_units_flags_and_warning ... ok
+test s9_2_unused_rule_declared ... ok
+test s8_8_declare_warning_for_an_image_that_does_not_parse ... ok
+test s8_9_units ... ok
+test s9_2_rename_declared_with_a_stale_observer ... ok
+test wp140_empty_opening_moved_is_a_declared_removal ... ok
+test s9_3_relocation_declared_and_verified ... ok
+test wp143_c7_through_g_and_d1_beside_d2 ... ok
+test wp144_declare_existing_threaded_into_post_mapped ... ok
+test wp140_redirected_references_declared ... ok
+test wp140_a_view_unit_is_named_by_its_key_and_its_namespace ... ok
+test wp143_f3_opening_note_and_part_note_in_report ... ok
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... ok
+test wp144_declare_existing_and_verify_end_to_end ... ok
+test s8_8_declare_input_errors ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.92s
+
+EXIT 0

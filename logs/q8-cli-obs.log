@@ -1,0 +1,51 @@
+    Finished `test` profile [unoptimized] target(s) in 0.28s
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-b961a50e0ba098eb)
+
+running 44 tests
+test s15_no_observer_includes_the_header_today ... ok
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_today ... ok
+test s12_third_observer_stage3 ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s16_pasted_name_today ... ok
+test s10_mirror_stage3 ... ok
+test s10_mirror_today ... ok
+test s19_internal_linkage_today ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s18_name_token_both_ways_today ... ok
+test s21_alias_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_today ... ok
+test s1_hook_pair_today ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s22_friend_of_class_template_today ... ok
+test s23_own_key_rule_pair_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s3_extern_variable_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_stage3 ... ok
+test s4_function_template_today ... ok
+test s6_inline_function_stage3 ... ok
+test s5_namespace_today ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s7_specialisation_today ... ok
+test s9_owned_header_both_ways_today ... ok
+test s6_inline_function_today ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
+

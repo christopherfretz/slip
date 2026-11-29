@@ -1,0 +1,475 @@
+diff --git a/crates/slip_cli/src/worker.rs b/crates/slip_cli/src/worker.rs
+index ecb1e67e..c4d6c3df 100644
+--- a/crates/slip_cli/src/worker.rs
++++ b/crates/slip_cli/src/worker.rs
+@@ -15,6 +15,13 @@ use std::hash::BuildHasher;
+ use std::io::Write;
+ use std::process::ExitCode;
+ 
++/// review-180d runtime mutation switch (untracked edit, reverted).
++fn zz(n: &str) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()) == n
++}
++
++
+ use slip_digest::map::{counters, map_unit, map_unit_owned, with_input};
+ use slip_digest::{Detail, Options};
+ use slip_exec::store::{Access, Store};
+@@ -320,7 +327,7 @@ fn map_shard(
+     // An owned walk classifies files under per-file ownership, which reads
+     // the inclusion rows of the preprocessing record (`spec/verify.md`
+     // §2.1, WP-180); without them every file is read-only.
+-    if transform.is_some() || owned.is_some() {
++    if transform.is_some() || (owned.is_some() && !zz("M_pp")) {
+         parse.pp_record = true;
+     }
+     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
+diff --git a/crates/slip_digest/src/keys.rs b/crates/slip_digest/src/keys.rs
+index 180bacb7..e9e39821 100644
+--- a/crates/slip_digest/src/keys.rs
++++ b/crates/slip_digest/src/keys.rs
+@@ -393,7 +393,9 @@ impl Walk<'_> {
+         if self.rule_applies(d, view) {
+             self.map_rule(key)
+         } else {
+-            self.note_key(&key);
++            if !crate::owned::zz("M_mapkey_note") {
++                self.note_key(&key);
++            }
+             key
+         }
+     }
+diff --git a/crates/slip_digest/src/macro_walk.rs b/crates/slip_digest/src/macro_walk.rs
+index fe6f78af..5ce9e184 100644
+--- a/crates/slip_digest/src/macro_walk.rs
++++ b/crates/slip_digest/src/macro_walk.rs
+@@ -113,11 +113,14 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
+ 
+     for (seq, ev) in stream.events.iter().enumerate() {
+         let seq = seq as u32 + 1;
+-        let file_nonro = ev.file.is_some_and(|f| (classes.file_nonro)(f));
++        let file_nonro = match ev.file {
++            Some(f) => (classes.file_nonro)(f),
++            None => crate::owned::zz("R_sfc1"),
++        };
+         let here = infl(&stack);
+         let nonro = file_nonro || here;
+         match ev.kind {
+-            PpEventKind::Enter => stack.push(Frame::Inst { infl: here }),
++            PpEventKind::Enter => stack.push(Frame::Inst { infl: here && !crate::owned::zz("R_wac1_inc") }),
+             PpEventKind::Leave => {
+                 while let Some(f) = stack.pop() {
+                     if matches!(f, Frame::Inst { .. }) {
+@@ -129,13 +132,14 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
+                 let (own, own_exempt) =
+                     read_hits(stream, &names, &def_nonro, reads_lo..reads_hi, ev.file);
+                 let ro_ctx = match ev.ctx {
+-                    PpCtx::Main => classes.main_ro,
++                    PpCtx::Main => classes.main_ro || crate::owned::zz("R_wac1_ctx"),
+                     PpCtx::Row(i) => classes.row_ro.get(i as usize).copied().unwrap_or(true),
+                     PpCtx::Image(_) => !file_nonro,
+-                    PpCtx::Builtin | PpCtx::Unknown => false,
++                    PpCtx::Builtin | PpCtx::Unknown => crate::owned::zz("R_wac1_ctx"),
+                 };
+                 let taken = outcome == CondOutcome::Taken;
+-                let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated);
++                let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated)
++                    && !(crate::owned::zz("n7") && outcome == CondOutcome::NotEvaluated);
+                 let (acc, acc_exempt) =
+                     step_group(&mut stack, kind, here, taken, ro_ctx, (own, own_exempt));
+                 if skipped && let Some(slot) = result.get_mut(cond as usize) {
+@@ -148,17 +152,19 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
+                 let d = def as usize;
+                 let Some(pd) = stream.defs.get(d) else { continue };
+                 if let Some(x) = def_nonro.get_mut(d) {
+-                    *x = nonro;
++                    *x = if crate::owned::zz("M_infl_def") { file_nonro } else { nonro };
+                 }
+                 let prev_ro =
+                     pd.prev.is_some_and(|p| chain_ro.get(p as usize).copied().unwrap_or(true));
+                 if let Some(x) = chain_ro.get_mut(d) {
+-                    *x = !nonro || prev_ro;
++                    *x = !nonro || (prev_ro && !crate::owned::zz("c8"));
+                 }
+                 if let Some(n) = names.get_mut(pd.name as usize) {
+                     n.tainted = false;
+-                    if !nonro {
++                    if !nonro || crate::owned::zz("R_wac2_owndef") {
+                         n.cleared = false;
++                    }
++                    if !nonro {
+                         n.epoch = seq;
+                     }
+                 }
+@@ -167,10 +173,13 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
+                 let Some(n) = names.get_mut(name as usize) else { continue };
+                 if nonro
+                     && let Some(e) = ended
+-                    && (chain_ro.get(e as usize).copied().unwrap_or(true) || n.tainted)
++                    && (crate::owned::zz("c2") || chain_ro.get(e as usize).copied().unwrap_or(true) || n.tainted)
+                 {
+                     n.cleared = true;
+                 }
++                if !nonro && crate::owned::zz("R_wac2_roundef") {
++                    n.cleared = false;
++                }
+                 n.tainted = false;
+                 if !nonro {
+                     n.epoch = seq;
+@@ -178,7 +187,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
+             }
+             PpEventKind::Push { name } => {
+                 let Some(n) = names.get_mut(name as usize) else { continue };
+-                let saved = Saved { nonro, cleared: n.cleared, tainted: n.tainted, epoch: n.epoch };
++                let saved = Saved { nonro: nonro && !crate::owned::zz("M_push_nonro"), cleared: n.cleared, tainted: n.tainted, epoch: n.epoch };
+                 n.pushed.push(saved);
+                 if !nonro {
+                     n.epoch = seq;
+@@ -214,9 +223,10 @@ fn read_hits(
+                 let owned_def = def_nonro.get(d).copied().unwrap_or(true);
+                 let own_file =
+                     stream.defs.get(d).is_some_and(|x| x.file.is_some() && x.file == file);
+-                (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
++                let t = n.tainted && !crate::owned::zz("M_taint_read");
++                (owned_def || t, t || (owned_def && !own_file))
+             }
+-            None => (n.cleared, n.cleared),
++            None => (n.cleared && !crate::owned::zz("F_undef"), n.cleared && !crate::owned::zz("F_undef")),
+         };
+         own |= hit;
+         own_exempt |= exempt_hit;
+@@ -239,7 +249,7 @@ fn step_group(
+     if kind.is_opener() {
+         stack.push(Frame::Group {
+             outer: here,
+-            infl: here || (taken && ro_ctx && own),
++            infl: here || (!crate::owned::zz("R_wac1") && taken && ro_ctx && own),
+             ro: ro_ctx,
+             acc: own,
+             acc_exempt: own_exempt,
+@@ -251,9 +261,14 @@ fn step_group(
+         }
+         (own, own_exempt)
+     } else if let Some(Frame::Group { outer, infl, ro, acc, acc_exempt }) = stack.last_mut() {
+-        *acc |= own;
+-        *acc_exempt |= own_exempt;
+-        *infl = *outer || (taken && *ro && *acc);
++        if crate::owned::zz("n8") || crate::owned::zz("F_earlier") {
++            *acc = own;
++            *acc_exempt = own_exempt;
++        } else {
++            *acc |= own;
++            *acc_exempt |= own_exempt;
++        }
++        *infl = *outer || (!crate::owned::zz("R_wac1") && !crate::owned::zz("R_wac1_elif") && taken && *ro && *acc);
+         (*acc, *acc_exempt)
+     } else {
+         (own, own_exempt)
+@@ -276,9 +291,9 @@ impl Name {
+             return;
+         }
+         let faithful = match self.pushed.pop() {
+-            Some(s) if s.nonro == nonro && (!nonro || s.epoch == self.epoch) => Some(s),
++            Some(s) if crate::owned::zz("R_wac2_pop") || (s.nonro == nonro && (!nonro || s.epoch == self.epoch)) => Some(s),
+             Some(s) => {
+-                if nonro && !s.nonro {
++                if nonro && !s.nonro && !crate::owned::zz("M_stolen") {
+                     self.stolen += 1;
+                 }
+                 None
+diff --git a/crates/slip_digest/src/order.rs b/crates/slip_digest/src/order.rs
+index 815b56a4..69a655fb 100644
+--- a/crates/slip_digest/src/order.rs
++++ b/crates/slip_digest/src/order.rs
+@@ -209,7 +209,7 @@ fn imports(w: &Walk<'_>, s: &mut Stream) {
+     };
+     s.count(list.len());
+     for (key, export) in list {
+-        if key.starts_with('"') {
++        if key.starts_with('"') && !crate::owned::zz("R_sfc3") {
+             s.indeterminate(HEADER_IMPORT);
+         }
+         s.bytes(key.as_bytes()).bool(*export);
+diff --git a/crates/slip_digest/src/owned.rs b/crates/slip_digest/src/owned.rs
+index c61b1af5..97b3ae73 100644
+--- a/crates/slip_digest/src/owned.rs
++++ b/crates/slip_digest/src/owned.rs
+@@ -375,6 +375,16 @@ pub(crate) struct OwnedState {
+ 
+ /// A skipped inclusion in a read-only chain named a file that could not be
+ /// matched to an entered file (`spec/verify.md` §2.1, WP-180 Decision 5).
++/// review-180d runtime mutation switch (untracked edit, reverted).
++pub(crate) fn zz(n: &str) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()) == n
++}
++
++pub(crate) fn zz_also(n: &str) -> bool {
++    std::env::var("ZZ_MUT2").unwrap_or_default() == n
++}
++
+ const UNMATCHED_SKIPPED: Cause = Cause::Unaccounted("owned/unmatched-skipped-inclusion");
+ 
+ /// Kiln's inclusion table was truncated or ran out of location space
+@@ -1136,7 +1146,7 @@ impl Walk<'_> {
+             // MF2: an `Entered` row produced by a header-unit `import` seeds
+             // just like `Imported`, because its locations do not chain back
+             // to the import site.
+-            let is_seed = row.outcome.is_skipped() || row.is_header_import || body_not_read[idx];
++            let is_seed = row.outcome.is_skipped() || (!zz("F_mf2seed") && row.is_header_import) || body_not_read[idx];
+             match site {
+                 SiteChain::ReadOnly(site_cutter) if is_seed => match row.file {
+                     Some(target) if entered.contains(&target) => {
+@@ -1171,7 +1181,9 @@ impl Walk<'_> {
+         let skipped_rebuilt =
+             self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
+         self.check_tainted_skipped_groups(inc, &tainted);
+-        self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
++        if !zz("F_wa1drop") {
++            self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
++        }
+         self.owned_state.skipped = SkippedInclusions::Ready { tainted, skipped_rebuilt };
+     }
+ 
+@@ -1279,7 +1291,9 @@ impl Walk<'_> {
+         let mut opener: Option<Loc> = None;
+         if !tainted.is_empty() {
+             if inc.main_file.is_some_and(|m| tainted.contains_key(&m)) {
+-                opener = inc.main_skipped_conds.first().map(|c| c.hash);
++                if !zz("n1") {
++                    opener = inc.main_skipped_conds.first().map(|c| c.hash);
++                }
+             }
+             if opener.is_none() {
+                 for row in &inc.rows {
+@@ -1328,7 +1342,7 @@ impl Walk<'_> {
+     ) {
+         let mut walk: Option<Vec<u8>> = None;
+         let mut opener: Option<Loc> = None;
+-        if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
++        if !zz("c6") && inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
+             for cond in &inc.main_skipped_conds {
+                 if self.skipped_hit(
+                     &mut walk,
+@@ -1351,7 +1365,7 @@ impl Walk<'_> {
+                 }
+                 let on_ro_chain = matches!(row_sites[idx], SiteChain::ReadOnly(_));
+                 let is_ro_file = row.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
+-                if !on_ro_chain && !is_ro_file {
++                if (zz("c5") || !on_ro_chain) && (zz("c4") || !is_ro_file) {
+                     continue;
+                 }
+                 let row_tainted = row.file.is_some_and(|f| tainted.contains_key(&f));
+@@ -1362,7 +1376,7 @@ impl Walk<'_> {
+                     // OTHER non-read-only file's macro (or owned `#undef` of a
+                     // non-owned macro) in the same condition still triggers.
+                     let exempt_self =
+-                        if cond.reads_earlier_self && row_tainted { row.file } else { None };
++                        if cond.reads_earlier_self && (zz("c1") || row_tainted) { row.file } else { None };
+                     if self.skipped_hit(
+                         &mut walk,
+                         inc,
+@@ -1427,14 +1441,20 @@ impl Walk<'_> {
+     ) -> bool {
+         if read_def_files
+             .iter()
+-            .any(|&df| self.file_class(df) != Class::ReadOnly && exempt_self != Some(df))
++            .any(|&df| {
++                let c = self.file_class(df);
++                (if zz("c7") { c == Class::Owned } else { c != Class::ReadOnly }) && exempt_self != Some(df)
++            })
+         {
+             return true;
+         }
++        if zz("F_compound") && exempt_self.is_some() {
++            return false;
++        }
+         if cond == slip_kiln::inclusions::NO_COND {
+             return false;
+         }
+-        if inc.stream.unordered {
++        if inc.stream.unordered && !zz("c3u") {
+             return true;
+         }
+         let res = match walk {
+@@ -1474,7 +1494,10 @@ impl Walk<'_> {
+         let main_ro = inc
+             .main_file
+             .is_some_and(|m| tainted.contains_key(&m) || self.file_class(m) == Class::ReadOnly);
+-        let mut file_nonro = |f: FileId| self.file_class(f) != Class::ReadOnly;
++        let mut file_nonro = |f: FileId| {
++            let c = self.file_class(f);
++            if zz("c7") && zz_also("c7b") { c == Class::Owned } else { c != Class::ReadOnly }
++        };
+         let mut classes =
+             crate::macro_walk::Classes { file_nonro: &mut file_nonro, row_ro: &row_ro, main_ro };
+         crate::macro_walk::run(&inc.stream, &mut classes)
+@@ -1493,7 +1516,7 @@ impl Walk<'_> {
+         import_at.is_valid()
+             && self
+                 .buffer_of(self.sm.expansion_loc(import_at))
+-                .is_some_and(|f| tainted.contains_key(&f))
++                .is_some_and(|f| !zz("F_tainted_import") && tainted.contains_key(&f))
+     }
+ 
+     fn record_skipped_group_opener(&mut self, loc: Loc) {
+@@ -1516,7 +1539,7 @@ impl Walk<'_> {
+         for &c in &self.owned_state.pending {
+             self.taints.push((None, c));
+         }
+-        if self.owned_state.skipped_group_opener.is_none() {
++        if self.owned_state.skipped_group_opener.is_none() && !zz("D_opener") {
+             self.owned_state.skipped_group_opener = self.owned_state.pending_opener.clone();
+         }
+     }
+diff --git a/crates/slip_digest/src/rule_use.rs b/crates/slip_digest/src/rule_use.rs
+index 34a35935..2b3fd8bb 100644
+--- a/crates/slip_digest/src/rule_use.rs
++++ b/crates/slip_digest/src/rule_use.rs
+@@ -271,7 +271,9 @@ fn guide_of_dependency(w: &mut Walk<'_>, e: DeclId, key: &Key) -> bool {
+ /// it is stale by `kept_via`). An entity the dependency itself declares is
+ /// not counted.
+ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
+-    w.note_key(&key);
++    if !crate::owned::zz("M_unmapped_note") {
++        w.note_key(&key);
++    }
+     if w.rule_use.is_none() {
+         return key;
+     }
+@@ -293,7 +295,9 @@ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
+ /// Namespace `e`'s key in the dependency (unmapped) view (`Walk::key_in`
+ /// with `Some(false)`): record the rule that produces it, if any (WP-144).
+ pub(crate) fn in_dep_view(w: &mut Walk<'_>, e: DeclId, key: &Key) {
+-    w.note_key(key);
++    if !crate::owned::zz("M_ns_dep_note") {
++        w.note_key(key);
++    }
+     if w.rule_use.is_none() {
+         return;
+     }
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index 83da074a..ace396c7 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -272,6 +272,8 @@ pub(crate) struct Walk<'a> {
+     /// a first match after it would be a cause decided before every match
+     /// was known (debug assertion in [`Walk::note_match`]).
+     pub rule_decided: std::cell::Cell<bool>,
++    pub zz_after: std::cell::Cell<bool>,
++    pub zz_hidden: std::cell::Cell<bool>,
+     /// Entities queued as units.
+     pub queued: HashSet<DeclId>,
+     /// The worklist, in the order units are written.
+@@ -496,6 +498,8 @@ impl<'a> Walk<'a> {
+             taints: Vec::new(),
+             rule_matched: std::cell::Cell::new(false),
+             rule_decided: std::cell::Cell::new(false),
++            zz_after: std::cell::Cell::new(false),
++            zz_hidden: std::cell::Cell::new(false),
+             queued: HashSet::new(),
+             queue: Vec::new(),
+             unit: UnitState::default(),
+@@ -943,12 +947,22 @@ impl Walk<'_> {
+     /// entity's key, a namespace's in a dependency view): a rule matching
+     /// it matches a key of the translation unit all the same (§3.4).
+     pub(crate) fn note_key(&self, key: &Key) {
+-        if self.rules.matching(key).is_some() {
++        if !crate::owned::zz("D_nodepnote") && self.rules.matching(key).is_some() {
+             self.note_match();
+         }
+     }
+ 
+     fn note_match(&self) {
++        if crate::owned::zz("HIDEALL") && !self.zz_after.get() {
++            self.zz_hidden.set(true);
++            return;
++        }
++        if !self.rule_matched.get() && self.zz_after.get() {
++            eprintln!("ZZTRACE first match after apply_taints (decided={})", self.rule_decided.get());
++        }
++        if crate::owned::zz("D_nolate") && self.zz_after.get() {
++            return;
++        }
+         #[cfg(test)]
+         if late_tests::hide(self) {
+             return;
+@@ -973,6 +987,11 @@ pub(crate) fn run_kept<R>(
+     run_relaxed(input, options, kept, None, f)
+ }
+ 
++thread_local! {
++    static ZZ_AFTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    static ZZ_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
+ /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
+ /// work package WP-187).
+ pub(crate) fn run_relaxed<R>(
+@@ -1008,6 +1027,8 @@ fn run_decided<R>(
+ ) -> R {
+     #[cfg(test)]
+     late_tests::start();
++    ZZ_AFTER.with(|c| c.set(false));
++    ZZ_HIDDEN.with(|c| c.set(false));
+     let mut w = Walk::new(input, options.rules);
+     w.read_only = options.read_only;
+     w.existing = options.existing;
+@@ -1047,10 +1068,14 @@ fn run_decided<R>(
+     if !w.rules.is_empty() {
+         w.init_inclusions();
+     }
+-    if force || w.rule_matched.get() {
++    if crate::owned::zz("D_nodefer") || force || w.rule_matched.get() {
+         w.apply_pending_taints();
+     }
+     crate::units::apply_taints(&w, &mut written);
++    w.zz_after.set(true);
++    if w.zz_hidden.replace(false) {
++        w.note_match();
++    }
+     #[cfg(test)]
+     late_tests::late(&w);
+     crate::units::view_units(&mut w, &mut written);
+@@ -1083,10 +1108,11 @@ fn run_decided<R>(
+     let (rule_use, kept_use) = crate::rule_use::finish(counting);
+     // The decision: no route below maps a key (`Walk::note_match` asserts it).
+     w.rule_decided.set(true);
+-    if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
++    if !crate::owned::zz("D_nofallback") && w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
+         debug_assert!(!force, "a forced walk applies its pending causes at apply_taints");
+         #[cfg(test)]
+         late_tests::rerun();
++        eprintln!("ZZTRACE rerun");
+         drop(w);
+         return run_decided(input, options, kept, relax, true, f);
+     }
+diff --git a/crates/slip_kiln/src/inclusions.rs b/crates/slip_kiln/src/inclusions.rs
+index 7a530e9f..ab2b3330 100644
+--- a/crates/slip_kiln/src/inclusions.rs
++++ b/crates/slip_kiln/src/inclusions.rs
+@@ -11,6 +11,13 @@ use crate::kiln::pp::{
+ };
+ use crate::kiln::source::{FileId, Loc, SourceManager};
+ 
++/// review-180d runtime mutation switch (untracked edit, reverted).
++fn zz(n: &str) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()) == n
++}
++
++
+ /// What became of an inclusion directive, as the ownership walk reads it.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum InclusionOutcome {
+@@ -453,7 +460,8 @@ fn skipped_conds(
+     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
+     for (c_idx, cond) in record.conds().iter().enumerate() {
+         let c = CondIx::from_index(c_idx);
+-        let skipped = matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
++        let skipped = matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated)
++            && !(zz("n7") && cond.outcome() == CondOutcome::NotEvaluated);
+         let ctx = record.inclusion_of(sm, cond.hash);
+         let self_ctx = match ctx {
+             IncContext::Inclusion(ix) => {

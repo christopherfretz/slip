@@ -1,0 +1,3 @@
+# review D d04-guarded-infl-first: influenced first inclusion, then dep2.h includes it itself: dep2 build defines it too (over-refusal if refused)
+use 1 via 1 direct 0
+made acme::CondY

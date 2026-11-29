@@ -1,0 +1,4 @@
+# review D d08-deep-chain-20: 20 levels of read-only derivation
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

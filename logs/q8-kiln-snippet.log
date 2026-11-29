@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized] target(s) in 0.25s
+     Running tests/snippet.rs (/build/slip-helper/target-rev-180d/debug/deps/snippet-d480a05def8e8e7a)
+
+running 14 tests
+test wp021_angle_include_not_beside ... ok
+test wp021_path_of_a_made_buffer ... ok
+test wp021_once_and_guard ... ok
+test wp021_missing_include ... ok
+test wp021_include_search ... ok
+test wp021_one_file ... ok
+test wp021_fixed_time ... ok
+test wp021_panic_in_callback ... ok
+test wp021_root_and_include_next ... ok
+test wp021_semantic_error ... ok
+test wp021_wrong_snippets ... ok
+test wp021_standards ... ok
+test wp021_threads ... ok
+test wp021_same_diagnostics_as_kiln ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+

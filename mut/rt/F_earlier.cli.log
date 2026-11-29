@@ -1,0 +1,96 @@
+    Finished `test` profile [unoptimized] target(s) in 0.47s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-5f15d95bd1c69ac0)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-b961a50e0ba098eb)
+
+running 46 tests
+test s15_no_observer_includes_the_header_today ... ok
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_today ... ok
+test s12_third_observer_stage3 ... ok
+test s16_pasted_name_today ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s10_mirror_today ... ok
+test s19_internal_linkage_today ... ok
+test s10_mirror_stage3 ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s18_name_token_both_ways_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s21_alias_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_today ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s22_friend_of_class_template_today ... ok
+test s1_hook_pair_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s2_class_forward_declared_today ... ok
+test s3_extern_variable_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_today ... ok
+test s5_namespace_today ... ok
+test s4_function_template_stage3 ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s6_inline_function_today ... ok
+test s7_specialisation_today ... ok
+test s9_owned_header_both_ways_today ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... ok
+test zz_d_x1_deferral_drops_the_only_witness ... ok
+test zz_d_e05_cleared_in_one_tu ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.34s
+
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-c499993f7c01f6c9)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test a7_precompiled_header_observer ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_7_the_command_line ... ok
+test t_cli_5_the_hint ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... ok
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... ok
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+EXIT 0

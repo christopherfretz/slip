@@ -1,0 +1,4 @@
+# review D d01-infl-read-in-later-header: define under influence in dep.h, skip in a later read-only dep2.h
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

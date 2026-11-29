@@ -1,0 +1,33 @@
+    Finished `test` profile [unoptimized] target(s) in 0.32s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180d/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses ... FAILED
+test walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match ... FAILED
+
+failures:
+
+---- walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses stdout ----
+
+thread 'walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses' (13805) panicked at crates/slip_digest/src/late_tests.rs:169:9:
+assertion `left == right` failed: the late match makes the walk run again
+  left: 0
+ right: 1
+
+---- walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match stdout ----
+
+thread 'walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match' (13806) panicked at crates/slip_digest/src/late_tests.rs:154:9:
+a matching rule refuses: [(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses
+    walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+error: 1 target failed:
+    `-p slip_digest --lib`
+EXIT 101

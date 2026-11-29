@@ -1,0 +1,4 @@
+# review D d03-later-elif-other-chain: influenced name read only in a later #elif of another chain
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

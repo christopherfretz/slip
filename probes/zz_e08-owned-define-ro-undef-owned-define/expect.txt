@@ -1,0 +1,4 @@
+# review D e08-owned-define-ro-undef-owned-define: alternating owned undef/define (s01b extended)
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

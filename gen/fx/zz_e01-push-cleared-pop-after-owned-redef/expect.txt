@@ -1,0 +1,4 @@
+# review D e01-push-cleared-pop-after-owned-redef: push of a cleared name, owned redefine, pop
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

@@ -1,0 +1,4 @@
+# review D e04-cleared-then-ro-define-in-skipped: cleared, read-only define only inside a skipped group
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

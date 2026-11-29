@@ -1,0 +1,104 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.71s
+     Running tests/zz_review180d.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_review180d-6927fe004bd10895)
+
+running 4 tests
+test zz_d_cmdline ... ZZROW C1 -U then -D, no owned directive: errors="" made=[] fixed_m=["acme::T"] order_indet=false causes=[(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))]
+ZZROW C2 -D then -U, owned define+undef: errors="" made=["acme::T"] fixed_m=[] order_indet=false causes=[(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))]
+ZZROW C3 -U then -D, owned undef: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+ZZROW C4 -D -U -D, owned undef: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+ZZROW C5 -D, owned push/undef, no pop: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+ZZROW C6 -include owned header that undefs a -D macro: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+
+ok
+test zz_d_include_next ... ZZROW N1 include_next: influence in next header: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+ZZROW N2 influenced include_next: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+ZZROW N3 include_next: external guard in next header: errors="" made=["acme::T"] fixed_m=[] order_indet=true causes=[(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+
+ok
+test zz_probes_c ... == H1 skipped group in RO header unit reading owned macro
+  errors: 
+  rows:
+    Entered { base: Loc(21815) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-group/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21885) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-group/dep/dep.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21901) } "hu.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-group/dep/hu.h") parent=Some(1) hu=true sk=[(["/build/slip-helper/target-rev-180d/tmp/zz180c-hu-group/dep/../own/cfg.h"], 0)]
+    Entered { base: Loc(22040) } "../own/cfg.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-group/dep/../own/cfg.h") parent=Some(2) hu=false sk=[]
+    main_sk=0 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: true causes: [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unaccounted("UnitInfo/imports")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unaccounted("UnitInfo/imports"))]
+== H2 import RO header unit that includes owned header
+  errors: 
+  rows:
+    Entered { base: Loc(21815) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21887) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap/dep/dep.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21905) } "wrap.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap/dep/wrap.h") parent=Some(1) hu=true sk=[]
+    Entered { base: Loc(21961) } "../own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap/own/own.h") parent=Some(2) hu=false sk=[]
+    main_sk=0 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: ["acme::T"]
+  order indeterminate: true causes: [(Digest(4d57e2218ce1febdf36fe4f51f8f9a1ac64a6b4f8d22f610e00a09a43920a48c), Unaccounted("decl/trapped")), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unaccounted("UnitInfo/imports")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unaccounted("UnitInfo/imports"))]
+== H2b import owned header unit that includes owned header
+  errors: 
+  rows:
+    Entered { base: Loc(21815) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap-owned/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21894) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap-owned/dep/dep.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21919) } "../own/wrap.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap-owned/dep/../own/wrap.h") parent=Some(1) hu=true sk=[]
+    Entered { base: Loc(21966) } "own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-hu-wrap-owned/own/own.h") parent=Some(2) hu=false sk=[]
+    main_sk=0 imported_sk=[]
+  made: []
+  fixed M: ["acme::T", "acme::T"]
+  order indeterminate: true causes: [(Digest(4d57e2218ce1febdf36fe4f51f8f9a1ac64a6b4f8d22f610e00a09a43920a48c), Unaccounted("decl/trapped")), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unaccounted("UnitInfo/imports")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unaccounted("UnitInfo/imports"))]
+== H3 import in skipped group of tainted file
+  errors: 
+  rows:
+    Entered { base: Loc(21860) } "own/x.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-import-in-group/own/x.h") parent=None hu=false sk=[([], 0)]
+    Entered { base: Loc(21994) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-import-in-group/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(22093) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-import-in-group/dep/dep.h") parent=None hu=false sk=[]
+    SkippedOnce "../own/x.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-import-in-group/own/x.h") parent=Some(2) hu=false sk=[]
+    main_sk=0 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: true causes: [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-in-tainted-file")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-in-tainted-file"))]
+== K1 -DOWN_H on the observer's command line
+  errors: 
+  rows:
+    Entered { base: Loc(21831) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-guard/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21962) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-guard/dep/dep.h") parent=None hu=false sk=[([], 0)]
+    main_sk=0 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: false causes: [(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))]
+== K2 -DDEP_NO_OWN on the observer's command line
+  errors: 
+  rows:
+    Entered { base: Loc(21836) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-dep/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(21972) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-dep/dep/dep.h") parent=None hu=false sk=[([], 0)]
+    main_sk=0 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: false causes: [(Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("kiln/written-refs-not-recorded"))]
+== K3 owned redefinition of a -D macro
+  errors: 
+  rows:
+    Entered { base: Loc(21875) } "own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-dep/own/own.h") parent=None hu=false sk=[]
+    Entered { base: Loc(22011) } "dep/dep.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-dep/dep/dep.h") parent=None hu=false sk=[(["/build/slip-helper/target-rev-180d/tmp/zz180c-cmdline-dep/main2.cpp"], 0)]
+    main_sk=0 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: true causes: [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+
+ok
+test zz_probes_c6 ... == U2 RO main file, owned guard read by its skipped group
+  errors: 
+  rows:
+    Entered { base: Loc(21915) } "/build/slip-helper/target-rev-180d/tmp/zz180c-ro-main/own/own.h" file=Some("/build/slip-helper/target-rev-180d/tmp/zz180c-ro-main/own/own.h") parent=None hu=false sk=[]
+    main_sk=1 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: true causes: [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.22s
+

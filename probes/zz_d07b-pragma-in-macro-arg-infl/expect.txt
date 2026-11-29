@@ -1,0 +1,4 @@
+# review D d07b-pragma-in-macro-arg-infl: _Pragma push in a macro argument inside an influenced group (embedded directive)
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

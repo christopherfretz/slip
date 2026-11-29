@@ -1,0 +1,14 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.19s
+     Running tests/zz_review180d.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_review180d-6927fe004bd10895)
+
+running 1 test
+G1 n=1000: parse(incl. from_record) 17.8725ms; from_record again 2.779459ms; rows 1 skipped conds 1000; digest per-file 1.44875ms, every-file 607.625µs; errors 0
+G1b n=1000: parse(incl. from_record) 15.209125ms; from_record again 2.544417ms; rows 1 skipped conds 1000; digest per-file 1.13975ms, every-file 584.416µs; errors 0
+G2 n=1000: parse(incl. from_record) 22.138167ms; from_record again 4.848666ms; rows 1 skipped conds 1000; digest per-file 1.721083ms, every-file 610.291µs; errors 0
+G3 n/4=250: parse(incl. from_record) 18.508917ms; from_record again 2.204375ms; rows 250 skipped conds 375; digest per-file 15.40125ms, every-file 14.874625ms; errors 0
+
+test zz_cost ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.13s
+

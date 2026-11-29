@@ -1,0 +1,4 @@
+# review D d06c-pragmas-in-infl-include: pragma once, system_header, diagnostic in an influenced inclusion
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

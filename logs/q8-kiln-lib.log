@@ -1,0 +1,45 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.89s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180d/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 37 tests
+test parse::tests::s8_4_inputs_unreadable_consulted_path_is_err ... ok
+test check::tests::s6_1_front_end_line ... ok
+test parse::tests::s8_4_inputs_a_file_changed_during_the_parse_is_err ... ok
+test parse::tests::s8_4_directory_that_is_a_regular_file_is_refused ... ok
+test session::tests::embed_scan ... ok
+test session::tests::embed_scan_cost ... ignored, a measure: --ignored --nocapture
+test snippet::tests::joins ... ok
+test snippet::tests::normalised_paths ... ok
+test parse::tests::s8_4_inputs_buffer_mutated_before_collect_records_parsed_bytes ... ok
+test parse::tests::s8_4_response_file_in_argv_is_not_expanded ... ok
+test parse::tests::s8_4_inputs_consulted_embed_mutated_before_collect_fails_closed ... ok
+test session::tests::wp173_session_static_init_facts_is_off_and_flag_refused ... ok
+test session::tests::files_are_each_buffer_read_once ... ok
+test snippet::tests::wp038_default_extra_is_parse ... ok
+test parse::tests::s8_4_inputs_overlaid_files_mutated_before_collect_record_overlaid_bytes ... ok
+test snippet::tests::wp038_errors_of_target_and_combination ... ok
+test parse::tests::wp173_old_module_image_version_is_refused ... ok
+test snippet::tests::wp038_fields_set_by_hand ... ok
+test snippet::tests::wp038_refused_arguments ... ok
+test snippet::tests::wp173_snippet_static_init_facts_is_off_and_flag_refused ... ok
+test snippet::tests::wp038_flag_families ... ok
+test snippet::tests::wp038_accepted_arguments ... ok
+test snippet::tests::wp180_missing_pp_record_fails_closed ... ok
+test snippet::tests::wp180_defines_are_command_line_macros ... ok
+test tests::links_kiln ... ok
+test written::tests::wp067_equal_entries_are_one_reference ... ok
+test written::tests::wp067_equal_dependent_entries_are_one ... ok
+test written::tests::wp067_first_walks_the_chain ... ok
+test written::tests::wp163_operator_and_ud_suffix_are_left_out ... ok
+test snippet::tests::wp038_targets ... ok
+test written_ops::tests::check_walk_agrees_linear_smoke ... ok
+test written_ops::tests::no_kiln_row_fails_closed_all_forms ... ok
+test written_ops::tests::unexpected_operator_paths_emit_unknown_nb ... ok
+test snippet::tests::wp038_same_diagnostics_as_kiln ... ok
+test snippet::tests::wp038_threads ... ok
+test snippet::tests::wp038_err_exactly_when_kiln_stops ... ok
+test snippet::tests::stack_guard ... ok
+
+test result: ok. 36 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.43s
+

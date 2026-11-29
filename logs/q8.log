@@ -1,0 +1,17 @@
+== digest-rules
+RC digest-rules 0
+== digest-lib
+RC digest-lib 0
+== digest-inert
+RC digest-inert 0
+== kiln-lib
+RC kiln-lib 0
+== kiln-snippet
+RC kiln-snippet 0
+== cli-rebuilt
+RC cli-rebuilt 0
+== cli-obs
+RC cli-obs 0
+== cli-pitfalls
+RC cli-pitfalls 0
+Q8_DONE

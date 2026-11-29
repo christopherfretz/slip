@@ -1,0 +1,185 @@
+    Finished `test` profile [unoptimized] target(s) in 0.17s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-180d/debug/deps/owned_lists-5f15d95bd1c69ac0)
+
+running 3 tests
+test wp172_parse_owned_cli_validation ... ok
+test wp172_map_task_files_errors_and_cache ... ok
+test wp172_parse_owned_inert_and_section_43 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-b961a50e0ba098eb)
+
+running 46 tests
+test s15_no_observer_includes_the_header_today ... ok
+test s13_two_view_namespace_today ... ok
+test s11_hook_kept_today ... ok
+test s12_third_observer_today ... ok
+test s16_pasted_name_today ... ok
+test s12_third_observer_stage3 ... ok
+test s14_dependency_declares_not_moved_today ... ok
+test s10_mirror_stage3 ... ok
+test s19_internal_linkage_today ... ok
+test s10_mirror_today ... ok
+test s18_name_token_both_ways_today ... ok
+test s17_through_dependency_first_stage3 ... ok
+test s18_name_token_both_ways_stage3 ... ok
+test s21_alias_stage3 ... ok
+test s20_extern_c_today ... ok
+test s21_alias_today ... ok
+test s22_friend_of_class_template_stage3 ... ok
+test s1_hook_pair_stage3 ... ok
+test s22_friend_of_class_template_today ... ok
+test s17_cross_tu_skip_tainted_stage3 ... ok
+test s17_guard_skipped_inclusion_today ... ok
+test s23_own_key_rule_pair_stage3 ... ok
+test s23_own_key_rule_pair_today ... ok
+test s1_hook_pair_today ... ok
+test s2_class_forward_declared_today ... ok
+test s3_extern_variable_stage3 ... ok
+test s2_class_forward_declared_stage3 ... ok
+test s3_extern_variable_today ... ok
+test s4_function_template_stage3 ... ok
+test s4_function_template_today ... ok
+test s5_namespace_today ... ok
+test s6_inline_function_stage3 ... ok
+test s7_specialisation_stage3 ... ok
+test s8_friend_of_dependency_class_stage3 ... ok
+test s8_friend_of_dependency_class_today ... ok
+test s9_owned_header_both_ways_today ... ok
+test wp150_stage2_verify_task_store_switch_clears_cache ... ok
+test s7_specialisation_today ... ok
+test s9_owned_header_both_ways_stage3 ... ok
+test wp150_stage2_worker_remembers_published_blobs ... ok
+test wp180_fr3_cross_tu_external_guard_and_launder ... FAILED
+test s6_inline_function_today ... ok
+test wp180_fr3_shared_header_refuses_only_the_matching_tu ... FAILED
+test wp150_stage2_blobs_and_counters_end_to_end ... ok
+test zz_d_e05_cleared_in_one_tu ... ok
+test zz_d_x1_deferral_drops_the_only_witness ... ok
+
+failures:
+
+---- wp180_fr3_cross_tu_external_guard_and_launder stdout ----
+
+thread 'wp180_fr3_cross_tu_external_guard_and_launder' (60876) panicked at crates/slip_cli/tests/ownership_observers.rs:1754:13:
+assertion `left == right` failed: u0u1 ext=true
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u1.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+  left: Verified
+ right: NotVerified
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp180_fr3_shared_header_refuses_only_the_matching_tu stdout ----
+
+thread 'wp180_fr3_shared_header_refuses_only_the_matching_tu' (60894) panicked at crates/slip_cli/tests/ownership_observers.rs:338:5:
+assertion `left == right` failed: 
+u1.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+  left: "u1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: Verified stale 0 unused 0\n"
+ right: "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\nrun: NotVerified stale 0 unused 0\n"
+
+
+failures:
+    wp180_fr3_cross_tu_external_guard_and_launder
+    wp180_fr3_shared_header_refuses_only_the_matching_tu
+
+test result: FAILED. 44 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+error: test failed, to rerun pass `-p slip_cli --test ownership_observers`
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-c499993f7c01f6c9)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test a7_precompiled_header_observer ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_7_the_command_line ... ok
+test t_cli_5_the_hint ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... FAILED
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... FAILED
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+
+failures:
+
+---- wp180_fr2_wa1_located_cause_reports_opener_file_line stdout ----
+
+thread 'wp180_fr2_wa1_located_cause_reports_opener_file_line' (61330) panicked at crates/slip_cli/tests/rebuilt.rs:1444:5:
+assertion `left == right` failed: [(Verified, "")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared ec28274451a0e4e61bc3c8059947967c30a2bf09200f235396834372b1076d82 rules 877b73b50784d643a8bf0759b994ce40705e681caab86798189730ed35aee001
+image /build/slip-helper/zz-180d/slip_cli/rebuilt.60980.18ec8e5eab00870c/wp118-wp180-fr2-wa1-locate-60980-26/s => /build/slip-helper/zz-180d/slip_cli/rebuilt.60980.18ec8e5eab00870c/wp118-wp180-fr2-wa1-locate-60980-26/ps
+selected 1 of 1
+observer verified 1
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 0
+
+  left: Verified
+ right: Mismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp180_sweep_undef_located_cause_reports_opener_file_line stdout ----
+
+thread 'wp180_sweep_undef_located_cause_reports_opener_file_line' (61373) panicked at crates/slip_cli/tests/rebuilt.rs:1484:5:
+assertion `left == right` failed: [(Verified, "")]
+plan 0707070707070707070707070707070707070707070707070707070707070707
+round 1
+declared 1b6f65601fb0011a73caaebd9a49d377c4a52fcbfc2dd2dbc3d8b4f08714e593 rules 63f5b148e3cde8ee3bd654f59a4cecfe8ab099d5f7090eb741fad0bcd0d6b57b
+image /build/slip-helper/zz-180d/slip_cli/rebuilt.60980.18ec8e5eab00870c/wp118-wp180-sweep-undef-locate-60980-27/s => /build/slip-helper/zz-180d/slip_cli/rebuilt.60980.18ec8e5eab00870c/wp118-wp180-sweep-undef-locate-60980-27/ps
+selected 1 of 1
+observer verified 1
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 0
+
+  left: Verified
+ right: Mismatch
+
+
+failures:
+    wp180_fr2_wa1_located_cause_reports_opener_file_line
+    wp180_sweep_undef_located_cause_reports_opener_file_line
+
+test result: FAILED. 24 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+error: test failed, to rerun pass `-p slip_cli --test rebuilt`
+error: 2 targets failed:
+    `-p slip_cli --test ownership_observers`
+    `-p slip_cli --test rebuilt`
+EXIT 101

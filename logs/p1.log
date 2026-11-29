@@ -1,0 +1,43 @@
+    Finished `test` profile [unoptimized] target(s) in 0.22s
+     Running tests/rules.rs (/build/slip-helper/target-rev-180d/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 832 run, 3 skipped, 3 failed
+
+thread 'rules' (21935) panicked at crates/slip_digest/tests/common/mod.rs:1136:13:
+3 of 832 failed:
+rules/owned/zz_d04-guarded-infl-first: [expect.txt, Listed(["dep.h", "dep2.h", "dep_skip.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-reads-owned-macro)
+differs: legacy
+differs: legacy::CondY
+differs: u(legacy::CondY *)
+differs: <order>
+differs: legacy::CondY::v
+
+rules/owned/zz_d04c-once-infl-first-read-in-parent: [expect.txt, Listed(["dep.h", "dep_skip.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-reads-owned-macro)
+differs: legacy
+differs: legacy::CondY
+differs: u(legacy::CondY *)
+differs: <order>
+differs: legacy::CondY::v
+
+rules/owned/zz_d07b-pragma-in-macro-arg-infl: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 44 filtered out; finished in 19.04s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

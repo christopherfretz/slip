@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized] target(s) in 0.24s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180d/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test walk::late_tests::tests::wp180_fr3_pending_causes_follow_a_match ... ok
+test walk::late_tests::tests::wp180_fr3_a_late_match_still_refuses ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.01s
+
+EXIT 0

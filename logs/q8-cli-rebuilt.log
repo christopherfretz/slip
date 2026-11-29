@@ -1,0 +1,34 @@
+    Finished `test` profile [unoptimized] target(s) in 0.33s
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-180d/debug/deps/rebuilt-c499993f7c01f6c9)
+
+running 27 tests
+test t_116_definition_in_a_rebuilt_file_is_owned_code ... ignored, needs: WP-116
+test r2_2_declare_c_linkage_spelled_in_a_rebuilt_macro ... ok
+test a7_precompiled_header_observer ... ok
+test r2_2_declare_c_linkage_redeclared_in_a_rebuilt_file ... ok
+test t_cli_2_not_regenerated_and_regenerated_differently ... ok
+test t_cli_3b_overlay_frozen_rebuilt_file_still_declares ... ok
+test t_cli_3a_rename_with_a_rebuilt_inc ... ok
+test t_cli_1_tree_form_with_a_build_root ... ok
+test t_cli_3b_overlay_rebuilt_file_inside_the_subject ... ok
+test t_cli_3c_rebuilt_file_under_no_root_regenerated_in_place ... ok
+test t_cli_3_identity_form_has_no_rb ... ok
+test t_cli_4_rename_refused_in_a_rebuilt_file ... ok
+test t_cli_3c_tree_form_build_directory_under_no_root ... ok
+test t_cli_4b_rebuilt_lines_name_only_rebuilt_files ... ok
+test t_cli_3d_fragment_in_a_moved_block ... ok
+test t_cli_3b_overlay_rb_fires_on_a_later_row ... ok
+test t_cli_3e_kept_entity_in_a_frozen_rebuilt_file ... ok
+test t_cli_3f_overlay_naming_a_rebuilt_file ... ok
+test t_cli_7_the_command_line ... ok
+test t_cli_5_the_hint ... ok
+test t_cli_6_a2_link_under_a_rebuilt_directory ... ok
+test t_cli_6_a6_dependency_includes_the_rebuilt_file ... ok
+test t_cli_6_a6b_installed_copy_is_stale_under_an_entity_rule ... ok
+test wp180_fr2_wa1_located_cause_reports_opener_file_line ... ok
+test wp180_sweep_undef_located_cause_reports_opener_file_line ... ok
+test wp180_w1_located_cause_reports_opener_file_line ... ok
+test wp180_m13_hints_and_relied_on_skipped_chains ... ok
+
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.78s
+

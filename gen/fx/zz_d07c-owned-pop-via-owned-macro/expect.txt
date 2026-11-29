@@ -1,0 +1,4 @@
+# review D d07c-owned-pop-via-owned-macro: owned pop through an owned macro expansion ends the read-only definition
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

@@ -1,0 +1,4 @@
+# review D d03c-else-of-infl-read: #else after a taken #ifdef of the influenced name
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

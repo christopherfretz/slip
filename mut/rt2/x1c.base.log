@@ -1,0 +1,35 @@
+    Finished `test` profile [unoptimized] target(s) in 0.38s
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-180d/debug/deps/ownership_observers-b961a50e0ba098eb)
+
+running 2 tests
+ZZROW x1 u0u2
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+ZZROW x1c u0u2
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified
+run: Verified stale 0 unused 0
+
+ZZROW x1 u2u0
+u2.cpp: Verified
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+ZZROW x1c u2u0
+u2.cpp: Verified
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+run: Verified stale 0 unused 0
+
+test zz_d_x1c_dependency_signature_in_skipped_group ... ok
+ZZROW x1b u0u2
+u0.cpp: Verified use 0 via 1 direct 0 kept_via 0
+u2.cpp: Verified use 0 via 0 direct 1 kept_via 0
+run: NotVerified stale 1 unused 0
+
+test zz_d_x1_deferral_drops_the_only_witness ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.18s
+
+EXIT 0

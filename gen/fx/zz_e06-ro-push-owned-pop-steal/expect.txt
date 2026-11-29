@@ -1,0 +1,4 @@
+# review D e06-ro-push-owned-pop-steal: owned push, read-only define+push, owned pop steals, read-only pop
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

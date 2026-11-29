@@ -1,0 +1,18 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 4.42s
+     Running tests/zz_review180d.rs (/build/slip-helper/target-rev-180d/debug/deps/zz_review180d-6927fe004bd10895)
+
+running 1 test
+test zz_d_pp_record_cost has been running for over 60 seconds
+ZZROW round=0 pp_record=false: parse 5.973330502s owned-walk 6.063856669s errors 0 lists Some(Ok((0, 0))) inc None total 12.040550505s
+ZZROW round=0 pp_record=true: parse 6.341884836s owned-walk 6.032134253s errors 0 lists Some(Ok((39, 65))) inc Some((1109, 55197)) total 12.377210089s
+ZZROW round=1 pp_record=false: parse 6.042783211s owned-walk 6.125505961s errors 0 lists Some(Ok((0, 0))) inc None total 12.170800713s
+ZZROW round=1 pp_record=true: parse 6.354501045s owned-walk 6.158656003s errors 0 lists Some(Ok((39, 65))) inc Some((1109, 55197)) total 12.516543173s
+ZZROW round=2 pp_record=false: parse 6.377437337s owned-walk 6.285488795s errors 0 lists Some(Ok((0, 0))) inc None total 12.665611215s
+ZZROW round=2 pp_record=true: parse 6.249499877s owned-walk 6.149330627s errors 0 lists Some(Ok((39, 65))) inc Some((1109, 55197)) total 12.402348463s
+
+test zz_d_pp_record_cost ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 74.19s
+
+RC 0
