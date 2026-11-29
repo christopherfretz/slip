@@ -2476,10 +2476,11 @@ the friend unit on both spellings (MF-A), instantiated friend class templates
 normalise to `Walk::representative` on `FriendFormAnswer::None` (MF-B; dependent
 member-type spec rows wait on Kiln K1), friend-head spans compare in
 preprocessed translation-unit order `tu_path` (MF-C and mid-head `#include`),
-and friend function templates / non-template friend functions in class templates
-matching a direct namespace declaration agree across unqualified and qualified
-spellings (Q4). No baseline of scheme 3 has been recorded since WP-050, so
-WP-211 shares `scheme = 3`.
+and friend function templates in class templates matching a direct namespace
+declaration agree across unqualified and qualified spellings (Q4; non-template
+non-dependent friend functions wait on Kiln's chaining asymmetry at
+`kiln_sema/src/decl.rs:5561` vs `:5620`). No baseline of scheme 3 has been
+recorded since WP-050, so WP-211 shares `scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
