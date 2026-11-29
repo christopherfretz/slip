@@ -1,0 +1,3 @@
+differs: hand-written existing.txt lists source namespace legacy::sub (legacy is not a rule target)
+-whole legacy::sub
+-wide legacy::sub::x()

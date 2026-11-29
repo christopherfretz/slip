@@ -1,0 +1,5 @@
+changed C
+changed Obj
+added C::<friend h<8>()>
+added Obj::operator new(unsigned long, int)
+removed C::<friend h<8>()>

@@ -54,7 +54,9 @@ impl Walk<'_> {
         {
             match ast.template_parm(d) {
                 Some(p) => {
-                    s.uv(REF_TEMPLATE_PARAM).uv(u64::from(p.depth)).uv(u64::from(p.index));
+                    s.uv(REF_TEMPLATE_PARAM);
+                    crate::templ::write_head_depth(self, s, u32::from(p.depth));
+                    s.uv(u64::from(p.index));
                 }
                 None => {
                     s.uv(REF_NONE).indeterminate(Cause::Unaccounted("ref/template-param"));

@@ -13,6 +13,7 @@
 pub mod args;
 pub mod commands;
 pub mod declare;
+mod enumerate;
 pub mod image;
 pub mod locate;
 pub mod negatives;

@@ -1,0 +1,2 @@
+differs: single-observer fixture mocks another observer's acme::S via `post acme::S`
+-extra-key acme::S

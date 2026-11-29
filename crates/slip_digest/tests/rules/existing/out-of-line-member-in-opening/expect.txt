@@ -1,0 +1,2 @@
+# WP-209 (q3m): out-of-line member function defined inside a namespace opening with an existing entity.
+use 1 via 1 direct 0

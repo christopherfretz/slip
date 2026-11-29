@@ -1,0 +1,2 @@
+differs: deliberately omits namespace-scope redeclared friend acme::hf(acme::S<int>) from existing.txt (guard G3b)
++wide acme::hf(acme::S<int>)
