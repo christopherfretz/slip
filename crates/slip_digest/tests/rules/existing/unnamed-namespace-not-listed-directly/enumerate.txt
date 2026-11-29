@@ -1,0 +1,3 @@
+differs: deliberately invalid existing.txt lists unnamed namespace directly instead of its local member
++local acme::(anonymous namespace)::x()
+-whole acme::(anonymous namespace)
