@@ -63,7 +63,7 @@ fixture package WP-178 found two readings; §20 lists them.
 | O1 | `--on-refusal`: stop with the work list, or pin and continue? | `report`. A pin can cascade (§11.3); a person should see the first list. |
 | O2 | Which **configurations** does the real migration cover? Code inside `assert(...)` and `LLVM_DEBUG(...)` is not parsed in a release build, so it is not edited and not proved (§9.4). | LLVM milestone: the corpus's Release configuration (rung 3); a second database with assertions is rung 4. For the real codebase, every configuration that ships. |
 | O3 | A **bridge header**: may the user supply declarations in `acme` (`namespace acme { using legacy::Status; }`) that the rules then treat as existing, so that fewer uses are qualified? The safe form is a **pre-image bridge**: the user adds the header before the run, it is a resident like any other, and the rules need nothing new (this is also the offered repair for the bitmask-enum operators of §11.1). | Not written by Slip in M4. Per-use qualification is always right. |
-| O4 | Entities **declared in owned code and defined in no observer** stay by default (S2). Right for a dependency's functions redeclared by hand; wrong for dead declarations, which then keep the old name. | Stay, listed in the report; the policy file can say `moves`. |
+| O4 | Entities **declared in owned code and defined in no observer** stay by default (S2). Right for a dependency's functions redeclared by hand; wrong for dead declarations, which then keep the old name. | Stay, listed in the report; the policy file can say `moves`. **Answered (operator, 2026-11-28): stay.** Revisit if WP-192's survey shows the dead-declaration kind is common. |
 | O5 | The new root's name on the stand-in. | `mason`: a namespace LLVM does not have. Rung 1's variant 1p plants a populated destination with the known hazards: an `operator==`, a greedy operator template, `swap`, `to_string` and `hash_value` templates, and a customisation-point object. |
 | O6 | Is clang, as a *user* of the moved namespace (`using llvm::StringRef;` inside `namespace clang`), wanted as a fifth rung? It adds 1,264 observers. | Not in M4. |
 
@@ -1814,7 +1814,7 @@ For the coordinator:
 4. **The M4 exit criterion** in 06 says "an owned subset of LLVM".
    This design reads it as rung 3 and leaves assertions-on (rung 4) to
    the operator's answer to O2.
-5. **S2's default** changes the result on the real codebase visibly
+5. **Answered 2026-11-28 (O4: stay; revisit on the survey's count).** **S2's default** changes the result on the real codebase visibly
    (O4); it should be confirmed before M4-S0 is briefed.
 6. **`keep` votes** multiply the claim count (§13.4's 10⁸). If rung 1
    shows the blobs do not absorb it, M4-SC1 moves before M4-C1.
