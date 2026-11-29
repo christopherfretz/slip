@@ -1,0 +1,26 @@
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test rules_txt_forms ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test rules ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.77s
+

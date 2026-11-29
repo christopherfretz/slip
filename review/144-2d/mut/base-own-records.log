@@ -1,0 +1,20 @@
+
+running 14 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test two_entities_of_one_name ... ok
+test one_record_for_a_repeated_content_keyed_unit ... ok
+test wp144_record_local_no_buffer_and_empty_path_clears_files ... ok
+test records_of_a_snippet ... ok
+test wp144_record_local_and_files ... ok
+test wp168_sweep_side_propagates_callback_panic ... ok
+test records_under_rules ... ok
+test records_of_every_pair_test has been running for over 60 seconds
+test records_of_every_pair_test ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.53s
+

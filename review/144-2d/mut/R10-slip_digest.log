@@ -1,0 +1,28 @@
+
+running 8 tests
+test records::tests::a_unit_whose_key_has_another_id_is_err ... ok
+test records::tests::a_unit_whose_key_cannot_be_computed_again_is_err ... ok
+test records::tests::a_fallback_key_has_no_key ... ok
+test records::tests::counterfactual_oracle_toggles_key_cycle ... ok
+test records::tests::counterfactual_oracle_catches_missing_cause ... ok
+test records::tests::counterfactual_oracle_real_key_cycle ... ok
+test records::tests::counterfactual_oracle_unions_cf_all_hits ... FAILED
+test records::tests::counterfactual_oracle_toggles_beyond_16 ... ok
+
+failures:
+
+---- records::tests::counterfactual_oracle_unions_cf_all_hits stdout ----
+
+thread '<unnamed>' (32066) panicked at crates/slip_digest/src/records.rs:1357:22:
+stripping gate cause must be caught via cf_all hit y: true
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (32066) panicked at crates/slip_digest/src/records.rs:1365:14:
+cf_all union snippet parses: "the callback panicked: stripping gate cause must be caught via cf_all hit y: true"
+
+
+failures:
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 354 filtered out; finished in 3.66s
+

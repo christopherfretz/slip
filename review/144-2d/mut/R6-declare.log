@@ -1,0 +1,68 @@
+
+running 45 tests
+test a_byte_order_mark_is_skipped ... ok
+test a_parent_mapped_up_its_chain ... ok
+test a_fallback_key_cannot_be_named ... ok
+test exemptions_resolve_in_the_pre_image ... ok
+test a_parent_mapped_by_the_lines_above ... ok
+test ambiguous_unless_a_kind_tells_apart ... ok
+test duplicates ... ok
+test finish_resolves_created_in_the_mapped_post_image ... ok
+test facts_of_a_parse ... ok
+test existing_anon_union_member_accepted_and_verifies_equal ... FAILED
+test loop_a_wrong_relocation_is_found ... ok
+test loop_class_renamed ... ok
+test loop_into_a_relocated_namespace ... ok
+test loop_existing_program_wide_local_and_whole_namespace ... ok
+test loop_member_function_renamed ... ok
+test loop_namespace_into_an_existing_one ... ok
+test loop_c_function_renamed ... ok
+test no_unit ... ok
+test not_renamable ... ok
+test read_every_line_form ... ok
+test loop_namespace_to_the_global_namespace ... ok
+test read_syntax_errors ... ok
+test loop_one_overload_renamed ... ok
+test refused_rules ... ok
+test relocate_to_the_global_namespace ... ok
+test records_in_any_order ... ok
+test s2_3_c_linkage ... ok
+test s2_3_dependency_entity ... ok
+test loop_order_of_initialisation ... ok
+test s2_3_kept_resolves_in_the_mapped_post_image ... ok
+test s2_3_order_of_lines ... ok
+test s2_3_every_accepted_order_gives_one_table ... ok
+test the_first_error_in_file_order ... ok
+test loop_with_bodies ... ok
+test two_entities_relocated_to_one_place ... ok
+test what_lines_need ... ok
+test wp144_existing_resolution_and_errors ... ok
+test existing_namespace_with_member_moved_out_verifies_equal ... ok
+test loop_namespace_split_per_member ... ok
+test wp144_pr2c_existing_followups ... FAILED
+test s2_3_friend_class_in_a_merged_namespace ... ok
+test loop_exemptions ... ok
+test s2_3_undefined_friend_of_another_namespace ... ok
+test the_rules_suite_resolves_alike ... ok
+test s2_3_undefined_friend_gets_its_rule ... ok
+
+failures:
+
+---- existing_anon_union_member_accepted_and_verifies_equal stdout ----
+
+thread 'existing_anon_union_member_accepted_and_verifies_equal' (18609) panicked at crates/slip_cli/tests/declare.rs:1946:29:
+MF1 declare failed: line 7: refused: `acme::au` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp144_pr2c_existing_followups stdout ----
+
+thread 'wp144_pr2c_existing_followups' (18880) panicked at crates/slip_cli/tests/declare.rs:1718:63:
+anon union field allowed: LineError { line: 2, kind: Refused, detail: "`acme::au` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead" }
+
+
+failures:
+    existing_anon_union_member_accepted_and_verifies_equal
+    wp144_pr2c_existing_followups
+
+test result: FAILED. 43 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+

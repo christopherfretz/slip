@@ -1,0 +1,37 @@
+
+running 8 tests
+test records::tests::a_unit_whose_key_cannot_be_computed_again_is_err ... ok
+test records::tests::a_unit_whose_key_has_another_id_is_err ... ok
+test records::tests::a_fallback_key_has_no_key ... ok
+test records::tests::counterfactual_oracle_toggles_key_cycle ... ok
+test records::tests::counterfactual_oracle_real_key_cycle ... FAILED
+test records::tests::counterfactual_oracle_catches_missing_cause ... FAILED
+test records::tests::counterfactual_oracle_unions_cf_all_hits ... ok
+test records::tests::counterfactual_oracle_toggles_beyond_16 ... ok
+
+failures:
+
+---- records::tests::counterfactual_oracle_real_key_cycle stdout ----
+
+thread 'records::tests::counterfactual_oracle_real_key_cycle' (48050) panicked at crates/slip_digest/src/records.rs:967:18:
+real KEY_CYCLE walk passes key_agreement: "the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted(\"key/cycle\")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle"
+
+thread 'records::tests::counterfactual_oracle_real_key_cycle' (48050) panicked at crates/slip_digest/src/records.rs:1022:10:
+real key cycle snippet parses: "the callback panicked: real KEY_CYCLE walk passes key_agreement: \"the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted(\\\"key/cycle\\\")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle\""
+
+---- records::tests::counterfactual_oracle_catches_missing_cause stdout ----
+
+thread 'records::tests::counterfactual_oracle_catches_missing_cause' (48049) panicked at crates/slip_digest/src/records.rs:812:18:
+real walk passes counterfactual oracle: "the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted(\"key/cycle\")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'records::tests::counterfactual_oracle_catches_missing_cause' (48049) panicked at crates/slip_digest/src/records.rs:863:10:
+the snippet parses: "the callback panicked: real walk passes counterfactual oracle: \"the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted(\\\"key/cycle\\\")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle\""
+
+
+failures:
+    records::tests::counterfactual_oracle_catches_missing_cause
+    records::tests::counterfactual_oracle_real_key_cycle
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 354 filtered out; finished in 3.74s
+

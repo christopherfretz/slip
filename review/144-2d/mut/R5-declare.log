@@ -1,0 +1,68 @@
+
+running 45 tests
+test a_byte_order_mark_is_skipped ... ok
+test a_parent_mapped_by_the_lines_above ... ok
+test a_fallback_key_cannot_be_named ... ok
+test exemptions_resolve_in_the_pre_image ... ok
+test a_parent_mapped_up_its_chain ... ok
+test duplicates ... ok
+test ambiguous_unless_a_kind_tells_apart ... ok
+test finish_resolves_created_in_the_mapped_post_image ... ok
+test facts_of_a_parse ... ok
+test loop_a_wrong_relocation_is_found ... ok
+test loop_class_renamed ... ok
+test existing_anon_union_member_accepted_and_verifies_equal ... FAILED
+test loop_into_a_relocated_namespace ... ok
+test loop_c_function_renamed ... ok
+test loop_namespace_into_an_existing_one ... ok
+test loop_member_function_renamed ... ok
+test loop_existing_program_wide_local_and_whole_namespace ... ok
+test no_unit ... ok
+test not_renamable ... ok
+test read_every_line_form ... ok
+test read_syntax_errors ... ok
+test records_in_any_order ... ok
+test loop_one_overload_renamed ... ok
+test refused_rules ... ok
+test relocate_to_the_global_namespace ... ok
+test s2_3_c_linkage ... ok
+test loop_namespace_to_the_global_namespace ... ok
+test loop_order_of_initialisation ... ok
+test s2_3_dependency_entity ... ok
+test s2_3_kept_resolves_in_the_mapped_post_image ... ok
+test s2_3_order_of_lines ... ok
+test s2_3_every_accepted_order_gives_one_table ... ok
+test loop_with_bodies ... ok
+test the_first_error_in_file_order ... ok
+test two_entities_relocated_to_one_place ... ok
+test what_lines_need ... ok
+test existing_namespace_with_member_moved_out_verifies_equal ... ok
+test wp144_existing_resolution_and_errors ... ok
+test wp144_pr2c_existing_followups ... FAILED
+test loop_exemptions ... ok
+test loop_namespace_split_per_member ... ok
+test s2_3_friend_class_in_a_merged_namespace ... ok
+test s2_3_undefined_friend_of_another_namespace ... ok
+test the_rules_suite_resolves_alike ... ok
+test s2_3_undefined_friend_gets_its_rule ... ok
+
+failures:
+
+---- existing_anon_union_member_accepted_and_verifies_equal stdout ----
+
+thread 'existing_anon_union_member_accepted_and_verifies_equal' (18083) panicked at crates/slip_cli/tests/declare.rs:1987:87:
+called `Result::unwrap_err()` on an `Ok` value: Resolved { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], removed: [], existing: [Digest(1a5e378f20b4e86f07e25cd205bd86e0cd6dbad3410ee7e933ca83024429f76a)], existing_local: [], unwritten: [] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp144_pr2c_existing_followups stdout ----
+
+thread 'wp144_pr2c_existing_followups' (18362) panicked at crates/slip_cli/tests/declare.rs:1709:26:
+called `Result::unwrap_err()` on an `Ok` value: Resolved { rules: RuleTable { rules: [Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }], matches: [[0, 1, 1, 4, 97, 99, 109, 101, 0]], refused: None, produced: [([0, 1, 1, 6, 108, 101, 103, 97, 99, 121, 0], 0)] }, changed: [], removed: [], existing: [Digest(1a5e378f20b4e86f07e25cd205bd86e0cd6dbad3410ee7e933ca83024429f76a)], existing_local: [], unwritten: [] }
+
+
+failures:
+    existing_anon_union_member_accepted_and_verifies_equal
+    wp144_pr2c_existing_followups
+
+test result: FAILED. 43 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+

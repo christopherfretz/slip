@@ -1,0 +1,37 @@
+
+running 8 tests
+test records::tests::a_unit_whose_key_has_another_id_is_err ... ok
+test records::tests::a_unit_whose_key_cannot_be_computed_again_is_err ... ok
+test records::tests::a_fallback_key_has_no_key ... ok
+test records::tests::counterfactual_oracle_toggles_key_cycle ... ok
+test records::tests::counterfactual_oracle_catches_missing_cause ... ok
+test records::tests::counterfactual_oracle_real_key_cycle ... ok
+test records::tests::counterfactual_oracle_unions_cf_all_hits ... FAILED
+test records::tests::counterfactual_oracle_toggles_beyond_16 ... FAILED
+
+failures:
+
+---- records::tests::counterfactual_oracle_unions_cf_all_hits stdout ----
+
+thread '<unnamed>' (42652) panicked at crates/slip_digest/src/records.rs:1358:22:
+stripping gate cause must be caught via cf_all hit y: true
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (42652) panicked at crates/slip_digest/src/records.rs:1366:14:
+cf_all union snippet parses: "the callback panicked: stripping gate cause must be caught via cf_all hit y: true"
+
+---- records::tests::counterfactual_oracle_toggles_beyond_16 stdout ----
+
+thread '<unnamed>' (42651) panicked at crates/slip_digest/src/records.rs:1274:22:
+stripping gate_except3 cause must be caught by cf_except(t3): true
+
+thread '<unnamed>' (42651) panicked at crates/slip_digest/src/records.rs:1282:14:
+beyond-16 snippet parses: "the callback panicked: stripping gate_except3 cause must be caught by cf_except(t3): true"
+
+
+failures:
+    records::tests::counterfactual_oracle_toggles_beyond_16
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 354 filtered out; finished in 3.18s
+

@@ -1,0 +1,64 @@
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp146_joins ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-built-against-owned-eh-direct-first
+skipped (pending): rules/owned/dependency-built-against-owned-type-direct-first
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 702 run, 5 skipped, 8 failed
+
+thread 'rules' (48116) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+8 of 702 failed:
+rules/existing/probe-abort-dep-opened-no-existing-in-ns: [expect-owned.txt, All] key agreement (All): the namespace acme (DeclId(16)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+key agreement (Rebuilt { readonly: [], rebuilt: ["dep.h"] }): the namespace acme (DeclId(16)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-enclosing-clean: [expect.txt, All] key agreement (All): the namespace acme::inner (DeclId(19)) in the owned view is Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-enclosing-depends: [expect.txt, All] key agreement (All): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-enclosing-holds0-r2: [expect.txt, All] key agreement (All): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-enclosing-holds1-depends: [expect.txt, Listed(["dep.h"])] key agreement (Listed(["dep.h"])): the namespace acme::inner (DeclId(20)) in the owned view is Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: None } by the oracle
+[expect-owned.txt, All] key agreement (All): the namespace acme::inner (DeclId(20)) in the owned view is Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: None } by the oracle
+key agreement (Rebuilt { readonly: [], rebuilt: ["dep.h"] }): the namespace acme::inner (DeclId(20)) in the owned view is Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(a39301705c698b31aa244bce68ef5d2b697d50a35ad1ca7bc3235869faff530a), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-existing-local-depends: [expect.txt, All] key agreement (All): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-holds0-r2: [expect.txt, All] key agreement (All): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+
+rules/existing/probe-abort-stays-only: [expect.txt, Listed(["dep.h"])] key agreement (Listed(["dep.h"])): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+[expect-owned.txt, All] key agreement (All): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+key agreement (Rebuilt { readonly: [], rebuilt: ["dep.h"] }): the namespace acme (DeclId(18)) in the owned view is Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: Some(Unaccounted("key/cycle")) } in the walk and Key { id: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), kind: Namespace, cause: None } by the oracle
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 20 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.46s
+
