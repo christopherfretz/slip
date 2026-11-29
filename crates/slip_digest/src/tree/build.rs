@@ -1663,59 +1663,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         write_definition_bits(s, defn);
         crate::templ::templ_link(self.w, s, d, templ);
         s.opt(lambda.is_some());
-        let mut call_op_entity: Option<DeclId> = None;
-        let mut call_op_decl: Option<DeclId> = None;
-        if let Some(l) = lambda {
-            if l.index() as usize > ast.exprs.lambdas.len() {
-                s.uv(0).indeterminate(Cause::Unaccounted("LambdaData/missing"));
-            } else {
-                let LambdaData {
-                    closure: _,
-                    call_op,
-                    default,
-                    default_loc: _,
-                    ref captures,
-                    inits,
-                    body: _,
-                    lbracket: _,
-                    rbracket: _,
-                    explicit_params: _,
-                    explicit_result,
-                    mutable,
-                    mangling,
-                } = *ast.exprs.lambdas.get(l);
-                if let Some(op) = call_op {
-                    let top = ast.described_template(op).unwrap_or(op);
-                    call_op_decl = Some(top);
-                    call_op_entity = Some(self.w.entity(top));
-                }
-                s.tag(capture_default::row(&default));
-                s.count(captures.len());
-                for c in captures {
-                    let LambdaCapture { kind, var, field, loc: _, ellipsis, implicit, init } = *c;
-                    s.tag(capture_kind::row(&kind));
-                    self.write_tree_ref_opt(s, var);
-                    self.write_tree_ref_opt(s, field);
-                    s.flags(FlagWord::new().bit(ellipsis.is_valid()).bit(implicit).bit(init));
-                }
-                s.opt(inits.is_some());
-                if let Some(list) = inits {
-                    let es: Vec<ExprId> = ast.lists.iter::<ExprId>(list).collect();
-                    s.count(es.len());
-                    for init_e in es {
-                        children.push(BuildTask::Expr {
-                            e: init_e,
-                            keep_paren: reads_paren(ast, init_e),
-                            decayed: false,
-                        });
-                    }
-                }
-                s.flags(FlagWord::new().bit(explicit_result).bit(mutable));
-                let LambdaMangling { number, context } = mangling;
-                s.uv(u64::from(number));
-                self.write_tree_ref_opt(s, context);
-            }
-        }
+        let call_op_entity = lambda.and_then(|l| self.expand_lambda_meta(s, l, children));
         s.tag(tag_kind::row(&tag));
 
         // Walk local members as children (call operator of a lambda, methods,
@@ -1755,13 +1703,70 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             let read_m = crate::local::stream_source(self.w, me);
             children.push(BuildTask::Decl { d: read_m, e: me, is_root: false, use_own: false });
         }
-        if let (Some(top), Some(te)) = (call_op_decl, call_op_entity)
+        if let Some(te) = call_op_entity
             && seen.insert(te)
         {
             let read_m = crate::local::stream_source(self.w, te);
-            let _ = top;
             children.push(BuildTask::Decl { d: read_m, e: te, is_root: false, use_own: false });
         }
+    }
+
+    fn expand_lambda_meta(
+        &mut self,
+        s: &mut Stream,
+        l: LambdaId,
+        children: &mut Vec<BuildTask>,
+    ) -> Option<DeclId> {
+        let ast = self.w.ast;
+        if l.index() as usize > ast.exprs.lambdas.len() {
+            s.uv(0).indeterminate(Cause::Unaccounted("LambdaData/missing"));
+            return None;
+        }
+        let LambdaData {
+            closure: _,
+            call_op,
+            default,
+            default_loc: _,
+            ref captures,
+            inits,
+            body: _,
+            lbracket: _,
+            rbracket: _,
+            explicit_params: _,
+            explicit_result,
+            mutable,
+            mangling,
+        } = *ast.exprs.lambdas.get(l);
+        let call_op_entity = call_op.map(|op| {
+            let top = ast.described_template(op).unwrap_or(op);
+            self.w.entity(top)
+        });
+        s.tag(capture_default::row(&default));
+        s.count(captures.len());
+        for c in captures {
+            let LambdaCapture { kind, var, field, loc: _, ellipsis, implicit, init } = *c;
+            s.tag(capture_kind::row(&kind));
+            self.write_tree_ref_opt(s, var);
+            self.write_tree_ref_opt(s, field);
+            s.flags(FlagWord::new().bit(ellipsis.is_valid()).bit(implicit).bit(init));
+        }
+        s.opt(inits.is_some());
+        if let Some(list) = inits {
+            let es: Vec<ExprId> = ast.lists.iter::<ExprId>(list).collect();
+            s.count(es.len());
+            for init_e in es {
+                children.push(BuildTask::Expr {
+                    e: init_e,
+                    keep_paren: reads_paren(ast, init_e),
+                    decayed: false,
+                });
+            }
+        }
+        s.flags(FlagWord::new().bit(explicit_result).bit(mutable));
+        let LambdaMangling { number, context } = mangling;
+        s.uv(u64::from(number));
+        self.write_tree_ref_opt(s, context);
+        call_op_entity
     }
 
     #[allow(clippy::too_many_lines, reason = "exhaustive ColdDeclData attribution")]

@@ -1758,6 +1758,7 @@ fn sl2_copy_source_run_forgery_rejected() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wa1_adversarial_variants_rejected() {
     let pad: String = (0..40).map(|_| "  e();\n").collect();
     let pre = format!(
@@ -1803,8 +1804,8 @@ fn wa1_adversarial_variants_rejected() {
         let mpre: Vec<Sl2> =
             list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
         let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
-        let k2 = Sl2::from_digest(&Digest([77; 32]));
-        let k2_inv = sl2_inv(&k2);
+        let alt = Sl2::from_digest(&Digest([77; 32]));
+        let alt_inv = sl2_inv(&alt);
 
         let mut forged = Spine::decode(&sp.encode()).unwrap();
         let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
@@ -1816,8 +1817,8 @@ fn wa1_adversarial_variants_rejected() {
         assert_eq!(b0.1, b1.0);
         assert_eq!(b1.1, b2.0);
         assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
-        assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1)).mul(&k2)));
-        assert!(set_pruned_sl2(merkle, 0, b2.0, k2_inv.mul(&genuine(b2.0, b2.1))));
+        assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1)).mul(&alt)));
+        assert!(set_pruned_sl2(merkle, 0, b2.0, alt_inv.mul(&genuine(b2.0, b2.1))));
         let forged = Spine::decode(&forged.encode()).unwrap();
         assert_eq!(check(&forged, tpre.t_root, tpre.a_root), Err(TreeError::AuthRootMismatch));
     }
@@ -2093,6 +2094,7 @@ fn indeterminate_tree_refused_by_all_apis() {
 // FR1 — WA6: Narrow/missing extents never enlarge holes (+ Kiln K10 + variants)
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wa6_param_list_and_variants_never_swallow_body() {
     // Empty `ParamList`, `const`, after last param, plus all 5 required variants:
     // `noexcept`, trailing return, ctor init lists, attributes, `requires`.
@@ -2248,21 +2250,21 @@ fn wa6_vardecl_k10_full_extent_and_fallback_unaligned() {
         // With `decl_extents` ON (Kiln K10, production Slip): `Ast::decl_extent(d).full`
         // covers the decl-specifiers, so `locate` lands on the `VarDecl` directly
         // and the loop/if/switch body stays OUTSIDE the hole!
-        let ta_on = tree_of_fn_with_tables(a, "f");
-        let tb_on = tree_of_fn_with_tables(b, "f");
-        let ra_on = rel_range_of(a, &ta_on, needle);
-        let rb_on = rel_range_of(b, &tb_on, needle);
-        let Hole::Node { path } = locate_in_tree(&ta_on, ra_on).unwrap() else {
+        let tree_before = tree_of_fn_with_tables(a, "f");
+        let tree_after = tree_of_fn_with_tables(b, "f");
+        let range_before = rel_range_of(a, &tree_before, needle);
+        let range_after = rel_range_of(b, &tree_after, needle);
+        let Hole::Node { path } = locate_in_tree(&tree_before, range_before).unwrap() else {
             panic!("{label} (K10 ON): expected VarDecl Hole::Node");
         };
         assert_eq!(
-            node_at(&ta_on.root, &path.0).extent.unwrap().range(),
-            ra_on,
+            node_at(&tree_before.root, &path.0).extent.unwrap().range(),
+            range_before,
             "{label} (K10 ON): hole must be exact VarDecl, not enclosing statement"
         );
         assert_ne!(
-            holed_at_places(&ta_on, &[ra_on]).unwrap(),
-            holed_at_places(&tb_on, &[rb_on]).unwrap(),
+            holed_at_places(&tree_before, &[range_before]).unwrap(),
+            holed_at_places(&tree_after, &[range_after]).unwrap(),
             "{label} (K10 ON): body change outside VarDecl hole must differ"
         );
 
@@ -2454,6 +2456,18 @@ fn r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected() {
     //     `a_merkle` catches flipping the first sibling's `any_unknown` (kills R3
     //     in `tree_spine` as well as `--lib tree::`).
     {
+        fn flip_last_false_pruned(m: &mut SpineMerkle) -> bool {
+            match m {
+                SpineMerkle::Pruned { any_unknown, .. } if !*any_unknown => {
+                    *any_unknown = true;
+                    true
+                }
+                SpineMerkle::Branch { left, right } => {
+                    flip_last_false_pruned(right) || flip_last_false_pruned(left)
+                }
+                _ => false,
+            }
+        }
         let mut bad = Spine::decode(&sp.encode()).unwrap();
         let SpineBody::Pruned(root) = &mut bad.body else { unreachable!() };
         let m = spine_node_mut(root, body_path).unwrap().children.as_deref_mut().unwrap();
@@ -2516,18 +2530,6 @@ fn r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected() {
         let SpineBody::Pruned(ref mut r3_root) = forged_r3.body else { unreachable!() };
         // Flip the sibling `Pruned` next to `Leaf(child 39)` (the rightmost `Pruned`
         // with `any_unknown == false`) so every ancestor's `any_unknown` stays `true`.
-        fn flip_last_false_pruned(m: &mut SpineMerkle) -> bool {
-            match m {
-                SpineMerkle::Pruned { any_unknown, .. } if !*any_unknown => {
-                    *any_unknown = true;
-                    true
-                }
-                SpineMerkle::Branch { left, right } => {
-                    flip_last_false_pruned(right) || flip_last_false_pruned(left)
-                }
-                _ => false,
-            }
-        }
         assert!(flip_last_false_pruned(r3_root.children.as_deref_mut().unwrap()));
         assert_eq!(check(&forged_r3, gt, ga), Err(TreeError::AuthRootMismatch));
     }
@@ -2554,14 +2556,19 @@ fn r9_expr_hole_distinguishes_value_category() {
     assert_ne!(xv, pv);
 
     // End-to-end C++: `int&` lvalue vs `int&&` xvalue (neither has L2R cast!).
-    let src_lv = "void take(const int&);\nvoid f(int x) { take(x); }\n";
-    let src_xv = "void take(const int&);\nvoid f(int x) { take(static_cast<int&&>(x)); }\n";
-    let t_lv = tree_of_fn(src_lv, "f");
-    let t_xv = tree_of_fn(src_xv, "f");
-    let h_lv = holed_at_places(&t_lv, &[rel_range_of_nth(src_lv, &t_lv, "x", 1)]).unwrap();
-    let h_xv =
-        holed_at_places(&t_xv, &[rel_range_of(src_xv, &t_xv, "static_cast<int&&>(x)")]).unwrap();
-    assert_ne!(h_lv, h_xv, "lvalue hole and xvalue hole of same type must differ");
+    let lvalue_src = "void take(const int&);\nvoid f(int x) { take(x); }\n";
+    let xvalue_src = "void take(const int&);\nvoid f(int x) { take(static_cast<int&&>(x)); }\n";
+    let lvalue_tree = tree_of_fn(lvalue_src, "f");
+    let xvalue_tree = tree_of_fn(xvalue_src, "f");
+    let lvalue_holed =
+        holed_at_places(&lvalue_tree, &[rel_range_of_nth(lvalue_src, &lvalue_tree, "x", 1)])
+            .unwrap();
+    let xvalue_holed = holed_at_places(
+        &xvalue_tree,
+        &[rel_range_of(xvalue_src, &xvalue_tree, "static_cast<int&&>(x)")],
+    )
+    .unwrap();
+    assert_ne!(lvalue_holed, xvalue_holed, "lvalue hole and xvalue hole of same type must differ");
 }
 
 #[test]
@@ -2672,6 +2679,71 @@ fn sf4_l2r_absorbed_through_transparent_paren_chain() {
     }
 }
 
+struct Sf5Rng(u64);
+
+impl Sf5Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+}
+
+fn sf5_gen_expr(rng: &mut Sf5Rng, depth: u32) -> String {
+    if depth == 0 {
+        return ["x", "y", "1", "2", "*p", "a[1]"][rng.below(6) as usize].to_owned();
+    }
+    match rng.below(6) {
+        0 => format!("{} + {}", sf5_gen_expr(rng, depth - 1), sf5_gen_expr(rng, depth - 1)),
+        1 => format!("g({})", sf5_gen_expr(rng, depth - 1)),
+        2 => format!("h({}, {})", sf5_gen_expr(rng, depth - 1), sf5_gen_expr(rng, depth - 1)),
+        3 => format!("({})", sf5_gen_expr(rng, depth - 1)),
+        4 => format!(
+            "{} ? {} : {}",
+            sf5_gen_expr(rng, depth - 1),
+            sf5_gen_expr(rng, depth - 1),
+            sf5_gen_expr(rng, depth - 1)
+        ),
+        _ => sf5_gen_expr(rng, 0),
+    }
+}
+
+fn sf5_gen_stmt(rng: &mut Sf5Rng, depth: u32) -> String {
+    match if depth == 0 { rng.below(3) } else { rng.below(6) } {
+        0 => format!("x = {};", sf5_gen_expr(rng, 2)),
+        1 => format!("g({});", sf5_gen_expr(rng, 2)),
+        2 => format!("int v{} = {};", rng.below(1000), sf5_gen_expr(rng, 1)),
+        3 => format!(
+            "if ({}) {{ {} }} else {}",
+            sf5_gen_expr(rng, 1),
+            sf5_gen_stmt(rng, depth - 1),
+            sf5_gen_stmt(rng, depth - 1)
+        ),
+        4 => format!(
+            "while ({}) {{ {} {} }}",
+            sf5_gen_expr(rng, 1),
+            sf5_gen_stmt(rng, depth - 1),
+            sf5_gen_stmt(rng, depth - 1)
+        ),
+        _ => format!("{{ {} {} }}", sf5_gen_stmt(rng, depth - 1), sf5_gen_stmt(rng, depth - 1)),
+    }
+}
+
+fn sf5_collect_sites(node: &TreeNode, out: &mut Vec<ByteRange>) {
+    if let Some(ext) = node.extent {
+        out.push(ByteRange::new(ext.offset, ext.len));
+        out.push(ByteRange::new(ext.offset, 0));
+    }
+    for child in &node.children {
+        sf5_collect_sites(child, out);
+    }
+}
+
 #[test]
 fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() {
     // 1. Exhaustive zero-length insertions at EVERY byte offset of child boundaries.
@@ -2679,20 +2751,20 @@ fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() 
         "int g(int);\nvoid f(int x) { g(1); g(2); g(3); g(4); g(5); }\n",
         "int g(int);\nint h(int, int);\nvoid f(int x) { x = h(1, 2) + g(x); }\n",
     ] {
-        let t = tree_of_fn(src, "f");
-        let body = &src[t.base_offset as usize..];
+        let tree = tree_of_fn(src, "f");
+        let body = &src[tree.base_offset as usize..];
         for off in 0..body.len() as u32 {
-            let p = ByteRange::new(off, 0);
-            let direct = holed_at_places(&t, &[p]);
-            let sp = spine(&t, &[p]);
+            let place = ByteRange::new(off, 0);
+            let direct = holed_at_places(&tree, &[place]);
+            let sp = spine(&tree, &[place]);
             assert_eq!(
                 direct.is_ok(),
                 sp.is_ok(),
                 "spine/direct ok mismatch at off {off}: direct={direct:?} spine={sp:?}"
             );
-            if let (Ok(hd), Ok(s)) = (direct, sp) {
-                let dec = Spine::decode(&s.encode()).unwrap();
-                let via = holed_from_spine(&dec, t.t_root, t.a_root, &[p]);
+            if let (Ok(hd), Ok(built)) = (direct, sp) {
+                let dec = Spine::decode(&built.encode()).unwrap();
+                let via = holed_from_spine(&dec, tree.t_root, tree.a_root, &[place]);
                 assert_eq!(via, Ok(hd), "disagreement at off {off}");
             }
         }
@@ -2700,111 +2772,52 @@ fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() 
 
     // 2. Random-entity property test (modeled on reviewer's 60-entity probe):
     //    ZERO mismatches AND ZERO ok/err disagreements!
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
-        }
-    }
-    fn gen_expr(r: &mut Rng, depth: u32) -> String {
-        if depth == 0 {
-            return ["x", "y", "1", "2", "*p", "a[1]"][r.below(6) as usize].to_owned();
-        }
-        match r.below(6) {
-            0 => format!("{} + {}", gen_expr(r, depth - 1), gen_expr(r, depth - 1)),
-            1 => format!("g({})", gen_expr(r, depth - 1)),
-            2 => format!("h({}, {})", gen_expr(r, depth - 1), gen_expr(r, depth - 1)),
-            3 => format!("({})", gen_expr(r, depth - 1)),
-            4 => format!(
-                "{} ? {} : {}",
-                gen_expr(r, depth - 1),
-                gen_expr(r, depth - 1),
-                gen_expr(r, depth - 1)
-            ),
-            _ => gen_expr(r, 0),
-        }
-    }
-    fn gen_stmt(r: &mut Rng, depth: u32) -> String {
-        match if depth == 0 { r.below(3) } else { r.below(6) } {
-            0 => format!("x = {};", gen_expr(r, 2)),
-            1 => format!("g({});", gen_expr(r, 2)),
-            2 => format!("int v{} = {};", r.below(1000), gen_expr(r, 1)),
-            3 => format!(
-                "if ({}) {{ {} }} else {}",
-                gen_expr(r, 1),
-                gen_stmt(r, depth - 1),
-                gen_stmt(r, depth - 1)
-            ),
-            4 => format!(
-                "while ({}) {{ {} {} }}",
-                gen_expr(r, 1),
-                gen_stmt(r, depth - 1),
-                gen_stmt(r, depth - 1)
-            ),
-            _ => format!("{{ {} {} }}", gen_stmt(r, depth - 1), gen_stmt(r, depth - 1)),
-        }
-    }
-    fn collect_sites(n: &TreeNode, out: &mut Vec<ByteRange>) {
-        if let Some(e) = n.extent {
-            out.push(ByteRange::new(e.offset, e.len));
-            out.push(ByteRange::new(e.offset, 0));
-        }
-        for c in &n.children {
-            collect_sites(c, out);
-        }
-    }
-
     on_walk_stack(|| {
-        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut rng = Sf5Rng(0x9e37_79b9_7f4a_7c15);
         let (mut compared, mut mismatches, mut errs_differ) = (0usize, 0usize, 0usize);
         for _ in 0..30 {
-            let n = 1 + r.below(30);
-            let body: String = (0..n).map(|_| gen_stmt(&mut r, 2) + "\n").collect();
+            let stmt_count = 1 + rng.below(30);
+            let body: String = (0..stmt_count).map(|_| sf5_gen_stmt(&mut rng, 2) + "\n").collect();
             let src = format!(
                 "int g(int);\nint h(int, int);\nvoid f(int x, int y, int *p, int *a) {{\n{body}}}\n"
             );
-            let t = tree_of_fn(&src, "f");
+            let tree = tree_of_fn(&src, "f");
             let mut sites = Vec::new();
-            collect_sites(&t.root, &mut sites);
+            sf5_collect_sites(&tree.root, &mut sites);
             for _ in 0..20 {
-                let k = 1 + r.below(4) as usize;
-                let mut pick: Vec<ByteRange> =
-                    (0..k).map(|_| sites[r.below(sites.len() as u64) as usize]).collect();
+                let pick_count = 1 + rng.below(4) as usize;
+                let mut pick: Vec<ByteRange> = (0..pick_count)
+                    .map(|_| sites[rng.below(sites.len() as u64) as usize])
+                    .collect();
                 pick.sort();
                 pick.dedup();
-                let direct = holed_at_places(&t, &pick);
-                let sp = spine(&t, &pick);
+                let direct = holed_at_places(&tree, &pick);
+                let sp = spine(&tree, &pick);
                 let via = sp
                     .as_ref()
                     .map_err(|&e| e)
                     .and_then(|s| Spine::decode(&s.encode()))
-                    .and_then(|s| holed_from_spine(&s, t.t_root, t.a_root, &pick));
+                    .and_then(|s| holed_from_spine(&s, tree.t_root, tree.a_root, &pick));
                 compared += 1;
                 match (&direct, &via) {
-                    (Ok(a), Ok(b)) if a != b => mismatches += 1,
+                    (Ok(lhs), Ok(rhs)) if lhs != rhs => mismatches += 1,
                     (Ok(_), Err(_)) | (Err(_), Ok(_)) => errs_differ += 1,
                     _ => {}
                 }
-                if let Ok(s) = sp {
+                if let Ok(built) = sp {
                     for mask in 1u32..(1 << pick.len()) {
                         let sub: Vec<ByteRange> = pick
                             .iter()
                             .enumerate()
-                            .filter(|(i, _)| mask & (1 << i) != 0)
-                            .map(|(_, p)| *p)
+                            .filter(|(idx, _)| mask & (1 << idx) != 0)
+                            .map(|(_, place)| *place)
                             .collect();
-                        let a = holed_at_places(&t, &sub);
-                        let b = holed_from_spine(&s, t.t_root, t.a_root, &sub);
+                        let direct_sub = holed_at_places(&tree, &sub);
+                        let spine_sub = holed_from_spine(&built, tree.t_root, tree.a_root, &sub);
                         compared += 1;
-                        if a.is_ok() && b.is_ok() && a != b {
+                        if direct_sub.is_ok() && spine_sub.is_ok() && direct_sub != spine_sub {
                             mismatches += 1;
-                        } else if a.is_ok() != b.is_ok() {
+                        } else if direct_sub.is_ok() != spine_sub.is_ok() {
                             errs_differ += 1;
                         }
                     }
@@ -2819,6 +2832,7 @@ fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() 
 
 #[test]
 fn sf6_fallback_rule_is_exact() {
+    use std::fmt::Write as _;
     // Verify across small, medium, and chain functions that `spine()` chooses
     // `FullTree` iff `full_encoded_len <= pruned_encoded_len`.
     let chain_500 = {
@@ -2832,7 +2846,7 @@ fn sf6_fallback_rule_is_exact() {
     let wide_40 = {
         let mut s = String::from("void g(int);\nvoid f() {\n");
         for i in 0..40 {
-            s.push_str(&format!("  g({i});\n"));
+            let _ = writeln!(s, "  g({i});");
         }
         s.push_str("}\n");
         s

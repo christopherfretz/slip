@@ -378,10 +378,11 @@ fn eval_tree_list_sl2(
 // ---------------------------------------------------------------------------
 // Spine construction (with full-tree fallback)
 
-/// Minimum canonical wire byte size of one `TreeNode` (`NodeHead`: 32B shallow
-/// + 1B flags + 1B extent opt + >=1B child_count varint). Used by [`spine`] to
-/// guarantee the exact fallback rule without serialising huge trees when the
-/// pruned spine is already provably smaller.
+/// Minimum canonical wire byte size of one `TreeNode` (`NodeHead` has 32 B
+/// shallow digest, 1 B flags, 1 B extent option tag, and at least 1 B for the
+/// `child_count` varint). Used by [`spine`] to guarantee the exact fallback
+/// rule without serialising huge trees when the pruned spine is already
+/// provably smaller.
 const MIN_TREE_NODE_BYTES: usize = 35;
 
 /// Builds a [`Spine`] for `tree` covering `places` (sites and every copy

@@ -146,12 +146,11 @@ fn attribution_differ_corpus_zero_misses() {
                     }
                     m
                 });
-                match r {
-                    Ok(m) => sides.push(m),
-                    Err(_) => {
-                        ok = false;
-                        break;
-                    }
+                if let Ok(m) = r {
+                    sides.push(m);
+                } else {
+                    ok = false;
+                    break;
                 }
             }
             if !ok || sides.len() != 2 {
@@ -225,7 +224,8 @@ fn locate_corpus_smallest_node_zero_larger() {
                             match locate_in_tree(&tree, ext.range()) {
                                 Ok(Hole::Node { path: hp }) => {
                                     let hn = node_at(&tree.root, &hp.0);
-                                    if hn.extent.map(|e| e.range()) != Some(ext.range())
+                                    if hn.extent.map(slip_digest::tree::RelExtent::range)
+                                        != Some(ext.range())
                                         && larger.len() < 100
                                     {
                                         larger.push(format!(
@@ -234,7 +234,7 @@ fn locate_corpus_smallest_node_zero_larger() {
                                             path_idx,
                                             ext.range(),
                                             hp.0,
-                                            hn.extent.map(|e| e.range())
+                                            hn.extent.map(slip_digest::tree::RelExtent::range)
                                         ));
                                     }
                                 }

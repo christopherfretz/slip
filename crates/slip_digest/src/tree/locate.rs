@@ -468,6 +468,52 @@ fn find_covering_in_merkle<'a>(
     Ok(())
 }
 
+fn find_list_gap_in_merkle(
+    root: &SpineMerkle,
+    total_count: u32,
+    p: u32,
+) -> Result<(u32, u32), TreeError> {
+    // Walk down to find the exact gap index where left.max_hi <= p <= right.min_lo.
+    let mut stack = vec![(root, 0u32)];
+    let mut insert_pos = total_count;
+    while let Some((m, idx)) = stack.pop() {
+        match m {
+            SpineMerkle::Pruned { bounds, any_unknown, .. } => {
+                if *any_unknown {
+                    return Err(TreeError::SpineTooShallow);
+                }
+                if let Some((lo, hi)) = *bounds {
+                    if lo < p && p < hi {
+                        return Err(TreeError::SpineTooShallow);
+                    }
+                    if lo >= p {
+                        insert_pos = insert_pos.min(idx);
+                    }
+                }
+            }
+            SpineMerkle::Leaf(node) => {
+                if let Some((lo, hi)) =
+                    node.extent.map(RelExtent::bounds).or_else(|| spine_node_bounds(node))
+                {
+                    if lo < p && p < hi {
+                        return Err(TreeError::Unaligned);
+                    }
+                    if lo >= p {
+                        insert_pos = insert_pos.min(idx);
+                    }
+                }
+            }
+            SpineMerkle::Branch { left, right } => {
+                let l_count = merkle_count(left);
+                // Push right first so left is processed first.
+                stack.push((right, idx + l_count));
+                stack.push((left, idx));
+            }
+        }
+    }
+    Ok((insert_pos, insert_pos))
+}
+
 /// Finds the exact run `[start..end)` of children touched by `range` inside a
 /// list node's [`SpineMerkle`], rejecting [`TreeError::SpineTooShallow`] if any
 /// pruned subtree has `any_unknown`, straddles the run's boundary, or could
@@ -482,46 +528,7 @@ fn find_list_run_in_merkle(
     }
 
     if range.is_empty() {
-        let p = range.offset;
-        // Walk down to find the exact gap index where left.max_hi <= p <= right.min_lo.
-        let mut stack = vec![(root, 0u32)];
-        let mut insert_pos = total_count;
-        while let Some((m, idx)) = stack.pop() {
-            match m {
-                SpineMerkle::Pruned { bounds, any_unknown, .. } => {
-                    if *any_unknown {
-                        return Err(TreeError::SpineTooShallow);
-                    }
-                    if let Some((lo, hi)) = *bounds {
-                        if lo < p && p < hi {
-                            return Err(TreeError::SpineTooShallow);
-                        }
-                        if lo >= p {
-                            insert_pos = insert_pos.min(idx);
-                        }
-                    }
-                }
-                SpineMerkle::Leaf(node) => {
-                    if let Some((lo, hi)) =
-                        node.extent.map(RelExtent::bounds).or_else(|| spine_node_bounds(node))
-                    {
-                        if lo < p && p < hi {
-                            return Err(TreeError::Unaligned);
-                        }
-                        if lo >= p {
-                            insert_pos = insert_pos.min(idx);
-                        }
-                    }
-                }
-                SpineMerkle::Branch { left, right } => {
-                    let l_count = merkle_count(left);
-                    // Push right first so left is processed first.
-                    stack.push((right, idx + l_count));
-                    stack.push((left, idx));
-                }
-            }
-        }
-        return Ok((insert_pos, insert_pos));
+        return find_list_gap_in_merkle(root, total_count, range.offset);
     }
 
     // Non-empty range `[r_lo, r_hi)`.
