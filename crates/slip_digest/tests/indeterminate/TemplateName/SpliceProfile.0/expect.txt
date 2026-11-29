@@ -1,1 +1,2 @@
 indeterminate S::m
+indeterminate S::m::<operands>

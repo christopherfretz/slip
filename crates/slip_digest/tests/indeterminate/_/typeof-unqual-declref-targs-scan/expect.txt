@@ -1,1 +1,2 @@
 indeterminate g()
+indeterminate g()::<operands>

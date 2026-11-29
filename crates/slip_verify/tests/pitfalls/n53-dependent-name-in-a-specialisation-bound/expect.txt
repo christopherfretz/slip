@@ -1,0 +1,5 @@
+# N53: a dependent name in a bound of a specialisation of an unmoved template (`CB<Y>`, `fb<Y>`) found the dependency's legacy::make by argument-dependent lookup on the moved `Y`; moved, it finds the global make of the same size (WP-156 fix round 4, ruling 1).
+good:   verified
+bad:    mismatch derived_changed CB<legacy::Y>::a::<operands> @ main.cpp:4
+good-2: verified
+bad-2:  mismatch derived_changed fb<legacy::Y>()::<definition>::<operands> @ main.cpp:4

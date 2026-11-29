@@ -1,1 +1,2 @@
 indeterminate f(int)
+indeterminate f(int)::<operands>

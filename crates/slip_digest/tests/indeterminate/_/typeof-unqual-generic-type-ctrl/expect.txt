@@ -1,3 +1,4 @@
 indeterminate U
 indeterminate template <class> decltype(_Generic(U<T>, int: 1, default: 2.)) g(type-parameter-0-0)
 indeterminate h()
+indeterminate h()::<operands>

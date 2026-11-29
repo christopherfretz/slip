@@ -1,8 +1,7 @@
 #include "side.h"
 // §4.3 TypeView `Decltype.expr`: non-dependent decltype expression is sugar.
-int x, y;
 #ifdef B
-decltype(y) v;
+decltype(2) v;
 #else
-decltype(x) v;
+decltype(1) v;
 #endif

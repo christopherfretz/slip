@@ -1,5 +1,5 @@
 added template <class...> void Outer::Inner::f(template-parameter-1-0<type-parameter-2-0>...)
-added template <class...> void Outer<A, K>::Inner<A, K>::f(Qs<type-parameter-0-0>...)
+derived-added template <class...> void Outer<A, K>::Inner<A, K>::f(Qs<type-parameter-0-0>...)
 changed Outer::Inner
 removed template <class...> void Outer::Inner::f(template-parameter-0-0<type-parameter-2-0>...)
-removed template <class...> void Outer<A, K>::Inner<A, K>::f(Ps<type-parameter-0-0>...)
+derived-removed template <class...> void Outer<A, K>::Inner<A, K>::f(Ps<type-parameter-0-0>...)

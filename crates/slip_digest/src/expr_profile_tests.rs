@@ -92,7 +92,7 @@ pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>)) {
             std: &std,
         };
         let extra = slip_kiln::snippet::Extra { args: &args, target };
-        slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             let path = |_| Vec::new();
             let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
             f(&input);
@@ -459,7 +459,9 @@ fn the_nets_hold_on_their_own_sources() {
 /// Digests `src` with names; the keys and causes of the units whose name
 /// starts with `name`.
 fn digest_named(src: &str, name: &str) -> Vec<(slip_model::Digest, Vec<crate::Cause>)> {
-    digest_filtered(src, |n| names(n, name))
+    // Not its operand unit (a parameter named in a dependent `decltype`
+    // is a site-9 entry of it, WP-156 fix round 3).
+    digest_filtered(src, |n| names(n, name) && !n.ends_with("::<operands>"))
 }
 
 /// Whether display name `n` is of an entity named `name` (`f(`): it
@@ -487,7 +489,7 @@ fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)>
         include: &[""],
         std: "c++20",
     };
-    slip_kiln::snippet::parse(&snippet, |p| {
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |_| Vec::new();
         let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
@@ -557,7 +559,7 @@ fn a_left_out_found_set_marks_the_unit() {
                 .facts
                 .iter()
                 .filter_map(|f| match f {
-                    crate::own_spelling::Fact::Found(ds) => Some(ds.len()),
+                    crate::own_spelling::Fact::Found(_, ds) => Some(ds.len()),
                     _ => None,
                 })
                 .collect();
@@ -706,7 +708,7 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
         include: &[""],
         std: "c++20",
     };
-    slip_kiln::snippet::parse(&snippet, |p| {
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         let path = |_| Vec::new();
         let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
         let rules = RuleTable::empty();
@@ -773,9 +775,16 @@ fn lambdas_in_signatures_collide() {
         ),
     ] {
         let all = digest_all(src);
-        let units: Vec<_> = all.iter().filter(|(_, n, _)| names(n, name)).collect();
+        // The operand unit (WP-156 fix round 2: the dependent `decltype`
+        // is walked for holders, and a lambda in it fails closed) is
+        // indeterminate beside its parent.
+        let (operands, units): (Vec<_>, Vec<_>) = all
+            .iter()
+            .filter(|(_, n, _)| names(n, name))
+            .partition(|(_, n, _)| n.ends_with("::<operands>"));
         assert_eq!(units.len(), 1, "{all:?}");
         assert_eq!(units[0].2, [crate::Cause::UndeclaredLocal], "{name}");
+        assert!(operands.iter().all(|(_, _, c)| !c.is_empty()), "{all:?}");
     }
 }
 
@@ -960,7 +969,7 @@ fn sample_bytes(src: &str) -> Result<(Vec<String>, HashSet<String>), String> {
         std: "c++26",
     };
     let rules = RuleTable::empty();
-    slip_kiln::snippet::parse(&snippet, |p| {
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         if p.errors != 0 {
             return Err(p.diagnostics.clone());
         }

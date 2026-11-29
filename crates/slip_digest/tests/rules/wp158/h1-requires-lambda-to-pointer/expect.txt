@@ -4,3 +4,5 @@
 exact derived
 derived-changed w()::local(0)::operator()<X>(X) const::<definition>
 changed w()
+# WP-156 fix round 4 (ruling 1): the specialisation's own row (Kiln §18.9) of the requires-expression is a site-9 entry of the operand unit of its definition; on side B the name no longer resolves (the substitution fails), so the unit is on side A only.
+derived-removed w()::local(0)::operator()<X>(X) const::<definition>::<operands>
