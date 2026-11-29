@@ -627,6 +627,23 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A friend class template's own head** (WP-126 fix round 3). An entry
+written in the template-head of a friend that names a class template of
+no class is the friend's unit's, on both spellings of the friend. An
+unqualified friend (`FriendFormAnswer::None`) redeclares its target, and
+the redeclaration holds the entries of its head (Kiln `spec/ast.md`
+§18.3), so each entry that redeclaration holds is the friend's. A
+qualified one (a resolved `Class` row of `Ast::friend_form` with a head
+of its own) leaves them to the befriending class, so an entry that class
+holds is the friend's when its expansion location lies in exactly one
+such friend's span, from its first head's `template` through its name
+(one macro invocation that writes two such friends gives no entry to
+either). The friend's key-form head (`own_spelling::write_friend_heads_key`)
+meets the names its expressions write in its own stream, concept-ids
+included, not those of a key or a type's digest it computes: a name in
+a written type of the head (`decltype(n)` in a parameter's type) is a
+site-9 entry of the friend's operand unit on both sides.
+
 **A specialisation's own rows** (WP-156 fix round 4, the fourth
 review's WRONG-ANSWER 1). A dependent entry of a pattern takes no part
 itself; what it binds to in each specialisation is Kiln's
