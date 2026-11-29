@@ -183,6 +183,8 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
 fn step_2r_rejects_multiplicity_two() {
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -195,7 +197,7 @@ fn step_2r_rejects_multiplicity_two() {
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post.clone()])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -206,6 +208,13 @@ fn step_2r_rejects_multiplicity_two() {
         namespace_rule_used: true,
         claim_holds: &holds,
     };
+
+    // Control: multiplicity 1 on both sides is accepted.
+    let pre1 = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post1 = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let ok = compare_groups_relaxed(&[&pre1], &[&post1], &Exemptions::none(), Some(&cx))
+        .expect("compare");
+    assert_eq!(ok.accepted.len(), 1, "control: multiplicity 1 accepted: {:?}", ok.findings);
 
     // Case A: key 1 has 2 units on pre ([0x10, 0x99]) and 2 units on post ([0x11, 0x99]),
     // so R(1) = [0x10] (len 1) and A(1) = [0x11] (len 1), YET multiplicity is 2!
@@ -233,14 +242,14 @@ fn step_2r_rejects_multiplicity_two() {
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post_v = vec![relaxed_unit(
         GroupClass::Derived,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     )];
     let cx_v = RelaxedContext { pre: &ru_pre_v, post: &ru_post_v, ..cx };
     let cmp_v = compare_groups_relaxed(&[&pre_v], &[&post_v], &Exemptions::none(), Some(&cx_v))
@@ -294,14 +303,14 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         1,
         0x10,
         b"sp",
-        vec![set_site(true, 1, false, vec![e_a])],
+        vec![set_site(true, 1, false, vec![e_a.clone()])],
     )];
     let ru_post_k = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(true, 1, false, vec![e_b])],
+        vec![set_site(true, 1, false, vec![e_a, e_b])],
     )];
     let cmp_k = compare_groups_relaxed(
         &[&pre],
@@ -311,6 +320,23 @@ fn step_2r_no_site_diff_and_keep_refusal() {
     )
     .unwrap();
     assert!(cmp_k.accepted.is_empty());
+    // Control: the same pair without `keep` is accepted.
+    let unkeep = |units: &[RelaxedUnit]| -> Vec<RelaxedUnit> {
+        let mut v = units.to_vec();
+        for s in &mut v[0].sites {
+            s.keep = false;
+        }
+        v
+    };
+    let (pre_nk, post_nk) = (unkeep(&ru_pre_k), unkeep(&ru_post_k));
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &pre_nk, post: &post_nk, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: without keep accepted: {:?}", ok.findings);
     assert_eq!(cmp_k.relaxed_stats.refused, 1);
 }
 
@@ -675,8 +701,9 @@ fn step_2r_pre_image_alternate_refused() {
 
 /// **WP-189 FR3**: a lost class-2 element (`SCOPED_RULE` in the pre-image
 /// only: a mover the post-image's found set no longer holds) passes only when
-/// the site is written in the observer's main file in both images (MF3); a
-/// gained one passes anywhere, without the main-file flag.
+/// the site is written in the observer's main file in both images (MF3), and
+/// never by the lacking image's hider; a gained one passes anywhere, without
+/// the main-file flag.
 #[test]
 fn step_2r_lost_mover_passes_only_in_the_main_file() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
@@ -699,7 +726,8 @@ fn step_2r_lost_mover_passes_only_in_the_main_file() {
         };
         let mut ps = set_site(false, 1, false, pe);
         ps.main = pre_main;
-        let mut qs = set_site(false, 1, false, qe);
+        // A lost element's lacking image has a hider: it never helps a mover.
+        let mut qs = set_site(false, 1, lost, qe);
         qs.main = post_main;
         let ru_pre = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![ps])];
         let ru_post = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![qs])];
@@ -777,6 +805,8 @@ fn step_2r_refuses_set_site_payload_mismatch() {
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
 
     // 1) Tampered pre payload (elems claims `[e_pre]`, payload hashes bogus bytes).
@@ -788,7 +818,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post.clone()])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
     )];
     let cx = RelaxedContext {
         pre: &ru_pre,
@@ -802,15 +832,32 @@ fn step_2r_refuses_set_site_payload_mismatch() {
     assert!(cmp1.accepted.is_empty(), "tampered pre set payload must refuse (SF1)");
     assert_eq!(cmp1.relaxed_stats.refused, 1);
 
+    // Control: untampered payloads are accepted.
+    let ok_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
+    )];
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ok_pre, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: untampered accepted: {:?}", ok.findings);
+
     // 2) Tampered post payload.
     let ru_pre_ok = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
-    let mut bad_post_site = set_site(false, 1, false, vec![e_post.clone()]);
+    let mut bad_post_site = set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()]);
     bad_post_site.payload = payload_digest(b"tampered-post");
     let ru_post_bad = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![bad_post_site])];
     let cmp2 = compare_groups_relaxed(
@@ -857,6 +904,8 @@ fn step_2r_kills_m6_class_mismatch() {
     let post = group(GroupClass::Tu, b"", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     // Put `(Declared, 1, 0x11)` in `cx.post` so dropping `pk[0].class != qk[0].class`
     // would match `find_relaxed(cx.post, pk[0].class, ...)` and wrongly accept!
     let ru_pre = vec![relaxed_unit(
@@ -864,14 +913,14 @@ fn step_2r_kills_m6_class_mismatch() {
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -882,6 +931,10 @@ fn step_2r_kills_m6_class_mismatch() {
         namespace_rule_used: true,
         claim_holds: &holds,
     };
+    // Control: the same class on both sides is accepted.
+    let post_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let ok = compare_groups_relaxed(&[&pre], &[&post_d], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: same class accepted: {:?}", ok.findings);
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp.accepted.is_empty(), "class mismatch Declared vs Tu must refuse (kills M6)");
     assert_eq!(cmp.findings.len(), 1);
@@ -936,19 +989,21 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     )];
     let holds = |_: u64| true;
 
@@ -961,6 +1016,15 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         namespace_rule_used: false,
         claim_holds: &holds,
     };
+    // Control: a used namespace rule accepts.
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { namespace_rule_used: true, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: used rule accepted: {:?}", ok.findings);
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp.accepted.is_empty(), "unused namespace rule must refuse set site (kills M8)");
     assert_eq!(cmp.relaxed_stats.refused, 1);
@@ -985,21 +1049,41 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let u_pre = relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     );
     let u_post = relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     );
     let holds = |_: u64| true;
+
+    // Control: one unit on each side is accepted.
+    let (pre_1, post_1) = (vec![u_pre.clone()], vec![u_post.clone()]);
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext {
+            pre: &pre_1,
+            post: &post_1,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: one unit each accepted: {:?}", ok.findings);
 
     // Duplicate in `pre`:
     let dup_pre = vec![u_pre.clone(), u_pre.clone()];
