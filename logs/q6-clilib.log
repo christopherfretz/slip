@@ -1,0 +1,51 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling libc v0.2.191
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-registry v1.4.8
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_exec)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_script)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_apply)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 16.38s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122e/debug/deps/slip_cli-918428108da2eae0)
+
+running 34 tests
+test transform::map::tests::s10_5_map_status ... ok
+test locate::tests::s7_2_unplaced_counts_both_sides ... ok
+test locate::tests::s6_1_wanted_is_the_first_keys_sorted ... ok
+test locate::tests::s6_1_what_names_the_reference_at_the_difference ... ok
+test locate::tests::s6_1_site_is_the_last_mark_at_or_before_the_first_difference ... ok
+test locate::tests::s6_1_other_findings ... ok
+test locate::tests::s6_1_fill_names_from_pre_then_post ... ok
+test transform::report::tests::bytes_of_json ... ok
+test transform::report::tests::line_and_column ... ok
+test transform::residue::tests::cover_by_containment ... ok
+test transform::residue::tests::extensions_given_and_default ... ok
+test transform::run_record::tests::a_write_begins_only_before_an_interruption ... ok
+test units::tests::s8_9_equal_lines_once ... ok
+test verify_cmd::tests::s7_1_escape ... ok
+test verify_cmd::tests::s7_this_runs_shard_by_the_last_entry ... ok
+test verify_job::tests::c_digests_not_comparable ... ok
+test verify_cmd::tests::s7_map_shard_of_the_observer_phase_and_round ... ok
+test verify_job::tests::s2_1_real_path_error_paths ... ok
+test transform::store::tests::the_journal_is_created_in_place ... ok
+test verify_job::tests::s5_2_compare_error_fails_the_job ... ok
+test verify_job::tests::wp150_stage2_failed_publish_blob_does_not_cache ... ok
+test verify_job::tests::wp150_stage2_publish_dedup ... ok
+test verify_job::tests::wp150_stage2_publish_name_clipping ... ok
+test worker::tests::checked_edits_names_the_jobs_request ... ok
+test worker::tests::map_task_refuses_a_job_that_does_not_fit ... ok
+test worker::tests::adv_m1_worker_reach_net_include_and_macro_pair ... ok
+test worker::tests::wp172_owned_for_map_selects_script_not_rename ... ok
+test worker::tests::wp172_failed_publish_owned_lists_does_not_cache ... ok
+test worker::tests::s8_5_too_little_stack_fails_the_job ... ok
+test worker::tests::s8_5_ok_shard_has_digests_and_counters ... ok
+test worker::tests::s8_5_walk_skipped_on_a_unit_with_errors ... ok
+test worker::tests::m1_reach_net_forces_parse_written ... ok
+test worker::tests::s8_5_unit_with_errors_and_too_little_stack_is_diagnosed ... ok
+test transform::run_record::tests::the_signal_path_waits_out_a_write_in_progress ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+

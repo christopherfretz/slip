@@ -1,0 +1,15 @@
+a_split_62.cpp: changed=2 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+a_split_63.cpp: changed=2 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+a_split_64.cpp: changed=2 refused(r13 off,net on)=6 refused(r13 on,net on)=6 WRONG=none
+a_split_65.cpp: changed=2 refused(r13 off,net on)=6 refused(r13 on,net on)=6 WRONG=none
+a_split_80.cpp: changed=2 refused(r13 off,net on)=6 refused(r13 on,net on)=6 WRONG=none
+b_node_62.cpp: changed=2 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+b_node_63.cpp: changed=2 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+b_node_64.cpp: changed=2 refused(r13 off,net on)=6 refused(r13 on,net on)=0 WRONG=none
+b_node_65.cpp: changed=2 refused(r13 off,net on)=6 refused(r13 on,net on)=0 WRONG=none
+b_node_80.cpp: changed=2 refused(r13 off,net on)=6 refused(r13 on,net on)=0 WRONG=none
+c_deepdecl_62.cpp: changed=2 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+c_deepdecl_63.cpp: changed=2 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+c_deepdecl_64.cpp: changed=2 refused(r13 off,net on)=7 refused(r13 on,net on)=7 WRONG=none
+c_deepdecl_65.cpp: changed=2 refused(r13 off,net on)=7 refused(r13 on,net on)=7 WRONG=none
+c_deepdecl_80.cpp: changed=2 refused(r13 off,net on)=7 refused(r13 on,net on)=7 WRONG=none

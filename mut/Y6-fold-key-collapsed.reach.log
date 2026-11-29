@@ -1,0 +1,40 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest)
+warning: unused variable: `file`
+    --> crates/slip_digest/src/reach.rs:2024:15
+     |
+2024 |     let Some((file, off)) = inclusion_pos(w.sm, loc) else { return false };
+     |               ^^^^ help: if this is intentional, prefix it with an underscore: `_file`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `file` is never read
+   --> crates/slip_digest/src/reach.rs:684:5
+    |
+682 | struct ReachedFold {
+    |        ----------- field in this struct
+683 |     /// The inclusion ([`inclusion_pos`]) holding the fold.
+684 |     file: u32,
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib) generated 2 warnings (run `cargo fix --lib -p slip_digest` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 13.08s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122e/debug/deps/reach-eefeb3e13121adf1)
+
+running 11 tests
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test kiln_k1_tripwire_is_exact ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test unaccounted_node_fails_with_place ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test reach_stdlib_units ... ok
+test reach_gate_all_pairs ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.50s
+

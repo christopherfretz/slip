@@ -1,0 +1,809 @@
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122e/debug/deps/slip_digest-390313c6fb8ae802)
+
+running 1 test
+-- a_split_62.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- a_split_62.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT a_split_62.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT a_split_62.cpp tables=true r13_off=false net=on: other(int) => equal
+-- a_split_62.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- a_split_62.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT a_split_62.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: keep() => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT a_split_62.cpp tables=true r13_off=true net=on: other(int) => equal
+-- a_split_63.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- a_split_63.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT a_split_63.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT a_split_63.cpp tables=true r13_off=false net=on: other(int) => equal
+-- a_split_63.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- a_split_63.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT a_split_63.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: keep() => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT a_split_63.cpp tables=true r13_off=true net=on: other(int) => equal
+-- a_split_64.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- a_split_64.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT a_split_64.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=false net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- a_split_64.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+-- a_split_64.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT a_split_64.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_64.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- a_split_65.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- a_split_65.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT a_split_65.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=false net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- a_split_65.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+-- a_split_65.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT a_split_65.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_65.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- a_split_80.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- a_split_80.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT a_split_80.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=false net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- a_split_80.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+-- a_split_80.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:18 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:20 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT a_split_80.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT a_split_80.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- b_node_62.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_62.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT b_node_62.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT b_node_62.cpp tables=true r13_off=false net=on: other(int) => equal
+-- b_node_62.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l62.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l62.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_62.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l62.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l62.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT b_node_62.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: keep() => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_62.cpp tables=true r13_off=true net=on: other(int) => equal
+-- b_node_63.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_63.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT b_node_63.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT b_node_63.cpp tables=true r13_off=false net=on: other(int) => equal
+-- b_node_63.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l63.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l63.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_63.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l63.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l63.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT b_node_63.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: keep() => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_63.cpp tables=true r13_off=true net=on: other(int) => equal
+-- b_node_64.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_64.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT b_node_64.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT b_node_64.cpp tables=true r13_off=false net=on: other(int) => equal
+-- b_node_64.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=6
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l64.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l64.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=2
+-- b_node_64.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=7
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l64.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l64.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=2
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT b_node_64.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_64.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+-- b_node_65.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_65.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT b_node_65.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT b_node_65.cpp tables=true r13_off=false net=on: other(int) => equal
+-- b_node_65.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=6
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l65.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l65.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=2
+-- b_node_65.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=7
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l65.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l65.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=2
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT b_node_65.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_65.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+-- b_node_80.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- b_node_80.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT b_node_80.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT b_node_80.cpp tables=true r13_off=false net=on: other(int) => equal
+-- b_node_80.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=6
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l80.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l80.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=2
+-- b_node_80.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=7
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   l80.inc:1:1 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   l80.inc:1:3 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=2
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT b_node_80.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT b_node_80.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+-- c_deepdecl_62.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- c_deepdecl_62.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: deep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: deep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=false net=on: other(int) => equal
+-- c_deepdecl_62.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- c_deepdecl_62.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: deep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: deep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: keep() => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT c_deepdecl_62.cpp tables=true r13_off=true net=on: other(int) => equal
+-- c_deepdecl_63.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- c_deepdecl_63.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: deep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: deep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: keep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=false net=on: other(int) => equal
+-- c_deepdecl_63.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- c_deepdecl_63.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="keep()", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: deep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: deep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: keep() => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT c_deepdecl_63.cpp tables=true r13_off=true net=on: other(int) => equal
+-- c_deepdecl_64.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- c_deepdecl_64.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: deep() => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: deep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=false net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- c_deepdecl_64.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+-- c_deepdecl_64.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: deep() => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: deep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_64.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- c_deepdecl_65.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- c_deepdecl_65.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: deep() => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: deep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=false net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- c_deepdecl_65.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+-- c_deepdecl_65.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: deep() => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: deep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_65.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- c_deepdecl_80.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- c_deepdecl_80.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: deep() => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: keep() => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=off: other(int) => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: deep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=false net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+-- c_deepdecl_80.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+-- c_deepdecl_80.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=3 unaccounted=3 rec_same_bytes=true net_refusals=0
+   main.cpp:7:21 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:10:37 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   main.cpp:10:39 CXXUnresolvedConstructExpr (expr=7, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached)) same_loc=[]
+   counter digest.reach.locator_broken=1
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=3
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: deep() => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: keep() => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: ns::S => CHANGED
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=off: other(int) => equal
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: deep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: keep() => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: ns => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+   VERDICT c_deepdecl_80.cpp tables=true r13_off=true net=on: other(int) => INDET[Unaccounted("reach/locator-broken")|Unaccounted("reach/locator-broken")]
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 427 filtered out; finished in 0.21s
+
+EXIT 0

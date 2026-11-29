@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized] target(s) in 0.53s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122e/debug/deps/reach-eefeb3e13121adf1)
+
+running 1 test
+reach pairs: dirs=4384, sides=8640, audited=4819, unreached=2751, unaccounted=2, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=1, max_bitset=1264B, walk_off=7713.3ms, walk_on=7255.1ms
+test reach_gate_all_pairs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 12.18s
+

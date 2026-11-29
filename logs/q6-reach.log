@@ -1,0 +1,64 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 11.15s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122e/debug/deps/reach-eefeb3e13121adf1)
+
+running 11 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test kiln_k1_tripwire_is_exact ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test unaccounted_node_fails_with_place ... ok
+=== WP-122 ITEM 6 written_refs (24 entries) ===
+  L01:47 role=type         dep=false ent=true  text="T"
+  L09:25 role=nns          dep=false ent=true  text="T"
+  L09:28 role=type         dep=true  ent=false text="type"
+  L10:25 role=nns          dep=false ent=true  text="T"
+  L10:39 role=type         dep=false ent=true  text="U"
+  L10:37 role=template     dep=true  ent=false text="X"
+  L17:17 role=type         dep=false ent=true  text="B"
+  L19:17 role=nns          dep=false ent=true  text="B"
+  L19:20 role=elaborated   dep=false ent=true  text="g"
+  L20:19 role=nns          dep=false ent=true  text="B"
+  L20:22 role=elaborated   dep=false ent=true  text="Y"
+  L21:19 role=type         dep=false ent=true  text="T"
+  L21:17 role=elaborated   dep=true  ent=true  text="h"
+  L23:23 role=nns          dep=false ent=true  text="T"
+  L23:26 role=type         dep=true  ent=false text="type"
+  L12:38 role=nns          dep=false ent=true  text="B"
+  L12:41 role=type         dep=false ent=true  text="E"
+  L12:50 role=expr         dep=false ent=true  text="a"
+  L15:34 role=expr         dep=false ent=true  text="p"
+  L15:37 role=nns          dep=false ent=true  text="S"
+  L15:40 role=type         dep=false ent=true  text="I"
+  L15:44 role=type         dep=false ent=true  text="I"
+  L17:25 role=expr         dep=false ent=true  text="q"
+  L17:29 role=member       dep=false ent=true  text="B"
+test wp122_item6_non_expression_written_refs ... ok
+=== M1 TABLES ON vs OFF (libstdc++ <vector>,<string>): tables_on refusals=2/14399 (tu_wide=0, unowned=0), tables_off refusals=13053/13287 (tu_wide=1, unowned=762) ===
+=== STDLIB [small (<vector>,<string>)]: exprs=48786, reached=41416, audited=8009, unreached=1718, unaccounted=1, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=2 (["template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", "template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>::<operands>"]), bitset=6104B, off=1557.4ms, on=1625.5ms, net=1603.6ms ===
+  read_elsewhere       sema_resolved_lookup           577  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/type_traits:194:26 unit=Some("std::__or_")
+  read_elsewhere       sema_resolved_member           125  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/basic_string.h:2641:16 unit=Some("std::__cxx11::basic_string::c_str() const")
+  read_elsewhere       unit_already_indeterminate     243  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:15 unit=Some("template <class, class> requires (_S_constructible<_U1, _U2>()) && (!_S_dangles<_U1, _U2>()) std::pair::pair<_T1, _T2>(type-parameter-1-0 &&, type-parameter-1-1 &&)")
+  not_part_of_program  error_recovery                   6  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/concepts:198:6 unit=Some("std::ranges::__swap::__adl_swap")
+  instantiation_copy   pattern_copy_same_loc          760  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/cpp_type_traits.h:543:18 unit=Some("std::__is_memcmp_ordered")
+  instantiation_copy   fold_expansion_copy              6  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/ext/type_traits.h:226:73 unit=Some("__gnu_cxx::__promoted_t")
+  unaccounted          unaccounted                      1  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 unit=Some("template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>")
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5111, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+=== STDLIB [broad (6 headers)]: exprs=110067, reached=93926, audited=18546, unreached=3891, unaccounted=1, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=2 (["template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", "template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>::<operands>"]), bitset=13760B, off=3111.6ms, on=3461.7ms, net=3363.1ms ===
+  read_elsewhere       sema_resolved_lookup          1071  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/type_traits:194:26 unit=Some("std::__or_")
+  read_elsewhere       sema_resolved_member           299  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/basic_string.h:2641:16 unit=Some("std::__cxx11::basic_string::c_str() const")
+  read_elsewhere       unit_already_indeterminate     482  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:15 unit=Some("template <class, class> requires (_S_constructible<_U1, _U2>()) && (!_S_dangles<_U1, _U2>()) std::pair::pair<_T1, _T2>(type-parameter-1-0 &&, type-parameter-1-1 &&)")
+  not_part_of_program  error_recovery                   9  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/concepts:198:6 unit=Some("std::ranges::__swap::__adl_swap")
+  instantiation_copy   pattern_copy_same_loc         2023  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/cpp_type_traits.h:543:18 unit=Some("std::__is_memcmp_ordered")
+  instantiation_copy   fold_expansion_copy              6  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/ext/type_traits.h:226:73 unit=Some("__gnu_cxx::__promoted_t")
+  unaccounted          unaccounted                      1  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 unit=Some("template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>")
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=5106, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+test reach_stdlib_units ... ok
+reach pairs: dirs=4384, sides=8640, audited=4819, unreached=2751, unaccounted=2, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=1, max_bitset=1264B, walk_off=8249.4ms, walk_on=7587.9ms
+test reach_gate_all_pairs ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.06s
+

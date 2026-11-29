@@ -1,0 +1,35 @@
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_snap_derive)
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_source)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_diag)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_llvm)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_pp)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_driver)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_model)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_abi)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_oven)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_spelling)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_kiln)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_cdb)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_codegen)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_verify)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 1m 20s
+     Running tests/zz_nodes.rs (/build/slip-helper/target-zz-122e-fr3/debug/deps/zz_nodes-96782e7f5709a158)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test zz_nodes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.65s
+

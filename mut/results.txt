@@ -1,0 +1,15 @@
+E1-trip-unit-only file=crates/slip_digest/tests/reach.rs lib=0 reach=101 failed: kiln_k1_tripwire_is_exact 
+E2-site9-unqualified-only file=crates/slip_digest/src/operands.rs lib=0 reach=0 failed: 
+E3-chain-bound-passes file=crates/slip_digest/src/reach.rs lib=0 reach=0 failed: 
+E4-broken-counted-not-refused file=crates/slip_digest/src/reach.rs lib=101 reach=0 failed: reach::tests::fr3_mf3_unrecordable_extent_breaks_the_locator reach::tests::fr4_sf5_include_cycle_breaks_the_locator_under_its_own_cause 
+E5-skipped-unrecordable-ignored file=crates/slip_digest/src/reach.rs lib=0 reach=0 failed: 
+E6-chain-bound-split file=crates/slip_digest/src/reach.rs lib=0 reach=101 failed: reach_stdlib_units 
+RB8 file=crates/slip_digest/src/reach.rs lib=0 reach=0 failed: 
+F-S3a file=crates/slip_digest/src/reach.rs lib=0 reach=0 failed: 
+F-skipbody file=crates/slip_digest/src/reach.rs lib=0 reach=0 failed: 
+Y5-site9-ignore-dropped file=crates/slip_digest/src/walk.rs lib=0 reach=0 failed: 
+Y6-fold-key-collapsed file=crates/slip_digest/src/reach.rs lib=0 reach=0 failed: 
+O4-friendskip file=crates/slip_digest/src/reach.rs lib=0 reach=101 failed: reach_gate_all_pairs 
+P2-nontempl file=crates/slip_digest/src/reach.rs lib=0 reach=101 failed: reach_gate_all_pairs 
+Y2-site9-no-order file=crates/slip_digest/src/reach.rs lib=0 reach=101 failed: reach_gate_all_pairs 
+DONE E1-trip-unit-only E2-site9-unqualified-only E3-chain-bound-passes E4-broken-counted-not-refused E5-skipped-unrecordable-ignored E6-chain-bound-split RB8 F-S3a F-skipbody Y5-site9-ignore-dropped Y6-fold-key-collapsed O4-friendskip P2-nontempl Y2-site9-no-order

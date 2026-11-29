@@ -1,0 +1,49 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 9.80s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122e/debug/deps/reach-eefeb3e13121adf1)
+
+running 1 test
+test reach_gate_all_pairs ... FAILED
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4384, sides=8640, audited=4819, unreached=2751, unaccounted=2, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=1, max_bitset=1264B, walk_off=8223.4ms, walk_on=7448.9ms
+
+thread 'reach_gate_all_pairs' (27949) panicked at crates/slip_digest/tests/reach.rs:407:9:
+reach audit table or nodes changed vs /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest/tests/reach/expected.txt and /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest/tests/reach/nodes.txt; if intentional, re-bless with SLIP_BLESS=1.
+2 node(s) moved (<node>: <blessed class> -> <class now>):
+  differ/_/operands-unread-a1-c02 (B) main.cpp:14:51 UnresolvedLookupExpr: read_elsewhere unit_already_indeterminate -> read_elsewhere sema_resolved_lookup
+  differ/ExprNode/FunctionParmPackExpr.a (B) main.cpp:4:102 BinaryOperator: (none) -> instantiation_copy pattern_copy_same_loc
+table now:
+# Blessed reach audit summary over all pair directories (WP-122 item 4).
+# Format: <class> <construct> <count> <example>
+# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach
+read_elsewhere sema_resolved_lookup 2251 equal/_/auto-deduced-specialization (A) main.cpp:4:10
+read_elsewhere sema_resolved_member 180 equal/_/operands-relocated-b3 (A) main.cpp:12:22
+read_elsewhere unit_already_indeterminate 197 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77
+not_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50
+instantiation_copy pattern_copy_same_loc 120 equal/_/name-value-instantiated-member (A) main.cpp:7:36
+unaccounted unaccounted 2 equal/_/wp126-sweep-constraint-requires-expr (A) main.cpp:17:49
+
+table blessed:
+# Blessed reach audit summary over all pair directories (WP-122 item 4).
+# Format: <class> <construct> <count> <example>
+# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach
+read_elsewhere sema_resolved_lookup 2251 equal/_/auto-deduced-specialization (A) main.cpp:4:10
+read_elsewhere sema_resolved_member 180 equal/_/operands-relocated-b3 (A) main.cpp:12:22
+read_elsewhere unit_already_indeterminate 197 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77
+not_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50
+instantiation_copy pattern_copy_same_loc 120 equal/_/name-value-instantiated-member (A) main.cpp:7:36
+unaccounted unaccounted 2 equal/_/wp126-sweep-constraint-requires-expr (A) main.cpp:17:49
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 18.12s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`
+EXIT 101

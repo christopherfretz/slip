@@ -1,0 +1,15 @@
+bitint_mk.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+bitint_mq.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+bitint_op.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+bitint_paren.cpp: changed=4 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+bitint_tid.cpp: changed=2 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+einoexcept_mk.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+einoexcept_mq.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+einoexcept_op.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+einoexcept_paren.cpp: changed=4 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+einoexcept_tid.cpp: changed=2 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+vector_mk.cpp: changed=5 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+vector_mq.cpp: changed=5 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+vector_op.cpp: changed=5 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+vector_paren.cpp: changed=5 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+vector_tid.cpp: changed=2 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none

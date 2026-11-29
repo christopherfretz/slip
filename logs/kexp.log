@@ -1,0 +1,41 @@
+41741ec90 sema/friend: check qualified and enclosing-member friend class template heads (WP-3733, WP-3737)
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_digest)
+warning: unused import: `kiln::snap::Snap`
+  --> crates/slip_digest/src/tables.rs:18:5
+   |
+18 | use kiln::snap::Snap;
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib) generated 1 warning (run `cargo fix --lib -p slip_digest` to apply 1 suggestion)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_reduce)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-122e-fr3/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 16.71s
+     Running tests/reach.rs (/build/slip-helper/target-zz-122e-fr3/debug/deps/reach-eefeb3e13121adf1)
+
+running 1 test
+test reach_gate_all_pairs ... FAILED
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4384, sides=8620, audited=4813, unreached=2751, unaccounted=0, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=0, max_bitset=1264B, walk_off=8694.2ms, walk_on=7635.6ms
+
+thread 'reach_gate_all_pairs' (9932) panicked at crates/slip_digest/tests/reach.rs:368:9:
+the Kiln K1 tripwire node(s) vanished:
+  equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:17:49 BinaryOperator unit="O::S::<friend O::In>"
+  equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:18:39 BinaryOperator unit="O::S::<friend O::In>"
+Kiln K1 (an unqualified friend class template's own head, no FriendForm row) looks fixed: remove KILN_K1_TRIPWIRE and KILN_K1_REFUSED from tests/reach.rs, and the over-refusal from the limits in docs/wp/WP-122.md
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 23.19s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`
+EXIT 101

@@ -1,0 +1,300 @@
+newdir differ/_/wp126-resolved-definition-generic-lambda (A) main.cpp:13:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir differ/_/wp126-resolved-definition-generic-lambda (B) main.cpp:13:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir differ/_/wp126-resolved-definition-spelling (A) main.cpp:15:12 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir differ/_/wp126-resolved-definition-spelling (B) main.cpp:15:12 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir equal/_/wp126-sweep-constraint-requires-expr (A) main.cpp:17:49 BinaryOperator
+   FR3: []
+   FR4: [('unaccounted unaccounted', ' unit="O::S::<friend O::In>" cause=""')]
+newdir equal/_/wp126-sweep-constraint-requires-expr (A) main.cpp:18:39 BinaryOperator
+   FR3: []
+   FR4: [('unaccounted unaccounted', ' unit="O::S::<friend O::In>" cause=""')]
+newdir equal/_/wp126-wp149-s1-a1 (A) main.cpp:7:44 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir equal/_/wp126-wp149-s1-a1 (B) main.cpp:7:44 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir equal/_/wp126-wp149-s1-a2 (A) main.cpp:7:44 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir equal/_/wp126-wp149-s1-a2 (B) main.cpp:7:44 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+gonedir indeterminate/_/spelling-friend-in-local-class (A) main.cpp:10:70 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="template <class> void g()" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-in-local-class (A) main.cpp:10:72 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="template <class> void g()" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-in-local-class (B) main.cpp:10:70 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="template <class> void g()" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-in-local-class (B) main.cpp:10:72 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="template <class> void g()" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-member-template-arguments (A) main.cpp:10:65 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-member-template-arguments (A) main.cpp:10:67 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-member-template-arguments (B) main.cpp:10:65 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-member-template-arguments (B) main.cpp:10:67 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-qualified-function (A) main.cpp:10:59 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend Bq<8>::g()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-qualified-function (A) main.cpp:10:61 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend Bq<8>::g()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-qualified-function (B) main.cpp:10:59 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend Bq<8>::g()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-qualified-function (B) main.cpp:10:61 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend Bq<8>::g()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-template-arguments (A) main.cpp:11:58 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-template-arguments (A) main.cpp:11:60 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-template-arguments (B) main.cpp:11:58 UnresolvedLookupExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+gonedir indeterminate/_/spelling-friend-template-arguments (B) main.cpp:11:60 CXXUnresolvedConstructExpr
+   FR3: [('read_elsewhere unit_already_indeterminate', ' unit="S::<friend void ()>" cause="unaccounted spelling/friend-name"')]
+   FR4: []
+newdir rules/existing/friend-template-of-existing-template (A) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/friend-template-of-existing-template (B) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-listed (A) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-listed (A) main.cpp:5:33 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-listed (B) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-listed (B) main.cpp:5:33 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-unlisted (A) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-unlisted (A) main.cpp:5:33 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-unlisted (B) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-explicit-specialisation-friend-unlisted (B) main.cpp:5:33 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-friend-redeclared-in-moved-opening-unlisted (A) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-friend-redeclared-in-moved-opening-unlisted (B) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-friend-redeclared-in-moved-template (A) main.cpp:7:30 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-friend-redeclared-in-moved-template (B) main.cpp:7:30 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-beside-same-name (A) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-beside-same-name (A) main.cpp:6:36 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-beside-same-name (B) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-beside-same-name (B) main.cpp:6:36 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-in-existing-class (A) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-in-existing-class (A) main.cpp:8:34 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-in-existing-class (B) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-in-existing-class (B) main.cpp:8:34 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-listed-from-other-observer (A) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/guard-moved-template-listed-from-other-observer (B) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-class (A) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-class (B) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template (A) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template (B) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-include (A) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-include (B) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-inline-namespace (A) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-inline-namespace (B) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-instances-listed (A) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-instances-listed (B) main.cpp:6:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-macro (A) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-macro (B) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-classes (A) main.cpp:12:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-classes (A) main.cpp:12:33 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-classes (A) main.cpp:12:48 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-classes (B) main.cpp:12:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-classes (B) main.cpp:12:33 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-classes (B) main.cpp:12:48 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-namespaces (A) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-nested-namespaces (B) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-order (A) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-order (B) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-unnamed-namespace (A) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-existing-template-unnamed-namespace (B) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-moved-template (A) main.cpp:6:30 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-moved-template (B) main.cpp:6:30 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-moved-template-no-list (A) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-of-moved-template-no-list (B) main.cpp:5:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-after (A) main.cpp:7:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-after (B) main.cpp:7:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-before (A) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-before (B) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-include (A) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-include (B) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-inline-namespace (A) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-inline-namespace (B) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-macro (A) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-macro (B) main.cpp:4:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-nested (A) main.cpp:7:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-nested (B) main.cpp:7:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-nested-before (A) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-nested-before (B) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-nested-namespaces-before (A) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-nested-namespaces-before (B) main.cpp:8:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-unnamed-namespace (A) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/hidden-friend-redeclared-unnamed-namespace (B) main.cpp:3:18 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="u()" cause=""')]
+newdir rules/existing/out-of-line-member-template-in-opening (A) main.cpp:6:37 MemberExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_member', ' unit="use_m()" cause=""')]
+newdir rules/existing/out-of-line-member-template-in-opening (B) main.cpp:6:35 MemberExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_member', ' unit="use_m()" cause=""')]
+newdir rules/existing/out-of-line-opening-to-file-scope (A) main.cpp:6:23 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="legacy::C::f()" cause=""')]
+newdir rules/existing/out-of-line-opening-to-file-scope (B) main.cpp:7:27 UnresolvedLookupExpr
+   FR3: []
+   FR4: [('read_elsewhere sema_resolved_lookup', ' unit="acme::C::f()" cause=""')]

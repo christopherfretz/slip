@@ -1,0 +1,34 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.86s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122e/debug/deps/reach-eefeb3e13121adf1)
+
+running 11 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test kiln_k1_tripwire_is_exact ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test unaccounted_node_fails_with_place ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test reach_stdlib_units ... FAILED
+test reach_gate_all_pairs ... ok
+
+failures:
+
+---- reach_stdlib_units stdout ----
+=== M1 TABLES ON vs OFF (libstdc++ <vector>,<string>): tables_on refusals=13976/14399 (tu_wide=1, unowned=762), tables_off refusals=13053/13287 (tu_wide=1, unowned=762) ===
+
+thread 'reach_stdlib_units' (47536) panicked at crates/slip_digest/tests/reach.rs:664:5:
+tables off must refuse whole TU (13053) vs tables on (13976)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_stdlib_units
+
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.99s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`

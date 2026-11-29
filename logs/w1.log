@@ -1,0 +1,58 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122e/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 23.76s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122e/debug/deps/slip_digest-390313c6fb8ae802)
+
+running 1 test
+-- w1_ei_fnptr.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w1_ei_fnptr.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: ei<&f>() => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: f(int) => added
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: f<int>(int) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: template <class> void f(type-parameter-0-0) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=off: template <void (*)(int)> int ei() => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: ei<&f>() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: f(int) => added
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: f<int>(int) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: template <class> void f(type-parameter-0-0) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=false net=on: template <void (*)(int)> int ei() => equal
+-- w1_ei_fnptr.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w1_ei_fnptr.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.locator_broken=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: ei<&f>() => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: f(int) => added
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: f<int>(int) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: template <class> void f(type-parameter-0-0) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=off: template <void (*)(int)> int ei() => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: ei<&f>() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: f(int) => added
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: f<int>(int) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: template <class> void f(type-parameter-0-0) => equal
+   VERDICT w1_ei_fnptr.cpp tables=true r13_off=true net=on: template <void (*)(int)> int ei() => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 427 filtered out; finished in 0.03s
+
+EXIT 0
