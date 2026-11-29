@@ -5359,8 +5359,8 @@ template <class T> int h(T t) { return q(t) + 1; }\ntemplate int h<int>(int);\n"
     // `MAX_INCLUDE_DEPTH`) refuses the translation unit under its own
     // cause, `reach/locator-broken`, counted by `digest.reach.locator_broken`
     // and the shard's `digest.cause.unaccounted.reach.locator_broken`, not
-    // under `spelling/unreached`. With Rule 13 on nothing is unaccounted, and
-    // the broken locator refuses nothing.
+    // under `spelling/unreached`. With Rule 13 on nothing is unaccounted in
+    // this fixture (no other orphan needs an owner), so nothing is refused.
     #[test]
     fn fr4_sf5_include_cycle_breaks_the_locator_under_its_own_cause() {
         let main = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n\
