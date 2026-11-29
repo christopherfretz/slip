@@ -345,6 +345,10 @@ pub(crate) struct Walk<'a> {
     /// (`types::arena_holds_unqual_typeof`, WP-106 fix round 3, MF2), the
     /// gate of [`refuse_k1_tu`] (fix round 4, MF), computed once.
     pub unqual_typeof: std::cell::OnceCell<bool>,
+    /// Whether the type arena holds an address-space type
+    /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
+    /// gate of [`refuse_k9_tu`], computed once.
+    pub addr_space: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -559,6 +563,7 @@ impl<'a> Walk<'a> {
             spelling_off: 0,
             sugar_memo: std::cell::RefCell::default(),
             unqual_typeof: std::cell::OnceCell::new(),
+            addr_space: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1016,6 +1021,12 @@ pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld
 /// 4").
 pub(crate) const K1_TU: Cause = Cause::Unaccounted("TypeView/TypeOf.unqual-k1-tu");
 
+/// The cause of every unit of a translation unit whose type arena holds
+/// an address-space type, where Kiln K9 may have deduced a type clang
+/// does not (WP-106 fix round 5, MF-1; `spec/landed/digest/WP-106.md`
+/// "Fix round 5").
+pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
+
 /// Fails the whole translation unit closed where K1 may have changed
 /// what Kiln read (WP-106 fix round 4, MF, the interim): when the type
 /// arena holds a `__typeof_unqual__` the lost-sugar scan does not prove
@@ -1035,6 +1046,27 @@ fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
     }
     for u in written.iter_mut() {
         u.cause = Some(crate::units::merge(u.cause, K1_TU));
+    }
+}
+
+/// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
+/// 5, MF-1), at the point of [`refuse_k1_tu`] and right after it: when
+/// the type arena holds an address-space type (`ExtQual`,
+/// `DependentAddrSpace`; [`Walk::holds_addr_space`]), every unit written,
+/// declarations or not, is indeterminate under [`K9_TU`]. Kiln keeps the
+/// address space of an lvalue it deduces a type from (`auto`, template
+/// argument deduction and the overload choice that follows), where
+/// clang's lvalue-to-rvalue conversion drops it. So a type, a constant or
+/// an overload choice read anywhere in such a TU may not be clang's, and
+/// the deduced type may leave no written form. A TU that holds K1 sugar
+/// too keeps `K1_TU` (the first cause stays). This refusal does not go
+/// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
+fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
+    if !w.holds_addr_space() {
+        return;
+    }
+    for u in written.iter_mut() {
+        u.cause = Some(crate::units::merge(u.cause, K9_TU));
     }
 }
 
@@ -1185,6 +1217,7 @@ fn run_decided<R>(
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
     refuse_k1_tu(&w, &mut written);
+    refuse_k9_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }

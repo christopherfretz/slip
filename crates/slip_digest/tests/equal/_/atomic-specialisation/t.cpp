@@ -4,6 +4,8 @@
 // an explicit instantiation of one are determinate when the unit writes no
 // `__typeof_unqual__` (until fix round 3, `indeterminate/_/atomic-
 // specialisation-refused`). Side B respells each `_Atomic` argument.
+// Fix round 5 (MF-1): the address-space specialisation is gone, since an
+// address space anywhere refuses the whole TU for Kiln K9.
 template <class T> struct X { struct In {}; static int s; int f(); };
 template <class T> int X<T>::s = 0;
 #ifdef B
@@ -11,7 +13,6 @@ template <> struct X<_Atomic(int)> {};
 #else
 template <> struct X<_Atomic int> {};
 #endif
-template <> struct X<__attribute__((address_space(1))) int> {};
 template <> struct X<int> {};
 template <class T> struct Y {};
 #ifdef B

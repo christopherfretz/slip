@@ -1292,10 +1292,37 @@ pub(crate) fn arena_holds_unqual_typeof(ast: &slip_kiln::kiln::ast::Ast) -> bool
     false
 }
 
+/// Whether the type arena of `ast` holds an address-space type: an
+/// `ExtQual` (in Kiln it carries only an address space) or a
+/// `DependentAddrSpace`. Kiln K9: deducing a type from an lvalue whose
+/// type has an address space, Kiln keeps the address space and clang
+/// drops it (`auto g1 = g;` with `AS1 int g;` is `int` to clang), so a
+/// deduced type, a constant that reads one, or an overload choice may
+/// differ. The arena interns every type written or instantiated, so a
+/// TU that can meet K9 holds one here; when it does, every unit of the
+/// TU is refused (`walk::refuse_k9_tu`, WP-106 fix round 5, MF-1). Address
+/// spaces occur in no TU of the corpus's compile database.
+pub(crate) fn arena_holds_addr_space(ast: &slip_kiln::kiln::ast::Ast) -> bool {
+    use slip_kiln::kiln::ast::RawId;
+    use slip_kiln::kiln::ast::ids::TypeId;
+    use slip_kiln::kiln::ast::types::TypeKind;
+
+    let types = &ast.types;
+    let last = u32::try_from(types.len()).unwrap_or(u32::MAX);
+    (1..=last)
+        .filter_map(TypeId::from_raw)
+        .any(|id| matches!(types.kind(id), TypeKind::ExtQual | TypeKind::DependentAddrSpace))
+}
+
 impl Walk<'_> {
     /// [`arena_holds_unqual_typeof`], once per walk.
     pub(crate) fn holds_unqual_typeof(&self) -> bool {
         *self.unqual_typeof.get_or_init(|| arena_holds_unqual_typeof(self.ast))
+    }
+
+    /// [`arena_holds_addr_space`], once per walk.
+    pub(crate) fn holds_addr_space(&self) -> bool {
+        *self.addr_space.get_or_init(|| arena_holds_addr_space(self.ast))
     }
 }
 

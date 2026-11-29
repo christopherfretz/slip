@@ -133,6 +133,12 @@ fn lists_with(
     if w.holds_unqual_typeof() {
         causes.push(crate::walk::K1_TU);
     }
+    // WP-106 fix round 5 (MF-1): the same for K9, where the walk refuses
+    // every unit of a TU whose type arena holds an address space
+    // (`walk::refuse_k9_tu`).
+    if w.holds_addr_space() {
+        causes.push(crate::walk::K9_TU);
+    }
 
     w.aborts = aborts_before;
     w.owned_state.cycles = cycles_before;
