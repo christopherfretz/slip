@@ -200,6 +200,12 @@ impl Host<'_> {
                 Some(e) => e,
                 None => return Ok(Answer::Word(0)),
             },
+            wire::OP_CODE_FRAGMENT => {
+                return refuse(
+                    Errc::Unsupported,
+                    "fragments are not yet implemented by the host (API-C3)",
+                );
+            }
             wire::OP_REPLACE => self.replace(ints, bytes)?,
             wire::OP_NEW_GROUP => {
                 if self.effects.record.groups.len() as u64 >= self.limits.groups {

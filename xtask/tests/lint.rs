@@ -541,6 +541,38 @@ fn wp090_api_tests() {
     );
 }
 
+#[test]
+fn wp182_transform_api_tests_lint() {
+    let f = Fixture::new("transform-api");
+    f.write(
+        "spec/api.md",
+        "# api\n\n## 7. Effects\n\n### 7.8 Fragments\n\n## Tests\n\n## Open questions\n",
+    );
+    f.write(
+        "spec/README.md",
+        &common::BASE
+            .iter()
+            .find(|(p, _)| *p == "spec/README.md")
+            .unwrap()
+            .1
+            .replace("| digest.md |", "| [api.md](api.md) | The API | draft |\n| digest.md |"),
+    );
+    f.write("tests/transform/api/good/transform.cpp", "// spec: §7.8\nint x;\n");
+    f.write("tests/transform/api/good/t.cpp", "int y;\n");
+    f.write("tests/transform/api/good/expect.txt", "transform <id>\n");
+    assert_eq!(lint(&f), none());
+
+    f.write("tests/transform/api/bad/transform.cpp", "// spec: §7.99\nint x;\n");
+    assert_eq!(
+        lint(&f),
+        [
+            "tests/transform/api/bad: api-tests: has no t.cpp".to_owned(),
+            "tests/transform/api/bad: api-tests: has no expect.txt".to_owned(),
+            "tests/transform/api/bad/transform.cpp:1: api-tests: `// spec: §7.99`: spec/api.md has no heading §7.99".to_owned(),
+        ]
+    );
+}
+
 // §3 `real-path` (WP-164): `canonicalize` in non-test code of crates/*/src
 // outside crates/slip_spelling requires `// canonicalize: <reason>` on the
 // line directly above.

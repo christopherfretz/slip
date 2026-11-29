@@ -237,6 +237,7 @@ impl<'s> Host<'s> {
                 row.name,
                 match row.ints {
                     wire::Arity::Exactly(n) => format!("{n} integers"),
+                    wire::Arity::AtLeast(n) => format!("at least {n} integers"),
                     wire::Arity::Any => "any number of integers".to_owned(),
                 },
                 if row.text { "optional text" } else { "no text" },

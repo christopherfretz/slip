@@ -258,6 +258,8 @@ fn s3_2_table_equals_the_specification() {
             Arity::Exactly(0)
         } else if n_in.contains("any number") {
             Arity::Any
+        } else if n_in.contains("at least 1") {
+            Arity::AtLeast(1)
         } else {
             Arity::Exactly(n_in.split(',').map(|a| if a.trim() == "`r`" { 2 } else { 1 }).sum())
         };
@@ -797,7 +799,7 @@ fn s3_5_unknown_operation_is_254() {
     let w = world();
     let mut h = host(&w.fake);
     let mut unknown: Vec<u32> =
-        vec![0, 1, 25, 31, 38, 47, 52, 63, 69, 79, 85, 255, 256, 1 << 16, u32::MAX];
+        vec![0, 1, 25, 31, 38, 47, 52, 63, 70, 79, 85, 255, 256, 1 << 16, u32::MAX];
     unknown.extend(3..=15);
     for op in unknown {
         for (i, b) in [(vec![], vec![]), (vec![1, 2], vec![]), (vec![], b"x".to_vec())] {
@@ -816,16 +818,24 @@ fn s3_5_a_shape_that_does_not_fit_is_255() {
     let mut h = host(&w.fake);
     for o in wire::OPERATIONS {
         let mut wrong: Vec<(Vec<u64>, Vec<u8>)> = Vec::new();
-        if let Arity::Exactly(n) = o.ints {
-            wrong.push((vec![0; n + 1], Vec::new()));
-            wrong.push((vec![0; n + 5], Vec::new()));
-            if n > 0 {
-                wrong.push((vec![0; n - 1], Vec::new()));
+        match o.ints {
+            Arity::Exactly(n) => {
+                wrong.push((vec![0; n + 1], Vec::new()));
+                wrong.push((vec![0; n + 5], Vec::new()));
+                if n > 0 {
+                    wrong.push((vec![0; n - 1], Vec::new()));
+                }
             }
+            Arity::AtLeast(n) => {
+                if n > 0 {
+                    wrong.push((vec![0; n - 1], Vec::new()));
+                }
+            }
+            Arity::Any => {}
         }
         if !o.text {
             let n = match o.ints {
-                Arity::Exactly(n) => n,
+                Arity::Exactly(n) | Arity::AtLeast(n) => n,
                 Arity::Any => 0,
             };
             wrong.push((vec![0; n], b"x".to_vec()));
@@ -1395,6 +1405,7 @@ fn s3_5_random_calls_get_a_status_and_never_fail_the_host() {
                 0 => rng.below(8) as usize,
                 _ => wire::operation(op).map_or(1, |o| match o.ints {
                     Arity::Exactly(n) => n,
+                    Arity::AtLeast(n) => n + rng.below(4) as usize,
                     Arity::Any => rng.below(4) as usize,
                 }),
             };

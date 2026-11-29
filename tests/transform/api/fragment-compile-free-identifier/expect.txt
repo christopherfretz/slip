@@ -1,0 +1,1 @@
+error transform-compile "slip-fragment[free-identifier]"

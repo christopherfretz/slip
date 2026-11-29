@@ -20,6 +20,9 @@ const LINT: &str = "api-tests";
 /// The directory of the script tests.
 pub const ROOT: &str = "crates/slip_script/tests/api";
 
+/// Additional script test directories in WP-090 format.
+pub const EXTRA_ROOTS: &[&str] = &["tests/transform/api"];
+
 /// The spec the `// spec:` lines name.
 pub const SPEC: &str = "spec/api.md";
 
@@ -80,10 +83,23 @@ pub(crate) fn named_section(value: &str) -> Option<&str> {
 
 /// `api-tests`.
 pub fn check(repo: &Repo) -> Vec<Violation> {
-    let prefix = format!("{ROOT}/");
+    let mut out = Vec::new();
+    let sections = repo.read(SPEC).map(|t| section_numbers(&t));
+    for root in std::iter::once(ROOT).chain(EXTRA_ROOTS.iter().copied()) {
+        check_root(repo, root, sections.as_ref(), &mut out);
+    }
+    out
+}
+
+fn check_root(
+    repo: &Repo,
+    root: &str,
+    sections: Option<&BTreeSet<String>>,
+    out: &mut Vec<Violation>,
+) {
+    let prefix = format!("{root}/");
     let under: Vec<&str> = repo.files().filter(|f| f.starts_with(&prefix)).collect();
     let tests: Vec<&str> = under.iter().filter_map(|f| f.strip_suffix("/transform.cpp")).collect();
-    let mut out = Vec::new();
     let inside = |f: &str, dir: &str| f.starts_with(&format!("{dir}/"));
     for &f in &under {
         if !tests.iter().any(|d| inside(f, d)) {
@@ -95,7 +111,6 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
             ));
         }
     }
-    let sections = repo.read(SPEC).map(|t| section_numbers(&t));
     for &dir in &tests {
         if let Some(outer) = tests.iter().find(|&&o| o != dir && inside(dir, o)) {
             out.push(Violation::new(
@@ -125,7 +140,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
             ));
             continue;
         };
-        match &sections {
+        match sections {
             Some(s) if s.contains(section) => {}
             Some(_) => out.push(Violation::new(
                 &file,
@@ -141,7 +156,6 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
             )),
         }
     }
-    out
 }
 
 #[cfg(test)]
