@@ -54,6 +54,7 @@
 //!   `co_await e` selecting `operator co_await`, built-in awaiter on a class
 //!   or enum operand, or dependent `co_await`.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::Unit;
@@ -72,6 +73,7 @@ use crate::kiln::ast::written_refs::{
 };
 use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
+use crate::ranges::unit_order;
 use crate::written::{
     AssocSet, AssocSetResult, AssocUnknown, FoundScope, Lookup, UsingShadow, found_scope_of,
     is_builtin_operator_entry, scope_of_decl, using_shadow_of,
@@ -101,6 +103,14 @@ pub const CAUSE_KILN_WALK_DISAGREEMENT: &str = "operator/kiln-walk-disagreement"
 /// Cause reported on [`OperatorCallee::Unknown`] when an operator expression
 /// has no valid written extent (WP-191 Decision 5 / KS9).
 pub const CAUSE_NO_EXTENT: &str = "operator/no-extent";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when a `CXXOperatorCallExpr`
+/// is unexpectedly type-dependent during the walk.
+pub const CAUSE_DEPENDENT_OPERATOR_CALL: &str = "operator/dependent-operator-call";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when an overloaded operator
+/// call or rewritten comparison's callee expression has no resolved declaration.
+pub const CAUSE_UNRESOLVED_CALLEE: &str = "operator/unresolved-callee";
 
 /// All `WrittenRef::flags` bits mapped by Slip at this Kiln pin.
 const KNOWN_REF_FLAGS: u8 = REF_DEPENDENT
@@ -308,6 +318,10 @@ struct OpWalker<'a, 'u> {
     kiln_spec_builtins: HashMap<(DeclId, Loc), Vec<KilnBuiltinRow>>,
     /// Unplaceable `SpecRef` operator rows keyed by `(spec, entry.range.lo)`.
     kiln_spec_unplaceable: HashSet<(DeclId, Loc)>,
+    /// Resolved `SpecRef` comma operator rows keyed by `spec` (for fallback
+    /// matching of cast-parenthesised commas `(void)(m, 4)` inside template
+    /// instantiations).
+    kiln_spec_comma_rows: HashMap<DeclId, Vec<KilnOpRow>>,
     /// Specialization currently being walked (phase 2), or `None` in phase 1
     /// (written non-instantiated declarations and template patterns).
     current_spec: Option<DeclId>,
@@ -352,6 +366,7 @@ struct SpecKilnOpIndex {
     ops: HashMap<(DeclId, Loc), Vec<KilnOpRow>>,
     builtins: HashMap<(DeclId, Loc), Vec<KilnBuiltinRow>>,
     unplaceable: HashSet<(DeclId, Loc)>,
+    comma_rows: HashMap<DeclId, Vec<KilnOpRow>>,
 }
 
 fn index_main_kiln_ops(ast: &Ast) -> MainKilnOpIndex {
@@ -410,6 +425,7 @@ fn index_spec_kiln_ops(ast: &Ast) -> SpecKilnOpIndex {
     let mut ops: HashMap<(DeclId, Loc), Vec<KilnOpRow>> = HashMap::new();
     let mut builtins: HashMap<(DeclId, Loc), Vec<KilnBuiltinRow>> = HashMap::new();
     let mut unplaceable: HashSet<(DeclId, Loc)> = HashSet::new();
+    let mut comma_rows: HashMap<DeclId, Vec<KilnOpRow>> = HashMap::new();
     for (_, r) in table.specs() {
         let entry = table.get(r.entry);
         if entry.role != RefRole::Operator {
@@ -447,9 +463,12 @@ fn index_spec_kiln_ops(ast: &Ast) -> SpecKilnOpIndex {
             rewritten: r.flags & REF_REWRITTEN != 0,
             reversed: r.flags & REF_REVERSED != 0,
         };
+        if ast.decls.get(entity).name().as_operator() == Some(OO::Comma) {
+            comma_rows.entry(r.spec).or_default().push(row.clone());
+        }
         ops.entry(key).or_default().push(row);
     }
-    SpecKilnOpIndex { ops, builtins, unplaceable }
+    SpecKilnOpIndex { ops, builtins, unplaceable, comma_rows }
 }
 
 impl<'a, 'u> OpWalker<'a, 'u> {
@@ -467,6 +486,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             kiln_spec_ops: spec.ops,
             kiln_spec_builtins: spec.builtins,
             kiln_spec_unplaceable: spec.unplaceable,
+            kiln_spec_comma_rows: spec.comma_rows,
             current_spec: None,
             pending_insts: Vec::new(),
             begin_memo: FxHashMap::default(),
@@ -1159,9 +1179,19 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let ast = self.ast;
         let ex = &ast.exprs;
         let n = *ex.get(e);
-        if n.is_type_dependent() {
-            return;
-        }
+        let ast_callee = callee_decl(ast, ex.callee(e));
+        self.handle_operator_call_resolved(e, n.is_type_dependent(), ast_callee);
+    }
+
+    fn handle_operator_call_resolved(
+        &mut self,
+        e: ExprId,
+        is_type_dependent: bool,
+        ast_callee: Option<DeclId>,
+    ) {
+        let ast = self.ast;
+        let ex = &ast.exprs;
+        let n = *ex.get(e);
         let op = ex.operator_call_op(e);
         let raw_args: Vec<ExprId> = ast.lists.iter::<ExprId>(ex.call_args(e)).collect();
         let kind = operator_call_kind(op, &raw_args);
@@ -1171,16 +1201,62 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             .filter(|&a| ex.get(a).kind() != ExprKind::CXXDefaultArgExpr)
             .map(|a| unpeel_implicit(ast, a))
             .collect();
-        let Some(ast_callee) = callee_decl(ast, ex.callee(e)) else {
+        let expr_range = self.expr_span(e);
+        if self.check_kiln_rows {
+            debug_assert!(
+                !is_type_dependent,
+                "walked type-dependent CXXOperatorCallExpr {:?} at {:?}",
+                op,
+                n.loc()
+            );
+        }
+        if is_type_dependent {
+            let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
+            self.out.push(OperatorExpr {
+                expr: e,
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(n.loc()),
+                callee: OperatorCallee::Unknown(CAUSE_DEPENDENT_OPERATOR_CALL),
+                assoc,
+            });
+            return;
+        }
+        if self.check_kiln_rows {
+            debug_assert!(
+                ast_callee.is_some(),
+                "walked CXXOperatorCallExpr {:?} at {:?} has no resolved callee declaration",
+                op,
+                n.loc()
+            );
+        }
+        let Some(ast_callee) = ast_callee else {
+            let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
+            self.out.push(OperatorExpr {
+                expr: e,
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(n.loc()),
+                callee: OperatorCallee::Unknown(CAUSE_UNRESOLVED_CALLEE),
+                assoc,
+            });
             return;
         };
-        let expr_range = self.expr_span(e);
+        let comma_bounds = if op == OO::Comma
+            && let [lhs, rhs] = raw_args.as_slice()
+        {
+            Some((ast.end_loc(*lhs), ast.begin_loc_memo(*rhs, &mut self.begin_memo)))
+        } else {
+            None
+        };
         self.emit_overloaded_call(
             e,
             kind,
             n.loc(),
             ast_callee,
-            op == OO::Comma,
+            comma_bounds,
             expr_range,
             &operands,
             RewriteExpect::None,
@@ -1221,38 +1297,68 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             return;
         };
 
-        if let Some(first_decl) = callee_decl(ast, ex.callee(first)) {
-            self.emit_overloaded_call(
-                e,
-                OperatorKind::RewrittenComparison,
-                n.loc(),
-                first_decl,
-                false,
-                expr_range,
-                &written,
-                RewriteExpect::Rewritten { reversed },
-            );
-        }
+        self.emit_rewritten_call_opt(
+            e,
+            callee_decl(ast, ex.callee(first)),
+            expr_range,
+            &written,
+            RewriteExpect::Rewritten { reversed },
+        );
 
-        if let Some(sec) = second
-            && let Some(sec_decl) = callee_decl(ast, ex.callee(sec))
-        {
+        if let Some(sec) = second {
             let sec_args: Vec<ExprId> = ast
                 .lists
                 .iter::<ExprId>(ex.call_args(sec))
                 .map(|a| unpeel_implicit(ast, a))
                 .collect();
-            self.emit_overloaded_call(
+            self.emit_rewritten_call_opt(
                 e,
-                OperatorKind::RewrittenComparison,
-                n.loc(),
-                sec_decl,
-                false,
+                callee_decl(ast, ex.callee(sec)),
                 expr_range,
                 &sec_args,
                 RewriteExpect::RewrittenAnyOrder,
             );
         }
+    }
+
+    fn emit_rewritten_call_opt(
+        &mut self,
+        expr: ExprId,
+        decl: Option<DeclId>,
+        expr_range: Span,
+        operands: &[ExprId],
+        expected_rewritten: RewriteExpect,
+    ) {
+        let op_loc = self.ast.exprs.get(expr).loc();
+        if self.check_kiln_rows {
+            debug_assert!(
+                decl.is_some(),
+                "walked CXXRewrittenBinaryOperator at {op_loc:?} has no resolved callee declaration"
+            );
+        }
+        let Some(decl) = decl else {
+            let assoc = associated_set_of_exprs_cached(self.ast, operands, &mut self.assoc_cache);
+            self.out.push(OperatorExpr {
+                expr,
+                spec: self.current_spec,
+                kind: OperatorKind::RewrittenComparison,
+                expr_range,
+                op_range: self.token_span(op_loc),
+                callee: OperatorCallee::Unknown(CAUSE_UNRESOLVED_CALLEE),
+                assoc,
+            });
+            return;
+        };
+        self.emit_overloaded_call(
+            expr,
+            OperatorKind::RewrittenComparison,
+            op_loc,
+            decl,
+            None,
+            expr_range,
+            operands,
+            expected_rewritten,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1262,7 +1368,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         kind: OperatorKind,
         op_loc: Loc,
         ast_callee: DeclId,
-        is_comma: bool,
+        comma_bounds: Option<(Loc, Loc)>,
         expr_range: Span,
         operands: &[ExprId],
         expected_rewritten: RewriteExpect,
@@ -1291,14 +1397,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             });
             return;
         }
-        let row = self.find_kiln_row(op_loc, ast_callee, is_comma, expr_range);
+        let row = self.find_kiln_row(op_loc, ast_callee, comma_bounds);
         // Under Kiln §21.2 (KS9), a non-dependent expression copied during
         // substitution (e.g. `unshare_temporaries`) has a fresh `ExprId` but
         // no `SpecRef` row because it was already recorded once in the main
         // table and emitted in Phase 1; do not emit a spurious duplicate.
         if row.is_none()
             && self.current_spec.is_some()
-            && self.find_main_kiln_row(op_loc, ast_callee, is_comma, expr_range).is_some()
+            && self.find_main_kiln_row(op_loc, ast_callee, comma_bounds).is_some()
         {
             return;
         }
@@ -1459,7 +1565,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 OperatorKind::Call,
                 n.loc(),
                 conv,
-                false,
+                None,
                 expr_range,
                 &operands,
                 RewriteExpect::None,
@@ -1564,7 +1670,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                     OperatorKind::Coawait,
                     n.loc(),
                     ast_callee,
-                    false,
+                    None,
                     expr_range,
                     &args,
                     RewriteExpect::None,
@@ -1737,8 +1843,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         &self,
         op_loc: Loc,
         callee: DeclId,
-        is_comma: bool,
-        expr_range: Span,
+        comma_bounds: Option<(Loc, Loc)>,
     ) -> Option<KilnOpRow> {
         if let Some(rows) = self.kiln_ops.get(&op_loc)
             && let Some(r) = rows.iter().find(|r| r.entity == callee)
@@ -1748,14 +1853,18 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         // Exception documented in Kiln `spec/ast.md` §18.13.2: the overloaded
         // comma of a C-style cast's parenthesised operand `(void)(m, 4)` has
         // its `CXXOperatorCallExpr` located at `(` while Kiln's row is at `,`.
-        if is_comma {
+        // Order with `unit_order` against `(end_loc(lhs), begin_loc(rhs))` so
+        // macro-arg operands, macro-expanded `,`, and nested commas match the
+        // exact `,` token rather than comparing raw `Loc` integers.
+        if let Some((lhs_end, rhs_begin)) = comma_bounds {
+            let sm = self.unit.sm();
             return self
                 .kiln_comma_rows
                 .iter()
                 .find(|r| {
                     r.entity == callee
-                        && r.range.lo.to_raw() >= expr_range.lo.to_raw()
-                        && r.range.hi.to_raw() <= expr_range.hi.to_raw()
+                        && unit_order(sm, lhs_end, r.range.lo) == Ordering::Less
+                        && unit_order(sm, r.range.lo, rhs_begin) == Ordering::Less
                 })
                 .cloned();
         }
@@ -1766,16 +1875,31 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         &self,
         op_loc: Loc,
         callee: DeclId,
-        is_comma: bool,
-        expr_range: Span,
+        comma_bounds: Option<(Loc, Loc)>,
     ) -> Option<KilnOpRow> {
         match self.current_spec {
-            None => self.find_main_kiln_row(op_loc, callee, is_comma, expr_range),
-            Some(spec) => self
-                .kiln_spec_ops
-                .get(&(spec, op_loc))
-                .and_then(|rows| rows.iter().find(|r| r.entity == callee))
-                .cloned(),
+            None => self.find_main_kiln_row(op_loc, callee, comma_bounds),
+            Some(spec) => {
+                if let Some(rows) = self.kiln_spec_ops.get(&(spec, op_loc))
+                    && let Some(r) = rows.iter().find(|r| r.entity == callee)
+                {
+                    return Some(r.clone());
+                }
+                if let Some((lhs_end, rhs_begin)) = comma_bounds
+                    && let Some(rows) = self.kiln_spec_comma_rows.get(&spec)
+                {
+                    let sm = self.unit.sm();
+                    return rows
+                        .iter()
+                        .find(|r| {
+                            r.entity == callee
+                                && unit_order(sm, lhs_end, r.range.lo) == Ordering::Less
+                                && unit_order(sm, r.range.lo, rhs_begin) == Ordering::Less
+                        })
+                        .cloned();
+                }
+                None
+            }
         }
     }
 
@@ -2420,6 +2544,107 @@ m::Task run(m::S a, m::S b, m::Surrogate sur, m::Awaitable aw) {
                     op.kind,
                     op.callee
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn unexpected_operator_paths_emit_unknown_nb() {
+        // N-b: unexpected operator-call / rewritten-comparison paths must
+        // fail closed by emitting `OperatorCallee::Unknown(...)` (plus a
+        // `debug_assert!` when invariant checking is enabled) instead of
+        // returning silently without an entry.
+        let src = r"
+namespace m {
+struct S {
+    int v;
+    S operator+(S r) const { return {v + r.v}; }
+    bool operator==(S r) const { return v == r.v; }
+};
+}
+bool run(m::S a, m::S b) {
+    m::S c = a + b;
+    return c != b;
+}
+";
+        with_unit("unexpected_operator_paths_emit_unknown_nb", src, |u| {
+            let ast = u.ast();
+            let normal = operator_exprs(u);
+            assert_eq!(normal.len(), 2, "expected `+` and `!=`, got {normal:#?}");
+            let op_call = normal[0].expr;
+            let rewritten = normal[1].expr;
+            assert_eq!(ast.exprs.get(op_call).kind(), ExprKind::CXXOperatorCallExpr);
+            assert_eq!(ast.exprs.get(rewritten).kind(), ExprKind::CXXRewrittenBinaryOperator);
+
+            let op_callee = callee_decl(ast, ast.exprs.callee(op_call)).expect("callee");
+            let (_, list) = ast.exprs.rewritten_written(rewritten);
+            let written: Vec<ExprId> =
+                ast.lists.iter::<ExprId>(list).map(|a| unpeel_implicit(ast, a)).collect();
+
+            // 1. Type-dependent CXXOperatorCallExpr (release mode: emits Unknown).
+            let mut w1 = OpWalker::new(u);
+            w1.check_kiln_rows = false;
+            w1.handle_operator_call_resolved(op_call, true, Some(op_callee));
+            assert_eq!(w1.out.len(), 1, "type-dependent CXXOperatorCallExpr must not be dropped");
+            assert_eq!(w1.out[0].kind, OperatorKind::Binary);
+            assert_eq!(w1.out[0].callee, OperatorCallee::Unknown(CAUSE_DEPENDENT_OPERATOR_CALL));
+            assert!(w1.out[0].assoc.as_known().is_some_and(|s| !s.namespaces.is_empty()));
+
+            // 2. CXXOperatorCallExpr with callee_decl == None (release mode: emits Unknown).
+            let mut w2 = OpWalker::new(u);
+            w2.check_kiln_rows = false;
+            w2.handle_operator_call_resolved(op_call, false, None);
+            assert_eq!(w2.out.len(), 1, "CXXOperatorCallExpr with no callee must not be dropped");
+            assert_eq!(w2.out[0].kind, OperatorKind::Binary);
+            assert_eq!(w2.out[0].callee, OperatorCallee::Unknown(CAUSE_UNRESOLVED_CALLEE));
+            assert!(w2.out[0].assoc.as_known().is_some_and(|s| !s.namespaces.is_empty()));
+
+            // 3. CXXRewrittenBinaryOperator with missing callee decl (release mode: emits Unknown).
+            let mut w3 = OpWalker::new(u);
+            w3.check_kiln_rows = false;
+            let expr_range = normal[1].expr_range;
+            w3.emit_rewritten_call_opt(
+                rewritten,
+                None,
+                expr_range,
+                &written,
+                RewriteExpect::Rewritten { reversed: false },
+            );
+            assert_eq!(
+                w3.out.len(),
+                1,
+                "CXXRewrittenBinaryOperator with no callee must not be dropped"
+            );
+            assert_eq!(w3.out[0].kind, OperatorKind::RewrittenComparison);
+            assert_eq!(w3.out[0].callee, OperatorCallee::Unknown(CAUSE_UNRESOLVED_CALLEE));
+            assert!(w3.out[0].assoc.as_known().is_some_and(|s| !s.namespaces.is_empty()));
+
+            // Debug builds must also trip the `debug_assert!` when `check_kiln_rows` is true.
+            #[cfg(debug_assertions)]
+            {
+                let p1 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut w = OpWalker::new(u);
+                    w.handle_operator_call_resolved(op_call, true, Some(op_callee));
+                }));
+                assert!(p1.is_err(), "expected debug_assert on type-dependent CXXOperatorCallExpr");
+
+                let p2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut w = OpWalker::new(u);
+                    w.handle_operator_call_resolved(op_call, false, None);
+                }));
+                assert!(p2.is_err(), "expected debug_assert on unresolved CXXOperatorCallExpr");
+
+                let p3 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut w = OpWalker::new(u);
+                    w.emit_rewritten_call_opt(
+                        rewritten,
+                        None,
+                        expr_range,
+                        &written,
+                        RewriteExpect::Rewritten { reversed: false },
+                    );
+                }));
+                assert!(p3.is_err(), "expected debug_assert on unresolved rewritten comparison");
             }
         });
     }

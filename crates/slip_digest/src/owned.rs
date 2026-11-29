@@ -337,11 +337,11 @@ pub(crate) struct ExistingState {
     /// Whether a namespace entity is listed (directly or through an
     /// enclosing namespace), and any probe-abort cause if not listed.
     listed: HashMap<DeclId, (bool, Option<Cause>)>,
-    listed_in_progress: HashSet<DeclId>,
+    pub(crate) listed_in_progress: HashSet<DeclId>,
     /// Whether an owned non-namespace entity is existing (`Walk::existing`),
     /// and any probe-abort cause if not existing.
     memo: HashMap<DeclId, (bool, Option<Cause>)>,
-    in_progress: HashSet<DeclId>,
+    pub(crate) in_progress: HashSet<DeclId>,
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
     cycles: u64,
@@ -356,9 +356,9 @@ pub(crate) struct ExistingState {
     /// Indices into `Walk::existing_local` matched by some entity (section 34).
     pub(crate) used_local: BTreeSet<usize>,
     /// Counterfactual oracle override (`records::key_agreement`): when
-    /// `Some((default, forced_true))`, any probe abort resolves cleanly with
-    /// no cause as `true` if the entity is in `forced_true`, else `default`,
-    /// and records the entity in `override_hits`.
+    /// `Some((default, flipped))`, any probe abort (including `KEY_CYCLE`)
+    /// resolves cleanly with no cause as `!default` if the entity is in
+    /// `flipped`, else `default`, and records the entity in `override_hits`.
     pub(crate) probe_override: Option<(bool, HashSet<DeclId>)>,
     /// Entities whose probe aborted while `probe_override` was active.
     pub(crate) override_hits: BTreeSet<DeclId>,
@@ -373,12 +373,13 @@ impl Walk<'_> {
     /// Whether non-namespace entity `e` of key kind `kind` is program-wide
     /// (WP-144 amendment 1, shared with `own_lists.rs` `candidate` less
     /// its deduction-guide clause): not a namespace, not repeatable, not a
-    /// part (`resolved`/`default_argument`), not internal linkage, not in
+    /// part (`resolved`/`default_argument`) or an operand unit (WP-156),
+    /// not internal linkage, not in
     /// or under an unnamed namespace.
     pub(crate) fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
         if kind == KeyKind::Namespace
             || crate::units::repeatable(kind)
-            || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument)
+            || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
         {
             return false;
         }
@@ -454,14 +455,30 @@ impl Walk<'_> {
     /// to `aborts`, records `e` in `override_hits`, and returns the forced
     /// classification cleanly; in normal walks, returns `(false, Some(c))`.
     fn resolve_probe_abort(&mut self, e: DeclId, c: Cause, aborts: u64) -> (bool, Option<Cause>) {
-        if let Some((default, forced_true)) = &self.existing_state.probe_override {
-            let forced = *default || forced_true.contains(&e);
+        if let Some((default, flipped)) = &self.existing_state.probe_override {
+            let forced = if flipped.contains(&e) { !*default } else { *default };
             self.existing_state.override_hits.insert(e);
             self.aborts = aborts;
             (forced, None)
         } else {
             (false, Some(c))
         }
+    }
+
+    /// Merges any previously recorded top-level probe-abort cause for `e`
+    /// when `!ans` (so a later memo warm-up cannot drop an earlier abort
+    /// cause) and records `cause` at top level or during `ns_table` build.
+    fn finish_probe_cause(&mut self, e: DeclId, ans: bool, cause: Option<Cause>) -> Option<Cause> {
+        if ans {
+            return None;
+        }
+        let cause = cause.or_else(|| self.existing_state.probe_causes.get(&e).copied());
+        if let Some(c) = cause
+            && (self.ns_refs.building || self.depth == 0)
+        {
+            self.existing_state.probe_causes.entry(e).or_insert(c);
+        }
+        cause
     }
 
     /// `listed(n)` (WP-144 amendment 4, M1): for any named namespace `n`
@@ -480,6 +497,12 @@ impl Walk<'_> {
             return ans;
         }
         if !self.existing_state.listed_in_progress.insert(n) {
+            if let Some((default, flipped)) = &self.existing_state.probe_override {
+                let forced = if flipped.contains(&n) { !*default } else { *default };
+                self.existing_state.override_hits.insert(n);
+                self.existing_state.cycles += 1;
+                return (forced, None);
+            }
             self.existing_state.cycles += 1;
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
@@ -514,11 +537,7 @@ impl Walk<'_> {
             (false, direct_cause)
         };
         self.existing_state.listed_in_progress.remove(&n);
-        if let Some(c) = cause
-            && (self.ns_refs.building || self.depth == 0)
-        {
-            self.existing_state.probe_causes.entry(n).or_insert(c);
-        }
+        let cause = self.finish_probe_cause(n, ans, cause);
         if self.existing_state.cycles == cycles && self.aborts == aborts {
             self.existing_state.listed.insert(n, (ans, cause));
         }
@@ -548,6 +567,12 @@ impl Walk<'_> {
             return (false, None);
         };
         if !self.existing_state.in_progress.insert(e) {
+            if let Some((default, flipped)) = &self.existing_state.probe_override {
+                let forced = if flipped.contains(&e) { !*default } else { *default };
+                self.existing_state.override_hits.insert(e);
+                self.existing_state.cycles += 1;
+                return (forced, None);
+            }
             self.existing_state.cycles += 1;
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
@@ -616,11 +641,7 @@ impl Walk<'_> {
             (false, n_cause)
         };
         self.existing_state.in_progress.remove(&e);
-        if let Some(c) = cause
-            && (self.ns_refs.building || self.depth == 0)
-        {
-            self.existing_state.probe_causes.entry(e).or_insert(c);
-        }
+        let cause = self.finish_probe_cause(e, ans, cause);
         if self.existing_state.cycles == cycles && self.aborts == aborts {
             self.existing_state.memo.insert(e, (ans, cause));
         }

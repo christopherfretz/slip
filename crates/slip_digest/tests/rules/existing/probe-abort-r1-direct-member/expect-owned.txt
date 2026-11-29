@@ -4,7 +4,12 @@ removed acme::Dep
 added acme::Dep
 removed u(acme::Dep *)
 added u(acme::Dep *)
+# WP-156 (the merge, fix round 5): `x`'s and `o`'s operand units are indeterminate with their parents' causes (an operand unit inherits its parent's).
 indeterminate template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(acme::x(t)) o(type-parameter-0-0)
+indeterminate template <class> decltype(acme::x(t)) o(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(legacy::x(t)) o(type-parameter-0-0)
+indeterminate template <class> decltype(legacy::x(t)) o(type-parameter-0-0)::<operands>

@@ -1,0 +1,5 @@
+# WP-207: `D` has identical bases and `DefinitionBits`; only its implicit
+# virtual destructor's override list changes (`[V::~V(), Mid::~Mid()]` vs `[V::~V()]`).
+changed Mid
+changed Mid::~Mid()
+changed D

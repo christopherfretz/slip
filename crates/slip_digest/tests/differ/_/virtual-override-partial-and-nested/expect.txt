@@ -1,0 +1,4 @@
+# WP-207 adversarial variant: partial spec, nested class in template, dependent base + member template.
+derived-changed PS<n::S *>::<definition>
+derived-changed Outer<n::S>::Inner::<definition>
+derived-changed DepBase<I, n::S>::<definition>

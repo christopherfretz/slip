@@ -1,0 +1,2 @@
+# WP-207 adversarial variant: base order changes `D` (`bases`), not `D::f()` (`overrides` is sorted).
+changed D
