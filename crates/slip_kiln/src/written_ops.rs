@@ -56,6 +56,7 @@
 //!   `co_await e` selecting `operator co_await`, built-in awaiter on a class
 //!   or enum operand, or dependent `co_await`.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::Unit;
@@ -71,6 +72,7 @@ use crate::kiln::ast::types::{ArgView, TypeFlags, TypeKind};
 use crate::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN, RefRole};
 use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
+use crate::ranges::unit_order;
 use crate::written::{
     AssocSetResult, AssocUnknown, FoundScope, Lookup, UsingShadow, found_scope_of, using_shadow_of,
 };
@@ -982,7 +984,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             });
             return;
         };
-        let row = self.find_kiln_row(n.loc(), ast_callee, op == OO::Comma, expr_range);
+        let comma_bounds = if op == OO::Comma
+            && let [lhs, rhs] = raw_args.as_slice()
+        {
+            Some((ast.end_loc(*lhs), ast.begin_loc_memo(*rhs, &mut self.begin_memo)))
+        } else {
+            None
+        };
+        let row = self.find_kiln_row(n.loc(), ast_callee, comma_bounds);
         if self.check_kiln_rows {
             debug_assert!(
                 row.is_some(),
@@ -1099,7 +1108,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         expected_reversed: Option<bool>,
     ) {
         let op_loc = self.ast.exprs.get(expr).loc();
-        let row = self.find_kiln_row(op_loc, decl, false, expr_range);
+        let row = self.find_kiln_row(op_loc, decl, None);
         if self.check_kiln_rows {
             debug_assert!(
                 row.is_some(),
@@ -1211,7 +1220,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 }
             }
             let expr_range = self.expr_span(e);
-            let row = self.find_kiln_row(n.loc(), conv, false, expr_range);
+            let row = self.find_kiln_row(n.loc(), conv, None);
             if self.check_kiln_rows {
                 debug_assert!(
                     row.is_some(),
@@ -1320,7 +1329,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 && ex.get(common).loc() == n.loc()
                 && let Some(ast_callee) = callee_decl(ast, ex.callee(common))
             {
-                let row = self.find_kiln_row(n.loc(), ast_callee, false, expr_range);
+                let row = self.find_kiln_row(n.loc(), ast_callee, None);
                 if self.check_kiln_rows {
                     debug_assert!(
                         row.is_some(),
@@ -1436,8 +1445,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         &self,
         op_loc: Loc,
         callee: DeclId,
-        is_comma: bool,
-        expr_range: Span,
+        comma_bounds: Option<(Loc, Loc)>,
     ) -> Option<KilnOpRow> {
         if let Some(rows) = self.kiln_ops.get(&op_loc)
             && let Some(&r) = rows.iter().find(|r| r.entity == callee)
@@ -1447,11 +1455,15 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         // Exception documented in Kiln `spec/ast.md` §18.13.2: the overloaded
         // comma of a C-style cast's parenthesised operand `(void)(m, 4)` has
         // its `CXXOperatorCallExpr` located at `(` while Kiln's row is at `,`.
-        if is_comma {
+        // Order with `unit_order` against `(end_loc(lhs), begin_loc(rhs))` so
+        // macro-arg operands, macro-expanded `,`, and nested commas match the
+        // exact `,` token rather than comparing raw `Loc` integers.
+        if let Some((lhs_end, rhs_begin)) = comma_bounds {
+            let sm = self.unit.sm();
             return self.kiln_comma_rows.iter().copied().find(|r| {
                 r.entity == callee
-                    && r.range.lo.to_raw() >= expr_range.lo.to_raw()
-                    && r.range.hi.to_raw() <= expr_range.hi.to_raw()
+                    && unit_order(sm, lhs_end, r.range.lo) == Ordering::Less
+                    && unit_order(sm, r.range.lo, rhs_begin) == Ordering::Less
             });
         }
         None

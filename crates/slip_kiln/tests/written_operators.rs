@@ -47,16 +47,38 @@ fn options() -> ParseOptions<'static> {
     o
 }
 
-fn with_unit<R: Send>(name: &str, src: &str, f: impl FnOnce(&Unit<'_>) -> R + Send) -> R {
+fn with_files<R: Send>(
+    name: &str,
+    files: &[(&str, &str)],
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+) -> R {
     let dir = tree(name);
-    std::fs::write(dir.join("main.cpp"), src).unwrap();
+    for &(rel, contents) in files {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, contents).unwrap();
+    }
     let argv: Vec<String> =
-        ["clang++", "-std=c++20", "main.cpp"].iter().map(|s| (*s).to_owned()).collect();
+        ["clang++", "-std=c++20", "-I.", "main.cpp"].iter().map(|s| (*s).to_owned()).collect();
     let (shard, r) =
         parse_observer_with(&observer(&dir, &argv), Phase::Map, 1, options(), f).unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{name}: {:?}", shard.outcome);
     let _ = std::fs::remove_dir_all(&dir);
     r.expect("a parse happened")
+}
+
+fn with_unit<R: Send>(name: &str, src: &str, f: impl FnOnce(&Unit<'_>) -> R + Send) -> R {
+    with_files(name, &[("main.cpp", src)], f)
+}
+
+fn any_span_text(u: &Unit<'_>, span: Span) -> String {
+    let sm = u.sm();
+    let (fl, lo) = sm.offset_of(sm.spelling_loc(span.lo)).expect("lo has a file");
+    let (fh, hi) = sm.offset_of(sm.spelling_loc(span.hi)).expect("hi has a file");
+    assert_eq!(fl, fh);
+    sm.text(fl)[lo as usize..hi as usize].to_owned()
 }
 
 fn span_text<'a>(u: &Unit<'_>, src: &'a str, span: Span) -> &'a str {
@@ -2247,6 +2269,739 @@ struct Y {
             OperatorCallee::Function { using_directive: Some(d), .. } if d == udir
         ));
     });
+}
+
+// ===========================================================================
+// Adversarial variant sweep (6 axes across assoc_set & written operators)
+// ===========================================================================
+
+/// Finds the anonymous namespace directly enclosed by `parent` (primary context).
+fn find_anon_ns_in(u: &Unit<'_>, parent: DeclId) -> DeclId {
+    let ast = u.ast();
+    let parent_prim = ast.primary_context(parent);
+    for raw in 1..=u32::try_from(ast.decls.len()).unwrap() {
+        let id = DeclId::new(raw);
+        let node = ast.decls.get(id);
+        if node.kind() == DeclKind::Namespace
+            && node.name().as_ident().is_none()
+            && node.ctx().is_some_and(|c| ast.primary_context(c) == parent_prim)
+        {
+            return ast.primary_context(id);
+        }
+    }
+    panic!("anonymous namespace in {parent:?} not found");
+}
+
+#[test]
+fn adversarial_include_header_operators_and_assoc() {
+    // Axis 1 (Another file / #include): operator & argument types (class,
+    // template, base, member-pointer, member-enum, reopened inline namespace)
+    // declared in an `#include`d header and called from `main.cpp` (plus an
+    // inline operator call inside the header itself).
+    let header = r"
+namespace base_h { struct BaseH {}; }
+namespace arg_h { struct ArgH {}; }
+namespace hdr_ns {
+inline namespace v1 {
+struct OuterH : base_h::BaseH {
+    int v;
+    struct InnerH;
+    enum E { e0 = 1 };
+    template <class T> struct MemTpl { T x; };
+    OuterH operator+(OuterH r) const { return {{}, v + r.v}; }
+    bool operator==(int x) const { return v == x; }
+    int operator<=>(int x) const { return v - x; }
+};
+struct OuterH::InnerH : OuterH {};
+template <class T> struct BoxH { T x; int y; };
+int operator-(OuterH::InnerH, OuterH) { return 1; }
+int operator*(OuterH::E, int k) { return k; }
+inline OuterH hdr_add(OuterH a, OuterH b) { return a + b; }
+}
+}
+";
+    let main_src = r#"
+#include "types_and_ops.hpp"
+
+namespace hdr_ns {
+namespace v1 {
+struct ReopenedV1 {};
+}
+inline namespace v2 {}
+}
+
+hdr_ns::OuterH::InnerH ih_v;
+hdr_ns::OuterH::MemTpl<hdr_ns::OuterH> mo_v;
+hdr_ns::OuterH::MemTpl<int> mi_v;
+int hdr_ns::OuterH::* pm_h = nullptr;
+int hdr_ns::BoxH<arg_h::ArgH>::* pb_h = nullptr;
+hdr_ns::OuterH::E eh_v;
+hdr_ns::ReopenedV1 rv1_v;
+
+int run(hdr_ns::OuterH a, hdr_ns::OuterH b, hdr_ns::OuterH::InnerH i, hdr_ns::OuterH::E e) {
+    hdr_ns::OuterH c = a + b;
+    int d = i - a;
+    bool eq = 1 == c;
+    bool lt = 2 < c;
+    bool neq = c != 3;
+    int mul = e * 2;
+    int bi = e + hdr_ns::OuterH::e0;
+    hdr_ns::OuterH h = hdr_ns::hdr_add(a, b);
+    return c.v + d + eq + lt + neq + mul + bi + h.v;
+}
+"#;
+    with_files(
+        "adversarial_include_header_operators_and_assoc",
+        &[("types_and_ops.hpp", header), ("main.cpp", main_src)],
+        |u| {
+            let ns_base = find_ns(u, "base_h");
+            let ns_arg = find_ns(u, "arg_h");
+            let ns_hdr = find_ns(u, "hdr_ns");
+            let ns_v1 = find_ns(u, "v1");
+            let ns_v2 = find_ns(u, "v2");
+            let rec_base = find_decl(u, DeclKind::CXXRecord, "BaseH");
+            let rec_arg = find_decl(u, DeclKind::CXXRecord, "ArgH");
+            let rec_outer = find_decl(u, DeclKind::CXXRecord, "OuterH");
+
+            // InnerH : OuterH in header -> includes base_h/BaseH + inline closure v1, hdr_ns, v2.
+            let si = associated_set(u, &[var_type(u, "ih_v")]).as_known().unwrap().clone();
+            assert!(si.namespaces.contains(&ns_base));
+            assert!(si.classes.contains(&rec_base));
+            assert!(si.namespaces.contains(&ns_hdr));
+            assert!(si.namespaces.contains(&ns_v1));
+            assert!(si.namespaces.contains(&ns_v2));
+
+            // Member template args across header/main boundary (M8).
+            let smo = associated_set(u, &[var_type(u, "mo_v")]).as_known().unwrap().clone();
+            assert!(smo.namespaces.contains(&ns_base));
+            assert!(smo.classes.contains(&rec_base));
+            let smi = associated_set(u, &[var_type(u, "mi_v")]).as_known().unwrap().clone();
+            assert!(!smi.namespaces.contains(&ns_base));
+
+            // Member pointers to class & template specialization in header (M3).
+            let spm = associated_set(u, &[var_type(u, "pm_h")]).as_known().unwrap().clone();
+            assert!(spm.namespaces.contains(&ns_base));
+            assert!(spm.classes.contains(&rec_base));
+            let spb = associated_set(u, &[var_type(u, "pb_h")]).as_known().unwrap().clone();
+            assert!(spb.namespaces.contains(&ns_arg));
+            assert!(spb.classes.contains(&rec_arg));
+
+            // Member enum in header: includes OuterH + inline closure, NOT base_h/BaseH (M7).
+            let seh = associated_set(u, &[var_type(u, "eh_v")]).as_known().unwrap().clone();
+            assert!(seh.classes.contains(&rec_outer));
+            assert!(seh.namespaces.contains(&ns_hdr));
+            assert!(seh.namespaces.contains(&ns_v1));
+            assert!(seh.namespaces.contains(&ns_v2));
+            assert!(!seh.namespaces.contains(&ns_base));
+            assert!(!seh.classes.contains(&rec_base));
+
+            // Reopened inline namespace in main.cpp without repeating `inline`.
+            let srv = associated_set(u, &[var_type(u, "rv1_v")]).as_known().unwrap().clone();
+            assert!(srv.namespaces.contains(&ns_v1));
+            assert!(srv.namespaces.contains(&ns_hdr));
+            assert!(srv.namespaces.contains(&ns_v2));
+
+            // Walked operators across BOTH header and main.cpp must agree with Kiln.
+            let mismatches = check_walk_agrees_with_kiln(u);
+            assert!(mismatches.is_empty(), "walk/Kiln mismatches across header: {mismatches:#?}");
+
+            let walked = operator_exprs(u);
+            // Header: `a + b` in `hdr_add` (1)
+            // Main: `a + b`, `i - a`, `1 == c`, `2 < c`, `c != 3`, `e * 2`, built-in `e + e0` (7)
+            assert_eq!(walked.len(), 8, "expected 8 operators across header+main, got {walked:#?}");
+            let mul_op = walked.iter().find(|o| any_span_text(u, o.op_range) == "*").unwrap();
+            let mul_assoc = mul_op.assoc.as_known().unwrap();
+            assert!(mul_assoc.classes.contains(&rec_outer));
+            assert!(!mul_assoc.namespaces.contains(&ns_base));
+        },
+    );
+}
+
+#[test]
+fn adversarial_macro_expansion_operators_and_types() {
+    // Axis 2 (Macro expansion): types/operators declared via macro, plus
+    // operator calls (`+`, reversed `==`, rewritten `!=`, reversed `<` via
+    // `<=>`, built-in enum `+`, cast-parenthesized comma `(void)(m, 4)`)
+    // expanded via macro bodies and macro-arg operator tokens.
+    let src = r"
+namespace base_m { struct BaseM {}; }
+#define DECL_OP_TYPE(NS, NAME, BASE) \
+namespace NS { \
+struct NAME : BASE { \
+    int v; \
+    enum E { e1 = 1 }; \
+    NAME operator+(NAME r) const { return {{}, v + r.v}; } \
+    bool operator==(int x) const { return v == x; } \
+    int operator<=>(int x) const { return v - x; } \
+}; \
+NAME operator,(NAME a, int b) { return {{}, a.v + b}; } \
+}
+
+DECL_OP_TYPE(mac_ns, MacS, base_m::BaseM)
+
+#define M_ADD(x, y) ((x) + (y))
+#define M_EQ(x, y) ((x) == (y))
+#define M_NEQ(x, y) ((x) != (y))
+#define M_LT(x, y) ((x) < (y))
+#define M_APPLY(x, op, y) ((x) op (y))
+#define OP_COMMA ,
+#define M_CAST_COMMA(m) (void)(m, 4)
+#define M_CAST_COMMA2(m, n) (void)(m, n)
+#define TWO_CAST_COMMAS(m) ((void)(m, 4), (void)(m, 5))
+
+int mac_ns::MacS::* pm_mac = nullptr;
+mac_ns::MacS::E em_mac;
+
+int run(mac_ns::MacS a, mac_ns::MacS b, mac_ns::MacS::E e) {
+    mac_ns::MacS c = M_ADD(a, b);
+    mac_ns::MacS d = M_APPLY(a, +, b);
+    bool eq = M_EQ(1, c);
+    bool neq = M_NEQ(c, 1);
+    bool lt1 = M_LT(2, c);
+    bool lt2 = M_APPLY(2, <, c);
+    M_CAST_COMMA(a);
+    M_CAST_COMMA2(a, 4);
+    TWO_CAST_COMMAS(a);
+    (void)(a OP_COMMA 4);
+    (void)((a, 4), 5);
+    int bi = M_ADD(e, mac_ns::MacS::e1);
+    return c.v + d.v + eq + neq + lt1 + lt2 + bi;
+}
+";
+    with_unit("adversarial_macro_expansion_operators_and_types", src, |u| {
+        let ns_base = find_ns(u, "base_m");
+        let ns_mac = find_ns(u, "mac_ns");
+        let rec_base = find_decl(u, DeclKind::CXXRecord, "BaseM");
+        let rec_mac = find_decl(u, DeclKind::CXXRecord, "MacS");
+
+        // Member pointer & member enum on macro-declared class.
+        let spm = associated_set(u, &[var_type(u, "pm_mac")]).as_known().unwrap().clone();
+        assert!(spm.namespaces.contains(&ns_base));
+        assert!(spm.classes.contains(&rec_base));
+        let sem = associated_set(u, &[var_type(u, "em_mac")]).as_known().unwrap().clone();
+        assert!(sem.classes.contains(&rec_mac));
+        assert!(sem.namespaces.contains(&ns_mac));
+        assert!(!sem.namespaces.contains(&ns_base));
+
+        // Walk/Kiln agreement across every macro-expanded operator.
+        let mismatches = check_walk_agrees_with_kiln(u);
+        assert!(mismatches.is_empty(), "walk/Kiln mismatches in macro expansion: {mismatches:#?}");
+
+        let walked = operator_exprs(u);
+        // 13 overloaded (`M_ADD`, `M_APPLY +`, `M_EQ`, `M_NEQ`, `M_LT`,
+        // `M_APPLY <`, `M_CAST_COMMA`, `M_CAST_COMMA2`, both commas in
+        // `TWO_CAST_COMMAS`, `OP_COMMA`, and both commas in `(void)((a, 4), 5)`)
+        // + 1 built-in enum `+`.
+        assert_eq!(walked.len(), 14, "expected 14 macro-expanded ops, got {walked:#?}");
+
+        let rewritten_ops: Vec<&OperatorExpr> =
+            walked.iter().filter(|o| o.kind == OperatorKind::RewrittenComparison).collect();
+        assert_eq!(rewritten_ops.len(), 4);
+        let reversed_count = rewritten_ops
+            .iter()
+            .filter(|o| {
+                matches!(o.callee, OperatorCallee::Function { rewritten: true, reversed: true, .. })
+            })
+            .count();
+        assert_eq!(reversed_count, 3, "M_EQ(1, c), M_LT(2, c), and M_APPLY(2, <, c) are reversed");
+
+        let builtin_ops: Vec<&OperatorExpr> =
+            walked.iter().filter(|o| o.callee == OperatorCallee::Builtin).collect();
+        assert_eq!(builtin_ops.len(), 1);
+        let bi_assoc = builtin_ops[0].assoc.as_known().unwrap();
+        assert!(bi_assoc.classes.contains(&rec_mac));
+        assert!(!bi_assoc.namespaces.contains(&ns_base));
+    });
+}
+
+#[test]
+fn adversarial_template_instantiation_assoc_and_ops() {
+    // Axis 3 (Template / instantiation): class template specialization, member
+    // template inside class template specialization, base of template
+    // specialization, member pointer to template specialization, member enum
+    // & member class (instantiated vs uninstantiated) inside template
+    // instantiation, plus hidden-friend operator on specialization.
+    let src = r"
+namespace grand_t { struct GrandT {}; }
+namespace base_t {
+template <class T> struct BaseSpec : grand_t::GrandT { T bx; };
+}
+namespace arg1_t { struct Arg1 {}; }
+namespace arg2_t { struct Arg2 {}; }
+namespace nbase_t { struct NestedBase {}; }
+namespace tpl_t {
+template <class T>
+struct OuterTpl : base_t::BaseSpec<T> {
+    int f;
+    enum MemEnum { me = 1 };
+    struct Nested : nbase_t::NestedBase {};
+    template <class U> struct MemTpl { U u; };
+    friend int operator+(OuterTpl a, OuterTpl b) { return a.f + b.f; }
+};
+struct ConcreteFromTplBase : base_t::BaseSpec<arg1_t::Arg1> {};
+template <class T> struct UninstOuter {
+    struct UninstNested : nbase_t::NestedBase {};
+};
+}
+
+tpl_t::OuterTpl<arg1_t::Arg1> outer_spec;
+tpl_t::OuterTpl<arg1_t::Arg1>::MemTpl<arg2_t::Arg2> mem_spec;
+tpl_t::ConcreteFromTplBase concrete_base;
+int tpl_t::OuterTpl<arg1_t::Arg1>::* pm_spec = nullptr;
+tpl_t::OuterTpl<arg1_t::Arg1>::MemEnum mem_enum_v;
+tpl_t::OuterTpl<arg1_t::Arg1>::Nested inst_nested_v;
+tpl_t::UninstOuter<int>::UninstNested* uninst_nested_ptr = nullptr;
+
+int use_spec(tpl_t::OuterTpl<arg1_t::Arg1> a, tpl_t::OuterTpl<arg1_t::Arg1> b) {
+    return a + b;
+}
+";
+    with_unit("adversarial_template_instantiation_assoc_and_ops", src, |u| {
+        assert_template_instantiation_assoc(u, src);
+    });
+}
+
+fn assert_template_instantiation_assoc(u: &Unit<'_>, src: &str) {
+    let ns_grand = find_ns(u, "grand_t");
+    let ns_base = find_ns(u, "base_t");
+    let ns_arg1 = find_ns(u, "arg1_t");
+    let ns_arg2 = find_ns(u, "arg2_t");
+    let nested_base_ns = find_ns(u, "nbase_t");
+    let ns_tpl = find_ns(u, "tpl_t");
+    let rec_grand = find_decl(u, DeclKind::CXXRecord, "GrandT");
+    let rec_arg1 = find_decl(u, DeclKind::CXXRecord, "Arg1");
+    let rec_arg2 = find_decl(u, DeclKind::CXXRecord, "Arg2");
+    let nested_base_rec = find_decl(u, DeclKind::CXXRecord, "NestedBase");
+
+    // 1. `OuterTpl<Arg1>`: own template arg Arg1, direct base BaseSpec<Arg1>, indirect GrandT.
+    let s_outer = associated_set(u, &[var_type(u, "outer_spec")]).as_known().unwrap().clone();
+    assert!(s_outer.namespaces.contains(&ns_tpl));
+    assert!(s_outer.namespaces.contains(&ns_arg1));
+    assert!(s_outer.namespaces.contains(&ns_base));
+    assert!(s_outer.namespaces.contains(&ns_grand));
+    assert!(s_outer.classes.contains(&rec_arg1));
+    assert!(s_outer.classes.contains(&rec_grand));
+
+    // 2. `OuterTpl<Arg1>::MemTpl<Arg2>`: includes Arg2 and enclosing OuterTpl<Arg1>,
+    //    MUST NOT include Arg1 or BaseSpec/GrandT or uninstantiated pattern OuterTpl.
+    let s_mem = associated_set(u, &[var_type(u, "mem_spec")]).as_known().unwrap().clone();
+    assert!(s_mem.namespaces.contains(&ns_tpl));
+    assert!(s_mem.namespaces.contains(&ns_arg2));
+    assert!(s_mem.classes.contains(&rec_arg2));
+    assert!(!s_mem.namespaces.contains(&ns_arg1), "must not include enclosing Arg1");
+    assert!(!s_mem.namespaces.contains(&ns_grand), "must not include enclosing base GrandT");
+    let outer_pattern = find_decl(u, DeclKind::CXXRecord, "OuterTpl");
+    assert!(!s_mem.classes.contains(&outer_pattern), "must not include pattern OuterTpl");
+
+    // 3. `ConcreteFromTplBase : BaseSpec<Arg1>`: includes BaseSpec<Arg1> + GrandT, NOT Arg1.
+    let s_conc = associated_set(u, &[var_type(u, "concrete_base")]).as_known().unwrap().clone();
+    assert!(s_conc.namespaces.contains(&ns_base));
+    assert!(s_conc.namespaces.contains(&ns_grand));
+    assert!(s_conc.classes.contains(&rec_grand));
+    assert!(!s_conc.namespaces.contains(&ns_arg1), "derived from BaseSpec<Arg1> excludes Arg1");
+
+    // 4. Member pointer `int OuterTpl<Arg1>::*`: expands OuterTpl<Arg1> fully (Arg1 + bases).
+    let s_pm = associated_set(u, &[var_type(u, "pm_spec")]).as_known().unwrap().clone();
+    assert!(s_pm.namespaces.contains(&ns_arg1));
+    assert!(s_pm.namespaces.contains(&ns_base));
+    assert!(s_pm.namespaces.contains(&ns_grand));
+    assert!(s_pm.classes.contains(&rec_arg1));
+    assert!(s_pm.classes.contains(&rec_grand));
+
+    // 5. Member enum `OuterTpl<Arg1>::MemEnum`: excludes Arg1, base_t, grand_t.
+    let s_enum = associated_set(u, &[var_type(u, "mem_enum_v")]).as_known().unwrap().clone();
+    assert!(s_enum.namespaces.contains(&ns_tpl));
+    assert!(!s_enum.namespaces.contains(&ns_arg1));
+    assert!(!s_enum.namespaces.contains(&ns_base));
+    assert!(!s_enum.namespaces.contains(&ns_grand));
+
+    // 6. Instantiated member class `OuterTpl<Arg1>::Nested` & uninstantiated pointer.
+    let s_inst_n = associated_set(u, &[var_type(u, "inst_nested_v")]).as_known().unwrap().clone();
+    assert!(s_inst_n.namespaces.contains(&nested_base_ns));
+    assert!(s_inst_n.classes.contains(&nested_base_rec));
+    assert!(!s_inst_n.namespaces.contains(&ns_arg1));
+    assert!(!s_inst_n.namespaces.contains(&ns_base));
+    assert_eq!(
+        associated_set(u, &[var_type(u, "uninst_nested_ptr")]),
+        AssocSetResult::Unknown(AssocUnknown::UninstantiatedSpecialization)
+    );
+
+    // 7. Hidden-friend `operator+` on `OuterTpl<Arg1>` agrees with Kiln.
+    assert!(check_walk_agrees_with_kiln(u).is_empty());
+    let walked = walked_with_text(u, src, "+");
+    assert_eq!(walked.len(), 1);
+    let op_assoc = walked[0].assoc.as_known().unwrap();
+    assert!(op_assoc.namespaces.contains(&ns_arg1));
+    assert!(op_assoc.namespaces.contains(&ns_grand));
+}
+
+#[test]
+fn adversarial_unnamed_and_inline_namespaces() {
+    // Axis 4 (Unnamed / inline scopes): top-level anonymous namespace,
+    // anonymous namespace inside named namespace, inline namespace inside
+    // anonymous namespace, top-level inline namespace, and nested/sibling
+    // inline namespaces with ADL operators.
+    let src = r"
+namespace {
+struct AnonTop { int v; };
+AnonTop operator+(AnonTop a, AnonTop b) { return {a.v + b.v}; }
+inline namespace anon_v1 {
+struct InAnonInl { int v; };
+InAnonInl operator-(InAnonInl a, InAnonInl b) { return {a.v - b.v}; }
+}
+}
+
+namespace named {
+namespace {
+struct AnonInNamed { int v; };
+}
+inline namespace inl_sib {}
+}
+
+inline namespace top_inl {
+struct TopInl { int v; };
+TopInl operator*(TopInl a, TopInl b) { return {a.v * b.v}; }
+}
+struct GlobalS {};
+
+namespace lib {
+inline namespace v1 {
+inline namespace abi {
+struct AbiS { int v; };
+AbiS operator/(AbiS a, AbiS b) { return {a.v / b.v}; }
+}
+}
+inline namespace v2 {}
+}
+
+AnonTop v_anon_top;
+InAnonInl v_in_anon_inl;
+named::AnonInNamed v_anon_named;
+top_inl::TopInl v_top_inl;
+GlobalS v_global;
+lib::AbiS v_abi;
+
+int run(AnonTop a, InAnonInl b, top_inl::TopInl c, lib::AbiS d) {
+    AnonTop r1 = a + a;
+    InAnonInl r2 = b - b;
+    top_inl::TopInl r3 = c * c;
+    lib::AbiS r4 = d / d;
+    return r1.v + r2.v + r3.v + r4.v;
+}
+";
+    with_unit("adversarial_unnamed_and_inline_namespaces", src, |u| {
+        let tu = u.ast().tu;
+        let anon_top = find_anon_ns_in(u, tu);
+        let ns_anon_v1 = find_ns(u, "anon_v1");
+        let ns_named = find_ns(u, "named");
+        let anon_in_named = find_anon_ns_in(u, ns_named);
+        let ns_inl_sib = find_ns(u, "inl_sib");
+        let ns_top_inl = find_ns(u, "top_inl");
+        let ns_lib = find_ns(u, "lib");
+        let ns_v1 = find_ns(u, "v1");
+        let ns_abi = find_ns(u, "abi");
+        let ns_v2 = find_ns(u, "v2");
+
+        // 1. AnonTop: anon_top + its inline child anon_v1, NOT tu (global).
+        let s1 = associated_set(u, &[var_type(u, "v_anon_top")]).as_known().unwrap().clone();
+        assert!(s1.namespaces.contains(&anon_top));
+        assert!(s1.namespaces.contains(&ns_anon_v1));
+        assert!(!s1.namespaces.contains(&tu), "anonymous namespace is not inline into global TU");
+
+        // 2. InAnonInl: anon_v1 + enclosing anon_top, NOT tu.
+        let s2 = associated_set(u, &[var_type(u, "v_in_anon_inl")]).as_known().unwrap().clone();
+        assert!(s2.namespaces.contains(&ns_anon_v1));
+        assert!(s2.namespaces.contains(&anon_top));
+        assert!(!s2.namespaces.contains(&tu));
+
+        // 3. AnonInNamed: anon_in_named ONLY, NOT named or named::inl_sib.
+        let s3 = associated_set(u, &[var_type(u, "v_anon_named")]).as_known().unwrap().clone();
+        assert!(s3.namespaces.contains(&anon_in_named));
+        assert!(!s3.namespaces.contains(&ns_named), "anonymous namespace is not inline into named");
+        assert!(!s3.namespaces.contains(&ns_inl_sib));
+
+        // 4. TopInl <-> GlobalS: top_inl and tu form an inline closure.
+        let s4 = associated_set(u, &[var_type(u, "v_top_inl")]).as_known().unwrap().clone();
+        assert!(s4.namespaces.contains(&ns_top_inl));
+        assert!(s4.namespaces.contains(&tu));
+        let s5 = associated_set(u, &[var_type(u, "v_global")]).as_known().unwrap().clone();
+        assert!(s5.namespaces.contains(&tu));
+        assert!(s5.namespaces.contains(&ns_top_inl));
+
+        // 5. lib::v1::abi::AbiS: closure includes abi, v1, lib, and sibling inline child v2.
+        let s6 = associated_set(u, &[var_type(u, "v_abi")]).as_known().unwrap().clone();
+        assert!(s6.namespaces.contains(&ns_abi));
+        assert!(s6.namespaces.contains(&ns_v1));
+        assert!(s6.namespaces.contains(&ns_lib));
+        assert!(s6.namespaces.contains(&ns_v2));
+
+        // 6. All 4 operators in unnamed/inline scopes agree with Kiln.
+        assert!(check_walk_agrees_with_kiln(u).is_empty());
+        assert_eq!(operator_exprs(u).len(), 4);
+    });
+}
+
+#[test]
+fn adversarial_deep_nesting_and_diamond_bases() {
+    // Axis 5 (Nesting): deeply nested classes inside nested namespaces
+    // (verifying exact enclosing-class / member-enum / member-template-arg
+    // boundaries) plus virtual and non-virtual diamond base inheritance in
+    // member pointers.
+    let src = r"
+namespace b1 { struct B1 {}; }
+namespace b2 { struct B2 {}; }
+namespace b3 { struct B3 {}; }
+namespace n1 {
+namespace n2 {
+struct L1 : b1::B1 {
+    struct L2 : b2::B2 {
+        struct L3 : b3::B3 {
+            enum DeepE { de = 1 };
+            enum class DeepScoped { ds = 1 };
+            template <class T> struct DeepTpl { T t; };
+        };
+    };
+};
+}
+}
+
+namespace top_d { struct Top { int t; }; }
+namespace left_d { struct Left : virtual top_d::Top { int l; }; }
+namespace right_d { struct Right : virtual top_d::Top { int r; }; }
+namespace bot_d {
+struct Diamond : left_d::Left, right_d::Right { int d; };
+struct NVLeft : top_d::Top {};
+struct NVRight : top_d::Top {};
+struct NVDiamond : NVLeft, NVRight { int x; };
+}
+
+n1::n2::L1::L2::L3::DeepE de_v;
+n1::n2::L1::L2::L3::DeepScoped ds_v;
+n1::n2::L1::L2::L3::DeepTpl<n1::n2::L1::L2> dt_l2;
+n1::n2::L1::L2::L3::DeepTpl<int> dt_int;
+n1::n2::L1::L2::L3 l3_v;
+int bot_d::Diamond::* pm_vdiamond = nullptr;
+int bot_d::NVDiamond::* pm_nvdiamond = nullptr;
+";
+    with_unit("adversarial_deep_nesting_and_diamond_bases", src, |u| {
+        let base_ns_1 = find_ns(u, "b1");
+        let base_ns_2 = find_ns(u, "b2");
+        let base_ns_3 = find_ns(u, "b3");
+        let outer_ns_1 = find_ns(u, "n1");
+        let inner_ns_2 = find_ns(u, "n2");
+        let base_cls_2 = find_decl(u, DeclKind::CXXRecord, "B2");
+        let base_cls_3 = find_decl(u, DeclKind::CXXRecord, "B3");
+        let level_1 = find_decl(u, DeclKind::CXXRecord, "L1");
+        let level_2 = find_decl(u, DeclKind::CXXRecord, "L2");
+        let level_3 = find_decl(u, DeclKind::CXXRecord, "L3");
+
+        // 1. Deep member enums: include L3 and n2 ONLY (no L2/L1, no b1/b2/b3, no n1).
+        for v in ["de_v", "ds_v"] {
+            let s = associated_set(u, &[var_type(u, v)]).as_known().unwrap().clone();
+            assert!(s.classes.contains(&level_3));
+            assert!(s.namespaces.contains(&inner_ns_2));
+            assert!(!s.classes.contains(&level_2));
+            assert!(!s.classes.contains(&level_1));
+            assert!(!s.namespaces.contains(&base_ns_3));
+            assert!(!s.namespaces.contains(&base_ns_2));
+            assert!(!s.namespaces.contains(&base_ns_1));
+            assert!(!s.namespaces.contains(&outer_ns_1));
+        }
+
+        // 2. `L1::L2::L3::DeepTpl<L1::L2>`: includes L3 (enclosing), plus via template arg
+        //    L2: L2, L1 (L2's enclosing), and b2/B2 (L2's base); NOT b3 or b1.
+        let s_dt = associated_set(u, &[var_type(u, "dt_l2")]).as_known().unwrap().clone();
+        assert!(s_dt.classes.contains(&level_3));
+        assert!(s_dt.classes.contains(&level_2));
+        assert!(s_dt.classes.contains(&level_1));
+        assert!(s_dt.classes.contains(&base_cls_2));
+        assert!(s_dt.namespaces.contains(&base_ns_2));
+        assert!(s_dt.namespaces.contains(&inner_ns_2));
+        assert!(!s_dt.namespaces.contains(&base_ns_3));
+        assert!(!s_dt.namespaces.contains(&base_ns_1));
+
+        // 3. `L1::L2::L3::DeepTpl<int>`: includes L3 and n2, NOT b3/b2/b1.
+        let s_dti = associated_set(u, &[var_type(u, "dt_int")]).as_known().unwrap().clone();
+        assert!(s_dti.classes.contains(&level_3));
+        assert!(s_dti.namespaces.contains(&inner_ns_2));
+        assert!(!s_dti.namespaces.contains(&base_ns_3));
+        assert!(!s_dti.namespaces.contains(&base_ns_2));
+        assert!(!s_dti.namespaces.contains(&base_ns_1));
+
+        // 4. `L1::L2::L3`: includes L3, L2 (enclosing), b3/B3 (base); NOT L1, b2, b1.
+        let s_l3 = associated_set(u, &[var_type(u, "l3_v")]).as_known().unwrap().clone();
+        assert!(s_l3.classes.contains(&level_3));
+        assert!(s_l3.classes.contains(&level_2));
+        assert!(s_l3.classes.contains(&base_cls_3));
+        assert!(s_l3.namespaces.contains(&base_ns_3));
+        assert!(!s_l3.classes.contains(&level_1));
+        assert!(!s_l3.namespaces.contains(&base_ns_2));
+        assert!(!s_l3.namespaces.contains(&base_ns_1));
+
+        // 5. Virtual & non-virtual diamond bases in member pointers: all bases collected,
+        //    each class/namespace appears at most once (deduplicated).
+        let ns_top = find_ns(u, "top_d");
+        let ns_left = find_ns(u, "left_d");
+        let ns_right = find_ns(u, "right_d");
+        let ns_bot = find_ns(u, "bot_d");
+        let rec_top = find_decl(u, DeclKind::CXXRecord, "Top");
+
+        let virtual_diamond =
+            associated_set(u, &[var_type(u, "pm_vdiamond")]).as_known().unwrap().clone();
+        for ns in [ns_bot, ns_left, ns_right, ns_top] {
+            assert_eq!(virtual_diamond.namespaces.iter().filter(|&&x| x == ns).count(), 1);
+        }
+        assert_eq!(virtual_diamond.classes.iter().filter(|&&x| x == rec_top).count(), 1);
+
+        let nonvirtual_diamond =
+            associated_set(u, &[var_type(u, "pm_nvdiamond")]).as_known().unwrap().clone();
+        assert_eq!(nonvirtual_diamond.namespaces.iter().filter(|&&x| x == ns_top).count(), 1);
+        assert_eq!(nonvirtual_diamond.namespaces.iter().filter(|&&x| x == ns_bot).count(), 1);
+        assert_eq!(nonvirtual_diamond.classes.iter().filter(|&&x| x == rec_top).count(), 1);
+    });
+}
+
+#[test]
+fn adversarial_both_orders_operands_rewritten_and_bases() {
+    // Axis 6 (Both orders): reversed operand order (`a + b` vs `b + a` and
+    // member enum + enclosing class), reversed rewritten `<=>` operands with
+    // BOTH primitive and custom ordering return types (secondary overloaded
+    // comparison with `0`), and base classes declared in reversed order.
+    let src = r"
+namespace base_a { struct BaseA {}; }
+namespace base_b { struct BaseB {}; }
+namespace ord_ns {
+struct OrdRes {
+    int cmp;
+    bool operator<(int z) const { return cmp < z; }
+    bool operator>(int z) const { return cmp > z; }
+};
+bool operator<(int z, OrdRes r) { return z < r.cmp; }
+bool operator>(int z, OrdRes r) { return z > r.cmp; }
+}
+namespace ops_o {
+struct Outer : base_a::BaseA {
+    int v;
+    struct Inner {};
+    enum E { e1 = 1 };
+    bool operator==(int x) const { return v == x; }
+    ord_ns::OrdRes operator<=>(int x) const { return {v - x}; }
+};
+int operator+(Outer::Inner, Outer) { return 1; }
+int operator+(Outer, Outer::Inner) { return 2; }
+int operator-(Outer::E, Outer) { return 3; }
+int operator-(Outer, Outer::E) { return 4; }
+struct D_AB : base_a::BaseA, base_b::BaseB { int x; };
+struct D_BA : base_b::BaseB, base_a::BaseA { int x; };
+}
+
+int ops_o::D_AB::* pm_ab = nullptr;
+int ops_o::D_BA::* pm_ba = nullptr;
+ops_o::D_AB v_ab;
+ops_o::D_BA v_ba;
+
+int run(ops_o::Outer o, ops_o::Outer::Inner i, ops_o::Outer::E e) {
+    int p1 = i + o;
+    int p2 = o + i;
+    int m1 = e - o;
+    int m2 = o - e;
+    bool c1 = o < 5;
+    bool c2 = 5 < o;
+    bool c3 = o > 5;
+    bool c4 = 5 > o;
+    bool n1 = o != 5;
+    bool n2 = 5 != o;
+    return p1 + p2 + m1 + m2 + c1 + c2 + c3 + c4 + n1 + n2;
+}
+";
+    with_unit("adversarial_both_orders_operands_rewritten_and_bases", src, |u| {
+        assert_both_orders_results(u, src);
+    });
+}
+
+fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
+    let first_base_ns = find_ns(u, "base_a");
+    let second_base_ns = find_ns(u, "base_b");
+    let ord_ns = find_ns(u, "ord_ns");
+    let first_base_rec = find_decl(u, DeclKind::CXXRecord, "BaseA");
+    let second_base_rec = find_decl(u, DeclKind::CXXRecord, "BaseB");
+
+    // 1. Reversed base declaration order (`D_AB` vs `D_BA`, direct and member-pointer).
+    let val_ab = associated_set(u, &[var_type(u, "v_ab")]).as_known().unwrap().clone();
+    let val_ba = associated_set(u, &[var_type(u, "v_ba")]).as_known().unwrap().clone();
+    for s in [&val_ab, &val_ba] {
+        assert!(s.namespaces.contains(&first_base_ns));
+        assert!(s.namespaces.contains(&second_base_ns));
+        assert!(s.classes.contains(&first_base_rec));
+        assert!(s.classes.contains(&second_base_rec));
+    }
+    assert_eq!(sorted_assoc(&val_ab).0, sorted_assoc(&val_ba).0);
+
+    let memptr_ab = associated_set(u, &[var_type(u, "pm_ab")]).as_known().unwrap().clone();
+    let memptr_ba = associated_set(u, &[var_type(u, "pm_ba")]).as_known().unwrap().clone();
+    assert_eq!(sorted_assoc(&memptr_ab).0, sorted_assoc(&memptr_ba).0);
+    assert!(memptr_ab.namespaces.contains(&first_base_ns));
+    assert!(memptr_ab.namespaces.contains(&second_base_ns));
+
+    // 2. Walk/Kiln agreement across all forward & reversed operators.
+    let mismatches = check_walk_agrees_with_kiln(u);
+    assert!(
+        mismatches.is_empty(),
+        "walk/Kiln mismatches on reversed/rewritten operators: {mismatches:#?}"
+    );
+
+    // 3. Reversed operand order yields identical associated sets for `+` and `-`.
+    for tok in ["+", "-"] {
+        let ops = walked_with_text(u, src, tok);
+        assert_eq!(ops.len(), 2, "expected 2 `{tok}` ops");
+        assert_eq!(
+            sorted_assoc(ops[0].assoc.as_known().unwrap()),
+            sorted_assoc(ops[1].assoc.as_known().unwrap()),
+            "operand-order-dependent assoc set for `{tok}`"
+        );
+        assert!(ops[0].assoc.as_known().unwrap().namespaces.contains(&first_base_ns));
+    }
+
+    // 4. `<` and `>` rewritten via `<=>` returning `OrdRes` each produce 2 entries
+    //    per expression (primary `<=>` + secondary `<`/`>` on `OrdRes` vs `0`).
+    for tok in ["<", ">"] {
+        let ops = walked_with_text(u, src, tok);
+        assert_eq!(ops.len(), 4, "expected 2x2 entries (primary + secondary) for `{tok}`");
+        let count_primary = |want_rev: bool| {
+            ops.iter()
+                .filter(|o| {
+                    matches!(
+                        o.callee,
+                        OperatorCallee::Function { rewritten: true, reversed, .. }
+                            if reversed == want_rev
+                    ) && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&first_base_ns))
+                })
+                .count()
+        };
+        let secondary = ops
+            .iter()
+            .filter(|o| o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns)))
+            .count();
+        assert_eq!(count_primary(false), 1, "expected 1 non-reversed primary `<=>` for `{tok}`");
+        assert_eq!(count_primary(true), 1, "expected 1 reversed primary `<=>` for `{tok}`");
+        assert_eq!(secondary, 2, "expected 2 secondary `OrdRes` comparisons for `{tok}`");
+    }
+
+    // 5. `o != 5` (non-reversed) vs `5 != o` (reversed): identical assoc sets.
+    let neqs = walked_with_text(u, src, "!=");
+    assert_eq!(neqs.len(), 2);
+    assert!(matches!(
+        neqs[0].callee,
+        OperatorCallee::Function { rewritten: true, reversed: false, .. }
+    ));
+    assert!(matches!(
+        neqs[1].callee,
+        OperatorCallee::Function { rewritten: true, reversed: true, .. }
+    ));
+    assert_eq!(
+        sorted_assoc(neqs[0].assoc.as_known().unwrap()),
+        sorted_assoc(neqs[1].assoc.as_known().unwrap())
+    );
 }
 
 #[test]
