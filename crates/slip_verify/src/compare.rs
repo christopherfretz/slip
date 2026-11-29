@@ -308,6 +308,9 @@ pub struct RelaxedContext<'a> {
     pub pre: &'a [RelaxedUnit],
     /// Post-image `RelaxedUnit`s.
     pub post: &'a [RelaxedUnit],
+    /// Pre-image alternates (WP-187 N-b: ensures "neither image has an
+    /// alternate for k" holds even if a pre-image carries alternates).
+    pub pre_alternates: &'a [Alternate],
     /// Whether `Declared.rules` contains at least one namespace rule (§5.1).
     pub has_namespace_rule: bool,
     /// Whether a namespace rule was used in this observer (`rule_use` count > 0; §3.3).
@@ -1061,11 +1064,13 @@ fn try_step_2r(
     }))
 }
 
-/// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`),
-/// used by step 2r's "neither image has an alternate for k" check.
-fn alternate_keys(alternates: &[Alternate]) -> Vec<Digest> {
-    let mut keys: Vec<Digest> = Vec::with_capacity(alternates.len() * 2);
-    for alt in alternates {
+/// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`)
+/// in either image, used by step 2r's "neither image has an alternate for k"
+/// check (`spec/verify.md` §4 step 2r; WP-187 N-b).
+fn alternate_keys(post_alternates: &[Alternate], pre_alternates: &[Alternate]) -> Vec<Digest> {
+    let mut keys: Vec<Digest> =
+        Vec::with_capacity((post_alternates.len() + pre_alternates.len()) * 2);
+    for alt in post_alternates.iter().chain(pre_alternates) {
         keys.push(alt.written_key);
         keys.push(alt.alt_key);
     }
@@ -1087,7 +1092,8 @@ pub fn compare_groups_full(
     check_groups(pre, false)?;
     check_groups(post, true)?;
     let (before, after) = multisets(pre, post, alternates);
-    let alt_keys = alternate_keys(alternates);
+    let pre_alts = relaxed.map_or(&[][..], |cx| cx.pre_alternates);
+    let alt_keys = alternate_keys(alternates, pre_alts);
     let mut findings = Vec::new();
     let mut used = Vec::new();
     let mut accepted = Vec::new();

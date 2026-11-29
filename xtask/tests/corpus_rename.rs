@@ -426,6 +426,7 @@ impl World {
                         size: POST.len() as u64,
                         content: content_digest(POST.as_bytes()),
                     },
+                    spans: Vec::new(),
                 }],
                 spellings: Vec::new(),
             };

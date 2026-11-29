@@ -240,6 +240,7 @@ pub mod query;
 pub mod records;
 mod refs;
 pub mod relax;
+pub mod relax_str;
 mod rule_use;
 pub mod spelling;
 mod stmt;
@@ -260,9 +261,10 @@ pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{Class, ReadOnly, ReadOnlyFiles};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
-    RelaxedUnit, SetElem, SetSiteData, SiteDecision, SiteKind, SitePredicate, StringSiteData,
-    encode_marked_content, encode_sel,
+    RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
+    StringSiteData, encode_marked_content, encode_sel,
 };
+pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
 pub use rule_use::{Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
@@ -399,6 +401,20 @@ pub struct Output {
     /// formed during `Options::owned_lists` collection (`map.owned.unkeyed`);
     /// 0 when `Options::owned_lists` is false or `rules` is not empty.
     pub owned_unkeyed: u64,
+    /// Fail-closed causes recorded while forming `owned_lists` (post-`Output`
+    /// ownership/inclusion taints, aborts, or unkeyed candidates; sorted and
+    /// deduplicated). Non-empty (or `owned_unkeyed > 0`) means this observer's
+    /// owned lists are incomplete and must not be trusted by enumeration.
+    /// Empty when `Options::owned_lists` is false or `rules` is not empty.
+    pub owned_causes: Vec<Cause>,
+}
+
+impl Output {
+    /// Whether `owned_lists` collection failed closed (any unkeyed owned
+    /// candidate/opening or any ownership/inclusion/abort cause).
+    pub fn owned_lists_incomplete(&self) -> bool {
+        self.owned_unkeyed > 0 || !self.owned_causes.is_empty()
+    }
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note

@@ -167,6 +167,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(1),
                 kind: KeyKind::Class,
                 dependency: false,
+                is_unit: true,
                 name: "legacy::A".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
@@ -174,6 +175,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(2),
                 kind: KeyKind::Function,
                 dependency: true,
+                is_unit: true,
                 name: "legacy::f()".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
@@ -182,6 +184,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             key: d(7),
             kind: KeyKind::Function,
             dependency: false,
+            is_unit: true,
             name: "legacy::local_helper()".to_owned(),
             namespace_path: vec![b"legacy".to_vec()],
         }],
@@ -291,9 +294,20 @@ fn fact_blob_and_payload_reader_guards() {
     let mut e = Encoder::new();
     e.count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // The flags byte (WP-175 FR7): bit 0 `dependency`, bit 1 set when not `is_unit`; a
+    // higher bit is malformed, and a byte of 0 or 1 (written before the bit) reads as a unit.
     let mut e = Encoder::new();
-    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(2).str("a").count(0).count(0);
+    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(4).str("a").count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    for (byte, dependency, is_unit) in
+        [(0u8, false, true), (1, true, true), (2, false, false), (3, true, false)]
+    {
+        let mut e = Encoder::new();
+        e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).str("a").count(0).count(0);
+        let f = OwnershipFact::from_bytes(e.as_bytes()).unwrap();
+        assert_eq!((f.entities[0].dependency, f.entities[0].is_unit), (dependency, is_unit));
+        assert_eq!(f.to_bytes(), e.as_bytes(), "flags byte {byte} round-trips");
+    }
     let mut e = Encoder::new();
     e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(0).str("").count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);

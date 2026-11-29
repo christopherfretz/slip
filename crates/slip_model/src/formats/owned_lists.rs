@@ -25,7 +25,7 @@
 
 use crate::json::Value;
 use crate::keys::{Key, KeyKind, Name, Parent};
-use crate::owned_lists::{Entry, OwnedList, OwnedLists, Space};
+use crate::owned_lists::{Entry, ExistingRecord, OwnedList, OwnedLists, Space};
 use crate::transform::is_canonical;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 use crate::{Digest, Phase, Status};
@@ -461,5 +461,49 @@ impl OwnedList {
     /// memory.
     pub fn validate(&self) -> std::result::Result<(), String> {
         list_violation(self).map_or(Ok(()), |(l, what)| Err(format!("{}: {what}", l.path())))
+    }
+}
+
+impl ExistingRecord {
+    /// Current binary format version (`spec/exec.md` §2).
+    pub const FORMAT: u64 = 1;
+
+    /// Encodes the record for `<store>/existing/<declared id>`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        e.uv(Self::FORMAT)
+            .digest(&self.map_run)
+            .digest(&self.files)
+            .uv(self.whole)
+            .uv(self.keys)
+            .uv(self.local)
+            .uv(self.lists)
+            .uv(self.observers)
+            .uv(self.skipped);
+        e.into_bytes()
+    }
+
+    /// Decodes a record from `<store>/existing/<declared id>`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<ExistingRecord> {
+        let mut d = Decoder::new(bytes);
+        let fmt_at = d.offset();
+        let format = d.uv()?;
+        if format != Self::FORMAT {
+            return Err(Error::new(
+                ErrorKind::UnsupportedVersion,
+                fmt_at,
+                "unsupported existing record format",
+            ));
+        }
+        let map_run = d.digest()?;
+        let files = d.digest()?;
+        let whole = d.uv()?;
+        let keys = d.uv()?;
+        let local = d.uv()?;
+        let lists = d.uv()?;
+        let observers = d.uv()?;
+        let skipped = d.uv()?;
+        d.finish()?;
+        Ok(ExistingRecord { map_run, files, whole, keys, local, lists, observers, skipped })
     }
 }

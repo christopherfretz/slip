@@ -23,6 +23,7 @@ pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{frame_digest, payload_digest, relaxed_digest};
 use slip_model::wire::Encoder;
 
+use crate::relax_str::{MarkableEdit, RelaxSide};
 use crate::stream::Stream;
 use crate::walk::Walk;
 
@@ -199,6 +200,10 @@ pub struct Candidate<'a> {
     /// The exact strict payload bytes that follow byte `0` (or that byte `1`/`2`
     /// replace).
     pub strict_payload: &'a [u8],
+    /// For set candidates: the deduplicated, sorted `write_ref` byte encodings
+    /// produced by `Walk::write_refs_sorted_encoded` (empty for `StringLiteral`
+    /// and empty sets; WP-187 N-a).
+    pub encoded_refs: &'a [Vec<u8>],
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
     pub pp_record: Option<&'a PpRecord>,
@@ -211,9 +216,22 @@ impl std::fmt::Debug for Candidate<'_> {
             .field("expr", &self.expr)
             .field("decayed", &self.decayed)
             .field("strict_payload_len", &self.strict_payload.len())
+            .field("encoded_refs_len", &self.encoded_refs.len())
             .field("pp_record", &self.pp_record.is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// Per-element metadata supplied by a set-site predicate, parallel to
+/// [`Candidate::encoded_refs`] (`m4-trusted-base-gaps.md` §3.1; WP-187 N-a).
+///
+/// The walk takes each element's `ref_bytes` directly from `write_refs_sorted`
+/// rather than from the predicate, so no predicate can re-split the payload
+/// bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SetElemMeta {
+    pub key: Option<Digest>,
+    pub scoped: u64,
 }
 
 /// Per-set-site data returned by a site predicate.
@@ -222,7 +240,10 @@ pub struct SetSiteData {
     pub keep: bool,
     pub rows: u64,
     pub hider: bool,
-    pub elems: Vec<SetElem>,
+    /// Per-element `(key, scoped)` metadata, parallel to
+    /// [`Candidate::encoded_refs`]. Must match `encoded_refs.len()` (else the
+    /// candidate fails closed as `NotAdmitted`).
+    pub elem_meta: Vec<SetElemMeta>,
     /// Encoded selection rows for `sel` (§3.2); sorted and deduplicated when
     /// building `sel`.
     pub sel_rows: Vec<Vec<u8>>,
@@ -311,14 +332,21 @@ pub enum SiteDecision {
 /// Site predicate callback signature.
 pub type SitePredicate<'a> = &'a dyn Fn(&Candidate<'_>) -> SiteDecision;
 
-/// Configuration for a relaxed walk (`m4-trusted-base-gaps.md` §1.1).
+/// Configuration for a relaxed walk (`m4-trusted-base-gaps.md` §1.1, §4.2).
 ///
-/// Production code constructs this via [`Relax::production`], whose site
-/// predicate is `false` for every node (no site kind switched on in WP-187).
-/// Tests drive the splice via [`Relax::with_predicate`].
+/// Production code constructs this via [`Relax::for_strings`] (WP-188 G-str
+/// with markable edits from an `OVLY` v2 overlay) or [`Relax::production`]
+/// (empty edits, admitting no sites). Tests drive the splice via
+/// [`Relax::with_predicate`].
 #[derive(Clone, Copy)]
 pub struct Relax<'a> {
     pub tables: RelaxTables<'a>,
+    /// Which image this walk is digesting (`Pre` reads `pre_lo..pre_hi`,
+    /// `Post` reads `post_lo..post_hi`).
+    pub side: RelaxSide,
+    /// Markable edits for G-str (`m4-trusted-base-gaps.md` §4.2); empty when
+    /// no namespace rule or no `OVLY` v2 markable span is present.
+    pub edits: &'a [MarkableEdit],
     predicate: Option<SitePredicate<'a>>,
 }
 
@@ -326,27 +354,48 @@ impl std::fmt::Debug for Relax<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Relax")
             .field("tables", &self.tables)
+            .field("side", &self.side)
+            .field("edits_len", &self.edits.len())
             .field("predicate", &self.predicate.is_some())
             .finish()
     }
 }
 
 impl<'a> Relax<'a> {
-    /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
-    /// production `slip verify` (`docs/wp/WP-187.md`).
-    ///
-    /// `false` in WP-187 so production verify jobs do not pay for `written` /
-    /// `pp_record` parsing, `RelaxTables` construction, or `digest_relaxed`
-    /// while no site kind is enabled (and cannot emit spurious
-    /// `digest.relax.no_tables` counters).
-    pub const fn any_site_enabled() -> bool {
+    /// Whether set sites (G-pat / G-dep) are switched on in production
+    /// `slip verify` (`false` until WP-189 / WP-190).
+    pub const fn set_sites_enabled() -> bool {
         false
     }
 
-    /// Production configuration: checks recording tables, but no site kind is
-    /// switched on (every candidate gets byte `0`).
+    /// Whether string sites (G-str) are switched on in production `slip verify`
+    /// (`true` in WP-188, active only for `OVLY` v2 overlays with markable
+    /// edits under a namespace rule).
+    pub const fn string_sites_enabled() -> bool {
+        true
+    }
+
+    /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
+    /// production `slip verify`.
+    pub const fn any_site_enabled() -> bool {
+        Self::set_sites_enabled() || Self::string_sites_enabled()
+    }
+
+    /// Production configuration with no markable edits: checks recording
+    /// tables, admits no string sites (and no set sites until WP-189).
     pub const fn production(tables: RelaxTables<'a>) -> Relax<'a> {
-        Relax { tables, predicate: None }
+        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: None }
+    }
+
+    /// Production configuration for G-str (`m4-trusted-base-gaps.md` §4.2,
+    /// WP-188): admits string sites whose edited tokens align with `edits` on
+    /// `side`.
+    pub const fn for_strings(
+        tables: RelaxTables<'a>,
+        side: RelaxSide,
+        edits: &'a [MarkableEdit],
+    ) -> Relax<'a> {
+        Relax { tables, side, edits, predicate: None }
     }
 
     /// Test-only configuration that drives the relaxed-pair splice via
@@ -357,7 +406,7 @@ impl<'a> Relax<'a> {
     /// incremented).
     #[doc(hidden)]
     pub fn with_predicate(tables: RelaxTables<'a>, predicate: SitePredicate<'a>) -> Relax<'a> {
-        Relax { tables, predicate: Some(predicate) }
+        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: Some(predicate) }
     }
 }
 
@@ -586,6 +635,7 @@ impl Walk<'_> {
         expr: ExprId,
         decayed: bool,
         strict_payload: &[u8],
+        encoded_refs: &[Vec<u8>],
     ) -> SiteDecision {
         let Some(state) = &mut self.relax else {
             return SiteDecision::NotSite;
@@ -608,25 +658,53 @@ impl Walk<'_> {
             }
             return SiteDecision::NotSite;
         }
-        let Some(pred) = state.config.predicate else {
-            // Production WP-187: site predicate is false for every node.
+        let pred = state.config.predicate;
+        let pp_record = state.config.tables.pp_record;
+        let side = state.config.side;
+        let edits = state.config.edits;
+        let decision = if let Some(pred) = pred {
+            let cand = Candidate {
+                kind,
+                expr,
+                decayed,
+                strict_payload,
+                encoded_refs,
+                ast: self.ast,
+                sm: self.sm,
+                pp_record,
+            };
+            pred(&cand)
+        } else if kind.is_string() && !edits.is_empty() {
+            let Some(pp) = pp_record else {
+                return SiteDecision::NotSite;
+            };
+            let elem_ty = self.string_elem_type_digest(expr);
+            crate::relax_str::eval_string_site(
+                self.ast,
+                self.sm,
+                pp,
+                self.subject_path,
+                expr,
+                decayed,
+                elem_ty,
+                side,
+                edits,
+            )
+        } else {
+            SiteDecision::NotSite
+        };
+        let Some(state) = &mut self.relax else {
             return SiteDecision::NotSite;
         };
-        let cand = Candidate {
-            kind,
-            expr,
-            decayed,
-            strict_payload,
-            ast: self.ast,
-            sm: self.sm,
-            pp_record: state.config.tables.pp_record,
-        };
-        let decision = pred(&cand);
         match decision {
             SiteDecision::NotSite => SiteDecision::NotSite,
-            SiteDecision::Set(mut data) if kind.is_set() => {
-                data.elems.sort();
-                data.elems.dedup();
+            SiteDecision::Set(data) if kind.is_set() => {
+                // WP-187 N-a: `elem_meta` must align 1-to-1 with the walk's
+                // `write_refs_sorted` encoding; otherwise fail closed.
+                if data.elem_meta.len() != encoded_refs.len() {
+                    state.sites_not_admitted += 1;
+                    return SiteDecision::NotAdmitted;
+                }
                 state.sites_sets += 1;
                 SiteDecision::Set(data)
             }
@@ -642,6 +720,21 @@ impl Walk<'_> {
         }
     }
 
+    /// Zips `encoded_refs` from `write_refs_sorted_encoded` with `elem_meta`
+    /// into sorted `SetElem` records (`WP-187` N-a).
+    fn build_set_elems(encoded_refs: &[Vec<u8>], elem_meta: &[SetElemMeta]) -> Vec<SetElem> {
+        debug_assert_eq!(encoded_refs.len(), elem_meta.len());
+        encoded_refs
+            .iter()
+            .zip(elem_meta)
+            .map(|(ref_bytes, meta)| SetElem {
+                ref_bytes: ref_bytes.clone(),
+                key: meta.key,
+                scoped: meta.scoped,
+            })
+            .collect()
+    }
+
     /// Records a set candidate (`UnresolvedLookupExpr.b` or `oper_lookups`)
     /// whose strict payload occupies `s.as_bytes()[start..end]`.
     pub(crate) fn relax_set_candidate(
@@ -651,15 +744,17 @@ impl Walk<'_> {
         expr: ExprId,
         start: usize,
         end: usize,
+        encoded_refs: &[Vec<u8>],
     ) {
         if !self.relax_in_unit_stream(s) {
             return;
         }
         let strict_payload = &s.as_bytes()[start..end];
-        let decision = self.eval_candidate(kind, expr, false, strict_payload);
+        let decision = self.eval_candidate(kind, expr, false, strict_payload, encoded_refs);
         match decision {
             SiteDecision::Set(data) => {
                 let payload = payload_digest(strict_payload);
+                let elems = Self::build_set_elems(encoded_refs, &data.elem_meta);
                 let Some(ur) = &mut self.unit.relax else { return };
                 ur.has_stream_site = true;
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Set });
@@ -669,7 +764,7 @@ impl Walk<'_> {
                     keep: data.keep,
                     rows: data.rows,
                     hider: data.hider,
-                    elems: data.elems,
+                    elems,
                     marks: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);
@@ -697,7 +792,7 @@ impl Walk<'_> {
         let strict_payload = &s.as_bytes()[start..end];
         let can_decay = decayed && self.by_value == 0;
         let decision =
-            self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload);
+            self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload, &[]);
         match decision {
             SiteDecision::String(data) => {
                 let payload = payload_digest(strict_payload);
@@ -739,14 +834,16 @@ impl Walk<'_> {
         kind: CandidateKind,
         expr: ExprId,
         strict_payload: &[u8],
+        encoded_refs: &[Vec<u8>],
     ) -> bool {
         if self.unit.relax.as_ref().is_none_or(|ur| ur.stream_id() != s.id()) {
             return false;
         }
-        let decision = self.eval_candidate(kind, expr, false, strict_payload);
+        let decision = self.eval_candidate(kind, expr, false, strict_payload, encoded_refs);
         match decision {
             SiteDecision::Set(data) => {
                 let payload = payload_digest(strict_payload);
+                let elems = Self::build_set_elems(encoded_refs, &data.elem_meta);
                 let Some(ur) = &mut self.unit.relax else { return false };
                 ur.sites.push(RelaxedSite {
                     kind: SiteKind::Set,
@@ -754,7 +851,7 @@ impl Walk<'_> {
                     keep: data.keep,
                     rows: data.rows,
                     hider: data.hider,
-                    elems: data.elems,
+                    elems,
                     marks: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);

@@ -17,7 +17,7 @@ use slip_model::editset::{
 use slip_model::formats::{content_id, dump, undump};
 use slip_model::hash::content_digest;
 use slip_model::json;
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
+use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
 use slip_model::result::TransformResult;
 use slip_model::transform_run::TransformRun;
 use slip_model::{Counter, Digest, FileRef, Shard};
@@ -325,6 +325,7 @@ fn gen_set(r: &mut Lcg) -> EditSet {
 
 fn gen_overlay(r: &mut Lcg) -> Overlay {
     let n = r.below(4);
+    let with_spans = r.below(2) == 0;
     let files: Vec<OverlayFile> = (0..n)
         .map(|i| {
             let pre = Content { size: 8 + r.below(8), content: d(u8::try_from(i).unwrap()) };
@@ -333,7 +334,37 @@ fn gen_overlay(r: &mut Lcg) -> Overlay {
             } else {
                 Content { size: 4 + r.below(12), content: d(0x40) }
             };
-            OverlayFile { path: format!("/o/{i}").into_bytes(), pre, post }
+            let spans = if with_spans {
+                let k = r.below(3);
+                let mut pre_cur = 0u64;
+                let mut post_cur = 0u64;
+                let mut out = Vec::new();
+                for _ in 0..k {
+                    if r.below(6) == 0 {
+                        // Occasionally break invariants to exercise validation & error parity.
+                        out.push(OverlaySpan {
+                            pre_lo: r.below(18),
+                            pre_hi: r.below(18),
+                            post_lo: r.below(18),
+                            post_hi: r.below(18),
+                        });
+                    } else if pre_cur < pre.size && post_cur < post.size {
+                        let pre_lo = pre_cur + r.below(pre.size - pre_cur);
+                        let pre_hi = pre_lo + r.below(pre.size - pre_lo + 1);
+                        let post_lo = post_cur + r.below(post.size - post_cur);
+                        let post_hi = post_lo + r.below(post.size - post_lo + 1);
+                        if pre_lo < pre_hi || post_lo < post_hi {
+                            out.push(OverlaySpan { pre_lo, pre_hi, post_lo, post_hi });
+                            pre_cur = pre_hi;
+                            post_cur = post_hi;
+                        }
+                    }
+                }
+                out
+            } else {
+                Vec::new()
+            };
+            OverlayFile { path: format!("/o/{i}").into_bytes(), pre, post, spans }
         })
         .collect();
     let mut spellings: Vec<Obligation> = (0..r.below(6))

@@ -84,6 +84,9 @@ pub struct EntityInfo {
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
     pub ever_owned: bool,
+    /// True if any observer/file saw this entity as its own namespace-scope unit
+    /// (`OwnershipEntry::is_unit`; WP-175 fix round 7, SF-G2).
+    pub ever_unit: bool,
 }
 
 /// Read-only view of fold state passed to each [`FoldRule`] during the
@@ -227,8 +230,9 @@ pub enum FoldError {
     MoverUnknown { key: Digest, name: Option<String> },
     /// A file read from [`FileSource`] failed or was absent for a mixed block.
     FileRead { file: Vec<u8>, detail: String },
-    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, or any S7
-    /// link: the fold cannot tell them apart) has one end staying and the other moving
+    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, a block-scope
+    /// declaration's tie of `spec/migrate.md` §2.2 (WP-175 FR8), or any S7 link: the fold
+    /// cannot tell them apart) has one end staying and the other moving
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
@@ -295,7 +299,7 @@ impl fmt::Display for FoldError {
             }
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
-                "fold: friend_first_declaration: tie {dependent} -> {primary} has one end staying and one moving"
+                "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
             ),
         }
     }
@@ -617,6 +621,7 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
+                                cur.ever_unit |= ent.is_unit;
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
@@ -631,6 +636,7 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_unit: ent.is_unit,
                             });
                     }
                     // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
@@ -643,6 +649,7 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
+                                cur.ever_unit |= ent.is_unit;
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
@@ -657,6 +664,7 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_unit: ent.is_unit,
                             });
                     }
                 }
@@ -959,17 +967,12 @@ fn fold_from_summary(
     }
     // MF-F1 (FR6), the mirror of WA3: an owned mover that no `MembersFact` records as a
     // unit (in an opening or in `outside`) would be requalified at its uses with nothing
-    // moving its text (a root opening written by included headers). Fail closed.
-    // Specialisations and deduction guides are not checked here: one may be a class
-    // member whose unit is its class (`template<> void S<int>::f<int>()`), which the
-    // facts do not tell apart; the extract fails closed for those (`spec/migrate.md` §4.3).
-    let checked = |info: &EntityInfo| {
-        info.ever_owned
-            && !matches!(
-                info.kind,
-                KeyKind::Specialisation | KeyKind::PartialSpecialisation | KeyKind::DeductionGuide
-            )
-    };
+    // moving its text (a root opening written by included headers). Fail closed. SF-G2
+    // (FR7): every kind is checked; an entry the ownership fact marks as no unit of its own
+    // (a member specialisation `template <> void S<int>::f<int>()`, whose unit is its
+    // class) is not. The extract's completeness check is the first line (`spec/migrate.md`
+    // §2.2, kind 3); this is the second.
+    let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
     for (key, info) in &entities {
         if checked(info) && !stay_set.contains_key(key) && !all_member_units.contains(key) {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
@@ -1507,6 +1510,26 @@ fn resolve_policy(
 
     let mut index_one = |key: Digest, info: &EntityInfo| {
         let norm = normalise_signature(&info.name);
+        // SF-H3 (WP-175 FR8): an entity first declared at block scope (`extern int x;`,
+        // `int h();` in a function body) displays unqualified, as clang's qualified name
+        // does (`slip_digest::display_name`, which digests depend on, is unchanged), and the
+        // merged name is the least observed: index it under its enclosing-namespace-
+        // qualified name as well, so `stay legacy::x` names it. A bare `stay x` still
+        // names nothing.
+        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
+        if !base.contains("::") && !info.namespace_path.is_empty() {
+            let mut qualified = String::new();
+            for seg in &info.namespace_path {
+                qualified.push_str(&String::from_utf8_lossy(seg));
+                qualified.push_str("::");
+            }
+            qualified.push_str(&norm);
+            let qualified = normalise_signature(&qualified);
+            if let Some(paren) = qualified.find('(') {
+                by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
+            }
+            by_full.entry(qualified).or_default().push(key);
+        }
         if let Some(paren) = norm.find('(') {
             by_base.entry(norm[..paren].to_owned()).or_default().push(key);
         }

@@ -1607,6 +1607,27 @@ regardless of worker blob caching:
 - `map.owned.unkeyed`: owned namespace-parented non-namespace entities
   whose key could not be formed.
 
+**Incomplete owned lists (fail closed, WP-172 Stage 2).** Any cause pushed
+while forming an observer's owned lists (after `Output` is constructed, e.g.
+missing inclusions or skipped-group taints, ownership cycles, aborts, or
+unkeyed candidates/openings) is captured on `Output::owned_causes` (never
+dropped on `Walk::taints`) while keeping every other field of `Output`
+structurally inert. When `owned_unkeyed > 0` or `owned_causes` is non-empty,
+the map task publishes **no** partial `OwnedList` blob (`OwnedLists.lists`
+is empty, `map.owned.{lists,spaces,wide,local,bytes}` are `0`), emits
+`map.owned.incomplete = 1` alongside `map.owned.unkeyed`, and records each
+cause under `map.owned.cause.<cause>[.<word>]` (using `cause_word` for text
+causes). Section 43 and `OwnedList` format 1 are unchanged. Enumeration
+(`slip declare` with `enumerate`) fails closed on any `ok` map shard whose
+counters carry `map.owned.incomplete > 0`, `map.owned.unkeyed > 0`, or any
+`map.owned.cause.* > 0`.
+
+**Staleness record (`ExistingRecord`, WP-172 Stage 2).** Published by
+`slip declare` under `<store>/existing/<declared id>` when `enumerate` is
+present (`spec/exec.md` §2, §8.7): raw wire-encoded record (`format: uv` =
+1, `map_run: digest`, `files: digest`, `whole: uv`, `keys: uv`, `local: uv`,
+`lists: uv`, `observers: uv`, `skipped: uv`).
+
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
@@ -1692,7 +1713,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
-  (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
   1 to 5; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
