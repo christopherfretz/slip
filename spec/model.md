@@ -713,6 +713,12 @@ tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
 (`class`, `file`, `written_key`, `written_digest`, `alt_key`,
 `alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 3 (WP-155;
 `digest.md` §11).
+A unit's key is `digest.md` §3's, with the kinds and name forms of
+`digest-kinds.md` §3.1 and §3.2: a reader decodes a key kind or name
+form by its number and refuses one the table does not list, a
+`reserved` row included (`KeyKind` 34, `Name` 16). WP-156 added
+`KeyKind` 35 and `Name` 17 (`operands`, the operand unit) under the
+same `scheme`, as ruled in its fix round 1 (`digest.md` §11).
 
 **Invariants.** The section's payload starts at offset `P` (the `scheme`
 field).
@@ -727,7 +733,7 @@ field).
 | 5b | `indeterminate` ≤ `count` | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6a | `units` strictly ascending by `(key, digest)` | the later unit's first byte | `sections.digests.groups[i].units[j]` |
 | 6b | the length of `units` is `count` | the list's count (the byte after the `opt` tag) | `sections.digests.groups[i].units` |
-| 6c | every `flags` has no bit but bits 0 (indeterminate) and 1 (emitted unreferenced, WP-155): 0 to 3 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
+| 6c | every `flags` has no bit but bits 0 (indeterminate), 1 (emitted unreferenced, WP-155) and 2 (operand unit, WP-156): 0 to 7 | the `flags` field | `sections.digests.groups[i].units[j].flags` |
 | 6d | `indeterminate` is the number of `units` with flag bit 0 set | the `indeterminate` field | `sections.digests.groups[i].indeterminate` |
 | 6e | `digest` = `group_digest(units)` | the group's `digest` field | `sections.digests.groups[i].digest` |
 | 7 | `tu` = `tu_digest(groups)` | the `tu` field (`P` + 1 while `scheme` < 128, one byte) | `sections.digests.tu` |
@@ -1108,7 +1114,9 @@ none; detail: `none`; names: not asked for.
 walk's count of indeterminate keys by cause, `digest.indeterminate.<cause>`
 (`error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`,
 `visibility_by_use`, and while the walk has areas not yet written `pending` and
-`digest.indeterminate.pending.<area>`), each present only when not 0; and
+`digest.indeterminate.pending.<area>`), each present only when not 0;
+the operand units' `digest.operands.<name>` (WP-156, `digest.md` §12),
+each present only when not 0; and
 for the causes that carry a text (`unsupported`, `unaccounted`):
 
 ```

@@ -6,6 +6,7 @@ use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, SCHEME, Unit, alt_group_units,
     group_digest, tu_alt_digest, tu_digest,
 };
+use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
@@ -116,6 +117,7 @@ fn none() -> Comparison {
         only_pre: 0,
         only_post: 0,
         used: vec![],
+        operands_one_sided: 0,
         notes: vec![],
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
@@ -505,6 +507,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             only_pre: 1,
             only_post: 1,
             used: vec![],
+            operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
@@ -534,6 +537,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             only_pre: 1,
             only_post: 1,
             used: vec![],
+            operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
@@ -544,6 +548,63 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
     assert_eq!(plain(&pre, &[]), only(vec![f(DerivedOnlyPre, 1, "/a.h", None, None)]));
     // Mirrored.
     assert_eq!(plain(&[], &pre), only(vec![f(DerivedOnlyPost, 1, "/a.h", None, None)]));
+}
+
+// §4 step 3 (WP-156 fix round 5): an operand unit (flag bit 2) on one
+// side only is a finding `derived_changed`, counted in
+// `operands_one_sided`, unless its parent (the unit whose key it is
+// `Key::operands_of`) is on that side only too: then it goes with its
+// parent and is counted as any one-sided derived key. A parent in no
+// group given is in groups outside `G`, which both images have alike.
+#[test]
+fn s4_3_operand_unit_on_one_side_only() {
+    let op = Key::operands_of(key(1)).id();
+    let uo = |d: u8| Unit { key: op, digest: dg(d), flags: Unit::OPERAND };
+    let found = |file: &str, pre: Option<u8>, post: Option<u8>| Comparison {
+        findings: vec![Finding {
+            kind: DerivedChanged,
+            key: Some(op),
+            file: file.as_bytes().to_vec(),
+            pre: pre.map(dg),
+            post: post.map(dg),
+            name: String::new(),
+            location: None,
+        }],
+        operands_one_sided: 1,
+        ..none()
+    };
+    // The parent in both images, given.
+    let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[uo(9)])];
+    let post = [decl("/a.h", &[u(1, 1)])];
+    assert_eq!(plain(&pre, &post), found("/a.h", Some(9), None));
+    assert_eq!(plain(&post, &pre), found("/a.h", None, Some(9)));
+    // The parent in both images with different digests.
+    let post = [decl("/a.h", &[u(1, 2)])];
+    let mut c = plain(&pre, &post);
+    assert_eq!(c.operands_one_sided, 1);
+    assert_eq!(c.findings.remove(1), found("/a.h", Some(9), None).findings[0]);
+    // The parent in no group given: outside `G`, in both images.
+    let pre = [deriv("/a.h", &[uo(9)])];
+    assert_eq!(plain(&pre, &[]), found("/a.h", Some(9), None));
+    assert_eq!(plain(&[], &pre), found("/a.h", None, Some(9)));
+    // The parent on the other side only: no image has both.
+    let post = [deriv("/b.h", &[u(1, 1)])];
+    let c = plain(&pre, &post);
+    assert_eq!(c.findings, found("/a.h", Some(9), None).findings);
+    assert_eq!((c.only_pre, c.only_post, c.operands_one_sided), (0, 1, 1));
+    // The parent removed with it (here a derived parent, counted too).
+    let pre = [deriv("/a.h", &[u(1, 1), uo(9)])];
+    assert_eq!(plain(&pre, &[]), Comparison { only_pre: 2, ..none() });
+    assert_eq!(plain(&[], &pre), Comparison { only_post: 2, ..none() });
+    // A declared parent removed with it: the parent's finding only.
+    let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[uo(9)])];
+    let c = plain(&pre, &[]);
+    assert_eq!(c.findings, vec![f(Removed, 1, "/a.h", Some(1), None)]);
+    assert_eq!((c.only_pre, c.operands_one_sided), (1, 0));
+    // The same unit without the flag: any one-sided derived key.
+    let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[Unit { flags: 0, ..uo(9) }])];
+    let post = [decl("/a.h", &[u(1, 1)])];
+    assert_eq!(plain(&pre, &post), Comparison { only_pre: 1, ..none() });
 }
 
 // §4 step 3 (WP-155): the mark is read on a unit only that image has. A
@@ -641,6 +702,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         only_pre,
         only_post,
         used,
+        operands_one_sided: 0,
         notes: vec![],
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
@@ -1356,7 +1418,7 @@ fn s4_2_malformed_groups_are_rejected() {
         |file, post| CompareError::UnitsNotAscending { class: Declared, file, post },
     );
     // WP-155: bit 1 is the mark; bit 2 has no meaning.
-    let flags = vec![u(1, 1), Unit { flags: 4, ..u(2, 2) }];
+    let flags = vec![u(1, 1), Unit { flags: 8, ..u(2, 2) }];
     check(
         Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
         |file, post| CompareError::BadFlags { class: Declared, file, post },

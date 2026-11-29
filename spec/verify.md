@@ -1289,6 +1289,92 @@ the difference the unit is on both sides and differs
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 
+An operand unit (`digest.md` §2.4, WP-156) exists without a demand
+too: it is derived because an operand is written in its parent's
+holders, whatever the parent's class, and its key is a function of its
+parent's key alone (`Key::operands_of`; no rule maps it). Its unit has
+bit 2 of its flags set (`digest.md` §11), which this step reads.
+
+- **One side only, with a parent both images have** (in either image's
+  units, declared or derived, of the keys this comparison is given): a
+  finding, `derived_changed` of the operand unit, counted by
+  `verify.derived.operands_one_sided` (WP-156 fix round 5, the
+  coordinator's ruling on WA-A, option 2). It is never read as "the
+  operand was removed".
+- **One side only, with its parent on the same side only**: it goes
+  with its parent. What step 2 or this step says of the parent is the
+  finding, and the operand unit adds none.
+- **Both sides**: compared as any derived unit; where a name in an
+  operand binds another entity, the operand unit differs.
+
+Why one side only with a parent on both sides is always a difference
+that matters, never a removal to excuse: every binding of a name in an
+operand to an entity that is not built in is written (site 9 for a name
+no stream walked, `digest.md` §2.4; a specialisation's own row that
+names nothing, `builtin` or `unresolved`, is written as an entry of its
+own). So a change of what a name binds always leaves an entry on at
+least one side: an operand unit on one side only, or a difference
+inside an operand unit both sides have. The four directions are each a
+case of that: a built-in operator against a function (the function's
+side writes the entity, the built-in side writes `builtin` or nothing),
+a function against a built-in, an unresolved name against a resolved
+one, and a resolved name against an unresolved one
+(pitfalls N54, subjects 1 to 3 and 4 and 5, and N55, subjects 2
+and 1: `crates/slip_verify/tests/pitfalls/n54-built-in-operator-against-a-function`,
+`n55-unresolved-name-against-a-resolved-one`). A parent that is not among the keys
+given (§4.1's restriction to the groups whose sums differ) is in both
+images with equal units, so its one-sided operand unit is a finding as
+well.
+
+**Named limit.** Three correct transforms are refused by this rule, as a
+finding, rather than verified:
+
+- replacing an operand with its value (`decltype(make(x))` replaced by
+  `int`, `void_t<int>` by `void`), which leaves the operand unit on the
+  pre-image's side only;
+- removing a redeclaration that wrote an operand, while the parent stays;
+- removing a failed attempt (WP-156 fix round 6, the coordinator's
+  ruling 2): a substitution that fails on one side only (an unqualified
+  call whose argument-dependent lookup tries a candidate template, made
+  qualified) leaves that side a specialisation's row, a built-in
+  operator in a closure the attempt instantiated, that the other side
+  never makes. The operand unit of the candidate's namespace is then on
+  one side only (`crates/slip_digest/tests/differ/_/subst-failed-closure-default-arg`).
+
+A transform that needs one of them declares it through a later package,
+which says what is compared instead
+(pitfall N56, `crates/slip_verify/tests/pitfalls/n56-operand-replaced-or-redeclaration-removed`,
+pins the first two refusals and the `differ` pair the third, so a change
+to them is made on purpose).
+
+**Named limit (WP-156 fix round 7, the sixth review's WA-2 and its
+should-fix 3; closed in part by WP-207).** The other way round, a wrong
+transform is verified: a member of a class specialisation both images
+have whose signature is changed by the transform (`g(typename T::X *)`
+in `VS<n::S>`, once `T::X` finds `Base::X`) has a different key on each
+side, so each side's member is a derived unit on that side only, its
+operand unit goes with it (above), and the pair is counted in
+`verify.derived.only_pre` and `only_post`, no finding. An instantiated
+class's `<definition>` lists no derived members (`digest-kinds.md`), so
+no unit both images have differs.
+
+- **Virtual** (WA-2): the member overrides a virtual function on one
+  side only (`VS<n::S>::g(Base::X *)` overrides `I::g(Base::X *)`), so a
+  call through the base dispatches to another function and the program
+  changes (`call(vs)` is 1, then 2), without the member's name at the
+  call. WP-207 writes into the instantiated class's `<definition>` each
+  virtual member and what it overrides, which closes it; its pair is
+  `crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`
+  (pending until WP-207).
+- **Not virtual** (should-fix 3): a member nothing names whose
+  signature changes on one side only (a conversion function's type, a
+  member function's parameter type, `conv-value`, `conversion-op`,
+  `member-fn-unused-sig` in the review). Only dispatch reaches a
+  member without a reference to it: a use, named or implicit (a
+  conversion), refers to its key, so the using unit, which both sides
+  have, differs. It stays a limit after WP-207, harmless while nothing
+  uses the member.
+
 ### 4.1 Through groups
 
 Unit lists are not normally in a shard. The comparison is carried out on
@@ -1413,7 +1499,7 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit but bits 0 and 1 (`BadFlags`: an
+   - every unit's `flags` has no bit but bits 0, 1 and 2 (`BadFlags`: an
      unknown flag bit would otherwise be ignored by §4, which compares
      digests and reads only those two; bit 1 since WP-155);
    - `count` is the number of units (`CountMismatch`);
@@ -2351,6 +2437,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a template parameter object | its scope and `<template_param_object>` |
 | a `default_argument` unit (digest-kinds §11.4) | its function's or field's name and `::<default_argument n>`, `n` the parameter's index: `X<int>::f(int)::<default_argument 0>` |
 | a resolved unit (digest-kinds §11.1) | its owner's name and `::<` the property `>`, with its discriminator after a space: `S::<key_function>`, `f(int)::<default_immediates 0>`, `X<int>::f(int)::<default_argument 0>::<default_immediates>` |
+| an operand unit (`digest.md` §2.4) | its parent's name, as its parent's unit is named, and `::<operands>`: `v::<operands>`, `S<N::A>::<definition>::<operands>`, `M::<friend It<type-parameter-0-0, 0>>::<operands>` |
 | the order unit | `<order>` |
 
 The plain name of an entity a unit refers to (a shadow's target, what a
@@ -2393,7 +2480,8 @@ Trace := key: KeyId, digest: digest
 Mark  := offset: uv                   the stream's length when the walk began to write the node
          node:   str                  the node's kind: the variant's name in Kiln's `ExprKind` or
                                       `StmtKind`; for a unit's first mark, the name of its key kind;
-                                      `declarations` for a declarations mark (below)
+                                      `declarations` for a declarations mark (below); `written name`
+                                      for a site-9 entry's mark (below)
          file:   bytes, line: uv, column: uv      subject path, line and column of the node's location in
                                                   the physical file (a `#line` directive does not
                                                   move it); empty, 0, 0 if it has none
@@ -2429,6 +2517,25 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
 - A content-keyed unit and the order unit have the first mark only.
+- An operand unit (`digest.md` §2.4) is traced as its parent's stream
+  is, with the parent's numbering: its first mark at its parent's
+  place, then a mark at each operand's expression where the operand
+  begins, so the site of a `derived_changed` of an operand unit is the
+  operand that differs, in each image, with `what` naming the entity
+  each side's operand refers to (`DeclRefExpr … refers to lib::make(lib::X)`
+  and `… refers to make<lib::X>(lib::X)`). That is the report's detail
+  of an operand unit: which operand is gone or binds another entity.
+- A site-9 entry of an operand unit (`digest.md` §2.4, a written name
+  no stream walked; WP-156 fix round 3) has a mark of its own where the
+  entry begins, node `written name`, at the name's location as written
+  (the start of its entry in Kiln's written-reference table, `name_lo`;
+  in a macro expansion, the outermost expansion's). The site of a
+  `derived_changed` whose first difference is in such an entry is that
+  name in each image, and `what` names the entity each side's entry
+  refers to when it is a unit (`refers to lib::X`). A mark is one
+  location: the name's end is not given. `<order>`'s operand unit has
+  these marks as well (its first mark has no place; the order unit
+  itself still has the first mark only).
 - The location of a node inside a macro expansion is that of the outermost
   expansion (as for a group's file, `digest.md` §11).
 - Tracing changes no byte of any stream: with and without it, `digests` are
@@ -4233,7 +4340,7 @@ is pending, until Kiln records a range for it
   WP-143 adds alternates (§4 step 1a, §4.1 `tu_alt` and alternate group
   sums) and F3 empty owned openings, so `directive-redirected`,
   `alias-redirected`, the central split directive (`c1`, `c4`, `c5`,
-  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N48
+  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N57
   verify without declaration. What
   still fails closed: an alias that named both parts (`a4`, `a5`; needs
   `changed L` today; a narrower `narrowed <alias>` form is proposed for
@@ -4268,8 +4375,8 @@ is pending, until Kiln records a range for it
   --write` to refuse. `wp146_ownership_differs_between_observers_is_not_verified`
   in `crates/slip_cli/tests/verify_job.rs`, all `*_stage3` tests in
   `crates/slip_cli/tests/ownership_observers.rs`,
-  `crates/slip_cli/tests/ownership_fold.rs`, and pitfall rows `N49` and
-  `N50` pin it.
+  `crates/slip_cli/tests/ownership_fold.rs`, and pitfall rows `N58` and
+  `N59` pin it.
 - **A dependency's header no observer includes** (§2.1, the first of
   the three holes; §8; WP-146 ruling 6). Where owned code defines an
   entity that a dependency's header also declares, and no observer of

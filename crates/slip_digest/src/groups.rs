@@ -6,6 +6,7 @@ use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, GroupSum, SCHEME, Unit,
     alt_group_units, group_digest, tu_alt_digest, tu_digest,
 };
+use slip_model::keys::KeyKind;
 use slip_model::{Counter, Digest};
 
 use crate::units::Written;
@@ -35,6 +36,9 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
         let flags = if u.cause.is_some() { Unit::INDETERMINATE } else { 0 };
         // The mark (`emitted.rs`, WP-155): part of no digest.
         let flags = if u.emitted { flags | Unit::EMITTED } else { flags };
+        // An operand unit (§2.4, WP-156 fix round 5): `verify.md` §4
+        // step 3 reads one on one side only against its parent.
+        let flags = if u.kind == KeyKind::Operands { flags | Unit::OPERAND } else { flags };
         by_group.entry((u.class, u.file.clone())).or_default().push(Entry {
             unit: Unit { key: u.key, digest: u.digest, flags },
             alternates: u.alternates.clone(),
