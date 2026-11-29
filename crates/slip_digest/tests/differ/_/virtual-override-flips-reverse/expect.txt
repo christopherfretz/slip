@@ -1,0 +1,2 @@
+# WP-207: reverse WA-2; `VS<n::S>::g` overrides `I::g` on side A only.
+derived-changed VS<n::S>::<definition>
