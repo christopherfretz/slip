@@ -415,7 +415,14 @@ is a **dependency entity** if
   limit (iv)). A taken group that reads an owned macro and makes no
   directive influences nothing (`skipped-v08`). When the walk cannot place
   a directive in order (an instance it cannot reach), every skipped group
-  of the case is a hit. Once Kiln records inclusion directives inside
+  of the case is a hit. Both causes depend on the table: a translation
+  unit none of whose keys a rule matches has the causes of the walk
+  under the empty table (`spec/digest.md` §3.4), so the walk holds them
+  pending and applies them only where some rule matched a key of the
+  translation unit, an unmapped dependency key included
+  (`spec/landed/verify/WP-180.md` §9, "Deferral";
+  `skipped-v17`, `ownership_observers.rs::wp180_fr3_shared_header_refuses_only_the_matching_tu`).
+  Once Kiln records inclusion directives inside
   skipped groups, a later package narrows both checks to groups that
   contain one; Kiln WP-3728's narrowing, at a later pin move, also
   removes the interim over-refusals named in §9.2 (`skipped-t01`,
