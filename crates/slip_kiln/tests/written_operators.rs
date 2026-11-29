@@ -4959,7 +4959,7 @@ void udg() { dg(lib::A{}); }
 "#;
 
 /// WP-191 fix round 3 MF-2 (Kiln K5): an `explicit(bool)` whose operator
-/// depends on the function template's own parameters has no Kiln SpecRef
+/// depends on the function template's own parameters has no Kiln `SpecRef`
 /// row, so each specialization of a constructor template, a deduction
 /// guide or a conversion function template whose pattern's `explicit`
 /// holds a Phase 1 `Dependent` entry fails closed with
@@ -5012,7 +5012,7 @@ fn wp191_fr3_mf2_explicit_specs_fail_closed() {
     }
 }
 
-const MF2_SRC: &str = r#"// WP-191 FR3 MF-2 variants: the operator in an explicit(bool) is resolved by
+const MF2_SRC: &str = r"// WP-191 FR3 MF-2 variants: the operator in an explicit(bool) is resolved by
 // ADL at each specialization and decides convertibility. ADD adds a better
 // match in a's namespace and flips the answer.
 namespace a { struct X {}; }
@@ -5063,7 +5063,7 @@ namespace lib { struct A { int v; }; bool operator==(A, A) { return true; } A op
 template <class T> struct KR { explicit(sizeof(T{} == T{}) == 1) KR(int) {} template <class U> explicit(sizeof(U{} + U{}) > 0) KR(U, U) {} };
 KR<lib::A> kr1{1};
 KR<int> kr2{lib::A{}, lib::A{}};
-"#;
+";
 
 /// WP-191 fix round 2 N-2: every `Dependent` entry's `op_range` is its
 /// operator token: a call rebuilt in an instantiated generic lambda (whose
