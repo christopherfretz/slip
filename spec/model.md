@@ -342,7 +342,8 @@ whole file. The order of checks is:
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
    (§8.2), then those of `verdict` (§8.3), then those of `binding`,
    `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
-   `negatives`, `found`, `edits`, `ownership`, `token_use` and `watched_rows` (§8). Within `digests` and
+   `negatives`, `found`, `edits`, `ownership`, `token_use`, `watched_rows`
+   and `insertions` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -589,6 +590,7 @@ the same bytes.
 | 35 | ownership | no | `list<digest>` (§8.9): the content ids of the observer's ownership list blobs, strictly ascending (WP-150); phase `verify`, status `ok` |
 | 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
 | 37 | watched_rows | no | `WatchedRows` (§8.10): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
+| 38 | insertions | no | `Insertions` (`edits.md` §4.2): insertion claims and atomic groups that include an insertion (WP-174); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
 | 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 
@@ -620,15 +622,15 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 30 and 38–41 are
+reader knows: a file with one is `UnknownSection`. Ids 30 and 39–41 are
 not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
-36 and 37 for `token_use` and `watched_rows`; WP-187 took section 42 for
-`relaxed`; WP-172 took section 43 for `owned_lists`, leaving 38–41 unassigned
-for concurrent branches).
+36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
+`insertions`; WP-187 took section 42 for `relaxed`; WP-172 took section 43
+for `owned_lists`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
-42 by WP-187, and 43 by WP-172, without a change of the
+38 by WP-174, 42 by WP-187, and 43 by WP-172, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -656,8 +658,10 @@ before the status. Their own invariants are `edits.md` §4.7,
 §8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
-`relaxed` (42, §8.11), and `owned_lists` (43, §8.12),
-each section's phase and status first.
+`insertions` (38, `edits.md` §4.7), `relaxed` (42, §8.11), and
+`owned_lists` (43, §8.12), each section's phase and status first. An
+`insertions` section without `edits`, or empty, is `Malformed` at the first
+byte of its payload, JSON path `sections.insertions`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
@@ -1502,8 +1506,8 @@ JSON: member `"relaxed"` holding an array of objects with members `"class"`,
 
 Section **43, `owned_lists`** (work package WP-172; WP-150 took section 35
 for `ownership`, WP-154 took sections 36 and 37 for `token_use` and
-`watched_rows`, WP-187 took section 42 for `relaxed`, and ids 38–41 are left
-unassigned for concurrent branches):
+`watched_rows`, WP-174 took section 38 for `insertions`, WP-187 took
+section 42 for `relaxed`, and ids 39–41 are unassigned):
 the owned namespace tree and namespace-parented owned candidates of one
 observer's pre-image, formed under the empty rule table and the run's
 files (`Ownership` blob), phase `map`, status `ok`.

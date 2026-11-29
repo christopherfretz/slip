@@ -421,6 +421,7 @@ pub fn set(f: SetFacts) -> EditSet {
         counters: vec![],
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     };
     let refusal = |cause, file, subject| Refusal {
         cause,

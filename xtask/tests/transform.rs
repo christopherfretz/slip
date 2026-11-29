@@ -212,6 +212,7 @@ fn empty_set() -> EditSet {
         counters: Vec::new(),
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 
