@@ -144,6 +144,7 @@ fn make_shard(
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())
@@ -781,3 +782,4 @@ fn insert_sites_counted_in_reduce_counters() {
     assert_eq!(cnt("reduce.sites.unresolved"), Some(1));
     assert_eq!(cnt("reduce.sites.rejected"), Some(1));
 }
+

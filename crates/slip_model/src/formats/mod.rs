@@ -49,6 +49,7 @@ mod overlay;
 mod ownership;
 mod plan;
 mod rebuilt_use;
+mod relaxed;
 mod result;
 mod run;
 mod shard;

@@ -214,6 +214,7 @@ fn map_shard(
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     };
     shard.validate().unwrap();
     shard

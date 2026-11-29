@@ -519,6 +519,7 @@ impl World {
                             ownership: None,
                             token_use: None,
                             watched_rows: None,
+                            relaxed: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -681,6 +682,7 @@ impl World {
                 ownership: None,
                 token_use: None,
                 watched_rows: None,
+                relaxed: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -1789,6 +1791,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            relaxed: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2089,6 +2092,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     }
 }
 
