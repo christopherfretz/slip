@@ -3981,7 +3981,8 @@ const KL_POLS: [(&str, &str); 2] = [("none", ""), ("stay_k", "stay legacy::K\n")
 /// FR9's audit cases, each under `none` and `stay legacy::K`: the keyless template
 /// directly in the opening (3a), in an `#include`d file (W1), beside a keyed unit in the
 /// included file, in a linkage block beside a keyed unit (SF-G1), and in a nested
-/// namespace. Before FR10, 7 of the 10 post images did not compile.
+/// namespace (written in the file, or in an `#include`d file). Before FR10, 7 of FR9's 10
+/// post images did not compile.
 #[test]
 fn render_fr10_keyless_unit_paths() {
     let m = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
@@ -4036,6 +4037,18 @@ fn render_fr10_keyless_unit_paths() {
         );
         // `d.cpp`'s block holds `g`, pinned with `x.h`'s root: it stays too.
         assert!(r.stays("legacy::g") && all_stay(&r, "d.cpp"), "{}", r.summary());
+        // A nested namespace written in an `#include`d file (W1: its units at the
+        // directive's range).
+        let in3 = format!("namespace in {{\n{RF}}}\n");
+        kl_case(
+            &format!("fr10_kl_include_nested_{pn}"),
+            &[("x.h", x1), ("in.h", &in3), ("m.cpp", m4)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::in::rf",
+            !stay,
+        );
         kl_case(
             &format!("fr10_kl_nested_{pn}"),
             &[("x.h", &x4), ("m.cpp", m4)],
