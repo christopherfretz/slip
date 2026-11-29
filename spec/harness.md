@@ -91,7 +91,26 @@ cannot be started fails the step with
 
 Each step prints `==> <name>` when it starts and `<name>: ok (<seconds>s)`
 (seconds with one decimal, `fmt: ok (8.4s)`) or `<name>: FAILED` when it
-ends. The gate's exit status is 0 only if every step that ran passed, else
+ends. The `test` and `kiln` steps build with
+`cargo test --no-run --message-format=json-render-diagnostics`, cross-check
+discovered executables against `cargo metadata --no-deps --format-version 1`
+(skipping `test: true` targets whose `required-features` are not enabled and
+printing a note naming them), run the binaries concurrently, and run doc tests
+via `cargo test --doc`. Concurrency is bounded by
+`N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / est_rss_bytes).max(1)`
+with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
+- `SLIP_CI_JOBS`: positive integer upper bound on concurrent test binaries
+  (default `min(4, cores)`).
+- `SLIP_CI_EST_RSS_KB`: per-binary scheduling RSS estimate in KiB, separate
+  from the per-binary kill cap (`SLIP_TEST_RSS_CAP_KB`); defaults to `2097152`
+  (2 GiB). Setting `SLIP_CI_EST_RSS_KB=0` disables the cgroup memory bound.
+- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB used by a runner wrapper
+  (`0` means no memory bound from the cap; non-numeric values fail closed).
+- On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
+  are killed and reaped, all held jobserver tokens are returned, and active
+  scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
+  directories are swept at step start.
+The gate's exit status is 0 only if every step that ran passed, else
 1; the last line is `ci: ok` or `ci: FAILED (<steps>)`, the failed steps
 joined by `, ` in gate order.
 

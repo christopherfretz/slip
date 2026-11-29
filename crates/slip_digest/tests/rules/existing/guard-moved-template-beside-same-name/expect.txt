@@ -1,0 +1,2 @@
+# Guard G1b: legacy::S moves into acme beside an existing acme::v::S of the same name and friends: each friend follows its own template -> equal.
+use 1 via 1 direct 0
