@@ -85,10 +85,16 @@ pub(super) fn collect(
         if is_synthetic_or_invalid(ast, d) {
             continue;
         }
-        // Skip template patterns and declarations in dependent template contexts.
-        if node.has(DeclFlags::DEPENDENT_CTX)
-            || matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _)))
-        {
+        // Skip template patterns and declarations in dependent template contexts, except
+        // (WP-175 FR9 item 8) the pattern of a namespace-scope function or variable
+        // template: it is the template's declaration, so a template declared only (its
+        // definition and explicit instantiations in a library not rebuilt) is declared
+        // only whether or not an observer instantiates it (`09` §4 S2).
+        let pattern = matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _)));
+        if pattern && !is_namespace_template_pattern(ast, keys, d) {
+            continue;
+        }
+        if node.has(DeclFlags::DEPENDENT_CTX) && !pattern {
             continue;
         }
         let kind = node.kind();
@@ -467,6 +473,25 @@ fn is_func_defined_here(ast: &Ast, d: DeclId, e: DeclId) -> bool {
         || f.spec.is_deleted()
         || f.spec.defaulted() != Defaulted::No
         || f.spec.is_pure()
+}
+
+/// WP-175 FR9 item 8: `d` is the pattern of a namespace-scope function template or
+/// variable template (not a member's, not a hidden friend's), whose template is its own
+/// namespace-scope unit.
+fn is_namespace_template_pattern(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> bool {
+    if !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::Var) {
+        return false;
+    }
+    let t = keys.entity(d);
+    if !matches!(ast.decls.get(t).kind(), DeclKind::FunctionTemplate | DeclKind::VarTemplate) {
+        return false;
+    }
+    if ast.decls.get(d).misc().friend() != FriendKind::None
+        || hidden_friend_template_class(ast, t).is_some()
+    {
+        return false;
+    }
+    namespace_scope_unit(ast, keys, d) == t
 }
 
 /// True iff `d` is a hidden friend function declared only inside a class
