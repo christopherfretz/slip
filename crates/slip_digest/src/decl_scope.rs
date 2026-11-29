@@ -371,7 +371,7 @@ fn write_keys_sorted(w: &mut Walk<'_>, s: &mut Stream, ds: &[DeclId]) {
 /// (§11.9), defined only on use, every declaration counts but a
 /// definition that is not the first declaration: the use made it, and
 /// the row does not move with a use (`demand/_/lexical-ctx-*`).
-fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+pub(crate) fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let first = ast.first(d);
     let definition = crate::units::defining_decl(w, first);
