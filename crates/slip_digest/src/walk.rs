@@ -353,9 +353,6 @@ pub(crate) struct Walk<'a> {
     /// Subset of [`Walk::aborts`] caused by [`NODE_LIMIT`] in
     /// [`Walk::enter_node`]: excluded from depth-only abort memos (WP-208 FR1).
     pub node_aborts: u64,
-    /// Nesting depth of already-memoised key re-walks whose `rule_use` /
-    /// `record_parents` accounting was put aside (`keys::key_in`, WP-208 FR1).
-    pub in_rewalk: u32,
     /// How many facts a profile walk left out that its spelling holds
     /// (`expr_profile.rs`): a type digest whose stream raised it is
     /// marked (`TypeRef::spelling`).
@@ -596,7 +593,6 @@ impl<'a> Walk<'a> {
             aborts: 0,
             cycle_aborts: 0,
             node_aborts: 0,
-            in_rewalk: 0,
             left_out: 0,
             type_nesting: 0,
             abort_memo: HashMap::new(),

@@ -2794,8 +2794,7 @@ that would pass a bound is indeterminate with the cause
   including `view_cause` for keys) and is reused at entry depth `d` iff
   `d + h <= DEPTH_LIMIT`, updating `max_depth = max(max_depth, d + h)` so
   enclosing callers record the exact cold-walk height; otherwise the entry
-  misses and falls through to a cold walk without altering clean accounting
-  (`rule_use`, `record_parents`, `content_operands`, `content_emits`). Pure
+  misses and falls through to a cold walk, with every side channel on. Pure
   `DEPTH_LIMIT`-aborted results (no cycle hit, no `NODE_LIMIT` hit,
   `self_rooted` unchanged, and per-unit when referencing a unit-local entity)
   are memoised per walk (swapped with `ProbeMemos` in probe mode and not
@@ -2806,6 +2805,32 @@ that would pass a bound is indeterminate with the cause
   `entries × (DEPTH_LIMIT + 1) = entries × 201`. Under `NODE_LIMIT`,
   memo-warmth dependence is the same defect class and remains open as a
   documented limit (`docs/wp/WP-208.md`).
+- **What a memo hit leaves out (WP-208 fix round 2).** A hit, clean or
+  pure abort, stands for the computation it skips: its digest and cause,
+  and everything else that computation writes. Each such side channel is
+  of one of three kinds, and none needs a replay of its own:
+  - *Replayed on the hit:* the per-stream records the caller reads at once
+    (`left_out`, `op_refs` and the unit's local uses on a type hit, the
+    names digest of a constant), stored with the entry.
+  - *A join over the walk:* what the walk keeps across units (rule use;
+    the lists of ownership' parents and keys, `record_parents`; the
+    reached expressions; the matches of the table). Each is a set, or a
+    map whose value per entity does not depend on the computation, or
+    (rule use's traces) a map keyed by entity that keeps the value of the
+    computation of least rank: 0 for a computation that met no abort,
+    else 1 + the depth it was entered at, ties broken by the greater
+    value. A join gives the same result in any order of the writes and
+    absorbs a repeated one. Every computation that stores an entry wrote
+    to these with the same channels on as the walk that hits it (no
+    computation puts a channel aside but probe writing, whose memos are
+    its own), so what a hit skips is already in them: the cold walk's
+    result. Rule use is therefore that of the entity's key of least rank:
+    a key that stops at the depth limit in one deep reference and is
+    formed in a shallow one is counted, in every order.
+  - *Written once, by a computation that does not depend on depth:* the
+    operand unit, the emits and the templated mark of a content-keyed
+    entity are kept only from a computation that met no abort or was
+    entered at depth 0, the depth its unit is written at.
 
 ## 13. Completeness obligations
 

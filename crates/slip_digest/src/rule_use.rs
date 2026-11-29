@@ -19,10 +19,19 @@
 //! counted once however many declarations it has, however many times its
 //! key is asked for, and whether it is declared in the unit's files or
 //! only reached through a reference. A key computed again (one not
-//! memoised, below a depth limit or a cycle) replaces the trace it gave
-//! before, and a computation that forms no key, or stops at the depth
-//! limit, removes it ([`forget`]): the trace is that of the entity's last
-//! key, which once memoised is its only one.
+//! memoised, below a depth limit or a cycle) gives a trace again, and a
+//! computation that forms no key, or stops at the depth limit, gives "no
+//! trace" ([`forget`]). Of these the entity keeps the one of the
+//! computation of least **rank**: 0 for a computation that met no abort
+//! (its key is the one every clean computation forms), else 1 + the depth
+//! it was entered at; between two of one rank, the greater by `Ord`
+//! (WP-208 fix round 2, MF-B). The traces are a join, which does not
+//! depend on the order of the computations and absorbs a repeated one: a
+//! memo hit, which skips the computation it stands for, skips only traces
+//! the walk already joined when it computed what the memo holds, so it
+//! needs no replay (`spec/digest.md` §12.1). Before, the last trace won,
+//! and an abort-memo hit (which skips the computation) kept a deeper
+//! computation's "no trace" where the cold walk recomputed the key.
 //!
 //! **What is not counted** (`spec/landed/verify/WP-069.md`): the names a
 //! key takes from another entity's mapped key without a rule matching it
@@ -99,6 +108,7 @@
 //! every reference whose namespace (or a level of its chain) a rule
 //! mapped; `declares` one row per rebuilt file of `D(e)` and rule.
 
+use std::collections::hash_map::Entry as Entry_;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -113,7 +123,7 @@ use crate::walk::Walk;
 const CHAIN_LIMIT: usize = 4096;
 
 /// What one entity's key says of the rules.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Trace {
     /// The rule that matched its own key.
     Via(usize),
@@ -121,8 +131,10 @@ enum Trace {
     Direct(usize),
 }
 
-/// What the walk keeps of one entity's last key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the walk keeps of one entity's key: the computation of least
+/// rank's (the module's doc). An entry with nothing in it ([`Entry::is_empty`])
+/// stands for a "no trace" of its rank, and is read as no entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Entry {
     trace: Option<Trace>,
     /// The index in `kept` of its mapped key.
@@ -149,14 +161,16 @@ impl Entry {
 /// The traces of one walk, by entity.
 #[derive(Debug, Default)]
 pub(crate) struct Counting {
-    entries: HashMap<DeclId, Entry>,
+    /// Each value with its rank (the module's doc), here and in `views`
+    /// and `dep_direct`.
+    entries: HashMap<DeclId, (u32, Entry)>,
     /// A dependency (or staying) namespace's own key in the owned view
     /// (`key_in` with `Some(true)`): the trace of the rules along it.
-    views: HashMap<DeclId, Option<Trace>>,
+    views: HashMap<DeclId, (u32, Option<Trace>)>,
     /// A namespace's key in the dependency (unmapped) view (`unmapped` for
     /// a namespace, or `key_in` with `Some(false)`): the rule that
     /// produces it, if any (WP-144).
-    dep_direct: HashMap<DeclId, Option<usize>>,
+    dep_direct: HashMap<DeclId, (u32, Option<usize>)>,
     /// An entity's namespace in the owned view: the parent its key was
     /// formed under, when that is a namespace.
     parents: HashMap<DeclId, DeclId>,
@@ -184,18 +198,20 @@ impl Counting {
         Counting { kept: kept.to_vec(), ..Counting::default() }
     }
 
-    /// `e`'s trace is now `t`; `None` removes the one it had.
+    /// A computation of rank `rank` gives `e` the trace `t` (`None`: no
+    /// trace).
     #[cfg(test)]
-    fn record(&mut self, e: DeclId, t: Option<Trace>) {
-        self.set(e, Entry { trace: t, ..Entry::default() });
+    fn record(&mut self, e: DeclId, rank: u32, t: Option<Trace>) {
+        self.set(e, rank, Entry { trace: t, ..Entry::default() });
     }
 
-    fn set(&mut self, e: DeclId, entry: Entry) {
-        if entry.is_empty() {
-            self.entries.remove(&e);
-        } else {
-            self.entries.insert(e, entry);
-        }
+    fn set(&mut self, e: DeclId, rank: u32, entry: Entry) {
+        join(&mut self.entries, e, rank, entry);
+    }
+
+    /// `e`'s entry, if it has one that is not empty.
+    fn entry(&self, e: DeclId) -> Option<&Entry> {
+        self.entries.get(&e).map(|(_, x)| x).filter(|x| !x.is_empty())
     }
 
     fn kept_index(&self, key: &Key) -> Option<usize> {
@@ -208,10 +224,35 @@ impl Counting {
     /// The trace of namespace `ns`'s own key in the owned view.
     fn level(&self, ns: DeclId) -> Option<&Trace> {
         match self.views.get(&ns) {
-            Some(t) => t.as_ref(),
-            None => self.entries.get(&ns).and_then(|e| e.trace.as_ref()),
+            Some((_, t)) => t.as_ref(),
+            None => self.entry(ns).and_then(|e| e.trace.as_ref()),
         }
     }
+}
+
+/// The join of [`Counting`]'s maps: `v`, written by a computation of rank
+/// `rank`, replaces what `k` has if that is of a greater rank, or of the
+/// same rank and less by `Ord`. Commutative, associative and idempotent:
+/// what the maps end with is the same whatever the order of the writes,
+/// and however many times one is repeated.
+fn join<T: Ord>(map: &mut HashMap<DeclId, (u32, T)>, k: DeclId, rank: u32, v: T) {
+    match map.entry(k) {
+        Entry_::Vacant(x) => {
+            x.insert((rank, v));
+        }
+        Entry_::Occupied(mut x) => {
+            let (r, old) = x.get();
+            if rank < *r || (rank == *r && v > *old) {
+                x.insert((rank, v));
+            }
+        }
+    }
+}
+
+/// The rank of a computation of a key entered at depth `entry_depth`
+/// (the module's doc): 0 if it met no abort (`clean`).
+pub(crate) fn rank(clean: bool, entry_depth: u32) -> u32 {
+    if clean { 0 } else { entry_depth.saturating_add(1) }
 }
 
 /// The trace of a key under the table: the rule that matched it, or the
@@ -226,8 +267,9 @@ fn traced(w: &Walk<'_>, key: Key) -> (Key, Option<Trace>) {
 }
 
 /// The last step of mapping entity `e`'s key (`RuleTable::map`), with the
-/// trace kept when the walk counts rule use. `e` is owned.
-pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
+/// trace kept when the walk counts rule use, at `rank` ([`rank`]). `e` is
+/// owned.
+pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32) -> Key {
     if w.rule_use.is_none() {
         return w.map_rule(key);
     }
@@ -237,7 +279,7 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
     if let Some(c) = w.rule_use.as_mut() {
         let entry =
             Entry { trace, kept: c.kept_index(&mapped), namespace, member, dep_chain: false };
-        c.set(e, entry);
+        c.set(e, rank, entry);
     }
     mapped
 }
@@ -270,7 +312,7 @@ fn guide_of_dependency(w: &mut Walk<'_>, e: DeclId, key: &Key) -> bool {
 /// behind is stale unless its key is kept; kept, an observer that moved
 /// it is stale by `kept_via`). An entity the dependency itself declares is
 /// not counted.
-pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
+pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32) -> Key {
     w.note_key(&key);
     if w.rule_use.is_none() {
         return key;
@@ -282,10 +324,10 @@ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
     let trace = produced.map(Trace::Direct);
     if let Some(c) = w.rule_use.as_mut() {
         if namespace {
-            c.dep_direct.insert(e, produced);
+            join(&mut c.dep_direct, e, rank, produced);
         }
         let entry = Entry { trace, kept: c.kept_index(&key), namespace, member, dep_chain: true };
-        c.set(e, entry);
+        c.set(e, rank, entry);
     }
     key
 }
@@ -298,26 +340,26 @@ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
 /// `Walk::map_key` just returned, which noted any match of the key it was
 /// given (`note_key` where no rule applies, and the key is returned
 /// unchanged; `map_rule` where one does).
-pub(crate) fn in_dep_view(w: &mut Walk<'_>, e: DeclId, key: &Key) {
+pub(crate) fn in_dep_view(w: &mut Walk<'_>, e: DeclId, key: &Key, rank: u32) {
     if w.rule_use.is_none() {
         return;
     }
     let produced = w.rules.produces(key);
     if let Some(c) = w.rule_use.as_mut() {
-        c.dep_direct.insert(e, produced);
+        join(&mut c.dep_direct, e, rank, produced);
     }
 }
 
 /// Namespace `e`'s key in the owned view (`Walk::key_in` with
 /// `Some(true)`: a dependency or staying namespace around a mapped
 /// member), mapped with its trace kept as a level of the member's chain.
-pub(crate) fn in_owned_view(w: &mut Walk<'_>, e: DeclId, key: Key) -> Key {
+pub(crate) fn in_owned_view(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32) -> Key {
     if w.rule_use.is_none() {
         return w.map_rule(key);
     }
     let (mapped, trace) = traced(w, key);
     if let Some(c) = w.rule_use.as_mut() {
-        c.views.insert(e, trace);
+        join(&mut c.views, e, rank, trace);
     }
     mapped
 }
@@ -347,33 +389,28 @@ pub(crate) fn dep_namespace_parent(w: &mut Walk<'_>, e: DeclId, ns: DeclId) {
     }
 }
 
-/// Entity `e`'s key was computed again and formed none (or stopped at the
-/// depth limit): it is counted for no rule, whatever an earlier
-/// computation said. `view` is the view it was computed in: a namespace's
-/// key in the owned view is forgotten as a level, its own key as the
+/// A computation of entity `e`'s key of rank `rank` ([`rank`]) formed
+/// none (or stopped at the depth limit): "no trace" at that rank, which
+/// leaves `e` counted for no rule unless a computation of a lesser rank
+/// gave a trace. `view` is the view it was computed in: a namespace's key
+/// in the owned view is forgotten as a level, its own key as the
 /// entity's.
-pub(crate) fn forget(w: &mut Walk<'_>, e: DeclId, view: Option<bool>) {
+pub(crate) fn forget(w: &mut Walk<'_>, e: DeclId, view: Option<bool>, rank: u32) {
     if let Some(c) = w.rule_use.as_mut() {
-        c.forget(e, view);
+        c.forget(e, view, rank);
     }
 }
 
 impl Counting {
-    /// [`forget`]'s change: the entity's entry, or its level in the owned
-    /// view, is gone (a level forgotten is `None`, not absent, so that
+    /// [`forget`]'s change: an empty entry, or no level in the owned view
+    /// (a level forgotten is `None`, not absent, so that
     /// [`Counting::level`] does not fall back to the namespace's own
-    /// entry).
-    fn forget(&mut self, e: DeclId, view: Option<bool>) {
+    /// entry), at `rank`.
+    fn forget(&mut self, e: DeclId, view: Option<bool>, rank: u32) {
         match view {
-            None => {
-                self.entries.remove(&e);
-            }
-            Some(true) => {
-                self.views.insert(e, None);
-            }
-            Some(false) => {
-                self.dep_direct.insert(e, None);
-            }
+            None => self.set(e, rank, Entry::default()),
+            Some(true) => join(&mut self.views, e, rank, None),
+            Some(false) => join(&mut self.dep_direct, e, rank, None),
         }
     }
 }
@@ -385,7 +422,7 @@ impl Counting {
 /// rules it would count in `kept_via` were its key kept). `None` when no
 /// rule did.
 pub(crate) fn made_by(c: &Counting, e: DeclId) -> Option<usize> {
-    let entry = c.entries.get(&e)?;
+    let entry = c.entry(e)?;
     debug_assert!(!entry.dep_chain, "made_by called on an unmapped entry");
     if let Some(Trace::Via(r)) = entry.trace {
         return Some(r);
@@ -450,7 +487,7 @@ fn ways(c: &Counting, e: DeclId, entry: &Entry) -> Ways {
         produced.extend(d);
     }
     if c.view_units.contains(&e)
-        && let Some(Some(Trace::Via(r))) = c.views.get(&e)
+        && let Some((_, Some(Trace::Via(r)))) = c.views.get(&e)
     {
         w.mapped.insert(*r);
     }
@@ -522,7 +559,7 @@ pub(crate) fn rebuilt(
     let mut rows: BTreeMap<(Vec<u8>, usize), Declares> = BTreeMap::new();
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     for (e, (set, lies)) in &c.through {
-        let Some(entry) = c.entries.get(e) else { continue };
+        let Some(entry) = c.entry(*e) else { continue };
         let w = ways(c, *e, entry);
         if !w.mapped.is_empty() {
             relied.extend(set.iter().copied());
@@ -576,8 +613,9 @@ pub(crate) fn finish(c: Option<Counting>) -> (Vec<Use>, Vec<u64>) {
     // (its own key, unmapped, traces nothing) is counted as one with an
     // empty entry.
     let empty = Entry::default();
-    let viewed = c.view_units.iter().filter(|e| !c.entries.contains_key(e)).map(|e| (e, &empty));
-    for (e, entry) in c.entries.iter().chain(viewed) {
+    let viewed = c.view_units.iter().filter(|&&e| c.entry(e).is_none()).map(|e| (e, &empty));
+    let entries = c.entries.iter().map(|(e, (_, x))| (e, x)).filter(|(_, x)| !x.is_empty());
+    for (e, entry) in entries.chain(viewed) {
         if let Some(k) = entry.kept {
             seen.insert(k as u64);
         }
@@ -607,7 +645,7 @@ pub(crate) fn finish(c: Option<Counting>) -> (Vec<Use>, Vec<u64>) {
         // A dependency namespace with a unit in the owned view (WP-140):
         // the rule that matched that view's key is used by it, once.
         if c.view_units.contains(e)
-            && let Some(Some(Trace::Via(r))) = c.views.get(e)
+            && let Some((_, Some(Trace::Via(r)))) = c.views.get(e)
         {
             via.insert(*r);
         }
@@ -640,7 +678,7 @@ fn chain(c: &Counting, e: DeclId, dep_chain: bool) -> Option<(BTreeSet<usize>, B
     if dep_chain {
         let mut ns = *c.dep_parents.get(&e)?;
         for _ in 0..CHAIN_LIMIT {
-            if let Some(Some(r)) = c.dep_direct.get(&ns) {
+            if let Some((_, Some(r))) = c.dep_direct.get(&ns) {
                 direct.insert(*r);
             }
             match c.dep_parents.get(&ns) {
@@ -675,37 +713,72 @@ mod tests {
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_model::agreement::Use;
 
-    // The trace is the entity's last: a later one replaces it, `None`
-    // removes it (WP-069 review, F3; mutation D: the first trace wins).
+    // The trace is the one of least rank, whatever the order (WP-208 fix
+    // round 2, MF-B; before, the last trace won: WP-069 review, F3), and
+    // `None` at a lesser rank removes one (mutation D of WP-069, the first
+    // trace wins, is the order of writes again).
     #[test]
-    fn last_trace_wins() {
+    fn the_least_rank_wins_in_any_order() {
         let finish = |c: Option<Counting>| finish(c).0;
         let (e, f) = (DeclId::new(1), DeclId::new(2));
-        let mut c = Counting::default();
-        c.record(e, Some(Trace::Via(0)));
-        c.record(e, Some(Trace::Via(1)));
-        c.record(f, Some(Trace::Direct(2)));
-        assert_eq!(
-            finish(Some(c)),
-            [
-                Use { rule: 1, via: 1, direct: 0, kept_via: 0 },
-                Use { rule: 2, via: 0, direct: 1, kept_via: 0 },
-            ]
-        );
+        let writes = [
+            (e, 3, Some(Trace::Via(0))),
+            (e, 1, Some(Trace::Via(1))),
+            (f, 0, Some(Trace::Direct(2))),
+        ];
+        for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [1, 2, 0]] {
+            let mut c = Counting::default();
+            for i in order {
+                let (x, r, t) = writes[i].clone();
+                c.record(x, r, t);
+            }
+            assert_eq!(
+                finish(Some(c)),
+                [
+                    Use { rule: 1, via: 1, direct: 0, kept_via: 0 },
+                    Use { rule: 2, via: 0, direct: 1, kept_via: 0 },
+                ],
+                "{order:?}"
+            );
+        }
+
+        // One rank: the greater trace, in either order.
+        for (a, b) in [(Trace::Via(0), Trace::Direct(1)), (Trace::Direct(1), Trace::Via(0))] {
+            let mut c = Counting::default();
+            c.record(e, 5, Some(a));
+            c.record(e, 5, Some(b));
+            assert_eq!(finish(Some(c)), [Use { rule: 1, via: 0, direct: 1, kept_via: 0 }]);
+        }
+
+        // "No trace" of a lesser rank, before or after.
+        for forget_first in [false, true] {
+            let mut c = Counting::default();
+            if forget_first {
+                c.record(e, 0, None);
+            }
+            c.record(e, 7, Some(Trace::Via(0)));
+            c.record(f, 0, Some(Trace::Via(0)));
+            if !forget_first {
+                c.record(e, 0, None);
+            }
+            assert_eq!(finish(Some(c)), [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]);
+        }
+        // Of a greater rank, it does not: the deep stop of the WP-208
+        // re-check's `rule_use` reproduction.
+        for forget_first in [false, true] {
+            let mut c = Counting::default();
+            if forget_first {
+                c.record(e, 200, None);
+            }
+            c.record(e, 1, Some(Trace::Via(0)));
+            if !forget_first {
+                c.record(e, 200, None);
+            }
+            assert_eq!(finish(Some(c)), [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]);
+        }
 
         let mut c = Counting::default();
-        c.record(e, Some(Trace::Via(0)));
-        c.record(e, Some(Trace::Direct(1)));
-        assert_eq!(finish(Some(c)), [Use { rule: 1, via: 0, direct: 1, kept_via: 0 }]);
-
-        let mut c = Counting::default();
-        c.record(e, Some(Trace::Via(0)));
-        c.record(f, Some(Trace::Via(0)));
-        c.record(e, None);
-        assert_eq!(finish(Some(c)), [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]);
-
-        let mut c = Counting::default();
-        c.record(e, None);
+        c.record(e, 0, None);
         assert_eq!(finish(Some(c)), []);
         assert_eq!(finish(None), []);
     }
@@ -717,31 +790,40 @@ mod tests {
     fn a_forgotten_view_is_no_level() {
         let (ns, member) = (DeclId::new(1), DeclId::new(2));
         let mut c = Counting::default();
-        c.set(ns, Entry { trace: Some(Trace::Direct(3)), namespace: true, ..Entry::default() });
-        c.views.insert(ns, Some(Trace::Direct(0)));
-        c.set(member, Entry { member: true, ..Entry::default() });
+        c.set(ns, 1, Entry { trace: Some(Trace::Direct(3)), namespace: true, ..Entry::default() });
+        c.views.insert(ns, (1, Some(Trace::Direct(0))));
+        c.set(member, 0, Entry { member: true, ..Entry::default() });
         c.parents.insert(member, ns);
         assert_eq!(c.level(ns), Some(&Trace::Direct(0)));
-        c.forget(ns, Some(true));
+        c.forget(ns, Some(true), 0);
         assert_eq!(c.level(ns), None);
-        c.forget(ns, Some(false));
+        c.forget(ns, Some(false), 0);
         assert_eq!(c.level(ns), None);
         assert_eq!(finish(Some(c)).0, []);
         // Forgetting the dependency view clears `dep_direct` (WP-144).
         let mut c = Counting::default();
-        c.dep_direct.insert(ns, Some(2));
+        c.dep_direct.insert(ns, (1, Some(2)));
         c.dep_parents.insert(member, ns);
-        c.set(member, Entry { member: true, dep_chain: true, ..Entry::default() });
+        c.set(member, 0, Entry { member: true, dep_chain: true, ..Entry::default() });
         assert_eq!(finish(Some(c)).0, [Use { rule: 2, via: 0, direct: 1, kept_via: 0 }]);
         let mut c = Counting::default();
-        c.dep_direct.insert(ns, Some(2));
+        c.dep_direct.insert(ns, (1, Some(2)));
         c.dep_parents.insert(member, ns);
-        c.set(member, Entry { member: true, dep_chain: true, ..Entry::default() });
-        c.forget(ns, Some(false));
+        c.set(member, 0, Entry { member: true, dep_chain: true, ..Entry::default() });
+        c.forget(ns, Some(false), 0);
         assert_eq!(finish(Some(c)).0, []);
         let mut c = Counting::default();
-        c.set(member, Entry { trace: Some(Trace::Via(1)), member: true, ..Entry::default() });
-        c.forget(member, None);
+        c.set(member, 1, Entry { trace: Some(Trace::Via(1)), member: true, ..Entry::default() });
+        c.forget(member, None, 0);
         assert_eq!(finish(Some(c)).0, []);
+        // Forgotten at a greater rank, the level and the entry stay.
+        let mut c = Counting::default();
+        c.set(ns, 0, Entry { trace: Some(Trace::Direct(3)), namespace: true, ..Entry::default() });
+        c.views.insert(ns, (0, Some(Trace::Direct(0))));
+        c.forget(ns, Some(true), 9);
+        c.forget(ns, None, 9);
+        assert_eq!(c.level(ns), Some(&Trace::Direct(0)));
+        c.views.clear();
+        assert_eq!(c.level(ns), Some(&Trace::Direct(3)));
     }
 }

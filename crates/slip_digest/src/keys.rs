@@ -312,7 +312,7 @@ impl Walk<'_> {
         {
             if is_ns && entry_depth == 0 && res == KeyRes::None(Some(TOO_DEEP)) {
                 self.depth_aborted_ns.insert((e, view));
-            } else if already_memoised || self.in_rewalk == 0 {
+            } else {
                 self.key_abort_memo.insert((e, view, entry_depth), res);
             }
         }
@@ -357,22 +357,16 @@ impl Walk<'_> {
         } else {
             None
         };
-        let saved_rule_use = already_memoised.then(|| self.rule_use.take()).flatten();
-        let saved_record_parents = if already_memoised {
-            self.in_rewalk += 1;
-            std::mem::replace(&mut self.owned_state.record_parents, false)
-        } else {
-            false
-        };
+        // A memoised key walked again (its height does not fit) keeps
+        // every side channel on: its traces are of a greater rank than the
+        // clean computation's, which they cannot replace (`rule_use.rs`),
+        // and what it records for the lists of ownership is what the clean
+        // computation recorded (WP-208 fix round 2, MF-B; fix round 1 put
+        // them aside, and then an abort memo stored in such a walk did not
+        // stand for the traces it skips).
         if !self.enter() {
             let _ = self.finish_height(h_mark);
-            if already_memoised {
-                self.in_rewalk -= 1;
-                self.rule_use = saved_rule_use;
-                self.owned_state.record_parents = saved_record_parents;
-            } else {
-                crate::rule_use::forget(self, e, view);
-            }
+            crate::rule_use::forget(self, e, view, crate::rule_use::rank(false, h_mark.1));
             return KeyRes::None(Some(TOO_DEEP));
         }
         let rooted = self.local.self_rooted;
@@ -385,28 +379,24 @@ impl Walk<'_> {
         self.restore_types(types);
         self.unit = saved;
         let mut keyed = None;
+        let rank = crate::rule_use::rank(self.aborts == aborts, h_mark.1);
         let res = match computed {
             Ok((key, cause)) => {
                 let cause = merge(cause, view_cause);
                 let kind = key.kind;
-                let (key, rec) = self.apply_key_rules(e, view, key);
+                let (key, rec) = self.apply_key_rules(e, view, key, rank);
                 keyed = rec;
                 self.bytes += key.to_bytes().len() as u64;
                 KeyRes::Key { id: key.id(), kind, cause }
             }
             Err(cause) => {
-                crate::rule_use::forget(self, e, view);
+                crate::rule_use::forget(self, e, view, rank);
                 KeyRes::None(cause)
             }
         };
         self.keys_in_progress.remove(&e);
         self.leave();
         let height = self.finish_height(h_mark);
-        if already_memoised {
-            self.in_rewalk -= 1;
-            self.rule_use = saved_rule_use;
-            self.owned_state.record_parents = saved_record_parents;
-        }
         self.store_key_memo(
             (e, view),
             (is_ns, already_memoised),
@@ -418,13 +408,15 @@ impl Walk<'_> {
         res
     }
 
-    /// Maps a computed key under the rule table and records rule-use and
-    /// ownership-list metadata for [`Walk::key_in`].
+    /// Maps a computed key under the rule table and records rule-use (at
+    /// `rank`, `rule_use::rank`) and ownership-list metadata for
+    /// [`Walk::key_in`].
     fn apply_key_rules(
         &mut self,
         e: DeclId,
         view: Option<bool>,
         key: Key,
+        rank: u32,
     ) -> (Key, Option<(bool, Key)>) {
         // The lists of ownership (WP-146) read the key before the
         // table and the ownership it was formed under.
@@ -451,13 +443,13 @@ impl Walk<'_> {
         // are structural; `listed_res` keys namespaces only).
         match view {
             None if self.rule_applies(e, None) => {
-                (crate::rule_use::map(self, e, key), before.map(|k| (true, k)))
+                (crate::rule_use::map(self, e, key, rank), before.map(|k| (true, k)))
             }
-            None => (crate::rule_use::unmapped(self, e, key), before.map(|k| (false, k))),
-            Some(true) => (crate::rule_use::in_owned_view(self, e, key), None),
+            None => (crate::rule_use::unmapped(self, e, key, rank), before.map(|k| (false, k))),
+            Some(true) => (crate::rule_use::in_owned_view(self, e, key, rank), None),
             Some(false) => {
                 let mapped = self.map_key(e, view, key);
-                crate::rule_use::in_dep_view(self, e, &mapped);
+                crate::rule_use::in_dep_view(self, e, &mapped, rank);
                 (mapped, None)
             }
         }
