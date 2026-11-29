@@ -1,0 +1,220 @@
+    Finished `test` profile [unoptimized] target(s) in 0.57s
+     Running tests/rules.rs (/build/slip-helper/target-rev-180c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 40 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test skipped_unmatched_indeterminate ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp180_fr2_m1_q14_and_e1_e2_probes ... ok
+test wp180_fr2_mf2_header_unit_import_probe_d ... ok
+test wp180_fr2_mf2_imported_context_skipped_conds ... ok
+test wp180_fr2_n9_tainted_no_decl_instance_not_excluded ... ok
+test wp180_fr2_sf1_e3_tainted_main_file ... ok
+test wp180_fr2_w1_probes_q02_to_q08 ... ok
+test wp180_fr2_wa1_wa2_wa3_cause_and_opener ... ok
+test wp180_m1_zz_p13_xmacro_both_orders ... ok
+test wp180_s2_fixed_through_skip_tainted ... ok
+test wp180_sweep_axis1_transitive_files ... ok
+test wp180_sweep_axis2_macro_expansion ... ok
+test wp180_sweep_axis3_templates ... ok
+test wp180_sweep_axis4_unnamed_and_inline_scopes ... ok
+test wp180_sweep_axis5_nesting ... ok
+test wp180_sweep_axis6_both_orders_and_mf2 ... ok
+test wp180_sweep_axis6_mf2_tainted_import_site ... ok
+test wp180_symlink_and_path_spelling_match ... ok
+test wp180_w1_skipped_group_in_tainted_file_cause_and_opener ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp146_joins ... ok
+test rules ... FAILED
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+skipped (pending): rules/attempts/dependent-name-instantiated
+skipped (pending): rules/owned/dependency-macro-name-pasted
+skipped (pending): rules/views/member-qualifier-member-named-acme
+rules: 781 run, 3 skipped, 22 failed
+
+thread 'rules' (49128) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+22 of 781 failed:
+rules/owned/zz_p01-macro-include: [expect.txt, Listed(["dep.h"])] expected but not seen: []
+seen but not expected: ["indeterminate <order>"]
+
+rules/owned/zz_p01b-macro-include-guard: [expect.txt, Listed(["dep.h"])] expected but not seen: []
+seen but not expected: ["indeterminate <order>"]
+
+rules/owned/zz_p03-deep-skipped: [expect.txt, Listed(["dep.h"])] expected but not seen: []
+seen but not expected: ["indeterminate <order>"]
+
+rules/owned/zz_p04-conditional-differs: [expect.txt, Listed(["dep.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-in-tainted-file)
+differs: use(legacy::CondY *)
+differs: legacy
+differs: legacy::CondY
+differs: <order>
+differs: legacy::CondY::v
+
+rules/owned/zz_p06-undef-reenter: [expect.txt, Listed(["dep.h"])] expected but not seen: []
+seen but not expected: ["indeterminate <order>"]
+
+rules/owned/zz_p11-ro-rebuilt-skip: [expect.txt, Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.inc"] }] expected but not seen: []
+seen but not expected: ["indeterminate <order>"]
+[expect-undeclared.txt, Listed(["dep.h", "gen.inc"])] expected but not seen: []
+seen but not expected: ["indeterminate <order>"]
+
+rules/owned/zz_p13-xmacro-namespace-scope: [expect.txt, Listed(["dep.h"])] expected but not seen: ["changed use()", "added acme (the dependency's part of acme)", "added acme::f1()", "added acme::f2()", "removed legacy::f1()", "removed legacy::f2()"]
+seen but not expected: []
+lists: expected
+  fixed M acme::f1()
+  fixed M acme::f2()
+the walk gave
+  made acme::f1()
+  made acme::f2()
+
+rules/owned/zz_q01c-plain-include-ro: [expect.txt, Listed(["dep.h"])] only in A: legacy
+only in A: legacy::CondY
+only in A: u(legacy::CondY *)
+only in A: legacy::CondY::v
+only in B: acme::CondY::v
+only in B: u(acme::CondY *)
+only in B: acme::CondY
+only in B: acme
+
+rules/owned/zz_q12-foreign-guard-tail-decl: [expect.txt, Listed(["dep.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-reads-owned-macro)
+differs: legacy::T
+differs: legacy::T::v
+differs: u(legacy::T *)
+differs: legacy
+differs: <order>
+lists: expected
+  fixed M acme::T
+the walk gave
+  made acme::T
+
+rules/owned/zz_q12b-foreign-guard-no-tail: [expect.txt, Listed(["dep.h"])] only in A: legacy::T
+only in A: legacy::T::v
+only in A: u(legacy::T *)
+only in A: legacy
+only in B: acme::T::v
+only in B: acme::T
+only in B: u(acme::T *)
+only in B: acme
+
+rules/owned/zz_q12c-nonmi-own-guard-tail: [expect.txt, Listed(["dep.h"])] only in A: legacy::T
+only in A: legacy::T::v
+only in A: u(legacy::T *)
+only in A: legacy
+only in B: acme::T::v
+only in B: acme::T
+only in B: u(acme::T *)
+only in B: acme
+
+rules/owned/zz_q14-nonmi-ifndef-else: [expect.txt, Listed(["dep.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-in-tainted-file)
+only in A: legacy::T
+only in A: legacy::T::v
+only in A: u(legacy::T *)
+only in A: legacy
+differs: <order>
+only in B: acme::T::v
+only in B: acme::T
+only in B: u(acme::T *)
+only in B: acme
+
+rules/owned/zz_q15-if-defined-else-tail: [expect.txt, Listed(["dep.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-in-tainted-file)
+only in A: legacy::T
+only in A: legacy::T::v
+only in A: u(legacy::T *)
+only in A: legacy
+differs: <order>
+only in B: acme::T::v
+only in B: acme::T
+only in B: u(acme::T *)
+only in B: acme
+
+rules/owned/zz_r07-launder-cond-define: [expect.txt, Listed(["dep.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/zz_r07b-launder-cond-include: [expect.txt, Listed(["dep.h", "dep_skip.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/zz_r07c-launder-cond-undef: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/zz_s01b-undef-define-undef: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/zz_s02-push-undef-pop: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] only in A: legacy
+only in A: legacy::CondY
+only in A: u(legacy::CondY *)
+only in A: legacy::CondY::v
+only in B: acme::CondY::v
+only in B: u(acme::CondY *)
+only in B: acme::CondY
+only in B: acme
+use 1: expected via 1 direct 0 kept_via 0, counted via 0 direct 0 kept_via 0
+lists: expected
+  made acme::CondY
+the walk gave
+  fixed M acme::CondY
+
+rules/owned/zz_s02b-undef-push-define-pop: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/zz_s02d-define-push-undef-pop: [expect.txt, Listed(["dep.h", "dep_cfg.h"])] expected but not seen: ["indeterminate <order>"]
+seen but not expected: []
+
+rules/owned/zz_t01-ro-def-owned-xmacro: [expect.txt, Listed(["dep.def"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-reads-owned-macro)
+differs: legacy
+differs: legacy::CondY
+differs: u(legacy::CondY *)
+differs: <order>
+differs: legacy::CondY::v
+
+rules/owned/zz_t02-owned-feature-macro: [expect.txt, Listed(["dep.h"])] side B: indeterminate <order>
+side B: indeterminate <order> (unsupported ownership/skipped-group-reads-owned-macro)
+differs: legacy
+differs: legacy::CondY
+differs: u(legacy::CondY *)
+differs: <order>
+differs: legacy::CondY::v
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 39 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.72s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+     Running tests/zz_review180.rs (/build/slip-helper/target-rev-180c/debug/deps/zz_review180-c1f1d6684246921f)
+
+running 3 tests
+test zz_probes_b ... ok
+test zz_probes ... ok
+test zz_probes_c ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+
+error: 1 target failed:
+    `-p slip_digest --test rules`
+EXIT 101

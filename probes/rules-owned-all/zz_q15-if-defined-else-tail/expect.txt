@@ -1,0 +1,2 @@
+# review-180b: own.h body skipped on its second entry by its own macro read in the #if before #else
+fixed M acme::T

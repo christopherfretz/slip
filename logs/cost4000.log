@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized] target(s) in 0.20s
+     Running tests/zz_review180.rs (/build/slip-helper/target-rev-180c/debug/deps/zz_review180-c1f1d6684246921f)
+
+running 1 test
+test zz_cost has been running for over 60 seconds
+G1 n=4000: parse(incl. from_record) 43.8495ms; from_record again 2.692625ms; rows 1 skipped conds 4000; digest per-file 1.461666ms, every-file 1.031333ms; errors 0
+G1b n=4000: parse(incl. from_record) 28.691083ms; from_record again 2.360083ms; rows 1 skipped conds 4000; digest per-file 2.331333ms, every-file 639.667µs; errors 0
+G2 n=4000: parse(incl. from_record) 38.278518268s; from_record again 37.725323476s; rows 1 skipped conds 4000; digest per-file 2.228875ms, every-file 592.709µs; errors 0
+G3 n/4=1000: parse(incl. from_record) 853.294584ms; from_record again 806.301251ms; rows 1000 skipped conds 1500; digest per-file 51.671625ms, every-file 50.427125ms; errors 0
+
+test zz_cost ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 77.86s
+
+EXIT 0

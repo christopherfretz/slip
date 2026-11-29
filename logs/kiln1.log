@@ -1,0 +1,62 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180c/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 7.30s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-180c/debug/deps/slip_kiln-5425d0669aa4fb2c)
+
+running 33 tests
+test parse::tests::s8_4_inputs_unreadable_consulted_path_is_err ... ok
+test check::tests::s6_1_front_end_line ... ok
+test parse::tests::s8_4_inputs_a_file_changed_during_the_parse_is_err ... ok
+test parse::tests::s8_4_directory_that_is_a_regular_file_is_refused ... ok
+test session::tests::embed_scan ... ok
+test session::tests::embed_scan_cost ... ignored, a measure: --ignored --nocapture
+test snippet::tests::joins ... ok
+test snippet::tests::normalised_paths ... ok
+test parse::tests::s8_4_response_file_in_argv_is_not_expanded ... ok
+test parse::tests::s8_4_inputs_consulted_embed_mutated_before_collect_fails_closed ... ok
+test parse::tests::s8_4_inputs_buffer_mutated_before_collect_records_parsed_bytes ... ok
+test session::tests::wp173_session_static_init_facts_is_off_and_flag_refused ... ok
+test snippet::tests::wp038_default_extra_is_parse ... ok
+test parse::tests::s8_4_inputs_overlaid_files_mutated_before_collect_record_overlaid_bytes ... ok
+test session::tests::files_are_each_buffer_read_once ... ok
+test snippet::tests::wp038_errors_of_target_and_combination ... ok
+test snippet::tests::wp038_fields_set_by_hand ... ok
+test parse::tests::wp173_old_module_image_version_is_refused ... ok
+test snippet::tests::wp038_accepted_arguments ... ok
+test snippet::tests::wp038_refused_arguments ... ok
+test snippet::tests::wp038_flag_families ... ok
+test snippet::tests::wp173_snippet_static_init_facts_is_off_and_flag_refused ... ok
+test snippet::tests::wp180_missing_pp_record_fails_closed ... ok
+test tests::links_kiln ... ok
+test written::tests::wp067_equal_dependent_entries_are_one ... ok
+test written::tests::wp067_equal_entries_are_one_reference ... ok
+test written::tests::wp067_first_walks_the_chain ... ok
+test written::tests::wp163_operator_and_ud_suffix_are_left_out ... ok
+test snippet::tests::wp038_targets ... ok
+test snippet::tests::wp038_threads ... ok
+test snippet::tests::wp038_same_diagnostics_as_kiln ... ok
+test snippet::tests::wp038_err_exactly_when_kiln_stops ... ok
+test snippet::tests::stack_guard ... ok
+
+test result: ok. 32 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.23s
+
+     Running tests/snippet.rs (/build/slip-helper/target-rev-180c/debug/deps/snippet-d480a05def8e8e7a)
+
+running 14 tests
+test wp021_angle_include_not_beside ... ok
+test wp021_path_of_a_made_buffer ... ok
+test wp021_once_and_guard ... ok
+test wp021_missing_include ... ok
+test wp021_include_search ... ok
+test wp021_one_file ... ok
+test wp021_fixed_time ... ok
+test wp021_panic_in_callback ... ok
+test wp021_root_and_include_next ... ok
+test wp021_semantic_error ... ok
+test wp021_wrong_snippets ... ok
+test wp021_standards ... ok
+test wp021_threads ... ok
+test wp021_same_diagnostics_as_kiln ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+EXIT 0

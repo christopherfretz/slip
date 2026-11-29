@@ -1,0 +1,2 @@
+# review-180b: the spec example of a non-MI guard; want fixed M acme::T
+fixed M acme::T

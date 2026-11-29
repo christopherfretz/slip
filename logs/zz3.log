@@ -1,0 +1,121 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180c/crates/slip_kiln)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-180c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.13s
+     Running tests/rules.rs (/build/slip-helper/target-rev-180c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 2 tests
+test rules_txt_forms ... ok
+SLIP_DIGEST_ONLY=owned/zz_u: 1 of 785 directories
+=== rules/owned/zz_u01-rebuilt-macro-ro-skip post Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }
+  digests Digests { scheme: 3, tu: Digest(9646e88e467a820f8d1b0c4387f89dde6a8136f9bc95abc06b4c51602f7add28), groups: [Group { class: Declared, file: [100, 101, 112, 46, 104], count: 1, indeterminate: 0, digest: Digest(96da3a53a71ea93cda205237c138b023ac0104db5051f512845637a329c92d1d), units: Some([Unit { key: Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), digest: Digest(36b2b7f959c971aec0648ce4bd1bce8156e7d3112399c4480a04c00016478f5b), flags: 0 }]) }, Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(91ac0adb3b8ed1ea248e36d8969b00175332b067b57c2d7ffcb6c119f281e2f7), units: Some([Unit { key: Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), digest: Digest(f3166266b77f3df0e7baa2fd443f39c5dd38fe6eec4e5d5815c143f31f9bd893), flags: 0 }]) }, Group { class: Declared, file: [121, 46, 104], count: 2, indeterminate: 0, digest: Digest(2de2a9eec55c1db0d7f9040e52b92ba96490238595929e2450a9a949e91e45e2), units: Some([Unit { key: Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), digest: Digest(a1beb88c109001ec33c9bcf20e52a600d6ca73d321cfe3720883831ff3610e43), flags: 0 }, Unit { key: Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), digest: Digest(7e0664af2a15fec146db81fb286930d2ae434176f11e6619cd86dae8fca70d19), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 1, digest: Digest(6cb9aaa25e57dfcffa2f11fce8c45f676f043b21aedc1c2c07d6ed60e8cce4c8), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 1422 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 4 }, Counter { name: "digest.indeterminate", value: 1 }, Counter { name: "digest.indeterminate.unsupported", value: 1 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.units", value: 7 }, Counter { name: "digest.units.derived", value: 0 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+  names [(Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), "dep_ns::take(int)"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "acme"), (Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), "dep_ns"), (Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), "acme::CondY"), (Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), "u(acme::CondY *)"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), "acme::CondY::v")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+  lists rules/owned/zz_u01-rebuilt-macro-ro-skip Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }: made acme::CondY
+--- rules/owned/zz_u01-rebuilt-macro-ro-skip: 1 rules, Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }
+  line 1: Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }
+  A Declared dep_ns::take(int) [73, 15, 227, 164] flags=0 None
+  A Tu legacy [73, 66, 240, 94] flags=0 None
+  A Tu dep_ns [80, 218, 206, 249] flags=0 None
+  A Declared legacy::CondY [95, 216, 200, 129] flags=0 None
+  A Declared u(legacy::CondY *) [123, 244, 65, 197] flags=0 None
+  A Tu <order> [144, 229, 123, 231] flags=0 None
+  A Declared legacy::CondY::v [254, 16, 201, 43] flags=0 None
+  B Declared dep_ns::take(int) [73, 15, 227, 164] flags=0 None
+  B Tu acme [73, 66, 240, 94] flags=0 None
+  B Tu dep_ns [80, 218, 206, 249] flags=0 None
+  B Declared acme::CondY [95, 216, 200, 129] flags=0 None
+  B Declared u(acme::CondY *) [123, 244, 65, 197] flags=0 None
+  B Tu <order> [144, 229, 123, 231] flags=1 Some(Unsupported("ownership/skipped-group-reads-owned-macro"))
+  B Declared acme::CondY::v [254, 16, 201, 43] flags=0 None
+=== rules/owned/zz_u01-rebuilt-macro-ro-skip post Listed(["dep.h", "gen.h"])
+  digests Digests { scheme: 3, tu: Digest(4403c4e1aca1525eb6ea15edda9cf547057e6251932c3d8cbfee8d45f8e666cd), groups: [Group { class: Declared, file: [100, 101, 112, 46, 104], count: 1, indeterminate: 0, digest: Digest(96da3a53a71ea93cda205237c138b023ac0104db5051f512845637a329c92d1d), units: Some([Unit { key: Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), digest: Digest(36b2b7f959c971aec0648ce4bd1bce8156e7d3112399c4480a04c00016478f5b), flags: 0 }]) }, Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(91ac0adb3b8ed1ea248e36d8969b00175332b067b57c2d7ffcb6c119f281e2f7), units: Some([Unit { key: Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), digest: Digest(f3166266b77f3df0e7baa2fd443f39c5dd38fe6eec4e5d5815c143f31f9bd893), flags: 0 }]) }, Group { class: Declared, file: [121, 46, 104], count: 2, indeterminate: 0, digest: Digest(2de2a9eec55c1db0d7f9040e52b92ba96490238595929e2450a9a949e91e45e2), units: Some([Unit { key: Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), digest: Digest(a1beb88c109001ec33c9bcf20e52a600d6ca73d321cfe3720883831ff3610e43), flags: 0 }, Unit { key: Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), digest: Digest(7e0664af2a15fec146db81fb286930d2ae434176f11e6619cd86dae8fca70d19), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 0, digest: Digest(e07189e4a43153408c03c8e5aedf40227d8c471051041329067d95e31f565725), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 1422 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 4 }, Counter { name: "digest.indeterminate", value: 0 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.units", value: 7 }, Counter { name: "digest.units.derived", value: 0 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes []
+  names [(Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), "dep_ns::take(int)"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "acme"), (Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), "dep_ns"), (Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), "acme::CondY"), (Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), "u(acme::CondY *)"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), "acme::CondY::v")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+  lists rules/owned/zz_u01-rebuilt-macro-ro-skip Listed(["dep.h", "gen.h"]): made acme::CondY
+--- rules/owned/zz_u01-rebuilt-macro-ro-skip: 1 rules, Listed(["dep.h", "gen.h"])
+  line 1: Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }
+  A Declared dep_ns::take(int) [73, 15, 227, 164] flags=0 None
+  A Tu legacy [73, 66, 240, 94] flags=0 None
+  A Tu dep_ns [80, 218, 206, 249] flags=0 None
+  A Declared legacy::CondY [95, 216, 200, 129] flags=0 None
+  A Declared u(legacy::CondY *) [123, 244, 65, 197] flags=0 None
+  A Tu <order> [144, 229, 123, 231] flags=0 None
+  A Declared legacy::CondY::v [254, 16, 201, 43] flags=0 None
+  B Declared dep_ns::take(int) [73, 15, 227, 164] flags=0 None
+  B Tu acme [73, 66, 240, 94] flags=0 None
+  B Tu dep_ns [80, 218, 206, 249] flags=0 None
+  B Declared acme::CondY [95, 216, 200, 129] flags=0 None
+  B Declared u(acme::CondY *) [123, 244, 65, 197] flags=0 None
+  B Tu <order> [144, 229, 123, 231] flags=0 None
+  B Declared acme::CondY::v [254, 16, 201, 43] flags=0 None
+=== rules/owned/zz_u01-rebuilt-macro-ro-skip post All
+  digests Digests { scheme: 3, tu: Digest(4403c4e1aca1525eb6ea15edda9cf547057e6251932c3d8cbfee8d45f8e666cd), groups: [Group { class: Declared, file: [100, 101, 112, 46, 104], count: 1, indeterminate: 0, digest: Digest(96da3a53a71ea93cda205237c138b023ac0104db5051f512845637a329c92d1d), units: Some([Unit { key: Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), digest: Digest(36b2b7f959c971aec0648ce4bd1bce8156e7d3112399c4480a04c00016478f5b), flags: 0 }]) }, Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(91ac0adb3b8ed1ea248e36d8969b00175332b067b57c2d7ffcb6c119f281e2f7), units: Some([Unit { key: Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), digest: Digest(f3166266b77f3df0e7baa2fd443f39c5dd38fe6eec4e5d5815c143f31f9bd893), flags: 0 }]) }, Group { class: Declared, file: [121, 46, 104], count: 2, indeterminate: 0, digest: Digest(2de2a9eec55c1db0d7f9040e52b92ba96490238595929e2450a9a949e91e45e2), units: Some([Unit { key: Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), digest: Digest(a1beb88c109001ec33c9bcf20e52a600d6ca73d321cfe3720883831ff3610e43), flags: 0 }, Unit { key: Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), digest: Digest(7e0664af2a15fec146db81fb286930d2ae434176f11e6619cd86dae8fca70d19), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 0, digest: Digest(e07189e4a43153408c03c8e5aedf40227d8c471051041329067d95e31f565725), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 0 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 1422 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 4 }, Counter { name: "digest.indeterminate", value: 0 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.units", value: 7 }, Counter { name: "digest.units.derived", value: 0 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes []
+  names [(Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), "dep_ns::take(int)"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "acme"), (Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), "dep_ns"), (Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), "acme::CondY"), (Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), "u(acme::CondY *)"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), "acme::CondY::v")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+  lists rules/owned/zz_u01-rebuilt-macro-ro-skip All: made acme::CondY
+--- rules/owned/zz_u01-rebuilt-macro-ro-skip: 1 rules, All
+  line 1: Rule { parent: Root, kind: Namespace, name: Identifier([97, 99, 109, 101]), disc: None, to_parent: Root, to_name: Identifier([108, 101, 103, 97, 99, 121]) }
+  A Declared dep_ns::take(int) [73, 15, 227, 164] flags=0 None
+  A Tu legacy [73, 66, 240, 94] flags=0 None
+  A Tu dep_ns [80, 218, 206, 249] flags=0 None
+  A Declared legacy::CondY [95, 216, 200, 129] flags=0 None
+  A Declared u(legacy::CondY *) [123, 244, 65, 197] flags=0 None
+  A Tu <order> [144, 229, 123, 231] flags=0 None
+  A Declared legacy::CondY::v [254, 16, 201, 43] flags=0 None
+  B Declared dep_ns::take(int) [73, 15, 227, 164] flags=0 None
+  B Tu acme [73, 66, 240, 94] flags=0 None
+  B Tu dep_ns [80, 218, 206, 249] flags=0 None
+  B Declared acme::CondY [95, 216, 200, 129] flags=0 None
+  B Declared u(acme::CondY *) [123, 244, 65, 197] flags=0 None
+  B Tu <order> [144, 229, 123, 231] flags=0 None
+  B Declared acme::CondY::v [254, 16, 201, 43] flags=0 None
+=== rules/owned/zz_u01-rebuilt-macro-ro-skip post Rebuilt { readonly: ["dep.h"], rebuilt: ["gen.h"] }
+  digests Digests { scheme: 3, tu: Digest(9646e88e467a820f8d1b0c4387f89dde6a8136f9bc95abc06b4c51602f7add28), groups: [Group { class: Declared, file: [100, 101, 112, 46, 104], count: 1, indeterminate: 0, digest: Digest(96da3a53a71ea93cda205237c138b023ac0104db5051f512845637a329c92d1d), units: Some([Unit { key: Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), digest: Digest(36b2b7f959c971aec0648ce4bd1bce8156e7d3112399c4480a04c00016478f5b), flags: 0 }]) }, Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(91ac0adb3b8ed1ea248e36d8969b00175332b067b57c2d7ffcb6c119f281e2f7), units: Some([Unit { key: Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), digest: Digest(f3166266b77f3df0e7baa2fd443f39c5dd38fe6eec4e5d5815c143f31f9bd893), flags: 0 }]) }, Group { class: Declared, file: [121, 46, 104], count: 2, indeterminate: 0, digest: Digest(2de2a9eec55c1db0d7f9040e52b92ba96490238595929e2450a9a949e91e45e2), units: Some([Unit { key: Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), digest: Digest(a1beb88c109001ec33c9bcf20e52a600d6ca73d321cfe3720883831ff3610e43), flags: 0 }, Unit { key: Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), digest: Digest(7e0664af2a15fec146db81fb286930d2ae434176f11e6619cd86dae8fca70d19), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 1, digest: Digest(6cb9aaa25e57dfcffa2f11fce8c45f676f043b21aedc1c2c07d6ed60e8cce4c8), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 1422 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 4 }, Counter { name: "digest.indeterminate", value: 1 }, Counter { name: "digest.indeterminate.unsupported", value: 1 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.units", value: 7 }, Counter { name: "digest.units.derived", value: 0 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+  names [(Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), "dep_ns::take(int)"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "acme"), (Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), "dep_ns"), (Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), "acme::CondY"), (Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), "u(acme::CondY *)"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), "acme::CondY::v")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+=== rules/owned/zz_u01-rebuilt-macro-ro-skip post Rebuilt { readonly: ["dep.h"], rebuilt: [] }
+  digests Digests { scheme: 3, tu: Digest(9646e88e467a820f8d1b0c4387f89dde6a8136f9bc95abc06b4c51602f7add28), groups: [Group { class: Declared, file: [100, 101, 112, 46, 104], count: 1, indeterminate: 0, digest: Digest(96da3a53a71ea93cda205237c138b023ac0104db5051f512845637a329c92d1d), units: Some([Unit { key: Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), digest: Digest(36b2b7f959c971aec0648ce4bd1bce8156e7d3112399c4480a04c00016478f5b), flags: 0 }]) }, Group { class: Declared, file: [109, 97, 105, 110, 46, 99, 112, 112], count: 1, indeterminate: 0, digest: Digest(91ac0adb3b8ed1ea248e36d8969b00175332b067b57c2d7ffcb6c119f281e2f7), units: Some([Unit { key: Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), digest: Digest(f3166266b77f3df0e7baa2fd443f39c5dd38fe6eec4e5d5815c143f31f9bd893), flags: 0 }]) }, Group { class: Declared, file: [121, 46, 104], count: 2, indeterminate: 0, digest: Digest(2de2a9eec55c1db0d7f9040e52b92ba96490238595929e2450a9a949e91e45e2), units: Some([Unit { key: Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), digest: Digest(a1beb88c109001ec33c9bcf20e52a600d6ca73d321cfe3720883831ff3610e43), flags: 0 }, Unit { key: Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), digest: Digest(7e0664af2a15fec146db81fb286930d2ae434176f11e6619cd86dae8fca70d19), flags: 0 }]) }, Group { class: Tu, file: [], count: 3, indeterminate: 1, digest: Digest(6cb9aaa25e57dfcffa2f11fce8c45f676f043b21aedc1c2c07d6ed60e8cce4c8), units: Some([Unit { key: Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), digest: Digest(444845d689358f91cdbc9000b1d7b268b7b49d7afb35f8db918ec253a9bd7030), flags: 0 }, Unit { key: Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), digest: Digest(e7f13d36afe3377879c4a95d91e8c55704e1b3934d981a8417da198c3158baf6), flags: 1 }]) }], alt: None }
+  counters [Counter { name: "digest.bytes", value: 1422 }, Counter { name: "digest.collisions", value: 0 }, Counter { name: "digest.emitted.unplaced", value: 0 }, Counter { name: "digest.groups", value: 4 }, Counter { name: "digest.indeterminate", value: 1 }, Counter { name: "digest.indeterminate.unsupported", value: 1 }, Counter { name: "digest.instantiated.unheld", value: 0 }, Counter { name: "digest.invalid.unmarked", value: 0 }, Counter { name: "digest.operands.names.unclaimed", value: 0 }, Counter { name: "digest.units", value: 7 }, Counter { name: "digest.units.derived", value: 0 }, Counter { name: "digest.units.derived.emitted", value: 0 }]
+  causes [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+  names [(Digest(490fe3a47ba40ed54efa912db2fb365ab97c33c0b87b491181e6001fe368b53f), "dep_ns::take(int)"), (Digest(4942f05e512fc075b346ba9d81ec3b3ffe3dc3993026cc27f2d84a5445880d65), "acme"), (Digest(50dacef914ee58a008af1293f346831709ae844a744365b0f0f22ddb479889b4), "dep_ns"), (Digest(5fd8c88197639489047f7b7a07e444345403050b1c33429ddfaf301fd3c1f3b3), "acme::CondY"), (Digest(7bf441c5c2f050f162895866e0205969505e26def9f4216f37644a0a4fb5457a), "u(acme::CondY *)"), (Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), "<order>"), (Digest(fe10c92b95f43eb37f29a6b2aa04c5dfc35df609676234c7b8c76cfe2940b83a), "acme::CondY::v")]
+  rule_use [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+  kept []
+  name_strings []
+rules: 1 run, 0 skipped, 0 failed
+test rules ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 4.55s
+
+     Running tests/zz_review180.rs (/build/slip-helper/target-rev-180c/debug/deps/zz_review180-c1f1d6684246921f)
+
+running 1 test
+== U2 RO main file, owned guard read by its skipped group
+  errors: 
+  rows:
+    Entered { base: Loc(21915) } "/build/slip-helper/target-rev-180c/tmp/zz180c-ro-main/own/own.h" file=Some("/build/slip-helper/target-rev-180c/tmp/zz180c-ro-main/own/own.h") parent=None hu=false sk=[]
+    main_sk=1 imported_sk=[]
+  made: ["acme::T"]
+  fixed M: []
+  order indeterminate: true causes: [(Digest(90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727), Unsupported("ownership/skipped-group-reads-owned-macro")), (Digest(c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f), Unsupported("ownership/skipped-group-reads-owned-macro"))]
+
+test zz_probes_c6 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.03s
+
+EXIT 0

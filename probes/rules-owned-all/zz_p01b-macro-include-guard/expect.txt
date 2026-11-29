@@ -1,0 +1,11 @@
+# review-180 probe: expected closed (T read-only)
+added acme
+added acme::MacG
+added acme::MacG::v
+added use(acme::MacG *)
+removed legacy
+removed legacy::MacG
+removed legacy::MacG::v
+removed use(legacy::MacG *)
+use 1 via 0 direct 0
+fixed M acme::MacG

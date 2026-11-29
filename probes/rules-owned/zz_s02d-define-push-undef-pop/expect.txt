@@ -1,0 +1,4 @@
+# review-180c: want indeterminate <order> (owned-macro rule)
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

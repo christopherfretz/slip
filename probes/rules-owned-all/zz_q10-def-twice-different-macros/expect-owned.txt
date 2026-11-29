@@ -1,0 +1,4 @@
+# Every file owned.
+use 1 via 1 direct 0
+made acme::f1()
+made acme::f1_v

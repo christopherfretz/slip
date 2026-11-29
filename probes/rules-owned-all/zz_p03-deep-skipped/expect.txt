@@ -1,0 +1,11 @@
+# review-180 probe: expected closed (T read-only)
+added acme
+added acme::DeepW
+added acme::DeepW::v
+added use(acme::DeepW *)
+removed legacy
+removed legacy::DeepW
+removed legacy::DeepW::v
+removed use(legacy::DeepW *)
+use 1 via 0 direct 0
+fixed M acme::DeepW

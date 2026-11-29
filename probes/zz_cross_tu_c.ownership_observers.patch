@@ -1,0 +1,89 @@
+diff --git a/crates/slip_cli/tests/ownership_observers.rs b/crates/slip_cli/tests/ownership_observers.rs
+index a7aa8798..369e35b8 100644
+--- a/crates/slip_cli/tests/ownership_observers.rs
++++ b/crates/slip_cli/tests/ownership_observers.rs
+@@ -1691,3 +1691,84 @@ fn wp150_stage2_verify_task_store_switch_clears_cache() {
+     );
+     assert!(store_b.read_blob(&blob_id).unwrap().is_some());
+ }
++
++// review-180b (untracked edit, reverted): one header owned in u0 (no
++// dependency) and tainted read-only in u1 (direct first, then dep.h's
++// #pragma once-skipped #include).
++fn zz_cross(group: bool) -> Shape<'static> {
++    let g = if group { "#ifdef NEVER_DEFINED\nint zz_hidden;\n#endif\n" } else { "" };
++    let pre_types: &'static str = Box::leak(
++        format!("#pragma once\n{g}namespace old {{ struct UserData {{ int v; }}; }}\n\
++                 namespace old_cfg {{ typedef old::UserData data_t; }}\n")
++        .into_boxed_str(),
++    );
++    let post_types: &'static str = Box::leak(
++        format!("#pragma once\n{g}namespace fresh {{ struct UserData {{ int v; }}; }}\n\
++                 namespace old_cfg {{ typedef fresh::UserData data_t; }}\n")
++        .into_boxed_str(),
++    );
++    let dep =
++        "#include \"../own/user_types.h\"\nnamespace old { void consume(old_cfg::data_t*); }\n";
++    let pre: &'static [(&str, &str)] = Box::leak(Box::new([
++        ("own/user_types.h", pre_types),
++        ("dep/dep.h", dep),
++        ("u0.cpp", "#include \"own/user_types.h\"\nint user0(old::UserData* p) { return p->v; }\n"),
++        ("u1.cpp", "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nvoid user1(old::UserData* p) { old::consume(p); }\n"),
++    ]));
++    let post: &'static [(&str, &str)] = Box::leak(Box::new([
++        ("own/user_types.h", post_types),
++        ("u0.cpp", "#include \"own/user_types.h\"\nint user0(fresh::UserData* p) { return p->v; }\n"),
++        ("u1.cpp", "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nvoid user1(fresh::UserData* p) { old::consume(p); }\n"),
++    ]));
++    Shape { name: if group { "zzx1" } else { "zzx0" }, pre, post, declared: None, readonly: RO, observers: U0_U1 }
++}
++
++#[test]
++fn zz_cross_tu() {
++    let a = run(zz_cross(false));
++    let b = run(zz_cross(true));
++    eprintln!("no group:\n{}\nwith group:\n{}", a.summary, b.summary);
++    assert_ne!(a.verdict, RunVerdict::Verified, "{}", a.summary);
++    assert_ne!(b.verdict, RunVerdict::Verified, "{}", b.summary);
++}
++
++// review-180c (untracked edit, reverted): the external-guard shape (WA1)
++// with the header owned in u0 and read-only-skipped in u1, both orders.
++fn zz_cross_c(observers: &'static [(&'static str, &'static [&'static str])], ext: bool) -> Shape<'static> {
++    let pre_types = "#ifndef Y_H\n#define Y_H\nnamespace old { struct UserData { int v; }; }\n#endif\n";
++    let post_types = "#ifndef Y_H\n#define Y_H\nnamespace fresh { struct UserData { int v; }; }\n#endif\n";
++    let dep: &'static str = if ext {
++        "#ifndef Y_H\n#include \"../own/user_types.h\"\n#endif\nnamespace old { void consume(int); }\n"
++    } else {
++        "#ifdef Y_H\n#define DEP_SKIP_Y 1\n#endif\n#ifndef DEP_SKIP_Y\n#include \"../own/user_types.h\"\n#endif\nnamespace old { void consume(int); }\n"
++    };
++    let pre: &'static [(&str, &str)] = Box::leak(Box::new([
++        ("own/user_types.h", pre_types),
++        ("dep/dep.h", dep),
++        ("u0.cpp", "#include \"own/user_types.h\"\nint user0(old::UserData* p) { return p->v; }\n"),
++        ("u1.cpp", "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nint user1(old::UserData* p) { return p->v; }\n"),
++    ]));
++    let post: &'static [(&str, &str)] = Box::leak(Box::new([
++        ("own/user_types.h", post_types),
++        ("u0.cpp", "#include \"own/user_types.h\"\nint user0(fresh::UserData* p) { return p->v; }\n"),
++        ("u1.cpp", "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nint user1(fresh::UserData* p) { return p->v; }\n"),
++    ]));
++    Shape { name: if ext { "zzc_ext" } else { "zzc_launder" }, pre, post, declared: None, readonly: RO, observers }
++}
++
++#[test]
++fn zz_cross_tu_c() {
++    let mut out = String::new();
++    let mut bad = Vec::new();
++    for (n, obs) in [("u0u1", U0_U1), ("u1u0", U1_U0)] {
++        for ext in [true, false] {
++            let r = run(zz_cross_c(obs, ext));
++            out += &format!("== {n} ext={ext}\n{}\n", r.summary);
++            if r.verdict == RunVerdict::Verified {
++                bad.push(format!("{n} ext={ext}"));
++            }
++        }
++    }
++    eprintln!("{out}");
++    assert!(bad.is_empty(), "verified: {bad:?}\n{out}");
++}

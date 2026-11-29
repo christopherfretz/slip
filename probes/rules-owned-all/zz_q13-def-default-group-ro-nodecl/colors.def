@@ -1,0 +1,6 @@
+#ifndef X
+#define X(n)
+#endif
+X(Red)
+X(Green)
+#undef X

@@ -1,0 +1,171 @@
+diff --git a/crates/slip_digest/src/owned.rs b/crates/slip_digest/src/owned.rs
+index 01dde6f9..974af57d 100644
+--- a/crates/slip_digest/src/owned.rs
++++ b/crates/slip_digest/src/owned.rs
+@@ -390,6 +390,12 @@ const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
+     Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
+ 
+ /// A probe key could not be formed without a more specific cause.
++/// review-180c runtime mutation switch (untracked edit, reverted).
++pub(crate) fn zz(n: &str) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()) == n
++}
++
+ const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
+ 
+ /// The result of forming a probe key `U(e)` (WP-144 amendment 2).
+@@ -1087,7 +1093,7 @@ impl Walk<'_> {
+             // MF2: an `Entered` row produced by a header-unit `import` seeds
+             // just like `Imported`, because its locations do not chain back
+             // to the import site.
+-            let is_seed = row.outcome.is_skipped() || row.is_header_import || body_not_read[idx];
++            let is_seed = row.outcome.is_skipped() || (!zz("F_mf2seed") && row.is_header_import) || body_not_read[idx];
+             match site {
+                 SiteChain::ReadOnly(site_cutter) if is_seed => match row.file {
+                     Some(target) if entered.contains(&target) => {
+@@ -1122,7 +1128,9 @@ impl Walk<'_> {
+         let skipped_rebuilt =
+             self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
+         self.check_tainted_skipped_groups(inc, &tainted);
+-        self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
++        if !zz("F_wa1drop") {
++            self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
++        }
+         self.owned_state.skipped = SkippedInclusions::Ready { tainted, skipped_rebuilt };
+     }
+ 
+@@ -1230,7 +1238,9 @@ impl Walk<'_> {
+         let mut opener: Option<Loc> = None;
+         if !tainted.is_empty() {
+             if inc.main_file.is_some_and(|m| tainted.contains_key(&m)) {
+-                opener = inc.main_skipped_conds.first().map(|c| c.hash);
++                if !zz("n1") {
++                    opener = inc.main_skipped_conds.first().map(|c| c.hash);
++                }
+             }
+             if opener.is_none() {
+                 for row in &inc.rows {
+@@ -1277,7 +1287,7 @@ impl Walk<'_> {
+         tainted: &HashMap<FileId, Option<FileId>>,
+     ) {
+         let mut opener: Option<Loc> = None;
+-        if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
++        if !zz("c6") && inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
+             for cond in &inc.main_skipped_conds {
+                 if self.cond_reads_owned_macro(&cond.read_def_files, &cond.read_undefs, None) {
+                     opener = Some(cond.hash);
+@@ -1292,7 +1302,7 @@ impl Walk<'_> {
+                 }
+                 let on_ro_chain = matches!(row_sites[idx], SiteChain::ReadOnly(_));
+                 let is_ro_file = row.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
+-                if !on_ro_chain && !is_ro_file {
++                if (zz("c5") || !on_ro_chain) && (zz("c4") || !is_ro_file) {
+                     continue;
+                 }
+                 let row_tainted = row.file.is_some_and(|f| tainted.contains_key(&f));
+@@ -1303,7 +1313,7 @@ impl Walk<'_> {
+                     // OTHER non-read-only file's macro (or owned `#undef` of a
+                     // non-owned macro) in the same condition still triggers.
+                     let exempt_self =
+-                        if cond.reads_earlier_self && row_tainted { row.file } else { None };
++                        if cond.reads_earlier_self && (zz("c1") || row_tainted) { row.file } else { None };
+                     if self.cond_reads_owned_macro(
+                         &cond.read_def_files,
+                         &cond.read_undefs,
+@@ -1345,10 +1355,16 @@ impl Walk<'_> {
+     ) -> bool {
+         let def_hit = read_def_files
+             .iter()
+-            .any(|&df| self.file_class(df) != Class::ReadOnly && exempt_self != Some(df));
+-        let undef_hit = read_undefs.iter().any(|u| {
++            .any(|&df| {
++                let c = self.file_class(df);
++                (if zz("c7") { c == Class::Owned } else { c != Class::ReadOnly }) && exempt_self != Some(df)
++            });
++        if zz("F_compound") && exempt_self.is_some() {
++            return false;
++        }
++        let undef_hit = !zz("F_undef") && read_undefs.iter().any(|u| {
+             self.file_class(u.undef_file) != Class::ReadOnly
+-                && u.ended_file.is_none_or(|ef| self.file_class(ef) == Class::ReadOnly)
++                && (zz("c2") || u.ended_file.is_none_or(|ef| self.file_class(ef) == Class::ReadOnly))
+         });
+         def_hit || undef_hit
+     }
+@@ -1366,7 +1382,7 @@ impl Walk<'_> {
+         import_at.is_valid()
+             && self
+                 .buffer_of(self.sm.expansion_loc(import_at))
+-                .is_some_and(|f| tainted.contains_key(&f))
++                .is_some_and(|f| !zz("F_tainted_import") && tainted.contains_key(&f))
+     }
+ 
+     fn record_skipped_group_opener(&mut self, loc: Loc) {
+diff --git a/crates/slip_kiln/src/inclusions.rs b/crates/slip_kiln/src/inclusions.rs
+index 388dcec8..90047742 100644
+--- a/crates/slip_kiln/src/inclusions.rs
++++ b/crates/slip_kiln/src/inclusions.rs
+@@ -11,6 +11,13 @@ use crate::kiln::pp::{
+ };
+ use crate::kiln::source::{FileId, Loc, SourceManager};
+ 
++/// review-180c runtime mutation switch (untracked edit, reverted).
++pub(crate) fn zz(n: &str) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()) == n
++}
++
++
+ /// What became of an inclusion directive, as the ownership walk reads it.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum InclusionOutcome {
+@@ -219,7 +226,9 @@ impl Inclusions {
+         let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
+         let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
+         for (c_idx, cond) in record.conds().iter().enumerate() {
+-            if !matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated) {
++            if !matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated)
++                || (zz("n7") && cond.outcome() == CondOutcome::NotEvaluated)
++            {
+                 continue;
+             }
+             let c = CondIx::from_index(c_idx);
+@@ -382,7 +391,7 @@ fn collect_undef_events(
+             if !out.contains(&f) {
+                 out.push(f);
+             }
+-            cur = prev_replaced.get(i).copied().flatten();
++            cur = if zz("c8") { None } else { prev_replaced.get(i).copied().flatten() };
+         }
+         out
+     };
+@@ -515,7 +524,7 @@ fn cond_reads_info(
+             } else if let Some(events) = ctx.undefs_by_name.get(&r.name) {
+                 let mut latest: Option<&UndefEvent> = None;
+                 for ev in events {
+-                    if !is_before_in_tu(ctx.record, ctx.sm, ctx.row_hashes, ev.at, cond_hash) {
++                    if !zz("c3") && !is_before_in_tu(ctx.record, ctx.sm, ctx.row_hashes, ev.at, cond_hash) {
+                         continue;
+                     }
+                     if latest.is_none_or(|prev| {
+@@ -537,7 +546,7 @@ fn cond_reads_info(
+     };
+     visit(c);
+     let cond = ctx.record.cond(c);
+-    if cond.kind() == CondKind::Else
++    if !zz("n8") && cond.kind() == CondKind::Else
+         || cond.outcome() == CondOutcome::NotEvaluated
+         || cond.opener().is_some_and(|o| o != c)
+     {
+@@ -548,7 +557,9 @@ fn cond_reads_info(
+             if step == c {
+                 break;
+             }
+-            visit(step);
++            if !zz("F_earlier") {
++                visit(step);
++            }
+             cur = ctx.record.cond(step).next();
+         }
+     }

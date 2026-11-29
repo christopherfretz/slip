@@ -1,0 +1,11 @@
+# review-180 probe: closed (UndefT read-only)
+removed legacy
+removed use(legacy::UndefT *)
+removed legacy::UndefT
+removed legacy::g(legacy::UndefT *)
+added acme::UndefT
+added acme::g(acme::UndefT *)
+added use(acme::UndefT *)
+added acme
+fixed M acme::UndefT
+fixed M acme::g(acme::UndefT *)
