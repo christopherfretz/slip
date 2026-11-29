@@ -1431,10 +1431,7 @@ enum Pos {
 /// `qual` spelled `spell`.
 fn decl_and_use(kind: Kind, stayer: bool, name: &str, spell: &str, qual: &str) -> (String, String) {
     if stayer && kind == Kind::S2 {
-        (
-            format!("int {name}();\n"),
-            format!("int u_{}() {{ return $({spell}|{qual})(); }}\n", name),
-        )
+        (format!("int {name}();\n"), format!("int u_{name}() {{ return $({spell}|{qual})(); }}\n"))
     } else {
         (
             format!("struct {name} {{ int v; }};\n"),
@@ -1553,7 +1550,6 @@ fn mfe1_variant(ctl: Ctl, pos: Pos, kind: Kind, one_tu: bool) {
     let file_refs: Vec<(&str, &str)> =
         files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let r = run(&tag, &file_refs, &obs, &policy);
-    let _ = stayer_name;
     if pos == Pos::Inside {
         // The stayer's text is the other reading's member too: refused, then kept whole.
         // (In one TU the header holds no mover when both readings stay at once: S2, both

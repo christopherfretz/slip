@@ -3115,7 +3115,7 @@ fn blank_x(len: usize) -> BTreeMap<Vec<u8>, Vec<u8>> {
 /// pinned the root and `v2` are kept whole although reading A holds a skipped group.
 #[test]
 fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
-    let (k_y, k_vy, k_z) = (d(1), d(2), d(3));
+    let (k_y, k_inner, k_z) = (d(1), d(2), d(3));
     let mut store = BTreeMap::new();
     let a = x_blob(
         &mut store,
@@ -3125,7 +3125,7 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
         &mut store,
         vec![
             opening_at(&["legacy"], 0, 18, 110, &[(91, 103, k_z)], false),
-            opening_at(&["legacy", "v2"], 29, 43, 75, &[(51, 71, k_vy)], false),
+            opening_at(&["legacy", "v2"], 29, 43, 75, &[(51, 71, k_inner)], false),
         ],
     );
     let shards = VecShards {
@@ -3142,20 +3142,20 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
     assert_eq!(fp.blocks.len(), 2);
     let r: Vec<_> =
         fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
-    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_vy, k_z])]);
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_inner, k_z])]);
     assert!(fp.blocks[1].refusals.is_empty());
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "no wrap in a refused root: {fp:?}");
 
     // Both readings pinned (the re-check's probe): the same refusal, then convergence.
     opts = FoldOptions::new(rule());
-    opts.pins = vec![k_y, k_vy];
+    opts.pins = vec![k_y, k_inner];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].refusals.len(), 1);
     assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_z]);
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "no wrap in a refused root: {fp:?}");
     opts = FoldOptions::new(rule());
-    opts.pins = vec![k_y, k_vy, k_z];
+    opts.pins = vec![k_y, k_inner, k_z];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     for b in &fp.blocks {
