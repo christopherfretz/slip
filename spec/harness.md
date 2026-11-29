@@ -543,8 +543,10 @@ For each test, in byte order of paths:
    tree's path by `@ROOT@` (exact line-by-line equality outside area
    `migrate`; in area `migrate`, each line of `expect.txt` — which must
    be a normative `state <state>` or
-   `refuse(<reason>) <file>:<l>:<c> pin <e1>, <e2>|none` line — must
-   appear in standard output as a set); any required `stderr:` lines
+   `refuse(<reason>) <file>:<l>:<c> pin <e1>, <e2>|none` line, with at
+   least one `refuse(` line when `state: refused` — must appear in
+   standard output as a set, and the set of `refuse(` lines in standard
+   output must equal `expect.txt`'s); any required `stderr:` lines
    against normalised standard error (verbatim or after a leading
    `slip: ` prefix); the tree, entry by entry, with the expected
    post-image (a file or directory added, missing, different in bytes or

@@ -1,3 +1,4 @@
+spec: equivalence §2
 spec: namespace-migration §4
 spec: namespace-migration §20
 run: migrate --from legacy --to acme

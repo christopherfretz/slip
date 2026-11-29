@@ -16,3 +16,6 @@ inline Task run(DepAwaitable d) {
 }
 }
 inline legacy::Task driver() { return legacy::run(legacy::DepAwaitable{1}); }
+inline legacy::Task stays(legacy::DepAwaitable d) {
+  co_await d;
+}

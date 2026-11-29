@@ -5,4 +5,4 @@ spec: namespace-migration §6.2
 spec: namespace-migration §17.4
 run: migrate --from legacy --to acme
 state: verified
-xfail: needs M4-R1b
+xfail: needs M4-M1b, M4-R1b

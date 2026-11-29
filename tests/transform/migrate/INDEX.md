@@ -48,7 +48,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `move-conditional-split-refused` | §5.3 (`conditional_split`) | `M4-M1b` |
 | `move-linkage-block-refused` | §5.3 (`linkage_block`) | `M4-M1b` |
 | `shape-r2a_qualifier_first` | §15.1 MF4; §6.2 R2, R3, R5 (c1) | `M4-R1b` |
-| `shape-inline_ns` | §5.3 (`inline_mismatch`); §19 | `M4-M1b` |
+| `shape-inline_ns` | §5.3 (`inline_mismatch`) | `M4-M1b` |
 | `shape-inline_ns2` | §15.1 MF4, MF12; §2 (closure); §6.2 R2, R3, R5 (c1) | `M4-R1b` |
 | `shape-r3_components` | §15.1 MF9; §6.2 R3, R5 (c5), R10 | `M4-R1b` |
 | `shape-r5_nested_merge` | §15.1 MF5; §6.2 R4, R5 (c1) | `M4-R1b` |
@@ -86,7 +86,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §11.3 (`contested`); §6.2 R2(0), R4; `edits.md` §5.4 | `M4-R1a` |
 | `two-view` | §2 (two views); §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
 | `dependency-keeps-old-root` | §2; §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
-| `new-root-already-used` | §2 (resident); §4 S5; §6.2 R5, R11; §17.4 pipeline | `M4-R1b` |
+| `new-root-already-used` | §2 (resident); §4 S5; §5.1 M4; §6.2 R5, R11; §17.4 pipeline | `M4-M1b`, `M4-R1b` |
 | `adl-home-is-associated-kept` | §6.2 R6a (i) | `M4-R2` |
 | `adl-callee-moves-arg-stays-qualified` | §6.2 R6a (i), R4; §4 S4 | `M4-R2` |
 | `adl-hidden-friend-refused` | §6.2 R6a (ii) (`adl_only`); §11.3; §20 (ruling 2) | `M4-R2` |
@@ -115,7 +115,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `binding-get-split-refused` | §6.2 R6c (`implicit_split`) | `M4-R2` |
 | `binding-get-kept` | §4 S4 (a); §6.2 R6c (`get` kept with staying operand) | `M4-R2` |
 | `implicit-conversion-kept` | §6.2 R6c | `M4-R2` |
-| `operator-r6c-conversion-split` | §6.2 R6c (cross-side member conversion kept) | `M4-R2` |
+| `operator-r6c-conversion-kept` | §6.2 R6c (cross-side member conversion kept) | `M4-R2` |
 | `operator-r6c-new-delete` | §6.2 R6c (class member `operator new`/`delete`) | `M4-R2` |
 | `operator-r6c-coroutine` | §4 S4; §6.2 R6c (coroutine `promise_type` and `operator co_await`) | `M4-R2` |
 | `operator-r6c-defaulted-comparison` | §4 S4; §6.2 R6c (defaulted `operator==`) | `M4-R2` |
@@ -151,6 +151,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `using-decl-captured-refused` | §7 U2 (`using_captured`, review 1 `s03`) | `M4-R4` |
 | `using-decl-class-scope` | §7 U2; §6.2 R3 | `M4-R4` |
 | `using-decl-u2-other-side` | §7 U2; §6.2 R4 (name found through other side's using-declaration) | `M4-R4` |
+| `using-decl-u2-same-side-kept` | §7 U2; §5.1 M6 (name found through same-side using-declaration kept) | `M4-R4` |
 | `alias-retargeted` | §7 U3 | `M4-R4` |
 | `alias-kept` | §7 U3 | `M4-R4` |
 | `alias-u3-none-reached-stayer-view` | §7 U3 (none reached, with a stayer's view) | `M4-R4` |
@@ -187,7 +188,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `hazard-05-adl-operator-split` | 03 §7 #5; 09 §6.2 R6b (i) (`operator_split`) | `M4-R2` |
 | `hazard-06-dep-template-customisation-point` | 03 §7 #6; 09 §4 S4; §6.2 R1 | `M4-R2` |
 | `hazard-06-dep-template-customisation-point-uninstantiated` | 03 §7 #6; 09 §4 S4 (a) (isolated without ADL use) | `M4-R2` |
-| `hazard-07-dep-template-specialisation` | 03 §7 #7; 09 §4 S1; §5.1 M3; §6.2 R4 | `M4-R1a` |
+| `hazard-07-dep-template-specialisation` | 03 §7 #7; 09 §4 S1; §5.1 M3; §6.2 R4 | `M4-M1b`, `M4-R1a` |
 | `hazard-08-directives-aliases-usings` | 03 §7 #8; 09 §7 U1–U3 | `M4-R4` |
 | `hazard-09-destination-collision-and-capture` | 03 §7 #9; 09 §4 S5; §6.2 R5 (c1), R4 | `M4-R1b` |
 | `hazard-10-friend-and-elaborated-spec` | 03 §7 #10; 09 §6.2 R7; §7 U4 | `M4-R4` |
@@ -196,7 +197,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `hazard-13-readonly-macro-body-refused` | 03 §7 #13; 09 §9.1 (tier 2r); §6.2 R1, R8 (`macro_body`) | `M4-R5` |
 | `hazard-14-string-literal-untouched` | 03 §7 #14; 09 §8 (strings untouched) | `M4-C1` |
 | *(03 §7 #15 — non-applicable)* | 03 §7 #15 (comments, documentation, build files, other languages): out of scope of semantic namespace migration (`09 §8`: never edited); no case. | — |
-| `hazard-16-inactive-if-uncovered` | 03 §7 #16; 09 §9.4; `edits.md` §8.4 (`verified_with_residue`, `not_compiled` at `#if 0`) | `M4-R5` |
+| `hazard-16-inactive-if-uncovered` | 03 §7 #16; 09 §9.4; `edits.md` §8.4 (`verified_with_residue`, `not_compiled` at `legacy`/`mine` tokens) | `M4-R5` |
 | `macro-pasted-refused` | §9.1 (`pasted`, tier 3 / `PasteOperand`); §6.2 R4, R8 | `M4-R5` |
 | `planted-operator-eq` | §1.3 O5; §6.2 R6b (iii) | `M4-R2` |
 | `planted-greedy-operator-template` | §1.3 O5; §6.2 R6b (ii) (`operator_captured`) | `M4-R2` |
@@ -207,11 +208,12 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 
 ## Refusal anchors and pin entries
 
-Rule (`09` §11.2): a refusal's `<file>:<line>:<col>` anchor is the 1-based line
-and column of the first token of the construct its reason names (outermost
-invocation for a macro expansion). Pin entries are qualified names — a function
-with its parameter types (`legacy::f(int)`), any other entity bare — listed in
-order of first declaration (`pin none` when empty).
+Rule (`09` §11.2): a refusal's `<file>:<line>:<col>` anchor uses `<file>`
+relative to the source root with `/` separators, and the 1-based line and column
+of the first token of the construct its reason names (outermost invocation for a
+macro expansion). Pin entries are qualified names — a function with its
+parameter types (`legacy::f(int)`), any other entity (a function template
+included) bare — listed in order of first declaration (`pin none` when empty).
 
 | Reason | Anchor construct (first token) |
 |---|---|

@@ -3685,6 +3685,9 @@ fn s6_3_missing_command_xfail() {
             std::fs::write(dir.join("post/a.cpp"), "namespace acme { int f() { return 1; } }\n")
                 .unwrap();
             std::fs::write(dir.join("expect.txt"), "state verified\n").unwrap();
+        } else if state == "refused" {
+            std::fs::write(dir.join("expect.txt"), "refuse(macro_body) a.cpp:1:1 pin legacy::f\n")
+                .unwrap();
         } else {
             std::fs::write(dir.join("expect.txt"), "").unwrap();
         }
@@ -3724,7 +3727,8 @@ fn s6_3_missing_command_xfail() {
 // files, fails when the default selection is empty, and rejects invalid CLI flag
 // combinations. `judge` also checks `migrate` fixtures with clang (catching bad
 // `post/` and bad `pre/` on refused cases) and records `clang_skipped` when
-// clang is absent.
+// clang is absent. Compiler-free assertions run first; clang-requiring checks
+// report SKIP when no compiler is found, failing only under `SLIP_REQUIRE_ALL=1`.
 #[test]
 fn s6_4_clang_lint() {
     assert!(parse_args(&["--clang-lint".into()]).unwrap().clang_lint);
@@ -3737,54 +3741,55 @@ fn s6_4_clang_lint() {
         assert!(parse_args(&a).is_err(), "{bad:?} must be rejected");
     }
 
-    let clang = find_clang(&|n| std::env::var_os(n))
-        .expect("clang++ is required for s6_4_clang_lint ($SLIP_CLANG, clang++-19, or clang++)");
-    let clang_env = [("SLIP_CLANG", clang.to_str().unwrap())];
-
     // SF-1: empty default `--clang-lint` selection must fail (not pass 0/0).
+    // Checked before `find_clang`, so this assertion is compiler-free.
     let empty_f = Fixture::empty("transform-clang-lint-empty");
     let empty_root = empty_f.root().canonicalize().unwrap();
-    let (code, out, _) = xtask_env(&empty_root, &["--clang-lint"], &clang_env);
+    let (code, out, _) = xtask_env(&empty_root, &["--clang-lint"], &[]);
     assert_eq!(code, Some(1), "empty default --clang-lint must fail: out={out}");
     assert!(out.contains("clang-lint: no migrate tests found"), "{out}");
 
     let f = Fixture::empty("transform-clang-lint");
     let root = f.root().canonicalize().unwrap();
-    let make = |name: &str, txt: &str, pre: &[(&str, &str)], post: &[(&str, &str)]| {
-        let dir = root.join("tests/transform/migrate").join(name);
-        std::fs::create_dir_all(dir.join("pre")).unwrap();
-        std::fs::write(dir.join("test.txt"), txt).unwrap();
-        std::fs::write(dir.join("why.md"), "09 §5.1: clang lint test.\n").unwrap();
-        std::fs::write(dir.join("expect.txt"), "state verified\n").unwrap();
-        std::fs::write(
-            dir.join("pre/fake.txt"),
-            "== migrate *\nerr slip: unknown command `migrate`\nexit 2\n",
-        )
-        .unwrap();
-        for (p, c) in pre {
-            let dst = dir.join("pre").join(p);
-            std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
-            std::fs::write(dst, c).unwrap();
-        }
-        if !post.is_empty() {
-            for (p, c) in post {
-                let dst = dir.join("post").join(p);
+    let make =
+        |name: &str, txt: &str, expect: &str, pre: &[(&str, &str)], post: &[(&str, &str)]| {
+            let dir = root.join("tests/transform/migrate").join(name);
+            std::fs::create_dir_all(dir.join("pre")).unwrap();
+            std::fs::write(dir.join("test.txt"), txt).unwrap();
+            std::fs::write(dir.join("why.md"), "09 §5.1: clang lint test.\n").unwrap();
+            std::fs::write(dir.join("expect.txt"), expect).unwrap();
+            std::fs::write(
+                dir.join("pre/fake.txt"),
+                "== migrate *\nerr slip: unknown command `migrate`\nexit 2\n",
+            )
+            .unwrap();
+            for (p, c) in pre {
+                let dst = dir.join("pre").join(p);
                 std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
                 std::fs::write(dst, c).unwrap();
             }
-        }
-        dir
-    };
+            if !post.is_empty() {
+                for (p, c) in post {
+                    let dst = dir.join("post").join(p);
+                    std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+                    std::fs::write(dst, c).unwrap();
+                }
+            }
+            dir
+        };
     let ver = "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
                state: verified\nxfail: needs M4-M1a\n";
     let refu = "spec: namespace-migration §5.3\nrun: migrate --from legacy --to acme\n\
                 state: refused\nxfail: needs M4-M1b\n";
     let none = "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
                 state: verified\npost: none\nxfail: needs M4-M1a\n";
+    let exp_ver = "state verified\n";
+    let exp_ref = "refuse(macro_body) a.cpp:1:1 pin legacy::f\n";
 
     let ok_dir = make(
         "ok",
         ver,
+        exp_ver,
         &[(
             "a.cpp",
             "namespace legacy { constexpr int f() { return 1; } }\nstatic_assert(legacy::f() == 1);\n",
@@ -3794,21 +3799,33 @@ fn s6_4_clang_lint() {
             "namespace acme { constexpr int f() { return 1; } }\nstatic_assert(acme::f() == 1);\n",
         )],
     );
-    let ref_dir =
-        make("ref-ok", refu, &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")], &[]);
+    let ref_dir = make(
+        "ref-ok",
+        refu,
+        exp_ref,
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[],
+    );
     let ref_bad_pre =
-        make("ref-bad-pre", refu, &[("a.cpp", "namespace legacy { int f( = 1; }\n")], &[]);
-    let none_dir =
-        make("none-ok", none, &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")], &[]);
+        make("ref-bad-pre", refu, exp_ref, &[("a.cpp", "namespace legacy { int f( = 1; }\n")], &[]);
+    let none_dir = make(
+        "none-ok",
+        none,
+        exp_ver,
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[],
+    );
     let bad_pre = make(
         "bad-pre",
         ver,
+        exp_ver,
         &[("a.cpp", "namespace legacy { int f( = 1; }\n")],
         &[("a.cpp", "namespace acme { int f() { return 1; } }\n")],
     );
     let bad_post = make(
         "bad-post",
         ver,
+        exp_ver,
         &[(
             "a.cpp",
             "namespace legacy { constexpr int f() { return 1; } }\nstatic_assert(legacy::f() == 1);\n",
@@ -3821,12 +3838,51 @@ fn s6_4_clang_lint() {
     let uncompiled_post = make(
         "uncompiled-post",
         ver,
+        exp_ver,
         &[
             ("a.cpp", "namespace legacy { int f() { return 1; } }\n"),
             ("unused.h", "namespace legacy { int u() { return 1; } }\n"),
         ],
         &[("unused.h", "namespace acme { int u() { return 1; } }\n")],
     );
+
+    let judge = |d: &Path, c: Option<&Path>| {
+        let t = parse_test(d).unwrap();
+        let work = root.join("target/transform/migrate").join(&t.name);
+        run_test(&t, Path::new(FAKE), &work, c, false)
+    };
+
+    // MF-2: when clang is absent, `judge` sets `clang_skipped` for `migrate`
+    // cases so the gate fails unless `--no-clang` was given. (Compiler-free.)
+    let no_clang_rep = judge(&ok_dir, None);
+    assert_eq!(no_clang_rep.outcome, Outcome::XFail);
+    assert!(no_clang_rep.clang_skipped, "migrate case without clang must set clang_skipped");
+    let (code, out, _) = xtask_env(
+        &root,
+        &["--slip", FAKE, "--only", "migrate/ok"],
+        &[("SLIP_CLANG", ""), ("PATH", "")],
+    );
+    assert_eq!(code, Some(1), "missing clang without --no-clang must fail gate: out={out}");
+    assert!(out.contains("clang oracle skipped: 1 (no compiler:"), "{out}");
+    let (code, out, _) = xtask_env(
+        &root,
+        &["--slip", FAKE, "--only", "migrate/ok", "--no-clang"],
+        &[("SLIP_CLANG", ""), ("PATH", "")],
+    );
+    assert_eq!(code, Some(0), "missing clang with --no-clang passes: out={out}");
+    assert!(out.contains("clang oracle skipped: 1 (--no-clang)"), "{out}");
+
+    // SF-B: report skip when clang is absent, failing only under SLIP_REQUIRE_ALL=1.
+    let Some(clang) = find_clang(&|n| std::env::var_os(n)) else {
+        let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
+        assert!(
+            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
+            "s6_4_clang_lint: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
+        );
+        eprintln!("SKIP s6_4_clang_lint: {reason}");
+        return;
+    };
+    let clang_env = [("SLIP_CLANG", clang.to_str().unwrap())];
 
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
@@ -3845,11 +3901,6 @@ fn s6_4_clang_lint() {
     // SF-1: `judge` (via `run_test`) with real clang catches bad expected `post/`
     // (Mutant B) and bad `pre/` on a refused case (Mutant D) as `ERROR` (never
     // masked by `xfail`).
-    let judge = |d: &Path, c: Option<&Path>| {
-        let t = parse_test(d).unwrap();
-        let work = root.join("target/transform/migrate").join(&t.name);
-        run_test(&t, Path::new(FAKE), &work, c, false)
-    };
     assert_eq!(judge(&ok_dir, Some(&clang)).outcome, Outcome::XFail);
     assert!(!judge(&ok_dir, Some(&clang)).clang_skipped);
     assert!(
@@ -3874,26 +3925,6 @@ fn s6_4_clang_lint() {
         "judge with clang must report refused case with bad pre/ as ERROR"
     );
 
-    // MF-2: when clang is absent, `judge` sets `clang_skipped` for `migrate`
-    // cases so the gate fails unless `--no-clang` was given.
-    let no_clang_rep = judge(&ok_dir, None);
-    assert_eq!(no_clang_rep.outcome, Outcome::XFail);
-    assert!(no_clang_rep.clang_skipped, "migrate case without clang must set clang_skipped");
-    let (code, out, _) = xtask_env(
-        &root,
-        &["--slip", FAKE, "--only", "migrate/ok"],
-        &[("SLIP_CLANG", ""), ("PATH", "")],
-    );
-    assert_eq!(code, Some(1), "missing clang without --no-clang must fail gate: out={out}");
-    assert!(out.contains("clang oracle skipped: 1 (no compiler:"), "{out}");
-    let (code, out, _) = xtask_env(
-        &root,
-        &["--slip", FAKE, "--only", "migrate/ok", "--no-clang"],
-        &[("SLIP_CLANG", ""), ("PATH", "")],
-    );
-    assert_eq!(code, Some(0), "missing clang with --no-clang passes: out={out}");
-    assert!(out.contains("clang oracle skipped: 1 (--no-clang)"), "{out}");
-
     // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
     let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
@@ -3903,6 +3934,32 @@ fn s6_4_clang_lint() {
     assert_eq!(code, Some(1), "out={out}");
     assert!(out.contains("FAIL migrate/bad-post: post/:"), "{out}");
     assert!(out.contains("clang-lint: 0 passed, 1 failed\n"), "{out}");
+
+    // N-2 (Mutant D): default `--clang-lint` with no `--only` selects area
+    // `migrate` and ignores non-`migrate` areas (such as `rename`).
+    let def_f = Fixture::empty("transform-clang-lint-default");
+    let def_root = def_f.root().canonicalize().unwrap();
+    let m_dir = def_root.join("tests/transform/migrate/ok");
+    std::fs::create_dir_all(m_dir.join("pre")).unwrap();
+    std::fs::create_dir_all(m_dir.join("post")).unwrap();
+    std::fs::write(m_dir.join("test.txt"), ver).unwrap();
+    std::fs::write(m_dir.join("why.md"), "09 §5.1: default selection test.\n").unwrap();
+    std::fs::write(m_dir.join("expect.txt"), exp_ver).unwrap();
+    std::fs::write(m_dir.join("pre/a.cpp"), "namespace legacy { int f() { return 1; } }\n")
+        .unwrap();
+    std::fs::write(m_dir.join("post/a.cpp"), "namespace acme { int f() { return 1; } }\n").unwrap();
+    let r_dir = def_root.join("tests/transform/rename/non-migrate");
+    std::fs::create_dir_all(r_dir.join("pre")).unwrap();
+    std::fs::write(
+        r_dir.join("test.txt"),
+        "spec: edits §9.1\nrun: rename --from a::f --to g\nstate: refused\n",
+    )
+    .unwrap();
+    std::fs::write(r_dir.join("expect.txt"), "").unwrap();
+    std::fs::write(r_dir.join("pre/a.cpp"), "not valid c++ at all {\n").unwrap();
+    let (code, out, err) = xtask_env(&def_root, &["--clang-lint"], &clang_env);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
+    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
 }
 
 // WP-177 FR1 (MF-1, SF-2, SF-3): migrate `expect.txt` set-matching and
@@ -3935,29 +3992,48 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
     write("test.txt", base);
     assert!(parse_test(&dir).is_ok());
 
-    // MF-1: normative `expect.txt` validation in area `migrate`.
+    // MF-1 & N-3 (Mutant N8): normative `expect.txt` validation in area `migrate`.
     for bad in [
         "plan <id>\n",
         "state bogus\n",
         "refused(macro_body) a.cpp:1:1 pin legacy::f\n",
         "refuse(macro_body) a.cpp:0:1 pin legacy::f\n",
+        "refuse(macro_body) a.cpp:1:0 pin legacy::f\n",
         "refuse(macro_body) a.cpp:1:1\n",
     ] {
         write("expect.txt", bad);
         assert!(parse_test(&dir).is_err(), "non-normative expect `{bad:?}` must be rejected");
     }
+    // SF-A: `state: refused` requires at least one `refuse(` line in `expect.txt`.
+    for no_refuse in ["", "state refused\n"] {
+        write("expect.txt", no_refuse);
+        let err = parse_test(&dir).unwrap_err();
+        assert!(
+            err.contains("requires at least one `refuse(` line"),
+            "refused case without refuse( line `{no_refuse:?}` must fail: {err}"
+        );
+    }
     for good in [
-        "state verified\n",
-        "state verified_with_residue\n",
         "refuse(macro_body) a.cpp:1:1 pin legacy::f()\n",
         "refuse(operator_unknown) a.cpp:14:65 pin none\n",
         "refuse(contested) a.cpp:7:10 pin none\n",
         "refuse(conditional_split) a.cpp:4:1 pin legacy::m1(), legacy::m2(int, int)\n",
-        "",
+        "refuse(macro_body) a.cpp:1:1 pin legacy::f()\nstate refused\n",
     ] {
         write("expect.txt", good);
         assert!(parse_test(&dir).is_ok(), "normative expect `{good:?}` must be accepted");
     }
+    // Non-refused states accept `state ...` or empty `expect.txt` without `refuse(`.
+    write(
+        "test.txt",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\npost: none\n",
+    );
+    for good in ["state verified\n", "state verified_with_residue\n", ""] {
+        write("expect.txt", good);
+        assert!(parse_test(&dir).is_ok(), "normative non-refused expect `{good:?}` must pass");
+    }
+    write("test.txt", base);
 
     // MF-1: `--bless` is refused for area `migrate` with an `ERROR` naming the
     // case (even under `xfail`), without modifying `expect.txt`.
@@ -4027,6 +4103,23 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
         "missing normative line must fail"
     );
 
+    // SF-A: an unexpected extra `refuse(` line in stdout fails (refuse-set equality).
+    write(
+        "pre/fake.txt",
+        &script_with(
+            "out refuse(macro_body) a.cpp:1:1 pin legacy::f\n\
+             out refuse(macro_body) a.cpp:2:1 pin legacy::g\n",
+        ),
+    );
+    assert!(
+        matches!(
+            run_one(&t, Path::new(FAKE), &work, None, false),
+            Outcome::Fail(m) if m.contains("unexpected refusal")
+                && m.contains("refuse(macro_body) a.cpp:2:1 pin legacy::g")
+        ),
+        "extra unexpected refuse( line in stdout must fail"
+    );
+
     // SF-3 / M-1: `stderr:` directive matches verbatim or after `slip: `, fails
     // when absent, including on `state: input` (exit 3) and `state: usage`.
     let udir = root.join("tests/transform/migrate/usage-stderr");
@@ -4064,5 +4157,28 @@ fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
             Outcome::Fail(m) if m.contains("stderr: expected line `slip: policy: stay legacy::missing names no entity` not found in stderr")
         ),
         "missing stderr line must fail"
+    );
+
+    // N-3 (Mutant N7): `stderr:` without the `slip: ` prefix still matches a
+    // `slip: <line>` stderr line, and fails when absent.
+    let utxt_bare = "spec: namespace-migration §3.1\n\
+                     run: migrate --from legacy --to acme\n\
+                     state: input\n\
+                     stderr: policy: stay legacy::missing names no entity\n\
+                     oracle: no-determinism test\n";
+    uwrite("test.txt", utxt_bare);
+    uwrite(
+        "pre/fake.txt",
+        "== migrate *\nerr slip: policy: stay legacy::missing names no entity\nexit 3\n",
+    );
+    let ut_bare = parse_test(&udir).unwrap();
+    assert_eq!(run_one(&ut_bare, Path::new(FAKE), &uwork, None, false), Outcome::Pass);
+    uwrite("pre/fake.txt", "== migrate *\nerr slip: some other input error\nexit 3\n");
+    assert!(
+        matches!(
+            run_one(&ut_bare, Path::new(FAKE), &uwork, None, false),
+            Outcome::Fail(m) if m.contains("stderr: expected line `policy: stay legacy::missing names no entity` not found in stderr")
+        ),
+        "missing bare stderr line must fail"
     );
 }

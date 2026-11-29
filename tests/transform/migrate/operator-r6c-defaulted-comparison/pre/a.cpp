@@ -7,3 +7,8 @@ struct Wrap {
 };
 }
 static_assert(legacy::Wrap{{3}} == legacy::Wrap{{3}});
+struct GW {
+  legacy::Dep d;
+  constexpr bool operator==(const GW &) const = default;
+};
+static_assert(GW{{2}} == GW{{2}});

@@ -7,7 +7,7 @@ struct Mine {
   int k;
 };
 constexpr int combine(const Dep &d, const Mine &m) {
-  return dep_val(d) + m.d.v + m.k;
+  return dep_val(d.v) + m.d.v + m.k;
 }
 }
 }
