@@ -1,0 +1,1 @@
+refuse(conditional_split) a.cpp:4:1 pin legacy::m1(), legacy::m2()

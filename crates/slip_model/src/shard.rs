@@ -7,8 +7,11 @@ use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
+use crate::relaxed::Accepted;
 use crate::spellings::Spellings;
+use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
+use crate::watched::WatchedRows;
 use crate::{Digest, FileRef};
 
 /// A parallel phase.
@@ -111,6 +114,17 @@ pub struct Shard {
     /// only for phase `Verify` and status `Ok`, always present (empty when
     /// the observer has no entries) in a run with rules.
     pub ownership: Option<Vec<Digest>>,
+    /// Section 36: what the verify walk saw of the run's declared dependent
+    /// tokens (`spec/verify.md` §9.1, WP-154 §5.5); only for phase `Verify`
+    /// and status `Ok`.
+    pub token_use: Option<TokenUse>,
+    /// Section 37: what the map walk saw of watched dependent entries
+    /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
+    pub watched_rows: Option<WatchedRows>,
+    /// Section 42: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
+    /// `Verified` or `Mismatch`, and non-empty.
+    pub relaxed: Option<Vec<Accepted>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

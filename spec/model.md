@@ -125,6 +125,10 @@ Two ways of using it:
 | `slip.rules.v1` | `list<Rule>` | `verify.md` §2 |
 | `slip.basis.v1` | `list<Basis>`: the shards an edit set was reduced from | `edits.md` §6 |
 | `slip.transform.v0` | a transform's identity: API level, command line, target, files read | `api.md` §2.2 |
+| `slip.relaxed.v1` | `lp(stream') ‖ lp(list') ‖ lp(sel)`: a unit's relaxed digest | `digest.md` §8.1 |
+| `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
+| `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |
+| `slip.relaxed.pattern.v1` | `class`, `key`, `frame`, `count`, per set site `(pre payload, post payload)` | §8.11 |
 
 `slip_model` implements BLAKE3 itself, in safe Rust, with an incremental
 interface (`new`, `update(&[u8])`, `finalize() -> Digest`) and a one-shot
@@ -336,9 +340,9 @@ whole file. The order of checks is:
    each observer of the plan is decoded.
 4. The format's invariants, the first violation in section and element
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
-   (§8.2), then those of `verdict` (§8.3), then those of `edits`,
-   `binding`, `rule_use`, `rebuilt_use`, `existing_use`, `spellings`,
-   `negatives`, `found` and `ownership` (§8). Within `digests` and
+   (§8.2), then those of `verdict` (§8.3), then those of `binding`,
+   `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
+   `negatives`, `found`, `edits`, `ownership`, `token_use` and `watched_rows` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -420,11 +424,13 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   `binding: Option<Binding>`, `rule_use: Option<RuleUse>`,
   `rebuilt_use: Option<RebuiltUse>` and `existing_use: Option<ExistingUse>`
   (`slip_model::agreement`), `spellings: Option<Spellings>`
-  (`slip_model::spellings`), `negatives: Option<Vec<Vec<u8>>>` (§8.6),
-  `found: Option<Found>` (§8.8; `Found { places: Vec<FoundPlace>,
-  classes: Vec<Vec<u64>> }`, `FoundPlace { path: Vec<u8>, input: u64 }`)
-  and `ownership: Option<Vec<Digest>>` (§8.9), in that order; an absent
-  section is `None`.
+  (`slip_model::spellings`), `names: Option<Names>` (`slip_model::names`),
+  `negatives: Option<Vec<Vec<u8>>>` (§8.6), `found: Option<Found>`
+  (§8.8; `Found { places: Vec<FoundPlace>, classes: Vec<Vec<u64>> }`,
+  `FoundPlace { path: Vec<u8>, input: u64 }`), `ownership: Option<Vec<Digest>>`
+  (§8.9), `token_use: Option<TokenUse>` (`slip_model::token_use`,
+  `verify.md` §9.1) and `watched_rows: Option<WatchedRows>`
+  (`slip_model::watched`, §8.10); an absent section is `None`.
 - `Transform` (`slip_model::transform`, kind `TRFM`, `edits.md` §3),
   `EditSet` (`slip_model::editset`, `EDTS`, §6), `Overlay`
   (`slip_model::overlay`, `OVLY`, §7.1), `TransformResult`
@@ -581,6 +587,9 @@ the same bytes.
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
 | 34 | existing_use | no | `ExistingUse` (`verify.md` §9.1): indices into `Declared.existing` and `Declared.existing_local` that some entity matched (WP-144); phase `verify`, status `ok`, non-empty |
 | 35 | ownership | no | `list<digest>` (§8.9): the content ids of the observer's ownership list blobs, strictly ascending (WP-150); phase `verify`, status `ok` |
+| 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
+| 37 | watched_rows | no | `WatchedRows` (§8.10): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
+| 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -610,10 +619,9 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Id 30 is
-not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
+reader knows: a file with one is `UnknownSection`. Id 30 is not assigned. Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
-22 and 23 by WP-143, 34 by WP-144 and 35 by WP-150, without a change of the
+22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154, and 42 by WP-187, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -628,18 +636,21 @@ knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
-An `edits` section
+An `edits` or `watched_rows` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use` or `ownership` section in a shard of phase `map`, is `Malformed` at
-the first byte of the section's payload, JSON path `sections.<name>`.
-So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use` and `ownership` in a shard
-whose status is not `ok`, and
+`rebuilt_use`, `existing_use`, `ownership`, `token_use` or `relaxed` section in a shard of phase
+`map`, is `Malformed` at the first byte of the section's payload, JSON
+path `sections.<name>`.
+So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
+`ownership`, `token_use`, `watched_rows` and `relaxed` in a shard whose status is not `ok`, and
 `binding` in one whose status is `failed` (only). The phase is checked
-before the status. Their own invariants are `edits.md` §4.7 and
-`verify.md` §9.1 and §10.4, checked after those of §8.1 to §8.3 in the
-order of the section ids, each section's phase and status first.
-`negatives`'s own are §8.6's, then `found`'s, §8.8's, then `edits`'s
-(32), then `ownership`'s (35, §8.9), last.
+before the status. Their own invariants are `edits.md` §4.7,
+`verify.md` §9.1 and §10.4, §8.9, §8.10 and §8.11, checked after those of §8.1 to
+§8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
+`existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
+`ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10), and
+`relaxed` (42, §8.11),
+each section's phase and status first.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
@@ -1308,7 +1319,7 @@ empty) under rules fails closed: a shard written by a build that predates
 section 35 has no section 35 and is rejected as not this run's, rather than
 silently read as "no entries" when it had some.
 
-**Section 35 invariants**, checked last among the shard's sections:
+**Section 35 invariants**, checked after `edits` (32) and before `token_use` (36):
 
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
@@ -1330,7 +1341,7 @@ reader of section 35 (stage 3) still fails closed: any observer whose named
 id is `failed`.
 
 ```
-OwnershipList := version: uv             1 (`OwnershipList::VERSION`)
+OwnershipList := version: uv             2 (`OwnershipList::VERSION`)
                  file:    bytes          subject path (empty only when the declaration has no location)
                  through: bytes          empty; else the read-only file through which `file` was entered
                                          when `file` is read-only here by the include-chain rule alone
@@ -1344,7 +1355,7 @@ Made          := key:     digest         mapped key id (pre-image key)
                  column:  uv             1-based, or 0 iff line is 0
 
 Fixed         := key:     digest         own key id (unmapped)
-                 as:      FixedAs        t = 0 | m = 1
+                 as:      FixedAs        t = 0 | m = 1 | unkeyable = 2
                  line:    uv             1-based, or 0 iff column is 0
                  column:  uv             1-based, or 0 iff line is 0
                  name:    str            display-only entity name (never joined), at most 4096 bytes
@@ -1354,12 +1365,16 @@ Fixed         := key:     digest         own key id (unmapped)
 `key` and `post` digests only). On write, the verify task clips any
 `Fixed.name` longer than 4096 bytes at a UTF-8 character boundary to at
 most 4096 bytes (`clip_message`) and counts the clipped entries in
-`verify.ownership.clipped`.
+`verify.ownership.clipped`. `FixedAs::Unkeyable` (`2`, added in version 2,
+WP-150 stage 3 item 9) records a dependency entity whose as-if-owned (or
+namespace-chain) key could not be formed, so the fold reports it and fails
+closed rather than dropping it.
 
 **Version rule.** `version` is checked first at byte 0 (JSON path
-`version`): `0` or any value above `OwnershipList::VERSION` (1) is
-`UnsupportedVersion`. Any future change to the blob layout increments
-`OwnershipList::VERSION`.
+`version`): any value other than `OwnershipList::VERSION` (2) — including
+version `1` (which silently dropped unkeyable `fixed` entries) — is
+`UnsupportedVersion` (fail closed). Any future change to the blob layout
+increments `OwnershipList::VERSION`.
 
 **`OwnershipList` reader rows**, checked in order after wire decoding and
 trailing-byte check (`Malformed` at the named offset, JSON path as listed):
@@ -1371,7 +1386,7 @@ trailing-byte check (`Malformed` at the named offset, JSON path as listed):
 | 3 | `made` empty whenever `through` is non-empty: "a made entry in a list entered through a read-only file" | `made[0]` | `made[0]` |
 | 4 | `made` strictly ascending by `(key, post)` (`None < Some`): "made entries are not strictly ascending by (key, post)" | `made[i]` | `made[i]` |
 | 5 | each `made` entry has `line == 0` iff `column == 0` | `made[i].line` | `made[i].line` |
-| 6 | `fixed` strictly ascending by `(key, as)` (`t < m`): "fixed entries are not strictly ascending by (key, as)" | `fixed[i]` | `fixed[i]` |
+| 6 | `fixed` strictly ascending by `(key, as)` (`t < m < unkeyable`): "fixed entries are not strictly ascending by (key, as)" | `fixed[i]` | `fixed[i]` |
 | 7 | each `fixed` entry has `line == 0` iff `column == 0` | `fixed[i].line` | `fixed[i].line` |
 | 8 | each `fixed` entry's `name` is at most 4096 bytes: "longer than 4096 bytes" | `fixed[i].name` | `fixed[i].name` |
 
@@ -1386,7 +1401,84 @@ of worker blob caching:
   `OwnershipList` blobs;
 - `verify.ownership.clipped`: number of `Fixed` entries across the
   observer's lists whose display `name` was clipped at a UTF-8 character
-  boundary to at most 4096 bytes (0 when none were clipped).
+  boundary to at most 4096 bytes (0 when none were clipped);
+- `verify.ownership.unkeyable`: number of unkeyable entries across the
+  observer's lists (`Made` with `post: None` plus `Fixed` with
+  `as: unkeyable`; 0 when none).
+
+### 8.10 The `watched_rows` section
+
+Section **37, `watched_rows`** (WP-154 §5.5): the trusted map walk's
+record of every watched dependent entry's pre-image seats and rows with
+an entity, in an `ok` shard of phase `map`. Strings are interned once per
+shard, and entries with equal `(file, lo, hi, name, seats)` are merged
+with the sorted union of their `specs` so the order is total.
+
+```
+WatchedRows := strings: list<bytes>         strictly ascending; every path, name and display once; every entry referenced
+               entries: list<Watched>       strictly ascending by (file, lo, hi, name, seats)
+Watched     := file: uv, lo: uv, hi: uv     `file` index into `strings`: canonical absolute file path (not `/`); `lo < hi`
+               name: uv                     index into `strings`: plain identifier (`edits.md` §4.2)
+               seats: list<Seat>            strictly ascending by (class, key, digest, off); may be empty
+               specs: list<WatchedSpec>     strictly ascending by (spec, display); may be empty
+Seat        := class: GroupClass, key: KeyId, digest: Digest, off: uv
+WatchedSpec := spec: opt<KeyId>, display: uv   `display` index into `strings`: valid UTF-8
+```
+
+JSON: `{"strings": [<bytes>...], "entries": [{"file": <n>, "lo": <n>,
+"hi": <n>, "name": <n>, "seats": [{"class", "key", "digest", "off"}...],
+"specs": [{"spec", "display"}...]}]}`.
+
+**Invariants**, checked after `token_use`: phase is `map`, status is `ok`
+(at payload start, `sections.watched_rows`); `strings` strictly ascending
+(`sections.watched_rows.strings[i]`); for each entry in turn: `file`
+index in range and canonical non-`/` path (`…entries[i].file`), `lo < hi`
+(`…entries[i]`), `name` index in range and plain identifier
+(`…entries[i].name`), `seats` strictly ascending (`…entries[i].seats[k]`),
+for each spec: `display` index in range and valid UTF-8
+(`…entries[i].specs[k].display`), `specs` strictly ascending by
+`(spec, display)` (`…entries[i].specs[k]`), and `entries` strictly
+ascending by `(file, lo, hi, name, seats)` (`…entries[i]`, rejecting
+duplicates with equal `(file, lo, hi, name, seats)` even if `specs`
+differ); finally, every string in `strings` is referenced by some entry's
+`file`, `name` or `specs[k].display` (`sections.watched_rows.strings[i]`).
+
+### 8.11 The `relaxed` section
+
+Section 42 of a verify shard (`relaxed`, WP-187): present when `phase` is `verify`, `status` is `ok`, `verdict`
+is `verified` or `mismatch`, and step 2r (`verify.md` §4) accepted at least one
+pair. Absent otherwise.
+
+```
+relaxed     := list<Accepted>       non-empty; strictly ascending by (class, key)
+Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
+               key:     KeyId       digest
+               relaxed: digest      equal relaxed(U) of both sides
+               pattern: digest      H("slip.relaxed.pattern.v1", uv(class), key, frame,
+                                      count(set_payloads), (pre_payload, post_payload)*)
+               changed: list<ChangedSite>   set sites whose payloads differ, strictly ascending by index
+               strings: uv          count of string sites whose payloads differ
+               file:    bytes       as a finding's file (verify.md §6.1)
+               name:    str         as a finding's name, at most 4096 bytes
+ChangedSite := index: uv, rows: uv  rows is the post-image's selection row count (kind 1 or 2)
+```
+
+Invariants checked after section 37 (`watched_rows`), in order:
+
+| Rule | Offset | JSON path |
+|---|---|---|
+| `phase` is `verify` | first byte of payload | `sections.relaxed` |
+| `status` is `ok` | first byte of payload | `sections.relaxed` |
+| `verdict` is `verified` or `mismatch` | first byte of payload | `sections.relaxed` |
+| non-empty | first byte of payload | `sections.relaxed` |
+| strictly ascending by `(class, key)` | first byte of entry `i` | `sections.relaxed[i]` |
+| `changed` non-empty or `strings > 0` | first byte of entry `i` | `sections.relaxed[i]` |
+| `changed` strictly ascending by `index` | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
+
+JSON: member `"relaxed"` holding an array of objects with members `"class"`,
+`"key"`, `"relaxed"`, `"pattern"`, `"changed"` (array of `{"index", "rows"}`),
+`"strings"`, `"file"`, `"name"`, in that order.
 
 ## 9. The run record
 
@@ -1472,16 +1564,21 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - An optional section that is absent (the shard's `inputs`, `digests`,
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
-- `kind` is the four-letter kind; `version` the number 1.
+- `kind` is the four-letter kind; `version` the container's version
+  (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
-- The shard's `"verdict"` (21), `"digests"` (22) and `"surplus"` (23)
-  come after `"counters"`, in ascending id order. Their members are named
-  as the fields of `verify.md` §6, `digest.md` §11 and `verify.md` §9.1
-  (`Finding.where` is `"where"`), in field order, all required. A group's
-  members are `"class"`, `"file"`, `"count"`, `"indeterminate"`,
-  `"digest"`, `"units"`; `"digests"` has `"scheme"`, `"tu"`, `"groups"`,
-  `"alt"` (`null` when absent).
+- The shard's optional sections appear in ascending id order after
+  `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
+  `"binding"`, `"spellings"`, `"names"`, `"negatives"`, `"rule_use"`,
+  `"found"`, `"edits"`, `"rebuilt_use"`, `"existing_use"`, `"ownership"`,
+  `"token_use"`, `"watched_rows"`, `"relaxed"`. Their members are
+  named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
+  `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
+  order, all required. A group's members are `"class"`, `"file"`,
+  `"count"`, `"indeterminate"`, `"digest"`, `"units"`; `"digests"` has
+  `"scheme"`, `"tu"`, `"groups"`, `"alt"` (`null` when absent).
 
 ### 10.2 Reading
 

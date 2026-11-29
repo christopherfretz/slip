@@ -14,6 +14,10 @@ use slip_model::digests::{
     self, Alternate, Digests, Group, GroupClass, Unit, group_digest, tu_alt_digest, tu_digest,
 };
 use slip_model::names::NamesEntry;
+use slip_model::relaxed::{
+    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, pattern_digest,
+    set_payload_digest_checked,
+};
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
 /// Longest `Verdict::reason`, in bytes (`spec/verify.md` §6, `spec/model.md` §8).
@@ -282,6 +286,45 @@ fn runs<'t, T, K: Ord>(
 // ---------------------------------------------------------------------------
 // §4: the comparison
 
+/// Counters of step 2r (`spec/verify.md` §7.2, `m4-trusted-base-gaps.md` §1.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RelaxedStats {
+    /// `verify.relaxed.accepted`: pairs accepted by step 2r.
+    pub accepted: u64,
+    /// `verify.relaxed.patterns`: accepted pairs with at least one changed set site.
+    pub patterns: u64,
+    /// `verify.relaxed.strings`: accepted pairs with at least one changed string site.
+    pub strings: u64,
+    /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
+    /// step 2r did not accept them.
+    pub refused: u64,
+}
+
+/// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
+pub struct RelaxedContext<'a> {
+    /// Pre-image `RelaxedUnit`s.
+    pub pre: &'a [RelaxedUnit],
+    /// Post-image `RelaxedUnit`s.
+    pub post: &'a [RelaxedUnit],
+    /// Whether `Declared.rules` contains at least one namespace rule (§5.1).
+    pub has_namespace_rule: bool,
+    /// Whether a namespace rule was used in this observer (`rule_use` count > 0; §3.3).
+    pub namespace_rule_used: bool,
+    /// Whether a string site's claim index holds in both parses of this observer (§4.3).
+    pub claim_holds: &'a dyn Fn(u64) -> bool,
+}
+
+impl fmt::Debug for RelaxedContext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelaxedContext")
+            .field("pre", &self.pre.len())
+            .field("post", &self.post.len())
+            .field("has_namespace_rule", &self.has_namespace_rule)
+            .field("namespace_rule_used", &self.namespace_rule_used)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The outcome of §4 over the groups given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comparison {
@@ -298,6 +341,12 @@ pub struct Comparison {
     /// digest); the caller sets it from [`names_changed`]. Not a finding:
     /// [`verdict`] does not read it.
     pub notes: Vec<Digest>,
+    /// Pairs accepted by step 2r (`spec/verify.md` §4 step 2r; WP-187),
+    /// strictly ascending by `(class, key)`. Not findings: [`verdict`] does
+    /// not read them.
+    pub accepted: Vec<Accepted>,
+    /// Counters of step 2r (`spec/verify.md` §7.2).
+    pub relaxed_stats: RelaxedStats,
 }
 
 /// A group given to `compare_groups` that breaks a precondition. `post`
@@ -319,10 +368,22 @@ pub enum CompareError {
     DigestMismatch { class: GroupClass, file: Vec<u8>, post: bool },
     /// Two groups given for one image have the same `(class, file)`.
     DuplicateGroup { class: GroupClass, file: Vec<u8>, post: bool },
+    /// Step 2r (`spec/verify.md` §4): two units with differing strict digests
+    /// had equal `relaxed` digests and every site's strict payloads equal
+    /// (impossible if the relaxed encoding is one-to-one).
+    RelaxedNoSiteDiff { class: GroupClass, key: Digest, file: Vec<u8> },
 }
 
 impl fmt::Display for CompareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let CompareError::RelaxedNoSiteDiff { class, key, file } = self {
+            return write!(
+                f,
+                "step 2r: ({}, {:?}) key {key} has equal relaxed digests and no differing site payload although its strict digests differ",
+                class_name(*class),
+                String::from_utf8_lossy(file)
+            );
+        }
         let (what, class, file, post) = match self {
             CompareError::MissingUnits { class, file, post } => {
                 ("has no unit list", class, file, post)
@@ -345,6 +406,7 @@ impl fmt::Display for CompareError {
             CompareError::DuplicateGroup { class, file, post } => {
                 ("is given twice", class, file, post)
             }
+            CompareError::RelaxedNoSiteDiff { .. } => unreachable!(),
         };
         let image = if *post { "post" } else { "pre" };
         write!(
@@ -758,7 +820,7 @@ pub fn compare_groups(
     post: &[&Group],
     exemptions: &Exemptions,
 ) -> Result<Comparison, CompareError> {
-    compare_groups_with_alternates(pre, post, &[], exemptions)
+    compare_groups_full(pre, post, &[], exemptions, None)
 }
 
 /// [`compare_groups`] with step 1a (`spec/verify.md` §4, WP-143) applied per
@@ -769,11 +831,255 @@ pub fn compare_groups_with_alternates(
     alternates: &[Alternate],
     exemptions: &Exemptions,
 ) -> Result<Comparison, CompareError> {
+    compare_groups_full(pre, post, alternates, exemptions, None)
+}
+
+/// [`compare_groups`] with optional step 2r relaxed-pair comparison
+/// (`spec/verify.md` §4 step 2r; work package WP-187).
+pub fn compare_groups_relaxed(
+    pre: &[&Group],
+    post: &[&Group],
+    exemptions: &Exemptions,
+    relaxed: Option<&RelaxedContext<'_>>,
+) -> Result<Comparison, CompareError> {
+    compare_groups_full(pre, post, &[], exemptions, relaxed)
+}
+
+/// Finds a unique [`RelaxedUnit`] matching `(class, key, digest)`.
+fn find_relaxed(
+    units: &[RelaxedUnit],
+    class: GroupClass,
+    key: Digest,
+    digest: Digest,
+) -> Option<&RelaxedUnit> {
+    let mut found = None;
+    for u in units {
+        if u.class == class && u.key == key && u.digest == digest {
+            if found.is_some() {
+                // Fail closed if duplicate records exist.
+                return None;
+            }
+            found = Some(u);
+        }
+    }
+    found
+}
+
+/// Checks §3.3 condition 2 for elements present in `has` and absent in `lacks`
+/// (each list sorted by `ref_bytes` or searched). Every differing element must
+/// carry a mapped key outside `created`, and must have `scoped == 2` or
+/// (`scoped == 1` with `lacks_hider` true). A keyless differing element (`None`)
+/// refuses.
+fn differing_elems_pass(
+    has: &[SetElem],
+    lacks: &[SetElem],
+    lacks_hider: bool,
+    created: &[Digest],
+) -> bool {
+    for e in has {
+        if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
+            continue;
+        }
+        let Some(k) = e.key else {
+            return false;
+        };
+        if created.binary_search(&k).is_ok() {
+            return false;
+        }
+        let ok = e.scoped == 2 || (e.scoped == 1 && lacks_hider);
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// Clips `s` to at most `REASON_MAX` (4096) bytes at a UTF-8 character boundary.
+fn clip_name(s: &str) -> String {
+    if s.len() <= REASON_MAX {
+        return s.to_owned();
+    }
+    let mut end = REASON_MAX;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+
+/// Evaluates whether one pair of sites `(pre_s, post_s)` passes step 2r
+/// (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2, §3.3, §4.3).
+/// Returns `None` if refused; `Some(true)` if payloads differed and passed;
+/// `Some(false)` if payloads were equal.
+fn site_passes(
+    pre_s: &RelaxedSite,
+    post_s: &RelaxedSite,
+    cx: &RelaxedContext<'_>,
+    exemptions: &Exemptions,
+) -> Option<bool> {
+    if pre_s.kind != post_s.kind {
+        return None;
+    }
+    if pre_s.payload == post_s.payload {
+        return Some(false);
+    }
+    match pre_s.kind {
+        SiteKind::Set => {
+            if pre_s.keep || post_s.keep {
+                return None;
+            }
+            if !cx.has_namespace_rule || !cx.namespace_rule_used {
+                return None;
+            }
+            // Bind each side's `elems` to its strict `payload` digest (SF1).
+            if set_payload_digest_checked(&pre_s.elems) != Some(pre_s.payload)
+                || set_payload_digest_checked(&post_s.elems) != Some(post_s.payload)
+            {
+                return None;
+            }
+            if !differing_elems_pass(
+                &pre_s.elems,
+                &post_s.elems,
+                post_s.hider,
+                exemptions.created(),
+            ) {
+                return None;
+            }
+            if !differing_elems_pass(&post_s.elems, &pre_s.elems, pre_s.hider, exemptions.created())
+            {
+                return None;
+            }
+            Some(true)
+        }
+        SiteKind::String => {
+            if !cx.has_namespace_rule {
+                return None;
+            }
+            if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
+                return None;
+            }
+            if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
+                return None;
+            }
+            Some(true)
+        }
+    }
+}
+
+/// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
+/// with differing strict digests in `pk` and `qk`.
+#[allow(clippy::too_many_arguments)]
+fn try_step_2r(
+    key: Digest,
+    pk: &[Occ<'_>],
+    qk: &[Occ<'_>],
+    diffs: (&[Digest], &[Digest]),
+    alt_keys: &[Digest],
+    cx: &RelaxedContext<'_>,
+    exemptions: &Exemptions,
+    stats: &mut RelaxedStats,
+) -> Result<Option<Accepted>, CompareError> {
+    let (r, a) = diffs;
+    // Exactly one unit per side (multiplicity 1 in both images, and in R(k) / A(k)).
+    if pk.len() != 1 || qk.len() != 1 || r.len() != 1 || a.len() != 1 {
+        return Ok(None);
+    }
+    if pk[0].class != qk[0].class {
+        return Ok(None);
+    }
+    // Neither image may have an alternate for `k` (`spec/verify.md` §4 step 2r).
+    if alt_keys.binary_search(&key).is_ok() {
+        return Ok(None);
+    }
+    let class = pk[0].class;
+    let Some(pre_u) = find_relaxed(cx.pre, class, key, pk[0].digest) else {
+        return Ok(None);
+    };
+    let Some(post_u) = find_relaxed(cx.post, class, key, qk[0].digest) else {
+        return Ok(None);
+    };
+    // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
+    if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
+        stats.refused += 1;
+        return Ok(None);
+    }
+    let mut changed: Vec<ChangedSite> = Vec::new();
+    let mut strings: u64 = 0;
+    let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
+    for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
+        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions) else {
+            stats.refused += 1;
+            return Ok(None);
+        };
+        if pre_s.kind == SiteKind::Set {
+            set_payloads.push((pre_s.payload, post_s.payload));
+            if differs {
+                changed.push(ChangedSite { index: idx as u64, rows: post_s.rows });
+            }
+        } else if differs {
+            strings += 1;
+        }
+    }
+    let file = first_file(pk, |o| o.differs)
+        .or_else(|| first_file(qk, |o| o.differs))
+        .unwrap_or_default()
+        .to_vec();
+    if changed.is_empty() && strings == 0 {
+        return Err(CompareError::RelaxedNoSiteDiff { class, key, file });
+    }
+    let pattern = pattern_digest(class, &key, &post_u.frame, &set_payloads);
+    let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
+    let name = clip_name(raw_name);
+    stats.accepted += 1;
+    if !changed.is_empty() {
+        stats.patterns += 1;
+    }
+    if strings > 0 {
+        stats.strings += 1;
+    }
+    Ok(Some(Accepted {
+        class,
+        key,
+        relaxed: post_u.relaxed,
+        pattern,
+        changed,
+        strings,
+        file,
+        name,
+    }))
+}
+
+/// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`),
+/// used by step 2r's "neither image has an alternate for k" check.
+fn alternate_keys(alternates: &[Alternate]) -> Vec<Digest> {
+    let mut keys: Vec<Digest> = Vec::with_capacity(alternates.len() * 2);
+    for alt in alternates {
+        keys.push(alt.written_key);
+        keys.push(alt.alt_key);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// [`compare_groups`] with both step 1a alternates (WP-143) and optional
+/// step 2r relaxed-pair comparison (`spec/verify.md` §4; WP-187).
+#[allow(clippy::too_many_lines, reason = "§4 steps 1, 2, 2r, 3, and 4 over D and V")]
+pub fn compare_groups_full(
+    pre: &[&Group],
+    post: &[&Group],
+    alternates: &[Alternate],
+    exemptions: &Exemptions,
+    relaxed: Option<&RelaxedContext<'_>>,
+) -> Result<Comparison, CompareError> {
     check_groups(pre, false)?;
     check_groups(post, true)?;
     let (before, after) = multisets(pre, post, alternates);
+    let alt_keys = alternate_keys(alternates);
     let mut findings = Vec::new();
     let mut used = Vec::new();
+    let mut accepted = Vec::new();
+    let mut relaxed_stats = RelaxedStats::default();
+    let mut step2r_err: Option<CompareError> = None;
 
     // The derived multiset by key: each key of `Vp` or `Vq` with its run in
     // each, ascending by key. Step 4 asks it about keys of `D`, step 3
@@ -790,12 +1096,15 @@ pub fn compare_groups_with_alternates(
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
 
-    // §4 steps 1, 2 and 4, over D.
+    // §4 steps 1, 2, 2r and 4, over D.
     runs(
         &before.declared,
         &after.declared,
         |o| o.key,
         |key, pk, qk| {
+            if step2r_err.is_some() {
+                return;
+            }
             // Step 1: an indeterminate unit on either side; no exemption applies.
             if pk.iter().chain(qk).any(|o| o.indeterminate) {
                 findings.push(indeterminate(FindingKind::Indeterminate, key, pk, qk));
@@ -817,6 +1126,7 @@ pub fn compare_groups_with_alternates(
             // are one, since a key with a determinate declared unit has no
             // derived unit in the same image (digest.md §3.4, §10; the two
             // runs `collides` does not mark are in spec/verify.md §4 step 4).
+            let mut is_step4 = false;
             if kind != FindingKind::Changed {
                 let (vp, vq) = derived_runs(key);
                 let (rv, av) = differences(vp, vq);
@@ -827,20 +1137,90 @@ pub fn compare_groups_with_alternates(
                 if other_side_derives {
                     kind = FindingKind::Changed;
                     step4.push(key);
+                    is_step4 = true;
                 }
             }
             let exempt = exemptions.list_for(kind).is_some_and(|l| l.binary_search(&key).is_ok());
             if exempt {
                 used.push(key);
-            } else {
-                findings.push(difference(kind, key, pk, qk));
+                return;
             }
+            // Step 2r: declared/tu pair with multiplicity 1 on each side, not exempt by `changed`.
+            if kind == FindingKind::Changed
+                && !is_step4
+                && let Some(cx) = relaxed
+            {
+                match try_step_2r(
+                    key,
+                    pk,
+                    qk,
+                    (&r, &a),
+                    &alt_keys,
+                    cx,
+                    exemptions,
+                    &mut relaxed_stats,
+                ) {
+                    Ok(Some(acc)) => {
+                        accepted.push(acc);
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        step2r_err = Some(e);
+                        return;
+                    }
+                }
+            }
+            findings.push(difference(kind, key, pk, qk));
         },
     );
+    if let Some(e) = step2r_err {
+        return Err(e);
+    }
 
-    // §4 step 3, over V. No exemption applies to a derived key.
+    // §4 step 3 and 2r, over V. No exemption applies to a derived key.
+    let (only_pre, only_post) = compare_derived(
+        &derived,
+        &step4,
+        &alt_keys,
+        exemptions,
+        relaxed,
+        &mut findings,
+        &mut accepted,
+        &mut relaxed_stats,
+    )?;
+
+    findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
+    accepted.sort_by_key(|a| (a.class, a.key));
+    // Each key is visited once in D, so `used` has no two equal; it is in
+    // key order already, sorted again to make that independent of `runs`.
+    used.sort_unstable();
+    used.dedup();
+    Ok(Comparison {
+        findings,
+        only_pre,
+        only_post,
+        used,
+        notes: Vec::new(),
+        accepted,
+        relaxed_stats,
+    })
+}
+
+/// §4 step 3 and step 2r over the derived multiset `V`.
+#[allow(clippy::too_many_arguments)]
+fn compare_derived(
+    derived: &[(Digest, &[Occ<'_>], &[Occ<'_>])],
+    step4: &[Digest],
+    alt_keys: &[Digest],
+    exemptions: &Exemptions,
+    relaxed: Option<&RelaxedContext<'_>>,
+    findings: &mut Vec<Finding>,
+    accepted: &mut Vec<Accepted>,
+    relaxed_stats: &mut RelaxedStats,
+) -> Result<(u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
-    for &(key, pk, qk) in &derived {
+    for &(key, pk, qk) in derived {
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
@@ -850,6 +1230,13 @@ pub fn compare_groups_with_alternates(
         match (r.is_empty(), a.is_empty()) {
             (true, true) => {}
             (false, false) => {
+                if let Some(cx) = relaxed
+                    && let Some(acc) =
+                        try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
+                {
+                    accepted.push(acc);
+                    continue;
+                }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
             // Step 4 took the key: it is a difference, not a count.
@@ -865,13 +1252,7 @@ pub fn compare_groups_with_alternates(
             (true, false) => only_post += 1,
         }
     }
-
-    findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
-    // Each key is visited once in D, so `used` has no two equal; it is in
-    // key order already, sorted again to make that independent of `runs`.
-    used.sort_unstable();
-    used.dedup();
-    Ok(Comparison { findings, only_pre, only_post, used, notes: Vec::new() })
+    Ok((only_pre, only_post))
 }
 
 /// §4.4 (WP-112): the keys that have a names digest in both images and
@@ -903,8 +1284,17 @@ pub fn names_changed(pre: &[NamesEntry], post: &[NamesEntry]) -> Vec<Digest> {
 /// The verdict of a comparison: `mismatch` if it has a finding, else
 /// `verified`; `findings` cut to the first `limit`.
 pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: usize) -> Verdict {
-    // The notes are not findings (§4.4): they take no part in the verdict.
-    let Comparison { mut findings, only_pre, only_post, used, notes: _ } = comparison;
+    // Notes and accepted relaxed pairs are not findings (§4.4, §4 step 2r):
+    // they take no part in the verdict.
+    let Comparison {
+        mut findings,
+        only_pre,
+        only_post,
+        used,
+        notes: _,
+        accepted: _,
+        relaxed_stats: _,
+    } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };
     findings.truncate(limit);

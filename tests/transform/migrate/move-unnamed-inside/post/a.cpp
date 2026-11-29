@@ -1,0 +1,7 @@
+namespace acme {
+namespace {
+constexpr int helper() { return 5; }
+}
+constexpr int use() { return helper(); }
+}
+static_assert(acme::use() == 5);

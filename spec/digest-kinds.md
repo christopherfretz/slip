@@ -1445,7 +1445,10 @@ The rest of profile mode:
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
      profile's first spelling found none writes its list too (the mark
-     alone would have hidden it, a wrong `equal`).
+     alone would have hidden it, a wrong `equal`). Under `Relax`
+     (`digest.md` §8.1), `list'` is written when the strict list is due or a
+     `Found`/`Oper` entry is a site, with a candidate byte (`0` strict, `1`
+     set site) before each `Found` or `Oper` payload.
   7. *Instantiation-dependent values.* An expression a written type holds
      where the canonical type holds only its value (a constant array's
      `size_expr`, an argument of a `TemplateSpecialization` with
@@ -3803,7 +3806,7 @@ Rules the rows refer to:
 | `CharacterLiteral.aux` | flag | in | enum CharKind |  |
 | `CharacterLiteral.a` | value | in | uv | the code unit's value |
 | `StringLiteral.aux` | flag | in | enum StringKind |  |
-| `StringLiteral.a` | value | in | string |  |
+| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9) |
 | `CXXBoolLiteralExpr.a` | value | in | bool |  |
 | `ImaginaryLiteral.a` | child | in | child |  |
 | `DeclRefExpr.bits-names-closure-copy` | flag | in | bit | bit 4 |
@@ -3826,7 +3829,7 @@ Rules the rows refer to:
 | `SourceLocExpr.a` | entity | symbolic | - | the declaration the builtin is evaluated in, which follows from where the expression is |
 | `UnresolvedLookupExpr.aux` | flag | in | bool | the name is subject to argument-dependent lookup at instantiation (digest §8) |
 | `UnresolvedLookupExpr.a` | name | in | name | a raw `DeclName` |
-| `UnresolvedLookupExpr.b` | entity | in | ref*sorted | the declarations found at the definition |
+| `UnresolvedLookupExpr.b` | entity | in | ref*sorted | the declarations found at the definition (`(S)` candidate under `Relax`, `digest.md` §8.1) |
 | `DependentScopeDeclRefExpr.a` | name | in | enum Nns | a raw `NnsId` |
 | `DependentScopeDeclRefExpr.b` | name | in | name | a raw `DeclName` |
 | `CXXDependentScopeMemberExpr.aux-arrow` | flag | in | bit | bit 0 |
@@ -5458,7 +5461,7 @@ and `DeclRefExtra` `found_decl`, which is `out`.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above) |
+| `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above; payload after `opt` is an `(S)` candidate under `Relax`, `digest.md` §8.1) |
 | `sets` | bookkeeping | out | - | interning: equal sets are stored once |
 | `cands` | bookkeeping | out | - | interning |
 | `index` | bookkeeping | out | - | interning; not stored (`snap(skip)`) |
