@@ -4995,6 +4995,50 @@ fn fr7_split_through_a_splice() {
     }
 }
 
+/// FR7 R3: "in place" is the file's own text or identity copies at every
+/// level, and nothing else. Refused with R3's cause, `before` and `after`:
+/// an identity copy of `n>>` carried inside a copy of `c<n>>` an edit
+/// makes elsewhere (the outer copy displaces it); an edit of `c<n>>` whose copies of its
+/// own file end where it ends but do not start where they should (one
+/// `<` written twice); an edit of `>> ` written by a copy of `>>` alone,
+/// which does not reach the edit's end (and whose token before, `n`, is in
+/// place: the flag holds for every byte, not the first).
+#[test]
+fn fr7_in_place_means_identity_copies() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "template <int> struct B {};\ntemplate <int> constexpr int c = 0;\n\
+               constexpr int n = 4;\nB<c<n>> y;\nint v = 8 + Q 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">> y");
+    let q = fr3_find(pre, "Q");
+    let shapes: Vec<(&str, Vec<Edit>)> = vec![
+        (
+            "identity inside a displaced copy",
+            vec![
+                rep(q, q + 1, vec![fr5_cp(0, g - 3, g + 2)]),
+                rep(g - 1, g + 2, vec![fr5_cp(0, g - 1, g + 2)]),
+            ],
+        ),
+        (
+            "copies not where they start",
+            vec![rep(
+                g - 3,
+                g + 2,
+                vec![fr5_cp(0, g - 3, g - 1), fr5_cp(0, g - 2, g - 1), fr5_cp(0, g - 1, g + 2)],
+            )],
+        ),
+        ("copies short of the end", vec![rep(g, g + 3, vec![fr5_cp(0, g, g + 2)])]),
+    ];
+    for (side, tok) in fr7_sides(g) {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        for (name, edits) in &shapes {
+            fr3_image(f, edits.clone(), vec![], 0).unwrap();
+            let name = format!("{name} {side:?}");
+            fr4_refused(&name, f, edits.clone(), inss.clone(), 0, FR7_DISPLACED);
+        }
+    }
+}
+
 /// FR7 R3 (the re-check's WA-g1, fail closed): a split of the source kept
 /// whole with its token before, but written through a copy an edit makes,
 /// is refused with its own cause, `before` and `after`, wherever the copy

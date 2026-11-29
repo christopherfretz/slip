@@ -482,6 +482,9 @@ impl Expansion {
     }
 }
 
+/// What [`settle`] gives: the settled text and the regions it rewrote.
+type Settled = (Expansion, Vec<Region>);
+
 /// One open run of insertions while [`settle`] writes it.
 #[derive(Debug)]
 struct Run {
@@ -520,11 +523,7 @@ struct Run {
 ///
 /// Returns the settled text and the [`Region`]s it rewrote: outside them,
 /// each byte of `raw` is written as it was, shifted.
-fn settle(
-    raw: &Expansion,
-    limit: u64,
-    path: &[u8],
-) -> Result<(Expansion, Vec<Region>), ApplyError> {
+fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyError> {
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
@@ -552,24 +551,7 @@ fn settle(
                 while ws > keep && matches!(out.bytes[ws - 1], b' ' | b'\t') {
                     ws -= 1;
                 }
-                if runs.is_empty() {
-                    // A top-level run: the region it rewrites starts at the
-                    // white space it moves. Up to here `out` is `raw` shifted
-                    // since the last region, unless that white space reaches
-                    // into the last region (its moved white space): the two
-                    // are one region.
-                    match regions.last_mut() {
-                        Some(last) if ws < last.post.1 => last.opens.1 = k - 1,
-                        _ => {
-                            let raw_lo = at - (out.bytes.len() - ws);
-                            regions.push(Region {
-                                opens: (k - 1, k - 1),
-                                raw: (raw_lo, at),
-                                post: (ws, ws),
-                            });
-                        }
-                    }
-                }
+                Region::open(&mut regions, runs.is_empty(), (k - 1, at), (ws, out.bytes.len()));
                 let pending_ws = out.bytes.split_off(ws);
                 let after_code = ws > line_start;
                 let was_bol = !after_code && !splice_open(&out.bytes);
@@ -635,11 +617,7 @@ fn settle(
                     )));
                 }
                 out.push_bytes(&run.pending_ws, limit, path)?;
-                if runs.is_empty() {
-                    let region = regions.last_mut().expect("a top-level run has a region");
-                    region.raw.1 = at;
-                    region.post.1 = out.bytes.len();
-                }
+                Region::close(&mut regions, runs.is_empty(), at, out.bytes.len());
             }
         }
     }
@@ -659,6 +637,42 @@ struct Region {
     opens: (usize, usize),
     raw: (usize, usize),
     post: (usize, usize),
+}
+
+impl Region {
+    /// A run opens at mark `open`, raw offset `at`, where the settled text
+    /// is `len` long and the white space it moves starts at `ws`: when it
+    /// is a top-level run (`top`), its region starts there. Up to here the
+    /// settled text is the raw text shifted since the last region, unless
+    /// that white space reaches into the last region (its moved white
+    /// space): the two are one region.
+    fn open(
+        regions: &mut Vec<Region>,
+        top: bool,
+        (open, at): (usize, usize),
+        (ws, len): (usize, usize),
+    ) {
+        if !top {
+            return;
+        }
+        match regions.last_mut() {
+            Some(last) if ws < last.post.1 => last.opens.1 = open,
+            _ => regions.push(Region {
+                opens: (open, open),
+                raw: (at - (len - ws), at),
+                post: (ws, ws),
+            }),
+        }
+    }
+
+    /// A run closed at raw offset `at`, the settled text now `len` long:
+    /// when it is a top-level run (`top`), its region ends there.
+    fn close(regions: &mut [Region], top: bool, at: usize, len: usize) {
+        if top {
+            let region = regions.last_mut().expect("a top-level run has a region");
+            (region.raw.1, region.post.1) = (at, len);
+        }
+    }
 }
 
 /// What the root text of a post-image wrote for one of its top-level edits
