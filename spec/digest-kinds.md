@@ -7,8 +7,8 @@ payload, side record and cold map it says whether the fact enters the
 digest and how. `digest.md` defines everything the tables plug into (units,
 keys, streams, references); section numbers written "digest §N" are
 sections of that file. The Kiln revision described is the one the `kiln`
-submodule pins (`040bc36bf`, Kiln's `main`, since WP-173,
-`spec/landed/digest-kinds/WP-173.md`; before it `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
+submodule pins (`fd3b10ed0`, Kiln's `main`, since WP-191,
+`spec/landed/digest-kinds/WP-191.md`; before it `040bc36bf`, WP-173; `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
 `research/kiln-ast-inventory.md` of the context repository and then checked
 against the Kiln source, which wins where the two differ (§13).
 
@@ -3067,6 +3067,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `friend_form` | bookkeeping | out | - | index of the friend's written form in `DeclArena` `friend_forms` (Kiln WP-3164, `decl.rs:1921`); the form's rows are `FriendForm`'s |
 | `subst_failed` | flag | out | - | what failed to form, silently, in an invalid declaration (Kiln WP-3281, `decl.rs:1925`; WP-136, digest §2.1, §8, §10): read by the walk to classify `DeclFlags` `0-invalid` — kinds 1, 2, 3 and 5 are no entity and no unit (a `Ref` to one is `Unaccounted("ref/failed-substitution")`), kind 4 is written as a never-instantiated class specialisation, kind 6 is `Unaccounted("decl/trapped")`; never written into a stream |
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
+| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 
 `lexical_ctx` is written as `ref*sorted`: for each declaration counted,
 a `Ref` to the nearest context that encloses the place it was written
@@ -3127,6 +3128,7 @@ were trapped (Kiln WP-3281, `kiln_ast/src/decl.rs:401`). Read with
 | `fn_def_insts` | bookkeeping | demand | - | §11: function definitions in the order they were instantiated |
 | `cold` | bookkeeping | out | - | the cold maps: `ColdDeclData` |
 | `ty_journal` | bookkeeping | out | - | the log of in-place type rewrites |
+| `decl_gen` | bookkeeping | out | - | monotonic declaration generation counter invalidating memoised substitution failures after new declarations (Kiln WP-3697, `kiln_ast/src/decl.rs:2105`) |
 | `friend_forms` | bookkeeping | out | - | arena of friends' written forms (Kiln WP-3164, `kiln_ast/src/decl.rs:2062`): reached through `ColdDeclData` `friend_form` |
 | `friend_form_decls` | bookkeeping | out | - | the friend of each `friend_forms` row: the inverse of `ColdDeclData` `friend_form` |
 
@@ -3830,6 +3832,7 @@ Rules the rows refer to:
 | `ArraySubscriptExpr.b` | child | in | child |  |
 | `ParenExpr.a` | child | in | child |  |
 | `ParenExpr.b` | location | out | - | the closing parenthesis |
+| `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
 | `CallExpr.a` | child | in | child | the callee |
@@ -5389,6 +5392,7 @@ item 5), so no row below reaches a stream.
 | `dependent_depth` | bookkeeping | out | - | state of the builder |
 | `specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
 | `member_specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
+| `explicit_inst_qualifiers` | written | unsupported | - | every explicit instantiation targeting a declaration in source order as `(directive_loc, Option<NnsId>)`, keyed on `first(d)`, no-effect ones included (Kiln WP-3721, `kiln_ast/src/templates.rs:475`): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
 | `explicit_member_insts` | bookkeeping | out | - | where an explicitly instantiated member is emitted; that it is explicitly instantiated is its `MemberSpecInfo` `kind` or its class's `SpecInfo` `kind` |
 | `end_of_tu_defs` | bookkeeping | demand | - | §11: the definitions instantiated at the end of the translation unit, in instantiation order |
 | `ref_var_insts` | bookkeeping | demand | - | §11: the variables instantiated at a reference, with the declaration each is emitted beside |
@@ -6548,7 +6552,10 @@ not written: a digest is relative to its command (digest §1 rule 8).
 
 `Ast` `written_refs`, the table of references as written, is transient
 and has no descriptor; like `decl_extents` it records positions only and
-is off unless a client turns it on, so neither is written. `Ast`
+is off unless a client turns it on, so neither is written. In
+`WrittenRefs`, `SpecRef::naming_class` and `SubstRef::naming_class`
+(Kiln WP-3695, `kiln_ast/src/written_refs.rs`) are `unsupported` (not
+read here; a later package — WP-152's follow-up — reads them). `Ast`
 `static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default.
 

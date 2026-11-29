@@ -458,7 +458,7 @@ impl HeaderFs for Pretend<'_> {
         RealFs::in_dir(self.work_dir.clone()).open(sm, path)
     }
 
-    fn read(&mut self, path: &str) -> Option<Vec<u8>> {
+    fn read(&mut self, path: &str) -> Option<std::sync::Arc<[u8]>> {
         RealFs::in_dir(self.work_dir.clone()).read(path)
     }
 }

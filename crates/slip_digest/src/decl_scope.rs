@@ -185,6 +185,9 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         // here (parity with the old pin, which did not keep expressions
         // around a deduced placeholder).
         written_decl_type: _,
+        // `unsupported` (§5.7, WP-126 / WP-156 read it; Kiln WP-3690,
+        // WP-3721): not read here (parity with the old pin).
+        decl_qualifier: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
     // The chain of `d`'s declarations, the first first (§2.3).

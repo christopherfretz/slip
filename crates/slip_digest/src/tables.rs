@@ -2165,6 +2165,7 @@ pub(crate) mod cold_decl_data {
         ("friend_form", Decision::Out),
         ("subst_failed", Decision::Out),
         ("written_decl_type", Decision::Unsupported),
+        ("decl_qualifier", Decision::Unsupported),
     ];
 }
 
@@ -2217,6 +2218,7 @@ pub(crate) mod decl_arena {
         ("fn_def_insts", Decision::Demand),
         ("cold", Decision::Out),
         ("ty_journal", Decision::Out),
+        ("decl_gen", Decision::Out),
         ("friend_forms", Decision::Out),
         ("friend_form_decls", Decision::Out),
     ];
@@ -3038,6 +3040,7 @@ pub(crate) mod expr_node {
         ("ArraySubscriptExpr.b", Decision::In),
         ("ParenExpr.a", Decision::In),
         ("ParenExpr.b", Decision::Out),
+        ("CallExpr.bits-member-syntax", Decision::Out),
         ("CallExpr.bits-adl", Decision::Out),
         ("CallExpr.bits-assume-ignored", Decision::In),
         ("CallExpr.a", Decision::In),
@@ -4793,6 +4796,7 @@ pub(crate) mod template_tables {
         ("dependent_depth", Decision::Out),
         ("specs", Decision::Out),
         ("member_specs", Decision::Out),
+        ("explicit_inst_qualifiers", Decision::Unsupported),
         ("explicit_member_insts", Decision::Out),
         ("end_of_tu_defs", Decision::Demand),
         ("ref_var_insts", Decision::Demand),
@@ -6138,6 +6142,7 @@ pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::fp::FpOverride>
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::DeclId>, 0xa7c2_3046_f96d_5571);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::ExprId>, 0x5f56_c961_1b2a_8341);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::ListId>, 0x9bca_ed0b_c528_c7d1);
+pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::NnsId>, 0xdd85_2d8d_8e93_d982);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::QualType>, 0x346e_ce4c_3ee7_bfe8);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::StringLitId>, 0xde56_5c83_365f_d397);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::templates::PatternMemInits>, 0x60c5_9a3c_1824_565b);
@@ -6168,9 +6173,9 @@ pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::ast::oper_lookup::Op
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::Loc>, 0x961f_29c8_7288_c276);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::symbol::Symbol>, 0x606a_dfbd_bb9a_cf74);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::stmt::ContractSite>, 0x9dfd_ba51_15ad_9f92);
-pin!(kiln::ast::decl::ColdDeclData, 0xaacf_3d0e_cc3b_005c);
+pin!(kiln::ast::decl::ColdDeclData, 0x3c6d_c2d5_598c_ad96);
 pin!(kiln::ast::decl::SubstFailedKind, 0x0f5d_3a9f_227b_348b);
-pin!(kiln::ast::decl::DeclArena, 0x9c64_fe1e_86c1_bc90);
+pin!(kiln::ast::decl::DeclArena, 0xe102_778d_8a67_d490);
 pin!(kiln::ast::journal::Journal<(u32, u32)>, 0x8477_87e4_b631_299d);
 pin!(kiln::ast::journal::Journal<kiln::ast::ids::DeclId>, 0x1664_736a_fc45_fedd);
 pin!(kiln::ast::redecl::RedeclGroup, 0xdcb6_beb1_06bc_57f4);
@@ -6276,7 +6281,7 @@ pin!(kiln::ast::templates::PatternMemInits, 0x9109_4dbc_66d4_1ea1);
 pin!(kiln::ast::templates::PatternMemInit, 0x1b61_211b_67b0_801a);
 pin!(kiln::ast::templates::PatternMemInitId, 0xbd56_399c_f331_030a);
 pin!(kiln::ast::templates::PatternMemInitArgs, 0x11bb_4c01_2680_8138);
-pin!(kiln::ast::templates::TemplateTables, 0x0f5f_2ac0_b9b5_e7b8);
+pin!(kiln::ast::templates::TemplateTables, 0xd85c_fa97_4482_32c3);
 pin!(kiln::ast::oper_lookup::OperLookups, 0x2308_2fcb_83cb_752f);
 pin!(kiln::ast::oper_lookup::OperCandidate, 0xcfff_4640_d5ab_9f00);
 pin!(kiln::ast::oper_lookup::OperSetId, 0xc73f_728a_3838_2b76);
@@ -6325,7 +6330,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x039e_5a5c_a14a_35ba);
+pin!(kiln::ast::ast::Ast, 0xb34e_db7d_9737_457c);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x9d55_6258_ac68_9006);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::decl_extents::ModuleDeclExtent, 0xe965_1c4f_4509_7ce4);
