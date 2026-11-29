@@ -1,0 +1,6 @@
+# WP-180 Decision 3: own_inc.h (owned) skips own.h (#pragma once) and
+# own_guarded.h (#ifndef); a skipped inclusion in an owned chain changes nothing.
+# dep.h is read-only (does not include them) so per-file ownership runs.
+use 1 via 1 direct 0
+made acme::OwnedA
+made acme::OwnedB

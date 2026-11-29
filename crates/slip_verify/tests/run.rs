@@ -119,6 +119,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -155,6 +156,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1636,6 +1638,7 @@ fn wp136_unmarked_invalid_pre_image_and_unchanged() {
             path: b"/s/edited.h".to_vec(),
             pre: Content { size: 1, content: d(1) },
             post: Content { size: 1, content: d(2) },
+            spans: Vec::new(),
         }],
         spellings: Vec::new(),
     };

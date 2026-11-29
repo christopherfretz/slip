@@ -1,0 +1,7 @@
+# WP-180 fix round 3 (review C t02, SF-C5): an owned #define DEP_LEAN 1
+# before read-only dep.h, whose #ifndef DEP_LEAN group is skipped (the
+# WIN32_LEAN_AND_MEAN / NOMINMAX idiom). A named interim over-refusal
+# (spec/verify.md §9.2), removed by Kiln WP-3728's narrowing.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

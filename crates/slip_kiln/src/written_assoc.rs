@@ -104,6 +104,19 @@ impl AssocSet {
     pub fn is_empty(&self) -> bool {
         self.namespaces.is_empty() && self.classes.is_empty() && self.enums.is_empty()
     }
+
+    /// True when `self` and `other` hold the exact same sets of associated
+    /// namespaces, classes, and enumerations, regardless of discovery order.
+    pub(crate) fn same_elements(&self, other: &AssocSet) -> bool {
+        fn same_slice(a: &[DeclId], b: &[DeclId]) -> bool {
+            let sa: FxHashSet<DeclId> = a.iter().copied().collect();
+            let sb: FxHashSet<DeclId> = b.iter().copied().collect();
+            sa == sb
+        }
+        same_slice(&self.namespaces, &other.namespaces)
+            && same_slice(&self.classes, &other.classes)
+            && same_slice(&self.enums, &other.enums)
+    }
 }
 
 /// Why [`associated_set`] failed closed with [`AssocSetResult::Unknown`].
@@ -127,6 +140,15 @@ pub enum AssocUnknown {
     MissingNamespace,
     /// Type, namespace, or base-hierarchy recursion limit exceeded.
     DepthLimit,
+    /// Kiln's KM1 operator ADL row and Slip's associated-set walk disagreed
+    /// (release fail-closed cross-check, WP-191 item 3; e.g. Kiln WP-3730).
+    KilnWalkDisagreement,
+    /// Non-member operator lookup ran argument-dependent lookup
+    /// (`[over.match.oper]/3.2`), but Kiln's operator row carries no
+    /// associated set (a member operator row, a `co_await` with no entry or
+    /// a `SPEC_BUILTIN` row with none, Kiln `spec/ast.md` §18.13.6–§18.13.7),
+    /// so the set would rest on Slip's walk alone (WP-191 fix round 2 MF-A).
+    NoKilnSet,
 }
 
 impl AssocUnknown {
@@ -140,6 +162,8 @@ impl AssocUnknown {
             Self::UnresolvedOverloadSet => "assoc/unresolved-overload-set",
             Self::MissingNamespace => "assoc/missing-namespace",
             Self::DepthLimit => "assoc/depth-limit",
+            Self::KilnWalkDisagreement => "assoc/kiln-walk-disagreement",
+            Self::NoKilnSet => "assoc/no-kiln-set",
         }
     }
 }

@@ -1,0 +1,4 @@
+added f(long)
+changed O::I::x
+changed template <class> decltype(f(u)) O::g(type-parameter-1-0)
+changed template <class> decltype(f(u)) O<char>::g(type-parameter-0-0)

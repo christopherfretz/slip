@@ -18,6 +18,10 @@
 # no pair changes alone (WP-163; read by differ/_/spelling-decayed-parameter).
 # ColdDeclData/written_decl_type: unsupported for WP-156 (Kiln WP-3640); not read
 # here (WP-173).
+# ColdDeclData/decl_qualifier: unsupported for WP-126 / WP-156 (Kiln WP-3690,
+# WP-3721); not read here (WP-191).
+# TemplateTables/explicit_inst_qualifiers: unsupported for WP-156 (Kiln
+# WP-3721); not read here (WP-191).
 AddrSpace/0
 ArgView/Null
 ArgView/Pack
@@ -54,6 +58,7 @@ CaptureKind/VlaBound
 CastKind/ToUnion
 ColdDeclData/alignment
 ColdDeclData/conversion_spec_target
+ColdDeclData/decl_qualifier
 ColdDeclData/deprecation
 ColdDeclData/gnu_lib_twin
 ColdDeclData/written_decl_type
@@ -162,6 +167,7 @@ TemplateName/TemplateTemplateParm.pack
 TemplateName/Using
 TemplateName/Using.shadow
 TemplateName/Using.underlying
+TemplateTables/explicit_inst_qualifiers
 TemplateTables/pack_index_written
 Thunk/method
 Thunk/ret

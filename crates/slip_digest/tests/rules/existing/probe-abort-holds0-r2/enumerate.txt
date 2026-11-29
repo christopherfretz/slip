@@ -1,3 +1,2 @@
-differs: dummy non-target other::y() in existing.txt and chained rule acme => modern moves acme::m()
-+wide acme::m()
+differs: dummy-entry hand-written existing.txt lists dummy non-target other::y() only to enable existing probes (produced space acme excluded by enumeration)
 -wide other::y()

@@ -175,6 +175,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
         report.strict_names();
     }
+    if a.strict_strings {
+        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
+        report.strict_strings();
+    }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
@@ -460,6 +464,7 @@ mod tests {
             watched_rows: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
         }
         .to_bytes()
     }

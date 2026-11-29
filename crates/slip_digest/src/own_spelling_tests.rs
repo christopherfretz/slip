@@ -38,6 +38,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
             owned_lists: false,
         },
     );
@@ -68,7 +69,8 @@ fn units(src: &str) -> BTreeMap<String, U> {
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{src}\n{}", p.diagnostics);
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         units_of(&input)
     })
     .expect("the snippet parses")
@@ -819,7 +821,7 @@ fn friend_form_not_carried_is_indeterminate() {
 
     let sm = SourceManager::new();
     let path = |_| Vec::new();
-    let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+    let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
     let rules = RuleTable::empty();
     let mut w = Walk::new(&input, &rules);
 
@@ -928,7 +930,7 @@ fn friend_form_every_spec_resolved_is_indeterminate() {
 
     let sm = SourceManager::new();
     let path = |_| Vec::new();
-    let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+    let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
     let rules = RuleTable::empty();
     let mut w = Walk::new(&input, &rules);
     let mut s = Stream::new();
@@ -979,7 +981,7 @@ fn friend_form_class_requires_is_indeterminate() {
 
     let sm = SourceManager::new();
     let path = |_| Vec::new();
-    let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+    let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
     let rules = RuleTable::empty();
     let mut w = Walk::new(&input, &rules);
     let mut s = Stream::new();

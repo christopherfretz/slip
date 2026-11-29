@@ -238,13 +238,13 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -253,6 +253,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     };
                     slip_digest::records::records(
                         &input,
@@ -836,6 +837,7 @@ fn synthetic_shard_with(
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

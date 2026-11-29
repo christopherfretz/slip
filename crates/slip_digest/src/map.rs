@@ -65,12 +65,23 @@ pub fn map_unit(
 /// (`spec/model.md` §8.10, WP-172): walks under the empty rule table, detail
 /// `None`, `names: false`, `rule_use: false`, `read_only` from `ownership`,
 /// and `owned_lists: true`.
+///
+/// # Errors
+///
+/// As [`with_input`]; and `the owned lists need the unit's preprocessing
+/// record, which it does not have` when `unit` was parsed without one
+/// (`ParseOptions::pp_record`): the lists would be empty with no cause
+/// (WP-180 fix round 4, SF-D3), as the walk's `owned/no-inclusions` taint
+/// comes after the units' taints are applied.
 pub fn map_unit_owned(
     unit: &Unit<'_>,
     ownership: &Ownership,
     subject: &dyn Fn(&[u8]) -> Vec<u8>,
 ) -> Option<Result<Output, String>> {
     (unit.errors() == 0).then(|| {
+        if unit.inclusions().is_none() {
+            return Err(NO_RECORD.to_owned());
+        }
         with_input(unit, subject, |input| {
             let rules = RuleTable::empty();
             // Classify every buffer without touching `input.subject_path`: a
@@ -88,12 +99,17 @@ pub fn map_unit_owned(
                 detail: Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: true,
             };
             digest(input, &options)
         })
     })
 }
+
+/// [`map_unit_owned`]'s error for a unit without a preprocessing record.
+pub const NO_RECORD: &str =
+    "the owned lists need the unit's preprocessing record, which it does not have";
 
 /// Calls `f` on the [`Input`] of a finished unit, after the checks of
 /// `spec/model.md` §8.5 "The stack", for any use of the walk on it
@@ -139,7 +155,8 @@ pub fn with_input<R>(
         }
         Vec::new()
     };
-    let input = Input { ast: unit.ast(), sm, subject_path: &subject_path };
+    let input =
+        Input { ast: unit.ast(), sm, subject_path: &subject_path, inclusions: unit.inclusions() };
     let value = f(&input);
     match not_an_input.into_inner() {
         Some(e) => Err(e),

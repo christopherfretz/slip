@@ -547,20 +547,28 @@ fn s9_3_combine_exhaustive() {
         for s in counts {
             for o in counts {
                 for own in counts {
-                    // The table of §9.3 / §9.6 written out, not derived from combine.
-                    let expect = match (v, s, o, own) {
-                        (RunVerdict::NotVerified, _, _, _) => RunVerdict::NotVerified,
-                        (_, 1.., _, _) | (_, _, 1.., _) | (_, _, _, 1..) => RunVerdict::NotVerified,
-                        (RunVerdict::Verified, 0, 0, 0) => RunVerdict::Verified,
-                        (RunVerdict::Incomplete, 0, 0, 0) => RunVerdict::Incomplete,
-                    };
-                    assert_eq!(combine(v, s, o, own), expect, "{v:?} {s} {o} {own}");
-                    rows += 1;
+                    for pend in counts {
+                        // The table of §9.3 / §9.6 written out, not derived
+                        // from combine; `pend`: observers with section 44
+                        // (WP-180 fix round 4).
+                        let expect = match (v, s, o, own, pend) {
+                            (RunVerdict::NotVerified, _, _, _, _) => RunVerdict::NotVerified,
+                            (_, 1.., _, _, _)
+                            | (_, _, 1.., _, _)
+                            | (_, _, _, 1.., _)
+                            | (_, _, _, _, 1..) => RunVerdict::NotVerified,
+                            (RunVerdict::Verified, 0, 0, 0, 0) => RunVerdict::Verified,
+                            (RunVerdict::Incomplete, 0, 0, 0, 0) => RunVerdict::Incomplete,
+                        };
+                        let got = combine(v, s, o, own, pend);
+                        assert_eq!(got, expect, "{v:?} {s} {o} {own} {pend}");
+                        rows += 1;
+                    }
                 }
             }
         }
     }
-    assert_eq!(rows, 192);
+    assert_eq!(rows, 768);
 }
 
 // §9.3, §9.5: `Report::verdict` is `combine` of the states' verdict: a
@@ -879,6 +887,7 @@ fn lists(cases: &[(&[u8], Case)]) -> (Vec<FileRef>, Vec<FileRef>, Overlay) {
                 path: p.to_vec(),
                 pre: Content { size: 9, content: d(0x9) },
                 post: Content { size: x.0, content: d(x.1) },
+                spans: Vec::new(),
             });
         }
     }
@@ -967,6 +976,7 @@ fn s5_3_guards_duplicate_entries() {
             path: p.to_vec(),
             pre: Content { size: 1, content: d(0xa) },
             post: Content { size: 1, content: d(0xa) },
+            spans: Vec::new(),
         }],
         ..o
     };
@@ -1220,6 +1230,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 

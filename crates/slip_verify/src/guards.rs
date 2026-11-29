@@ -10,7 +10,46 @@
 
 use std::fmt::Write as _;
 
+use slip_model::overlay::OverlaySpan;
 use slip_model::{FileRef, Overlay};
+
+/// Reason for an `unverifiable` verdict when an `OVLY` version 2 file's
+/// applied edit spans do not match the pre and post bytes gap by gap
+/// (`spec/edits.md` §7.1, `spec/verify.md` §5.3,
+/// `docs/design/notes/m4-trusted-base-gaps.md` §4.2; WP-188).
+pub const SPANS_MISMATCH_REASON: &str = "overlay: spans do not match the contents";
+
+/// Trusted-base span guard (`spec/edits.md` §7.1, `spec/verify.md` §5.3,
+/// `m4-trusted-base-gaps.md` §4.2; WP-188): checks that `spans` are in bounds,
+/// non-overlapping and ascending in both coordinates, and that outside `spans`
+/// `pre` and `post` are byte-for-byte equal gap by gap and end with equal
+/// remaining tails.
+pub fn check_overlay_spans(pre: &[u8], post: &[u8], spans: &[OverlaySpan]) -> bool {
+    let mut pre_cur = 0usize;
+    let mut post_cur = 0usize;
+    for s in spans {
+        let (Ok(pre_lo), Ok(pre_hi), Ok(post_lo), Ok(post_hi)) = (
+            usize::try_from(s.pre_lo),
+            usize::try_from(s.pre_hi),
+            usize::try_from(s.post_lo),
+            usize::try_from(s.post_hi),
+        ) else {
+            return false;
+        };
+        if pre_lo < pre_cur || pre_lo > pre_hi || pre_hi > pre.len() {
+            return false;
+        }
+        if post_lo < post_cur || post_lo > post_hi || post_hi > post.len() {
+            return false;
+        }
+        if pre[pre_cur..pre_lo] != post[post_cur..post_lo] {
+            return false;
+        }
+        pre_cur = pre_hi;
+        post_cur = post_hi;
+    }
+    pre[pre_cur..] == post[post_cur..]
+}
 
 /// The guard that failed, and the path its reason names (§5.3).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -101,4 +140,44 @@ pub fn overlay_inputs(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(pre_lo: u64, pre_hi: u64, post_lo: u64, post_hi: u64) -> OverlaySpan {
+        OverlaySpan { pre_lo, pre_hi, post_lo, post_hi }
+    }
+
+    #[test]
+    fn check_overlay_spans_valid_and_invalid() {
+        // Empty spans: equal files pass, differing files fail.
+        assert!(check_overlay_spans(b"abc", b"abc", &[]));
+        assert!(!check_overlay_spans(b"abc", b"abd", &[]));
+        assert!(!check_overlay_spans(b"abc", b"ab", &[]));
+
+        // Single replacement spanning the edit.
+        assert!(check_overlay_spans(b"foo(legacy::x);", b"foo(acme::x);", &[span(4, 13, 4, 11)]));
+        // Unchanged gap bytes changed -> rejected.
+        assert!(!check_overlay_spans(b"foo(legacy::x);", b"bar(acme::x);", &[span(4, 13, 4, 11)]));
+        // Tail byte changed -> rejected.
+        assert!(!check_overlay_spans(b"foo(legacy::x);", b"foo(acme::x)!", &[span(4, 13, 4, 11)]));
+        // Gap length mismatch -> rejected.
+        assert!(!check_overlay_spans(b"foo(legacy::x);", b"foo(acme::x);", &[span(5, 13, 4, 11)]));
+
+        // Multiple spans: replacement + insertion + deletion.
+        assert!(check_overlay_spans(
+            b"aaBBccDDee",
+            b"aa111ccXXee",
+            &[span(2, 4, 2, 5), span(6, 8, 7, 7), span(8, 8, 7, 9)]
+        ));
+
+        // Overlapping / inverted / out-of-bounds spans -> rejected.
+        assert!(!check_overlay_spans(b"abcdef", b"abXXef", &[span(4, 2, 2, 4)]));
+        assert!(!check_overlay_spans(b"abcdef", b"abXXef", &[span(2, 4, 4, 2)]));
+        assert!(!check_overlay_spans(b"abcdef", b"abXXef", &[span(2, 7, 2, 4)]));
+        assert!(!check_overlay_spans(b"abcdef", b"abXXef", &[span(2, 4, 2, 7)]));
+        assert!(!check_overlay_spans(b"abcdef", b"abcdef", &[span(1, 4, 1, 4), span(3, 5, 3, 5)]));
+    }
 }

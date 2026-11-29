@@ -1,0 +1,5 @@
+# WP-180 FR1 M1 (zz_p13): dep.h's Entered inclusion of funcs.def read its body
+# and did not skip anything, so it does not taint main.cpp's separate inclusion.
+# Equal, and acme::inc_fn() is made (owned).
+use 1 via 1 direct 0
+made acme::inc_fn()

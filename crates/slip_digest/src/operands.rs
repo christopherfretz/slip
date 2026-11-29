@@ -82,7 +82,7 @@ pub(crate) mod census;
 pub(crate) mod ledger;
 mod slots;
 
-pub(crate) use slots::{Part, Slot, slots};
+pub(crate) use slots::{Part, Slot, arg_slots, nns_slots, slots};
 
 /// The sites (digest-kinds §11.11). 3 (array bound), 5 (pack index) and 7
 /// (`explicit(e)`) are reserved.
@@ -1079,7 +1079,7 @@ fn args(w: &mut Walk<'_>, l: ArgListId, out: &mut Vec<Op>, depth: u32) {
         return;
     }
     let ast = w.ast;
-    slots::arg_slots(&ast.types, l, &mut |s| consume(w, None, s, out, depth + 1));
+    arg_slots(&ast.types, l, &mut |s| consume(w, None, s, out, depth + 1));
 }
 
 /// The operands written in nested-name-specifier `n`: the types it names.
@@ -1088,7 +1088,7 @@ fn scan_nns(w: &mut Walk<'_>, n: NnsId, out: &mut Vec<Op>, depth: u32) {
         return;
     }
     let ast = w.ast;
-    slots::nns_slots(&ast.types, n, &mut |s| consume(w, None, s, out, depth + 1));
+    nns_slots(&ast.types, n, &mut |s| consume(w, None, s, out, depth + 1));
 }
 
 /// Where an operand met now goes: the entry being walked's nested list,
@@ -1504,6 +1504,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
             count += 1;
             if let Some(r) = op.named_entry() {
                 at.push((ahead, w.ast.written_refs.name_lo(r)));
+                site9_reached(w, r, w.unit.operands.entity);
             }
             gs.raw(es.as_bytes()).absorb(es.cause());
         }
@@ -1528,6 +1529,18 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
     w.unit.facts_due = facts_due;
     w.unit.emits = emits;
     h
+}
+
+/// The reach audit's record of a site-9 entry written into the operand
+/// unit of `unit`'s unit (`None`: `<order>`'s), by its written name's
+/// location (WP-122 FR3, MF2): a lookup Kiln keeps in no declaration's
+/// syntax is accounted by it (`reach::SemaLookupCtx::site9_written`).
+/// Only the name's own location: the proof is read for an
+/// `UnresolvedLookupExpr` alone, whose location is its name's, never its
+/// qualifier's (WP-122 FR4 N3; the `qualified_lo` record it had was dead).
+fn site9_reached(w: &mut Walk<'_>, r: WrittenRefId, unit: Option<DeclId>) {
+    let lo = w.ast.written_refs.name_lo(r);
+    w.record_site9(lo, unit);
 }
 
 /// The ledger of the translation unit ([`ledger::build`]), built on first
@@ -2009,6 +2022,7 @@ pub(crate) fn order_names(w: &mut Walk<'_>) {
         }
         if let Some(r) = op.named_entry() {
             marks.push((ahead, w.ast.written_refs.name_lo(r)));
+            site9_reached(w, r, None);
         }
         stream.raw(es.as_bytes()).absorb(es.cause());
     }
@@ -2289,7 +2303,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         name: Name::Operands,
         disc: None,
     };
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     w.bytes += key.to_bytes().len() as u64;
     w.op_counts.units += 1;
     let file = match parent.class {
@@ -2325,6 +2339,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         stays: false,
         denotes: None,
         emitted: false,
+        templated_stream: parent.templated_stream,
         operands: Some(parent.kind),
         alternates: Vec::new(),
     }
@@ -2406,6 +2421,7 @@ mod tests {
             stays: false,
             denotes: None,
             emitted: false,
+            templated_stream: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
             alternates: Vec::new(),
             relaxed: None,
@@ -2452,13 +2468,18 @@ mod tests {
             &snippet,
             &slip_kiln::snippet::Extra::default(),
             |p| {
-                let (ast, sm) = (p.ast, p.sm);
+                let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
                 std::thread::scope(|s| {
                     std::thread::Builder::new()
                         .stack_size(crate::STACK_SIZE)
                         .spawn_scoped(s, || {
                             let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
-                            let input = crate::Input { ast, sm, subject_path: &path };
+                            let input = crate::Input {
+                                ast,
+                                sm,
+                                subject_path: &path,
+                                inclusions: Some(inclusions),
+                            };
                             let options = crate::Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,
@@ -2467,6 +2488,7 @@ mod tests {
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);

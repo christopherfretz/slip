@@ -529,9 +529,9 @@ pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     s.opt(decls.is_some());
     if let Some(decls) = decls {
         let start = s.as_bytes().len();
-        w.write_refs_sorted(s, &decls);
+        let encoded = w.write_refs_sorted_encoded(s, &decls);
         let end = s.as_bytes().len();
-        w.relax_set_candidate(s, crate::relax::CandidateKind::OperLookup, e, start, end);
+        w.relax_set_candidate(s, crate::relax::CandidateKind::OperLookup, e, start, end, &encoded);
     }
     // size_of_pack_origin: ref.
     match tables.size_of_pack_origin.get(e).copied() {
@@ -699,7 +699,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let objects: Vec<DeclId> = p
                     .ast

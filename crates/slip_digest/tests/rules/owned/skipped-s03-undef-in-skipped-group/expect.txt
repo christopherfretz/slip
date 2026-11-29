@@ -1,0 +1,4 @@
+# WP-180 fix round 3 (review C probe s03; spec/verify.md §2.1 rule (2)):
+# determinate, the skipped group reads no owned or influenced macro.
+use 1 via 1 direct 0
+made acme::CondY

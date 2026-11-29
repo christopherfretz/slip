@@ -425,6 +425,7 @@ fn write_node(
         return;
     };
     s.mark(NodeRef::Expr(e));
+    w.record_reach(e);
     // A name expression this stream keeps (`operands::mark`, the ledger's
     // L3), a back-reference to one too.
     crate::operands::mark(w, e);
@@ -989,7 +990,12 @@ mod tests {
         const LEVELS_MEASURED: u32 = 200;
         let per_node = parse("int a;\nint v = a + 1;\n", |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             let e = ExprId::try_new(1).expect("an expression");
@@ -1018,7 +1024,12 @@ mod tests {
         };
         let at_depth_limit = parse(&deep_type, |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let options = Options {
                 rules: &rules,
@@ -1028,6 +1039,7 @@ mod tests {
                 detail: Detail::All,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             STACK_LOW.with(|l| l.set(usize::MAX));
@@ -1060,7 +1072,7 @@ mod tests {
                     .stack_size(STACK_SIZE)
                     .spawn_scoped(scope, || {
                         let path = |_| Vec::new();
-                        let input = Input { ast, sm, subject_path: &path };
+                        let input = Input { ast, sm, subject_path: &path, inclusions: None };
                         let rules = RuleTable::empty();
                         let mut w = Walk::new(&input, &rules);
                         let e = ExprId::try_new(1).expect("an expression");
@@ -1085,7 +1097,12 @@ mod tests {
     fn a_type_digest_ignores_the_expression_state() {
         parse("struct S { int m; };\nS s;\nS *v = &s;\n", |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             // The first expression, `s`: its type is `S`.
             let e = ExprId::try_new(1).expect("an expression");
