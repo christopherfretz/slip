@@ -1,0 +1,2 @@
+differs: hand-written existing.txt lists source namespace member acme::x() (acme is not a rule target)
+-wide acme::x()

@@ -1,0 +1,2 @@
+differs: pattern block-scope extern lf(type-parameter-0-0) is written in source under acme (candidate in owned_lists) while hand-written existing.txt omits it (F2 probe)
++wide lf(type-parameter-0-0)
