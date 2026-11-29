@@ -20,6 +20,7 @@ use slip_model::edits::{Piece, Place, Side, TokenRange, tiers};
 use slip_model::editset::{Edit, EditSet, InsertEdit, SCHEME, SetInsertions, SetState};
 use slip_model::formats;
 use slip_model::hash::content_digest;
+use slip_model::landings::{LayoutError, dependent_landings, landings, layout};
 use slip_model::{Digest, FileRef};
 
 struct Mem(BTreeMap<Vec<u8>, Vec<u8>>);
@@ -479,13 +480,133 @@ fn insert_spelled_obligation_ranges() {
     assert_eq!(found_positions, expected_positions, "post2={post2:?}");
 }
 
+/// Independent reference travel interpreter for property tests (`spec/edits.md`
+/// §7.1), structurally independent of `slip_model::landings`.
+struct TravelOracle<'a> {
+    edits: &'a [Edit],
+    ins: &'a [InsertEdit],
+}
+
+impl TravelOracle<'_> {
+    fn within(a: (u64, u64), b: (u64, u64)) -> bool {
+        b.0 <= a.0 && a.1 <= b.1
+    }
+
+    fn edit_range(&self, e: usize) -> (u64, u64) {
+        (self.edits[e].lo, self.edits[e].hi)
+    }
+
+    fn copies(&self, node: usize) -> Vec<(u64, u64)> {
+        let pieces = if node < self.edits.len() {
+            &self.edits[node].pieces
+        } else {
+            &self.ins[node - self.edits.len()].pieces
+        };
+        pieces
+            .iter()
+            .filter_map(|p| if let Piece::Copy(pl) = p { Some((pl.lo, pl.hi)) } else { None })
+            .collect()
+    }
+
+    fn carried_root(&self) -> Vec<usize> {
+        (0..self.edits.len())
+            .filter(|&e| {
+                !(0..self.edits.len())
+                    .any(|f| f != e && Self::within(self.edit_range(e), self.edit_range(f)))
+            })
+            .collect()
+    }
+
+    fn carried_copy(&self, c: (u64, u64)) -> Vec<usize> {
+        let inner: Vec<usize> = (0..self.edits.len())
+            .filter(|&e| Self::within(self.edit_range(e), c) && self.edit_range(e) != c)
+            .collect();
+        inner
+            .iter()
+            .copied()
+            .filter(|&e| {
+                !inner
+                    .iter()
+                    .any(|&f| f != e && Self::within(self.edit_range(e), self.edit_range(f)))
+            })
+            .collect()
+    }
+
+    fn copy_carries(&self, c: (u64, u64), i: usize) -> bool {
+        let ie = &self.ins[i];
+        let tok = (ie.token.lo, ie.token.hi);
+        if !Self::within(tok, c) {
+            return false;
+        }
+        let inner = self.carried_copy(c);
+        if inner.iter().any(|&m| self.edits[m].lo < ie.at && ie.at < self.edits[m].hi) {
+            return false;
+        }
+        !inner.iter().any(|&m| {
+            Self::within(tok, self.edit_range(m))
+                && self.copies(m).iter().any(|&c2| Self::within(tok, c2))
+        })
+    }
+
+    fn carried_anywhere(&self, i: usize) -> bool {
+        (0..self.edits.len() + self.ins.len())
+            .any(|n| self.copies(n).iter().any(|&c| self.copy_carries(c, i)))
+    }
+
+    fn root_emits(&self, i: usize) -> bool {
+        let ie = &self.ins[i];
+        let tok = (ie.token.lo, ie.token.hi);
+        let roots = self.carried_root();
+        if roots.iter().any(|&m| self.edits[m].lo < ie.at && ie.at < self.edits[m].hi) {
+            return false;
+        }
+        !(roots.iter().any(|&m| Self::within(tok, self.edit_range(m))) && self.carried_anywhere(i))
+    }
+
+    fn add(dst: &mut [u64], src: &[u64]) {
+        for (a, b) in dst.iter_mut().zip(src) {
+            *a += *b;
+        }
+    }
+
+    fn eval_node(&self, n: usize, depth: usize) -> Vec<u64> {
+        assert!(depth < 64);
+        let mut v = vec![0u64; self.ins.len()];
+        for c in self.copies(n) {
+            let reps = self.carried_copy(c);
+            let emitted: Vec<usize> =
+                (0..self.ins.len()).filter(|&i| self.copy_carries(c, i)).collect();
+            Self::add(&mut v, &self.eval_text(&reps, &emitted, depth + 1));
+        }
+        v
+    }
+
+    fn eval_text(&self, reps: &[usize], emitted: &[usize], depth: usize) -> Vec<u64> {
+        let mut v = vec![0u64; self.ins.len()];
+        for &i in emitted {
+            v[i] += 1;
+            Self::add(&mut v, &self.eval_node(self.edits.len() + i, depth));
+        }
+        for &m in reps {
+            Self::add(&mut v, &self.eval_node(m, depth));
+        }
+        v
+    }
+
+    fn total(&self) -> Vec<u64> {
+        let emitted: Vec<usize> = (0..self.ins.len()).filter(|&i| self.root_emits(i)).collect();
+        self.eval_text(&self.carried_root(), &emitted, 0)
+    }
+}
+
 /// WP-174 FR1 (W1): `handled_by_inner_copy` must inspect only edit `m`'s own
 /// copy indices, never an unrelated edit's copy.
 ///
 /// 1. Exact reproduction probe from PR #26 review.
-/// 2. Property check over generated edit sets with insertion copies and keyed
-///    identifiers: spelled text appears in the post-image iff it has an
-///    obligation with that exact byte range.
+/// 2. Property check over generated edit sets with insertion copies,
+///    token-cutting copies, multi-replace copies, copies of copies, gaps, and
+///    keyed identifiers: checked against Decision 7 obligations, the
+///    independent `TravelOracle`, and the own-line invariant.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
@@ -543,41 +664,57 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
     assert_eq!(ob_ranges.len(), 2, "both Y and X must keep INS and its obligation: {post_x:?}");
     assert_eq!(ob_ranges, text_ranges, "obligations must match INS occurrences 1-to-1");
 
-    // Property check over generated edit sets with insertion copies & keyed identifiers.
-    // Pre-image with 5 disjoint token slots on separate lines and 3 copy target slots.
-    // Tokens `aa`, `bb`, `cc`, `dd`, `ee` never collide with generated markers `SP_k` / `ID_k`.
-    let prop_pre = "aa bb cc;\ndd ee;\nS0;\nS1;\nS2;\n";
+    // Property check over generated edit sets with insertion copies, token-cutting
+    // copy ranges, multiple replaces per copy, copies of copies, gaps between
+    // `at` and `token`, `;`-prefixed copy sites, and keyed identifiers.
+    // Verified against three independent oracles:
+    //   1. Decision 7: obligations match spelled/keyed-identifier text 1-to-1.
+    //   2. Reference travel count oracle (independent of `slip_model::landings`).
+    //   3. Own-line invariant: every emitted insertion has only `[ \t]*` before
+    //      it on its line and is never joined to a preceding `\` line splice.
+
+    // Pre-image with 5 disjoint token slots (including indented and `;`-prefixed
+    // lines) and 3 copy target slots (including `;S2` to exercise `append` after `;`).
+    // Tokens `aa`, `bb`, `cc`, `dd`, `ee` never collide with generated markers.
+    let prop_pre = "aa bb cc;\n  dd ee;\nS0;\nS1;\n;S2;\n";
     let tok_ranges: [(u64, u64); 5] = [
-        (0, 2),   // aa
-        (3, 5),   // bb
-        (6, 8),   // cc
-        (10, 12), // dd
-        (13, 15), // ee
+        (prop_pre.find("aa").unwrap() as u64, prop_pre.find("aa").unwrap() as u64 + 2),
+        (prop_pre.find("bb").unwrap() as u64, prop_pre.find("bb").unwrap() as u64 + 2),
+        (prop_pre.find("cc").unwrap() as u64, prop_pre.find("cc").unwrap() as u64 + 2),
+        (prop_pre.find("dd").unwrap() as u64, prop_pre.find("dd").unwrap() as u64 + 2),
+        (prop_pre.find("ee").unwrap() as u64, prop_pre.find("ee").unwrap() as u64 + 2),
     ];
-    let copy_ranges: [(u64, u64); 6] = [
-        (0, 8),   // aa bb cc
-        (3, 5),   // bb
-        (0, 5),   // aa bb
-        (10, 15), // dd ee
-        (13, 15), // ee
-        (0, 15),  // aa bb cc;\ndd ee
+    let s0_lo = prop_pre.find("S0").unwrap() as u64;
+    let s1_lo = prop_pre.find("S1").unwrap() as u64;
+    let s2_lo = prop_pre.find("S2").unwrap() as u64;
+    // Includes full-token, multi-token, token-cutting (B3!), and slot-copying ranges.
+    let copy_ranges: [(u64, u64); 11] = [
+        (tok_ranges[0].0, tok_ranges[2].1), // aa bb cc (carries up to 3 replaces -> B7!)
+        (tok_ranges[1].0, tok_ranges[1].1), // bb
+        (tok_ranges[1].0, tok_ranges[1].0 + 1), // first byte of bb (cuts token -> B3!)
+        (tok_ranges[1].0 + 1, tok_ranges[1].1), // second byte of bb (cuts token -> B3!)
+        (tok_ranges[0].0, tok_ranges[1].0 + 1), // aa + half of bb (cuts token -> B3!)
+        (tok_ranges[0].0, tok_ranges[1].1), // aa bb
+        (tok_ranges[3].0, tok_ranges[4].1), // dd ee
+        (tok_ranges[4].0, tok_ranges[4].0 + 1), // first byte of ee (cuts token)
+        (tok_ranges[0].0, tok_ranges[4].1), // aa bb cc;\n  dd ee (carries up to 5 replaces!)
+        (s0_lo, s0_lo + 3),                 // S0; (copy of a copy!)
+        (tok_ranges[3].0 - 2, tok_ranges[3].1), // "  dd"
     ];
-    let slots: [(u64, u64); 3] = [
-        (prop_pre.find("S0").unwrap() as u64, prop_pre.find("S0").unwrap() as u64 + 2),
-        (prop_pre.find("S1").unwrap() as u64, prop_pre.find("S1").unwrap() as u64 + 2),
-        (prop_pre.find("S2").unwrap() as u64, prop_pre.find("S2").unwrap() as u64 + 2),
-    ];
+    let slots: [(u64, u64); 3] = [(s0_lo, s0_lo + 2), (s1_lo, s1_lo + 2), (s2_lo, s2_lo + 2)];
 
     let mut rng = Lcg(0x05ee_d174);
     let mut tested = 0usize;
-    for case in 0..300usize {
+    for case in 0..800usize {
         let mut edits = Vec::new();
         let mut insertions = Vec::new();
         let mut markers: Vec<(String, Digest)> = Vec::new();
+        let mut ins_markers: Vec<(u64, Side, u32, String)> = Vec::new();
 
-        // Optional replace on 0..2 of the base tokens (literal, spelled, or self-copy).
+        // Optional replace on base tokens (literal, spelled, full self-copy, or
+        // token-cutting inner copy so B3 and B7 are exercised inside multi-replace copies).
         for (ti, &(lo, hi)) in tok_ranges.iter().enumerate() {
-            match rng.below(5) {
+            match rng.below(6) {
                 0 => {
                     edits.push(rep(lo, hi, lit(&format!("r{ti}"))));
                 }
@@ -592,14 +729,22 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
                     ));
                 }
                 2 => {
-                    edits.push(rep(lo, hi, vec![Piece::Copy(Place { file: 0, lo, hi })]));
+                    edits.push(rep(
+                        lo,
+                        hi,
+                        vec![Piece::Literal(b"<".to_vec()), Piece::Copy(Place { file: 0, lo, hi })],
+                    ));
+                }
+                3 => {
+                    // Partial/token-cutting self-copy (covers only first byte of token).
+                    edits.push(rep(lo, hi, vec![Piece::Copy(Place { file: 0, lo, hi: lo + 1 })]));
                 }
                 _ => {}
             }
         }
         // Populate 1..3 slots with copies of `copy_ranges` (some with keyed identifiers).
         for (si, &(slo, shi)) in slots.iter().enumerate() {
-            if rng.below(4) == 0 {
+            if rng.below(5) == 0 {
                 continue;
             }
             let (clo, chi) = copy_ranges[rng.below(copy_ranges.len())];
@@ -615,39 +760,62 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
         }
         edits.sort_by_key(|e| (e.file, e.lo, e.hi));
 
-        // Add 1..4 insertions on the base tokens using Spelled, keyed Identifier, and/or Copy.
+        // Add 1..4 insertions on base tokens (with optional gaps between `at` and `token`).
         let n_ins = 1 + rng.below(4);
         for ii in 0..n_ins {
-            let (tlo, thi) = tok_ranges[rng.below(tok_ranges.len())];
+            let ti = rng.below(tok_ranges.len());
+            let (tlo, thi) = tok_ranges[ti];
             let side = if rng.below(2) == 0 { Side::Before } else { Side::After };
-            let at = if side == Side::Before { tlo } else { thi };
+            let at = match side {
+                Side::Before => {
+                    if rng.below(3) == 0 && tlo > 0 {
+                        tlo - 1
+                    } else {
+                        tlo
+                    }
+                }
+                Side::After => {
+                    if rng.below(3) == 0 && (thi as usize) < prop_pre.len() {
+                        thi + 1
+                    } else {
+                        thi
+                    }
+                }
+            };
             let rank = ii as u32;
             let mut pieces = Vec::new();
+            let marker: String;
             match rng.below(4) {
                 0 => {
-                    let marker = format!("SP_I{ii}");
+                    marker = format!("SP_I{ii}");
                     let k = d(0x60 + ii as u8);
                     markers.push((marker.clone(), k));
-                    pieces.push(Piece::Spelled { key: k, text: marker.into_bytes() });
+                    pieces.push(Piece::Spelled { key: k, text: marker.clone().into_bytes() });
                 }
                 1 => {
-                    let marker = format!("ID_I{ii}");
+                    marker = format!("ID_I{ii}");
                     let k = d(0x80 + ii as u8);
                     markers.push((marker.clone(), k));
-                    pieces.push(Piece::Identifier { text: marker.into_bytes(), key: Some(k) });
+                    pieces.push(Piece::Identifier {
+                        text: marker.clone().into_bytes(),
+                        key: Some(k),
+                    });
                 }
                 2 => {
-                    let marker = format!("ID_C{ii}");
+                    marker = format!("ID_C{ii}");
                     let k = d(0xa0 + ii as u8);
                     markers.push((marker.clone(), k));
-                    let (clo, chi) = tok_ranges[rng.below(tok_ranges.len())];
-                    pieces.push(Piece::Identifier { text: marker.into_bytes(), key: Some(k) });
+                    let (clo, chi) = copy_ranges[rng.below(copy_ranges.len())];
+                    pieces.push(Piece::Identifier {
+                        text: marker.clone().into_bytes(),
+                        key: Some(k),
+                    });
                     pieces.push(Piece::Literal(b" ".to_vec()));
                     pieces.push(Piece::Copy(Place { file: 0, lo: clo, hi: chi }));
                 }
                 _ => {
                     // Unkeyed identifier + spelled piece.
-                    let marker = format!("SP_M{ii}");
+                    marker = format!("SP_M{ii}");
                     let k = d(0xc0 + ii as u8);
                     markers.push((marker.clone(), k));
                     pieces.push(Piece::Identifier {
@@ -655,12 +823,14 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
                         key: None,
                     });
                     pieces.push(Piece::Literal(b" ".to_vec()));
-                    pieces.push(Piece::Spelled { key: k, text: marker.into_bytes() });
+                    pieces.push(Piece::Spelled { key: k, text: marker.clone().into_bytes() });
                 }
             }
+            ins_markers.push((at, side, rank, marker));
             insertions.push(ins(at, side, rank, (tlo, thi), pieces));
         }
         insertions.sort_by_key(|e| (e.file, e.at, e.side, e.rank));
+        ins_markers.sort_by_key(|(at, side, rank, _)| (*at, *side, *rank));
 
         let set = EditSet {
             scheme: SCHEME,
@@ -704,6 +874,7 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
         let built = build(&set, id, &mem).unwrap();
         let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
 
+        // Oracle 1 (Decision 7): exact 1-to-1 spelling obligations.
         let mut want: Vec<(u64, u64, Digest)> = Vec::new();
         for (marker, k) in &markers {
             for (pos, m) in post.match_indices(marker.as_str()) {
@@ -714,9 +885,32 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
         let got: Vec<(u64, u64, Digest)> =
             built.overlay.spellings.iter().map(|o| (o.lo, o.hi, o.key)).collect();
         assert_eq!(got, want, "case {case}: obligations mismatch\npost={post:?}");
+
+        // Oracle 2: independent travel count oracle (catches lost/duplicated insertions).
+        let expected_counts =
+            TravelOracle { edits: &set.edits, ins: &set.insertions.edits }.total();
+        for (idx, (_, _, _, marker)) in ins_markers.iter().enumerate() {
+            let count = post.matches(marker.as_str()).count() as u64;
+            assert_eq!(
+                count, expected_counts[idx],
+                "case {case}: insertion {marker} count {count} != oracle {}\npost={post:?}\nedits={:?}\nins={:?}",
+                expected_counts[idx], set.edits, set.insertions.edits
+            );
+            // Oracle 3: every emitted insertion begins its line after `[ \t]*`
+            // (for insertions whose marker is the first piece; `SP_M` is preceded by `uk{ii} `).
+            if !marker.starts_with("SP_M") {
+                for (pos, _) in post.match_indices(marker.as_str()) {
+                    let ls = post[..pos].rfind('\n').map_or(0, |j| j + 1);
+                    assert!(
+                        post[ls..pos].bytes().all(|b| b == b' ' || b == b'\t'),
+                        "case {case}: {marker} not on own line: {post:?}"
+                    );
+                }
+            }
+        }
         tested += 1;
     }
-    assert!(tested >= 100, "expected >= 100 valid generated cases, ran {tested}");
+    assert!(tested >= 250, "expected >= 250 valid generated cases, ran {tested}");
 }
 
 /// WP-174 FR1 (S1): an expansion starting with an insertion must judge BOL
@@ -916,4 +1110,364 @@ fn insert_copy_chain_exceeding_post_max_rejected_before_build() {
     let (set, id, _) = make_set(b"/src/big.cc", pre.as_bytes(), edits, insertions);
     assert!(matches!(plan(&set), Err(ApplyError::TooLarge(_))));
     assert!(matches!(build(&set, id, &PanicFiles), Err(ApplyError::TooLarge(_))));
+}
+
+/// WP-174 FR2 (MF1): dependent landings with insertions fail closed with
+/// `LayoutError::DependentWithInsertions` (never panic, never return shifted
+/// or missing tokens), whether the `Dependent` piece is in a replace edit or
+/// inside an insertion.
+#[test]
+fn zzb_dependent_landings_with_insertions() {
+    let pre = "int a;\nint b = foo(x);\n";
+    let foo = pre.find("foo").unwrap() as u64;
+    let (set, id, mem) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(
+            foo,
+            foo + 3,
+            vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }],
+        )],
+        vec![ins(0, Side::Before, 0, (0, 3), lit("using n::y;"))],
+    );
+    assert_eq!(layout(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(dependent_landings(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(landings(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert!(matches!(plan(&set), Err(ApplyError::Invalid(_))));
+    assert!(matches!(build(&set, id, &mem), Err(ApplyError::Invalid(_))));
+
+    // Dependent piece inside an insertion.
+    let (set2, id2, mem2) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![],
+        vec![ins(
+            7,
+            Side::Before,
+            0,
+            (7, 10),
+            vec![
+                Piece::Literal(b"auto c = ".to_vec()),
+                Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() },
+                Piece::Literal(b"(x);".to_vec()),
+            ],
+        )],
+    );
+    assert_eq!(layout(&set2).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(dependent_landings(&set2).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(landings(&set2).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert!(matches!(plan(&set2), Err(ApplyError::Invalid(_))));
+    assert!(matches!(build(&set2, id2, &mem2), Err(ApplyError::Invalid(_))));
+}
+
+/// WP-174 FR2 (MF1): dependent landings with insertions fail closed on the
+/// non-fast (copy) path too — never panic in debug or return shifted offsets.
+#[test]
+fn zzb_dependent_landings_copy_path() {
+    let pre = "int a;\nint b = foo(x);\nSLOT;\n";
+    let foo = pre.find("foo").unwrap() as u64;
+    let slot = pre.find("SLOT").unwrap() as u64;
+    let (set, id, mem) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![
+            rep(
+                foo,
+                foo + 3,
+                vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }],
+            ),
+            rep(slot, slot + 4, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 5 })]),
+        ],
+        vec![ins(0, Side::Before, 0, (0, 3), lit("using n::y;"))],
+    );
+    assert_eq!(layout(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(dependent_landings(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(landings(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert!(matches!(build(&set, id, &mem), Err(ApplyError::Invalid(_))));
+}
+
+/// WP-174 FR2 (MF1): a dependent piece inside an insertion fails closed with
+/// `LayoutError::DependentWithInsertions` (never silently dropped).
+#[test]
+fn zzb_dependent_piece_in_insertion_has_no_landing() {
+    let pre = "int a;\nint b = foo(x);\n";
+    let (set, id, mem) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![],
+        vec![ins(
+            7,
+            Side::Before,
+            0,
+            (7, 10),
+            vec![
+                Piece::Literal(b"auto c = ".to_vec()),
+                Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() },
+                Piece::Literal(b"(x);".to_vec()),
+            ],
+        )],
+    );
+    assert_eq!(layout(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(dependent_landings(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert_eq!(landings(&set).unwrap_err(), LayoutError::DependentWithInsertions);
+    assert!(matches!(build(&set, id, &mem), Err(ApplyError::Invalid(_))));
+}
+
+/// WP-174 FR2 (SF1): an own-line insertion immediately after a C/C++
+/// backslash-newline line splice (`\\\n` or `\\\r\n`) breaks the spliced line
+/// so the insertion does not join the preceding logical line (both root and
+/// copy paths, LF and CRLF, with and without indentation).
+#[test]
+fn insert_after_backslash_newline_splice_stays_on_own_line() {
+    let key = d(0x91);
+    let sp = |s: &str| vec![Piece::Spelled { key, text: s.as_bytes().to_vec() }];
+
+    // 1. LF root and copy path.
+    let pre_lf = "x = \\\nfoo;\n";
+    let (s_root, id_root, m_root) = make_set(
+        b"/src/a.cc",
+        pre_lf.as_bytes(),
+        vec![],
+        vec![ins(6, Side::Before, 0, (6, 9), sp("g;"))],
+    );
+    let b_root = build(&s_root, id_root, &m_root).unwrap();
+    let post_root = String::from_utf8(b_root.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_root, "x = \\\n\ng;\nfoo;\n");
+    assert!(!post_root.contains("\\\ng;"));
+    assert_eq!(b_root.overlay.spellings.len(), 1);
+    let ob = b_root.overlay.spellings[0];
+    assert_eq!(&post_root[ob.lo as usize..ob.hi as usize], "g;");
+
+    let (s_copy, id_copy, m_copy) = make_set(
+        b"/src/a.cc",
+        pre_lf.as_bytes(),
+        vec![rep(6, 9, vec![Piece::Copy(Place { file: 0, lo: 6, hi: 9 })])],
+        vec![ins(6, Side::Before, 0, (6, 9), sp("g;"))],
+    );
+    let b_copy = build(&s_copy, id_copy, &m_copy).unwrap();
+    let post_copy = String::from_utf8(b_copy.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_copy, post_root, "copy path after LF splice must match root");
+    assert_eq!(b_copy.overlay.spellings, b_root.overlay.spellings);
+
+    // 2. CRLF root and copy path.
+    let pre_crlf = "x = \\\r\nfoo;\r\n";
+    let (crlf_root_set, crlf_root_id, crlf_root_mem) = make_set(
+        b"/src/a.cc",
+        pre_crlf.as_bytes(),
+        vec![],
+        vec![ins(7, Side::Before, 0, (7, 10), lit("g;"))],
+    );
+    let post_crlf_root = String::from_utf8(
+        build(&crlf_root_set, crlf_root_id, &crlf_root_mem).unwrap().blobs[0].1.clone(),
+    )
+    .unwrap();
+    assert_eq!(post_crlf_root, "x = \\\r\n\r\ng;\r\nfoo;\r\n");
+    assert!(!post_crlf_root.contains("\\\r\ng;"));
+
+    let (crlf_copy_set, crlf_copy_id, crlf_copy_mem) = make_set(
+        b"/src/a.cc",
+        pre_crlf.as_bytes(),
+        vec![rep(7, 10, vec![Piece::Copy(Place { file: 0, lo: 7, hi: 10 })])],
+        vec![ins(7, Side::Before, 0, (7, 10), lit("g;"))],
+    );
+    let post_crlf_copy = String::from_utf8(
+        build(&crlf_copy_set, crlf_copy_id, &crlf_copy_mem).unwrap().blobs[0].1.clone(),
+    )
+    .unwrap();
+    assert_eq!(post_crlf_copy, post_crlf_root, "copy path after CRLF splice must match root");
+
+    // 3. Indented continuation line after splice: root and copy paths match.
+    let pre_ind = "x = \\\n  foo;\n";
+    let (ind_root_set, ind_root_id, ind_root_mem) = make_set(
+        b"/src/a.cc",
+        pre_ind.as_bytes(),
+        vec![],
+        vec![ins(8, Side::Before, 0, (8, 11), lit("g;"))],
+    );
+    let post_ind_root = String::from_utf8(
+        build(&ind_root_set, ind_root_id, &ind_root_mem).unwrap().blobs[0].1.clone(),
+    )
+    .unwrap();
+    assert_eq!(post_ind_root, "x = \\\n\n  g;\n  foo;\n");
+
+    let (ind_copy_set, ind_copy_id, ind_copy_mem) = make_set(
+        b"/src/a.cc",
+        pre_ind.as_bytes(),
+        vec![rep(8, 11, vec![Piece::Copy(Place { file: 0, lo: 8, hi: 11 })])],
+        vec![ins(8, Side::Before, 0, (8, 11), lit("g;"))],
+    );
+    let post_ind_copy = String::from_utf8(
+        build(&ind_copy_set, ind_copy_id, &ind_copy_mem).unwrap().blobs[0].1.clone(),
+    )
+    .unwrap();
+    assert_eq!(post_ind_copy, post_ind_root, "indented copy path after splice must match root");
+}
+
+/// WP-174 FR2 (SF2 & SF3 B8): the copy path moves leading `[ \t]*` past the
+/// leading insertion batch identically to the root path, shifts obligations on
+/// both sides of the split accurately, and never treats `;` as whitespace.
+#[test]
+fn insert_copy_indent_matches_root() {
+    let k1 = d(0xa1);
+    let k2 = d(0xa2);
+
+    // 1. Spaces: `  foo;\n` root vs `rep[2,5)=copy(2,5)`.
+    let pre = "  foo;\n";
+    let (sr, idr, mr) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![],
+        vec![ins(
+            2,
+            Side::Before,
+            0,
+            (2, 5),
+            vec![Piece::Spelled { key: k1, text: b"g;".to_vec() }],
+        )],
+    );
+    let br = build(&sr, idr, &mr).unwrap();
+    let post_r = String::from_utf8(br.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_r, "  g;\n  foo;\n");
+
+    let (sc, idc, mc) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(2, 5, vec![Piece::Copy(Place { file: 0, lo: 2, hi: 5 })])],
+        vec![ins(
+            2,
+            Side::Before,
+            0,
+            (2, 5),
+            vec![Piece::Spelled { key: k1, text: b"g;".to_vec() }],
+        )],
+    );
+    let bc = build(&sc, idc, &mc).unwrap();
+    let post_c = String::from_utf8(bc.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_c, post_r, "copy path indent must match root");
+    assert_eq!(bc.overlay.spellings, br.overlay.spellings);
+    let ob = bc.overlay.spellings[0];
+    assert_eq!(&post_c[ob.lo as usize..ob.hi as usize], "g;");
+
+    // 2. Spelled piece inside insertion AND spelled piece after copy in same
+    //    expansion: both obligation ranges stay exact when `pending_ws` moves
+    //    between the leading insertion batch and the rest of the expansion.
+    let (s_both, id_both, m_both) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(
+            2,
+            5,
+            vec![
+                Piece::Copy(Place { file: 0, lo: 2, hi: 5 }),
+                Piece::Literal(b" + ".to_vec()),
+                Piece::Spelled { key: k2, text: b"TAIL".to_vec() },
+            ],
+        )],
+        vec![
+            ins(
+                2,
+                Side::Before,
+                0,
+                (2, 5),
+                vec![Piece::Spelled { key: k1, text: b"G1;".to_vec() }],
+            ),
+            ins(2, Side::Before, 1, (2, 5), lit("G2;")),
+        ],
+    );
+    let b_both = build(&s_both, id_both, &m_both).unwrap();
+    let post_both = String::from_utf8(b_both.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_both, "  G1;\n  G2;\n  foo + TAIL;\n");
+    assert_eq!(b_both.overlay.spellings.len(), 2);
+    for ob in &b_both.overlay.spellings {
+        let slice = &post_both[ob.lo as usize..ob.hi as usize];
+        if ob.key == k1 {
+            assert_eq!(slice, "G1;");
+        } else {
+            assert_eq!(ob.key, k2);
+            assert_eq!(slice, "TAIL");
+        }
+    }
+
+    // 3. Tab indent + nested copy chain.
+    let pre_tab = "\tfoo;\n\tBAR;\n";
+    let bar = pre_tab.find("BAR").unwrap() as u64;
+    let (st, idt, mt) = make_set(
+        b"/src/a.cc",
+        pre_tab.as_bytes(),
+        vec![
+            rep(1, 4, vec![Piece::Copy(Place { file: 0, lo: 1, hi: 4 })]),
+            rep(bar, bar + 3, vec![Piece::Copy(Place { file: 0, lo: 1, hi: 4 })]),
+        ],
+        vec![ins(1, Side::Before, 0, (1, 4), lit("g;"))],
+    );
+    let post_t = String::from_utf8(build(&st, idt, &mt).unwrap().blobs[0].1.clone()).unwrap();
+    assert_eq!(post_t, "\tg;\n\tfoo;\n\tg;\n\tfoo;\n");
+
+    // 4. SF3 (B8): `;` before a copied token is code, NOT whitespace.
+    let pre_semi = ";foo;\n";
+    let (ss, ids, ms) = make_set(
+        b"/src/a.cc",
+        pre_semi.as_bytes(),
+        vec![rep(1, 4, vec![Piece::Copy(Place { file: 0, lo: 1, hi: 4 })])],
+        vec![ins(1, Side::Before, 0, (1, 4), lit("g;"))],
+    );
+    let post_s = String::from_utf8(build(&ss, ids, &ms).unwrap().blobs[0].1.clone()).unwrap();
+    assert_eq!(post_s, ";\ng;\nfoo;\n", "`;` before copy must break line, not count as whitespace");
+}
+
+/// WP-174 FR2 (SF3 — kills B3 and B7): `handled_by_inner_copy` requires the
+/// inner copy to contain the WHOLE bound token (`ie.token.hi <= c2.hi`, B3),
+/// and consults EVERY carried replace (not only the first, B7).
+#[test]
+fn zzb_inner_copy_conjuncts() {
+    let pre = "aa bb cc;\nXX;\nYY;\n";
+    let key = d(0x99);
+    let insb =
+        || ins(3, Side::Before, 0, (3, 5), vec![Piece::Spelled { key, text: b"INS".to_vec() }]);
+    let check_exact = |post: &str, built: &slip_apply::Built| {
+        let got: Vec<(usize, usize, Digest)> =
+            built.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize, o.key)).collect();
+        let want: Vec<(usize, usize, Digest)> =
+            post.match_indices("INS").map(|(i, s)| (i, i + s.len(), key)).collect();
+        assert_eq!(got, want, "obligations must match INS occurrences 1-to-1 in {post:?}");
+    };
+
+    // 1. Kills B3: `m`'s copy covers only the first byte of `bb` (3..4): it
+    //    does NOT contain the whole token (3..5), so both Y and Z must still
+    //    carry INS (root drops it).
+    let (s1, id1, m1) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![
+            rep(3, 5, vec![Piece::Copy(Place { file: 0, lo: 3, hi: 4 })]),
+            rep(10, 12, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })]),
+            rep(14, 16, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })]),
+        ],
+        vec![insb()],
+    );
+    let b1 = build(&s1, id1, &m1).unwrap();
+    let post1 = String::from_utf8(b1.blobs[0].1.clone()).unwrap();
+    check_exact(&post1, &b1);
+    assert_eq!(post1.matches("INS").count(), 2, "partial inner copy (B3): {post1:?}");
+
+    // 2. Kills B7: Y carries two replaces (`rep(0,2)` and `rep(3,5)`); the
+    //    second restates `bb` through its own copy `copy(3,5)`.
+    let (s2, id2, m2) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![
+            rep(0, 2, lit("x")),
+            rep(
+                3,
+                5,
+                vec![Piece::Literal(b"<".to_vec()), Piece::Copy(Place { file: 0, lo: 3, hi: 5 })],
+            ),
+            rep(10, 12, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })]),
+        ],
+        vec![insb()],
+    );
+    let b2 = build(&s2, id2, &m2).unwrap();
+    let post2 = String::from_utf8(b2.blobs[0].1.clone()).unwrap();
+    check_exact(&post2, &b2);
+    assert_eq!(post2.matches("INS").count(), 2, "second carried rep (B7): {post2:?}");
 }

@@ -1410,11 +1410,19 @@ refused one has none.
   it has rules).
 - **`tokens`** (WP-154 §5.2): each landing of a `dependent` piece of the
   set's accepted edits in the post-image, computed from the edit set
-  alone by `slip_model::landings::landings` (the same layout calculation
-  apply uses for spelling obligations, §7.1): `(file, lo, hi, was, now)`
-  sorted by `(file, lo)`. `set.instances` is never read to derive
-  `tokens`. When no edit has a `dependent` piece, `tokens` is empty and
-  `Declared` keeps its earlier version.
+  alone by `slip_model::landings::dependent_landings` (the same layout
+  calculation apply uses for spelling obligations when there are no
+  insertions, §7.1): `(file, lo, hi, was, now)` sorted by `(file, lo)`.
+  `set.instances` is never read to derive `tokens`. When no edit or
+  insertion has a `dependent` piece, `tokens` is empty and `Declared`
+  keeps its earlier version. With insertions (WP-174), post-image
+  offsets depend on file bytes (indentation and line endings of each
+  bound token's line), so landings are no longer a function of the edit
+  set alone; `slip_model::landings` (`layout`, `landings`,
+  `dependent_landings`) and `slip_reduce::declared` fail closed
+  (`LayoutError::DependentWithInsertions`) whenever an edit set has both
+  any insertion and any `dependent` piece (whether in a replace edit or
+  inside an insertion).
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
@@ -1477,9 +1485,13 @@ identifier or dependent piece's `text`; for a copy, the text of the
 copied range. The **post-image** of a file is its bytes in which each
 outermost edit (§5.5) is replaced by its expansion. The layout of
 expansions and where spelled and dependent pieces land in the post-image
-depend on the edit set alone (not on file bytes) and live in one shared
-implementation, `slip_model::landings` (WP-154 §5.2), used by both apply
-(step 5) and `slip_reduce::declared` (§6.2).
+depend on the edit set alone (not on file bytes) when the edit set has no
+insertions, and live in one shared implementation, `slip_model::landings`
+(WP-154 §5.2), used by both apply (step 5) and `slip_reduce::declared`
+(§6.2). With insertions, indentation and line endings come from the
+file's bytes: apply records spelling obligations during composition, and
+edit sets that combine insertions with `dependent` pieces fail closed
+(§6.2).
 
 So an edit properly inside a copied range is applied to the copy; an
 edit of exactly the copied range is not, which is what lets two ranges be
@@ -1491,13 +1503,17 @@ checks that no preprocessing directive lies between any insertion's offset
 and its bound token (nor strictly contains the offset), refusing the set
 as `Invalid` if one does. An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
-strictly contains its offset or carries it through an inner copy); if a
-root replace edit covers its bound token and a copy carries the insertion,
-it is emitted only in the copy and does not remain at the old offset. At
-one offset, insertions are written in `(side, rank)` order — `after`
-before `before`, ascending `rank` — each on a line of its own with the
-leading `[ \t]*` indentation and line ending of the line of its bound
-token. Every `spelled` piece (or keyed `identifier` piece) inside an
+strictly contains its offset, or a replace edit properly inside that copy
+covers the bound token and has a copy of its own within its range that
+contains the whole bound token); if a root replace edit covers its bound
+token and a copy carries the insertion, it is emitted only in the copy
+and does not remain at the old offset. At one offset, insertions are
+written in `(side, rank)` order — `after` before `before`, ascending
+`rank` — each on a line of its own with the leading `[ \t]*` indentation
+and line ending of the line of its bound token (breaking the line after
+code or a preceding backslash-newline line splice, and moving leading
+`[ \t]*` indentation after the insertion identically on root and copy
+paths). Every `spelled` piece (or keyed `identifier` piece) inside an
 insertion produces an `Obligation` in `Overlay.spellings` at its exact
 post-image byte range, identical to one in a replacement (`verify.md` §10).
 

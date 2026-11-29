@@ -18,6 +18,7 @@ fn map_layout_error(e: LayoutError) -> ApplyError {
         LayoutError::NotAccepted => ApplyError::NotAccepted,
         LayoutError::Invalid(s) => ApplyError::Invalid(s),
         LayoutError::TooLarge(p) => ApplyError::TooLarge(p),
+        LayoutError::DependentWithInsertions => ApplyError::Invalid(e.to_string()),
     }
 }
 

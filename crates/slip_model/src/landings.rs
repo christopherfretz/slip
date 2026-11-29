@@ -25,6 +25,11 @@ pub enum LayoutError {
     Invalid(String),
     /// A post-image would exceed [`POST_MAX`] bytes; names its path.
     TooLarge(Vec<u8>),
+    /// The edit set combines insertions with `Piece::Dependent`: with
+    /// insertions, post-image landings depend on file bytes (indentation and
+    /// line endings) and cannot be computed from the edit set alone
+    /// (`spec/edits.md` §6.2, `spec/landed/edits/WP-154.md` §5.2).
+    DependentWithInsertions,
 }
 
 impl fmt::Display for LayoutError {
@@ -39,6 +44,11 @@ impl fmt::Display for LayoutError {
                     String::from_utf8_lossy(p)
                 )
             }
+            LayoutError::DependentWithInsertions => write!(
+                f,
+                "edit set combines insertions with dependent pieces: dependent landings \
+                 cannot be computed from the edit set alone when insertions are present"
+            ),
         }
     }
 }
@@ -198,6 +208,13 @@ impl Layout<'_> {
     /// Computes every dependent landing across all files that have an edit,
     /// without allocating spelled landings.
     pub fn dependent_landings(&self) -> Vec<DependentLanding> {
+        if self.inserts() > 0 {
+            debug_assert!(
+                !has_dependent(self.set),
+                "layout rejects edit sets combining insertions with dependent pieces"
+            );
+            return Vec::new();
+        }
         let mut dependent = Vec::new();
         self.collect_landings(false, true, |_| {}, |d| dependent.push(d));
         dependent
@@ -637,9 +654,27 @@ fn invalid_node(lay: &Layout<'_>, node: usize, what: &str) -> LayoutError {
     }
 }
 
+/// Returns `true` when any replace edit or insertion edit in `set` contains a
+/// [`Piece::Dependent`].
+pub fn has_dependent(set: &EditSet) -> bool {
+    set.edits.iter().any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })))
+        || set
+            .insertions
+            .edits
+            .iter()
+            .any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })))
+}
+
 /// Builds the layout of an accepted edit set and checks §7.1 step 2 (no cycle,
 /// every edit and insertion effective) and step 3 (post-image sizes within
 /// [`POST_MAX`]).
+///
+/// Refuses fail-closed (`LayoutError::DependentWithInsertions`) whenever an
+/// edit set combines any insertion with any [`Piece::Dependent`] (whether in a
+/// replace edit or inside an insertion), because with insertions post-image
+/// landings depend on file bytes (indentation and line endings) and are not a
+/// function of the edit set alone (`spec/edits.md` §6.2,
+/// `spec/landed/edits/WP-154.md` §5.2).
 #[allow(
     clippy::many_single_char_names,
     clippy::too_many_lines,
@@ -650,6 +685,9 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
         return Err(LayoutError::NotAccepted);
     }
     set.validate().map_err(LayoutError::Invalid)?;
+    if !set.insertions.edits.is_empty() && has_dependent(set) {
+        return Err(LayoutError::DependentWithInsertions);
+    }
     let n = set.edits.len();
     let ni = set.insertions.edits.len();
     let ed = &set.edits;
@@ -829,13 +867,26 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
 }
 
 /// Computes all spelled and dependent landings of an accepted edit set without
-/// reading any file bytes.
+/// reading any file bytes. Refuses sets with insertions (when dependent pieces
+/// are present, with [`LayoutError::DependentWithInsertions`]; otherwise with
+/// [`LayoutError::Invalid`]) because post-image offsets with insertions depend
+/// on file bytes.
 pub fn landings(set: &EditSet) -> Result<Landings, LayoutError> {
-    Ok(layout(set)?.landings())
+    let lay = layout(set)?;
+    if lay.inserts() > 0 {
+        return Err(LayoutError::Invalid(
+            "post-image landings with insertions depend on file bytes and cannot be computed \
+             from the edit set alone"
+                .into(),
+        ));
+    }
+    Ok(lay.landings())
 }
 
 /// Computes all dependent landings of an accepted edit set without reading any
-/// file bytes or allocating spelled landings.
+/// file bytes or allocating spelled landings. Refuses with
+/// [`LayoutError::DependentWithInsertions`] when the edit set combines any
+/// insertion with any [`Piece::Dependent`].
 pub fn dependent_landings(set: &EditSet) -> Result<Vec<DependentLanding>, LayoutError> {
     Ok(layout(set)?.dependent_landings())
 }

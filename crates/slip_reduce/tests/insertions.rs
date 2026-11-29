@@ -783,3 +783,162 @@ fn insert_sites_counted_in_reduce_counters() {
     assert_eq!(cnt("reduce.sites.rejected"), Some(1));
 }
 
+/// WP-174 FR2 (MF1): `slip_reduce::declared` (and `slip_reduce::reduce` via it)
+/// fails closed whenever an edit set combines any insertion with any
+/// `Piece::Dependent` (whether in a replace edit on the fast or copy path, or
+/// inside an insertion), and succeeds when no dependent piece is present.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn declared_refuses_dependent_piece_with_insertions() {
+    use slip_model::editset::{Edit, EditSet, InsertEdit, SCHEME, SetInsertions};
+
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+
+    let make_set = |edits: Vec<Edit>, ins_edits: Vec<InsertEdit>| -> EditSet {
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: d(9),
+            round: 1,
+            transform: req_id,
+            basis: d(1),
+            state: SetState::Accepted,
+            files: f.clone(),
+            subjects: vec![],
+            rules: vec![],
+            edits,
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+            insertions: SetInsertions {
+                edits: ins_edits,
+                groups: vec![],
+                kept: vec![],
+                unresolved: vec![],
+                refusals: vec![],
+            },
+        };
+        set.validate().unwrap();
+        set
+    };
+    let mk_edit = |lo: u64, hi: u64, pieces: Vec<Piece>| Edit {
+        file: 0,
+        lo,
+        hi,
+        pieces,
+        subjects: vec![],
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        observers: 1,
+        votes: 1,
+        first: vec![d(1)],
+    };
+    let mk_ins = |at: u64, tok: (u64, u64), pieces: Vec<Piece>| InsertEdit {
+        file: 0,
+        at,
+        side: Side::Before,
+        rank: 0,
+        token: TokenRange { lo: tok.0, hi: tok.1 },
+        pieces,
+        subjects: vec![d(0x10)],
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        observers: 1,
+        votes: 1,
+        first: vec![d(1)],
+    };
+
+    // 1. Dependent piece in a replace edit + an insertion (fast path): both
+    //    `declared` directly and `reduce` end-to-end fail closed.
+    let set1 = make_set(
+        vec![mk_edit(
+            20,
+            23,
+            vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }],
+        )],
+        vec![mk_ins(0, (0, 3), vec![Piece::Literal(b"using n::y;".to_vec())])],
+    );
+    let err1 = slip_reduce::declared(&set1, &req.ownership).unwrap_err();
+    assert!(
+        err1.contains("insertions") && err1.contains("dependent"),
+        "expected named refusal for dependent+insertion, got: {err1}"
+    );
+    let dep_rep = Claim {
+        file: 0,
+        lo: 20,
+        hi: 23,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    let ins_lit = insert_claim(0, Side::Before, 0, (0, 3), b"using n::y;");
+    let shards1 = VecShards(vec![make_shard(
+        d(1),
+        req_id,
+        f.clone(),
+        vec![dep_rep],
+        vec![ins_lit.clone()],
+        vec![],
+    )]);
+    let red_err = reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch("mf1_dep_edit")))
+        .unwrap_err();
+    assert!(
+        red_err.to_string().contains("insertions") && red_err.to_string().contains("dependent"),
+        "expected reduce to fail closed, got: {red_err}"
+    );
+
+    // 2. Dependent piece in a replace edit + copy + insertion (copy path).
+    let set2 = make_set(
+        vec![
+            mk_edit(20, 23, vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }]),
+            mk_edit(50, 54, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 5 })]),
+        ],
+        vec![mk_ins(0, (0, 3), vec![Piece::Literal(b"using n::y;".to_vec())])],
+    );
+    let err2 = slip_reduce::declared(&set2, &req.ownership).unwrap_err();
+    assert!(
+        err2.contains("insertions") && err2.contains("dependent"),
+        "expected named refusal on copy path, got: {err2}"
+    );
+
+    // 3. Dependent piece inside an insertion (no replace edits at all).
+    let set3 = make_set(
+        vec![],
+        vec![mk_ins(
+            10,
+            (10, 13),
+            vec![
+                Piece::Literal(b"auto c = ".to_vec()),
+                Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() },
+                Piece::Literal(b"(x);".to_vec()),
+            ],
+        )],
+    );
+    let err3 = slip_reduce::declared(&set3, &req.ownership).unwrap_err();
+    assert!(
+        err3.contains("insertions") && err3.contains("dependent"),
+        "expected named refusal for dependent inside insertion, got: {err3}"
+    );
+
+    // 4. Control: insertions with NO dependent piece still succeed with empty tokens.
+    let shards4 = VecShards(vec![make_shard(d(1), req_id, f, vec![], vec![ins_lit], vec![])]);
+    let res4 =
+        reduce(&req, req_id, d(9), 1, &shards4, &Options::new(scratch("mf1_no_dep"))).unwrap();
+    let decl4 = slip_reduce::declared(&res4.edits, &req.ownership).unwrap().unwrap();
+    assert!(decl4.tokens().is_empty());
+}

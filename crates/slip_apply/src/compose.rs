@@ -29,9 +29,26 @@ pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
     /// When an expansion begins with an insertion (no `\n` and no non-whitespace
-    /// byte before that first insertion in the expansion buffer), the line ending
-    /// to prepend if this expansion is spliced onto a line that already has code.
-    pub leading_insert_eol: Option<&'static [u8]>,
+    /// byte before that first insertion in the expansion buffer), `(eol, split)`
+    /// where `eol` is the line ending to prepend if spliced onto a line that
+    /// already has code (or follows a backslash-newline splice), and `split` is
+    /// the byte offset in `bytes` immediately after the leading insertion batch
+    /// where any displaced leading `[ \t]*` from the enclosing line is restored.
+    pub leading_insert: Option<(&'static [u8], usize)>,
+}
+
+/// Returns `true` when the line beginning at `line_start` is a continuation of
+/// the preceding physical line via a C/C++ backslash-newline splice (`\\\n` or
+/// `\\\r\n`).
+fn preceded_by_line_splice(bytes: &[u8], line_start: usize) -> bool {
+    if line_start == 0 {
+        return false;
+    }
+    let mut prev = line_start - 1;
+    if prev > 0 && bytes[prev - 1] == b'\r' {
+        prev -= 1;
+    }
+    prev > 0 && bytes[prev - 1] == b'\\'
 }
 
 impl Expansion {
@@ -50,27 +67,56 @@ impl Expansion {
         limit: u64,
         path: &[u8],
     ) -> Result<(), ApplyError> {
-        if let Some(eol) = other.leading_insert_eol {
+        let mut pending_ws = Vec::new();
+        let mut split = 0usize;
+        if let Some((eol, other_split)) = other.leading_insert {
             let line_start = self.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
             let tail = &self.bytes[line_start..];
             let at_bol = tail.is_empty();
             let only_ws_no_spell = !at_bol
                 && tail.iter().all(|&b| b == b' ' || b == b'\t')
                 && self.spells.last().is_none_or(|s| s.1 <= line_start as u64);
-            if !at_bol && !only_ws_no_spell {
+            let spliced = preceded_by_line_splice(&self.bytes, line_start);
+            if only_ws_no_spell {
+                pending_ws = self.bytes.split_off(line_start);
+                split = other_split;
+            }
+            if spliced || (!at_bol && !only_ws_no_spell) {
                 self.push_bytes(eol, limit, path)?;
             } else if in_expansion && line_start == 0 {
-                self.leading_insert_eol.get_or_insert(eol);
+                debug_assert!(self.bytes.is_empty());
+                self.leading_insert.get_or_insert((eol, other_split));
             }
         }
-        if (self.bytes.len() as u64).saturating_add(other.bytes.len() as u64) > limit {
+        if (self.bytes.len() as u64)
+            .saturating_add(other.bytes.len() as u64)
+            .saturating_add(pending_ws.len() as u64)
+            > limit
+        {
             return Err(ApplyError::TooLarge(path.to_vec()));
         }
-        if !other.spells.is_empty() {
-            let shift = self.bytes.len() as u64;
-            self.spells.extend(other.spells.iter().map(|&(lo, hi, k)| (lo + shift, hi + shift, k)));
+        if pending_ws.is_empty() {
+            if !other.spells.is_empty() {
+                let shift = self.bytes.len() as u64;
+                self.spells
+                    .extend(other.spells.iter().map(|&(lo, hi, k)| (lo + shift, hi + shift, k)));
+            }
+            self.bytes.extend_from_slice(&other.bytes);
+        } else {
+            let shift1 = self.bytes.len() as u64;
+            let shift2 = shift1 + pending_ws.len() as u64;
+            let split_u64 = split as u64;
+            if !other.spells.is_empty() {
+                self.spells.extend(other.spells.iter().map(|&(lo, hi, k)| {
+                    debug_assert!(hi <= split_u64 || lo >= split_u64);
+                    let shift = if hi <= split_u64 { shift1 } else { shift2 };
+                    (lo + shift, hi + shift, k)
+                }));
+            }
+            self.bytes.extend_from_slice(&other.bytes[..split]);
+            self.bytes.extend_from_slice(&pending_ws);
+            self.bytes.extend_from_slice(&other.bytes[split..]);
         }
-        self.bytes.extend_from_slice(&other.bytes);
         Ok(())
     }
 }
@@ -338,19 +384,16 @@ impl<'a, 'b> Work<'a, 'b> {
         let only_ws_no_spell = !at_bol
             && tail.iter().all(|&b| b == b' ' || b == b'\t')
             && out.spells.last().is_none_or(|s| s.1 <= line_start as u64);
+        let spliced = preceded_by_line_splice(&out.bytes, line_start);
 
         let pending_ws =
             if only_ws_no_spell { out.bytes.split_off(line_start) } else { Vec::new() };
         let started_after_code = !at_bol && !only_ws_no_spell;
+        let need_leading_eol = spliced || started_after_code;
         let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
-        if started_after_code {
+        let record_leading = !need_leading_eol && in_expansion && line_start == 0;
+        if need_leading_eol {
             out.push_bytes(first_eol, limit, path)?;
-        } else if in_expansion && line_start == 0 {
-            // An expansion buffer starts empty, so `at_bol` inside it does not
-            // know whether the outer post-image is at beginning of line.
-            // Remember the line ending so `Expansion::append` breaks the line
-            // if spliced after code.
-            out.leading_insert_eol.get_or_insert(first_eol);
         }
 
         for (idx, &node) in batch.iter().enumerate() {
@@ -369,6 +412,14 @@ impl<'a, 'b> Work<'a, 'b> {
             if !is_last || !started_after_code || !matches!(next_byte, Some(b'\n' | b'\r')) {
                 out.push_bytes(eol, limit, path)?;
             }
+        }
+        if record_leading {
+            // An expansion buffer starts empty, so `at_bol` inside it does not
+            // know whether the outer post-image is at beginning of line.
+            // Remember the line ending and the end of this leading insertion
+            // batch so `Expansion::append` breaks the line after code/splice
+            // and restores any displaced leading indentation after the batch.
+            out.leading_insert = Some((first_eol, out.bytes.len()));
         }
         if !pending_ws.is_empty() {
             out.push_bytes(&pending_ws, limit, path)?;
