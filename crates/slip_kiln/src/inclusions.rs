@@ -272,118 +272,13 @@ impl Inclusions {
         sm: &SourceManager,
         main_file: Option<FileId>,
     ) -> Inclusions {
-        let mut rows: Vec<InclusionRow> = record
-            .incs()
-            .iter()
-            .map(|inc| {
-                let outcome = match inc.outcome {
-                    IncOutcome::Entered { base } => InclusionOutcome::Entered { base },
-                    IncOutcome::SkippedOnce => InclusionOutcome::SkippedOnce,
-                    IncOutcome::SkippedGuard { .. } => InclusionOutcome::SkippedGuard,
-                    IncOutcome::Imported => InclusionOutcome::Imported,
-                    IncOutcome::AfterDepthLimit => InclusionOutcome::AfterDepthLimit,
-                    IncOutcome::NotFound
-                    | IncOutcome::DepthLimit
-                    | IncOutcome::Malformed
-                    | IncOutcome::Embedded => InclusionOutcome::Other,
-                };
-                InclusionRow {
-                    hash: inc.hash,
-                    file: inc.file,
-                    parent: inc.parent().map(|p| p.index() as u32),
-                    outcome,
-                    is_header_import: inc.kind == IncKind::HeaderImport,
-                    written: inc.written.clone(),
-                    skipped_conds: Vec::new(),
-                    skipped_by_own_macro: false,
-                }
-            })
-            .collect();
+        let mut rows = inclusion_rows(record);
 
         let names = read_names(record);
         let def_origin = collect_def_origins(record, sm, main_file, &rows, &names);
 
-        // `reads_earlier_self` of every branch so far, by opener: an
-        // earlier branch's read counts for every later branch.
-        let n_conds = record.conds().len();
-        let mut earlier_self: Vec<bool> = vec![false; n_conds];
-        let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
-        let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
-        for (c_idx, cond) in record.conds().iter().enumerate() {
-            let c = CondIx::from_index(c_idx);
-            let skipped =
-                matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
-            let ctx = record.inclusion_of(sm, cond.hash);
-            let self_ctx = match ctx {
-                IncContext::Inclusion(ix) => {
-                    rows.get(ix.index()).and_then(|r| r.file).map(|f| (f, ix.index() as u32))
-                }
-                _ => None,
-            };
-            let mut own_self = false;
-            let mut read_def_files: Vec<FileId> = Vec::new();
-            for r in record.reads(c) {
-                let Some(d) = r.def() else { continue };
-                let Some(origin) = def_origin.get(d.index()).copied().flatten() else { continue };
-                if let Some((file, inst)) = self_ctx
-                    && origin.is_earlier_self(file, inst)
-                {
-                    own_self = true;
-                }
-                if skipped && !read_def_files.contains(&origin.file()) {
-                    read_def_files.push(origin.file());
-                }
-            }
-            let opener = cond.opener().map_or(c_idx, CondIx::index);
-            let reads_earlier_self = match earlier_self.get_mut(opener) {
-                Some(acc) => {
-                    *acc |= own_self;
-                    *acc
-                }
-                None => own_self,
-            };
-            if !skipped {
-                continue;
-            }
-            let cond_ix = c_idx as u32;
-            match ctx {
-                IncContext::Main => main_skipped_conds.push(SkippedCond {
-                    hash: cond.hash,
-                    cond: cond_ix,
-                    reads_earlier_self: false,
-                    read_def_files,
-                }),
-                IncContext::Inclusion(ix) => {
-                    if let Some(r) = rows.get_mut(ix.index()) {
-                        if reads_earlier_self {
-                            r.skipped_by_own_macro = true;
-                        }
-                        r.skipped_conds.push(SkippedCond {
-                            hash: cond.hash,
-                            cond: cond_ix,
-                            reads_earlier_self,
-                            read_def_files,
-                        });
-                    }
-                }
-                IncContext::Imported { image } => {
-                    let img = record.images().get(image as usize);
-                    let file = sm
-                        .offset_of(sm.expansion_loc(cond.hash))
-                        .map(|(f, _)| f)
-                        .or_else(|| img.and_then(|im| im.files.first().copied()));
-                    let import_at = img.map_or(Loc::INVALID, |im| im.at);
-                    imported_skipped_conds.push(ImportedSkippedCond {
-                        hash: cond.hash,
-                        cond: cond_ix,
-                        file,
-                        import_at,
-                        read_def_files,
-                    });
-                }
-                IncContext::Builtin | IncContext::Unknown => {}
-            }
-        }
+        let (main_skipped_conds, imported_skipped_conds) =
+            skipped_conds(record, sm, &mut rows, &def_origin);
 
         let stream = build_stream(record, sm, main_file, &rows, &names, &def_origin);
         let gaps = record.gaps();
@@ -467,6 +362,7 @@ enum Item {
 
 /// The context slots of [`build_stream`]: `<built-in>`, the main file, each
 /// row's instance, each image, and the unknown.
+#[derive(Clone, Copy)]
 struct Slots {
     rows: usize,
     images: usize,
@@ -509,22 +405,140 @@ impl Slots {
     }
 }
 
-/// Builds [`PpStream`]: every conditional, every `#define`, `#undef`,
-/// `push_macro` and `pop_macro` of a name some condition reads, placed in
-/// translation-unit order by a depth-first walk of the instances (each
-/// instance's directives sorted by location, an instance entered at its
-/// inclusion row, an image at its import).
-fn build_stream(
+/// One row per `#include` / `import` of `record`, in record order.
+fn inclusion_rows(record: &PpRecord) -> Vec<InclusionRow> {
+    record
+        .incs()
+        .iter()
+        .map(|inc| {
+            let outcome = match inc.outcome {
+                IncOutcome::Entered { base } => InclusionOutcome::Entered { base },
+                IncOutcome::SkippedOnce => InclusionOutcome::SkippedOnce,
+                IncOutcome::SkippedGuard { .. } => InclusionOutcome::SkippedGuard,
+                IncOutcome::Imported => InclusionOutcome::Imported,
+                IncOutcome::AfterDepthLimit => InclusionOutcome::AfterDepthLimit,
+                IncOutcome::NotFound
+                | IncOutcome::DepthLimit
+                | IncOutcome::Malformed
+                | IncOutcome::Embedded => InclusionOutcome::Other,
+            };
+            InclusionRow {
+                hash: inc.hash,
+                file: inc.file,
+                parent: inc.parent().map(|p| p.index() as u32),
+                outcome,
+                is_header_import: inc.kind == IncKind::HeaderImport,
+                written: inc.written.clone(),
+                skipped_conds: Vec::new(),
+                skipped_by_own_macro: false,
+            }
+        })
+        .collect()
+}
+
+/// Every skipped conditional of `record` with its `reads_earlier_self`
+/// and `read_def_files`: those in the main file and in imported images
+/// are returned, those in an inclusion instance go to its row.
+fn skipped_conds(
     record: &PpRecord,
     sm: &SourceManager,
-    main_file: Option<FileId>,
-    rows: &[InclusionRow],
+    rows: &mut [InclusionRow],
+    def_origin: &[Option<DefOrigin>],
+) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>) {
+    // `reads_earlier_self` of every branch so far, by opener: an
+    // earlier branch's read counts for every later branch.
+    let n_conds = record.conds().len();
+    let mut earlier_self: Vec<bool> = vec![false; n_conds];
+    let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
+    let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
+    for (c_idx, cond) in record.conds().iter().enumerate() {
+        let c = CondIx::from_index(c_idx);
+        let skipped = matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
+        let ctx = record.inclusion_of(sm, cond.hash);
+        let self_ctx = match ctx {
+            IncContext::Inclusion(ix) => {
+                rows.get(ix.index()).and_then(|r| r.file).map(|f| (f, ix.index() as u32))
+            }
+            _ => None,
+        };
+        let mut own_self = false;
+        let mut read_def_files: Vec<FileId> = Vec::new();
+        for r in record.reads(c) {
+            let Some(d) = r.def() else { continue };
+            let Some(origin) = def_origin.get(d.index()).copied().flatten() else { continue };
+            if let Some((file, inst)) = self_ctx
+                && origin.is_earlier_self(file, inst)
+            {
+                own_self = true;
+            }
+            if skipped && !read_def_files.contains(&origin.file()) {
+                read_def_files.push(origin.file());
+            }
+        }
+        let opener = cond.opener().map_or(c_idx, CondIx::index);
+        let reads_earlier_self = match earlier_self.get_mut(opener) {
+            Some(acc) => {
+                *acc |= own_self;
+                *acc
+            }
+            None => own_self,
+        };
+        if !skipped {
+            continue;
+        }
+        let cond_ix = c_idx as u32;
+        match ctx {
+            IncContext::Main => main_skipped_conds.push(SkippedCond {
+                hash: cond.hash,
+                cond: cond_ix,
+                reads_earlier_self: false,
+                read_def_files,
+            }),
+            IncContext::Inclusion(ix) => {
+                if let Some(r) = rows.get_mut(ix.index()) {
+                    if reads_earlier_self {
+                        r.skipped_by_own_macro = true;
+                    }
+                    r.skipped_conds.push(SkippedCond {
+                        hash: cond.hash,
+                        cond: cond_ix,
+                        reads_earlier_self,
+                        read_def_files,
+                    });
+                }
+            }
+            IncContext::Imported { image } => {
+                let img = record.images().get(image as usize);
+                let file = sm
+                    .offset_of(sm.expansion_loc(cond.hash))
+                    .map(|(f, _)| f)
+                    .or_else(|| img.and_then(|im| im.files.first().copied()));
+                let import_at = img.map_or(Loc::INVALID, |im| im.at);
+                imported_skipped_conds.push(ImportedSkippedCond {
+                    hash: cond.hash,
+                    cond: cond_ix,
+                    file,
+                    import_at,
+                    read_def_files,
+                });
+            }
+            IncContext::Builtin | IncContext::Unknown => {}
+        }
+    }
+    (main_skipped_conds, imported_skipped_conds)
+}
+
+/// No compact definition: a definition of a name no condition reads.
+const NO_DEF: u32 = u32::MAX;
+
+/// The compact definitions (of the names some condition reads), with the
+/// map from record definitions to them ([`NO_DEF`] for the others).
+fn compact_defs(
+    record: &PpRecord,
     names: &HashMap<Symbol, u32>,
     def_origin: &[Option<DefOrigin>],
-) -> PpStream {
-    const NONE: u32 = u32::MAX;
-    // Compact definitions of the names read.
-    let mut def_map: Vec<u32> = vec![NONE; record.defs().len()];
+) -> (Vec<u32>, Vec<PpDef>) {
+    let mut def_map: Vec<u32> = vec![NO_DEF; record.defs().len()];
     let mut defs: Vec<PpDef> = Vec::new();
     for (i, def) in record.defs().iter().enumerate() {
         if let Some(&name) = names.get(&def.def.name()) {
@@ -538,18 +552,23 @@ fn build_stream(
     }
     for (i, def) in record.defs().iter().enumerate() {
         if let DefEnd::Replaced(next) = def.ended
-            && def_map[i] != NONE
+            && def_map[i] != NO_DEF
             && let Some(&n) = def_map.get(next.index())
-            && n != NONE
+            && n != NO_DEF
         {
             defs[n as usize].prev = Some(def_map[i]);
         }
     }
-    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
-        d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
-    };
+    (def_map, defs)
+}
 
-    // Reads, in conditional order.
+/// Every condition read of a name in `names`, in conditional order, with
+/// each conditional's first read index (and one past the last).
+fn compact_reads(
+    record: &PpRecord,
+    names: &HashMap<Symbol, u32>,
+    compact: &dyn Fn(Option<crate::kiln::pp::DefIx>) -> Option<u32>,
+) -> (Vec<PpRead>, Vec<u32>) {
     let mut reads: Vec<PpRead> = Vec::new();
     let mut read_lo: Vec<u32> = Vec::with_capacity(record.conds().len() + 1);
     for c in 0..record.conds().len() {
@@ -560,9 +579,19 @@ fn build_stream(
         }
     }
     read_lo.push(reads.len() as u32);
+    (reads, read_lo)
+}
 
-    // Every item by context slot, with its location.
-    let slots = Slots { rows: rows.len(), images: record.images().len() };
+/// Every item of the stream by context slot, with its location and record
+/// sequence, each slot sorted by location.
+fn place_items(
+    record: &PpRecord,
+    sm: &SourceManager,
+    rows: &[InclusionRow],
+    names: &HashMap<Symbol, u32>,
+    def_map: &[u32],
+    slots: Slots,
+) -> Vec<Vec<(u32, u32, Item)>> {
     let mut per: Vec<Vec<(u32, u32, Item)>> = (0..slots.len()).map(|_| Vec::new()).collect();
     let mut seq: u32 = 0;
     let mut place = |per: &mut Vec<Vec<(u32, u32, Item)>>, loc: Loc, item: Item| {
@@ -576,7 +605,7 @@ fn build_stream(
         place(&mut per, cond.hash, Item::Cond(i as u32));
     }
     for (i, def) in record.defs().iter().enumerate() {
-        if def.hash.is_valid() && def_map[i] != NONE {
+        if def.hash.is_valid() && def_map[i] != NO_DEF {
             place(&mut per, def.hash, Item::Def(i as u32));
         }
     }
@@ -599,6 +628,77 @@ fn build_stream(
     for v in &mut per {
         v.sort_unstable_by_key(|&(at, seq, _)| (at, seq));
     }
+    per
+}
+
+/// The stream event of a placed directive (`None` for an instance marker).
+fn event_kind(
+    record: &PpRecord,
+    names: &HashMap<Symbol, u32>,
+    def_map: &[u32],
+    read_lo: &[u32],
+    item: Item,
+) -> Option<PpEventKind> {
+    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
+        d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NO_DEF)
+    };
+    let kind = match item {
+        Item::Cond(i) => {
+            let cond = record.cond(CondIx::from_index(i as usize));
+            PpEventKind::Cond {
+                cond: i,
+                kind: cond.kind(),
+                outcome: cond.outcome(),
+                reads_lo: read_lo[i as usize],
+                reads_hi: read_lo[i as usize + 1],
+            }
+        }
+        Item::Def(i) => PpEventKind::Define { def: def_map[i as usize] },
+        Item::Undef(i) => {
+            let u = &record.undefs()[i as usize];
+            PpEventKind::Undef { name: names[&u.name], ended: compact(u.ended) }
+        }
+        Item::Stack(i) => {
+            let ev = &record.stack_events()[i as usize];
+            let name = names[&ev.name];
+            match ev.kind() {
+                StackKind::Push => PpEventKind::Push { name },
+                StackKind::Pop => {
+                    PpEventKind::Pop { name, restored: compact(ev.def()), matched: true }
+                }
+                StackKind::PopUnmatched => {
+                    PpEventKind::Pop { name, restored: None, matched: false }
+                }
+            }
+        }
+        Item::Row(_) | Item::Image(_) => return None,
+    };
+    Some(kind)
+}
+
+/// Builds [`PpStream`]: every conditional, every `#define`, `#undef`,
+/// `push_macro` and `pop_macro` of a name some condition reads, placed in
+/// translation-unit order by a depth-first walk of the instances (each
+/// instance's directives sorted by location, an instance entered at its
+/// inclusion row, an image at its import).
+fn build_stream(
+    record: &PpRecord,
+    sm: &SourceManager,
+    main_file: Option<FileId>,
+    rows: &[InclusionRow],
+    names: &HashMap<Symbol, u32>,
+    def_origin: &[Option<DefOrigin>],
+) -> PpStream {
+    const NONE: u32 = NO_DEF;
+    let (def_map, defs) = compact_defs(record, names, def_origin);
+    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
+        d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
+    };
+
+    let (reads, read_lo) = compact_reads(record, names, &compact);
+
+    let slots = Slots { rows: rows.len(), images: record.images().len() };
+    let per = place_items(record, sm, rows, names, &def_map, slots);
 
     let file_of = |slot: usize, at: u32| -> Option<FileId> {
         match slots.ctx(slot) {
@@ -618,38 +718,10 @@ fn build_stream(
     let mut emit = |events: &mut Vec<PpEvent>, slot: usize, at: u32, item: Item| {
         let ctx = slots.ctx(slot);
         let file = file_of(slot, at);
-        let kind = match item {
-            Item::Cond(i) => {
-                let cond = record.cond(CondIx::from_index(i as usize));
-                max_cond = max_cond.max(i + 1);
-                PpEventKind::Cond {
-                    cond: i,
-                    kind: cond.kind(),
-                    outcome: cond.outcome(),
-                    reads_lo: read_lo[i as usize],
-                    reads_hi: read_lo[i as usize + 1],
-                }
-            }
-            Item::Def(i) => PpEventKind::Define { def: def_map[i as usize] },
-            Item::Undef(i) => {
-                let u = &record.undefs()[i as usize];
-                PpEventKind::Undef { name: names[&u.name], ended: compact(u.ended) }
-            }
-            Item::Stack(i) => {
-                let ev = &record.stack_events()[i as usize];
-                let name = names[&ev.name];
-                match ev.kind() {
-                    StackKind::Push => PpEventKind::Push { name },
-                    StackKind::Pop => {
-                        PpEventKind::Pop { name, restored: compact(ev.def()), matched: true }
-                    }
-                    StackKind::PopUnmatched => {
-                        PpEventKind::Pop { name, restored: None, matched: false }
-                    }
-                }
-            }
-            Item::Row(_) | Item::Image(_) => return,
-        };
+        if let Item::Cond(i) = item {
+            max_cond = max_cond.max(i + 1);
+        }
+        let Some(kind) = event_kind(record, names, &def_map, &read_lo, item) else { return };
         events.push(PpEvent { ctx, file, kind });
     };
 

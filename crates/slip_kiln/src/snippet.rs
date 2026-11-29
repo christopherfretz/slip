@@ -707,29 +707,7 @@ impl Language {
                  written (`Args::{field}`), and a snippet's files are its only input"
             ));
         }
-        let ident = |n: &str| {
-            let mut c = n.chars();
-            c.next().is_some_and(|f| f == '_' || f.is_ascii_alphabetic())
-                && c.all(|x| x == '_' || x.is_ascii_alphanumeric())
-        };
-        let mut defines = Vec::with_capacity(extra.defines.len());
-        for &d in extra.defines {
-            let (name, value) = match d.split_once('=') {
-                Some((n, v)) => (n, Some(v.to_owned())),
-                None => (d, None),
-            };
-            if !ident(name) {
-                return Err(format!("define `{d}`: `{name}` is not an identifier"));
-            }
-            defines.push((name.to_owned(), value));
-        }
-        let mut undefines = Vec::with_capacity(extra.undefines.len());
-        for &u in extra.undefines {
-            if !ident(u) {
-                return Err(format!("undefine `{u}` is not an identifier"));
-            }
-            undefines.push(u.to_owned());
-        }
+        let (defines, undefines) = command_line_macros(extra)?;
         Ok(Language { line, args, std: lang, target, defines, undefines })
     }
 
@@ -903,6 +881,38 @@ impl Language {
         };
         Ok(features.with_target_builtins(builtins))
     }
+}
+
+/// `extra`'s command-line macros, each name checked to be an identifier:
+/// `NAME` or `NAME=VALUE` definitions and `NAME` undefinitions.
+#[allow(clippy::type_complexity, reason = "the two lists PpOptions takes")]
+fn command_line_macros(
+    extra: &Extra<'_>,
+) -> Result<(Vec<(String, Option<String>)>, Vec<String>), String> {
+    let ident = |n: &str| {
+        let mut c = n.chars();
+        c.next().is_some_and(|f| f == '_' || f.is_ascii_alphabetic())
+            && c.all(|x| x == '_' || x.is_ascii_alphanumeric())
+    };
+    let mut defines = Vec::with_capacity(extra.defines.len());
+    for &d in extra.defines {
+        let (name, value) = match d.split_once('=') {
+            Some((n, v)) => (n, Some(v.to_owned())),
+            None => (d, None),
+        };
+        if !ident(name) {
+            return Err(format!("define `{d}`: `{name}` is not an identifier"));
+        }
+        defines.push((name.to_owned(), value));
+    }
+    let mut undefines = Vec::with_capacity(extra.undefines.len());
+    for &u in extra.undefines {
+        if !ident(u) {
+            return Err(format!("undefine `{u}` is not an identifier"));
+        }
+        undefines.push(u.to_owned());
+    }
+    Ok((defines, undefines))
 }
 
 /// Why an argument is refused by its spelling alone: the ones whose effect
