@@ -391,6 +391,10 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
 /// template of a class (`friend struct In;`, `friend struct O::In;`) is
 /// left to its class: Kiln keeps no head of the unqualified form (its
 /// K4) and the class holds the names of both forms.
+/// A friend class template's head span in preprocessed translation-unit order
+/// (`[lo, hi]`) together with its `Friend` declaration.
+type HeadSpan = (Vec<Loc>, Vec<Loc>, DeclId);
+
 #[derive(Debug, Default)]
 struct FriendHeads {
     /// A holder that is a friend's own class template redeclaration, or
@@ -400,7 +404,7 @@ struct FriendHeads {
     /// namespace scope written with a row (the first head's `template`
     /// through the befriended name, in preprocessed translation-unit order:
     /// [`tu_path`]), and the friend.
-    spans: HashMap<DeclId, Vec<(Vec<Loc>, Vec<Loc>, DeclId)>>,
+    spans: HashMap<DeclId, Vec<HeadSpan>>,
 }
 
 impl FriendHeads {
@@ -424,7 +428,7 @@ impl FriendHeads {
 
 /// The unique friend whose span `[lo, hi]` holds `at`, or `None` when none or
 /// more than one span matches (D1: fail closed on overlap).
-fn pick_unique_span(spans: &[(Vec<Loc>, Vec<Loc>, DeclId)], at: &[Loc]) -> Option<DeclId> {
+fn pick_unique_span(spans: &[HeadSpan], at: &[Loc]) -> Option<DeclId> {
     let mut found = spans.iter().filter(|(a, b, _)| a.as_slice() <= at && at <= b.as_slice());
     match (found.next(), found.next()) {
         (Some(&(_, _, f)), None) => Some(f),
@@ -497,11 +501,7 @@ pub(crate) fn redeclaring_friend(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// `Class`, resolved (not `DEPENDENT`), with a head of their own, whose
 /// target is a class template whose semantic context is no class; each
 /// with its span, from its first head's `template` through its name.
-fn friend_head_spans(
-    sm: &SourceManager,
-    ast: &Ast,
-    r: DeclId,
-) -> Vec<(Vec<Loc>, Vec<Loc>, DeclId)> {
+fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<HeadSpan> {
     let mut out = Vec::new();
     for m in ast.members(r) {
         if ast.decls.get(m).kind() != DeclKind::Friend {

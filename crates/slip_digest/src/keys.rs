@@ -262,7 +262,7 @@ impl Walk<'_> {
             let cn = ast.decls.get(cand);
             if cn.kind() != DeclKind::Function
                 || cn.has(DeclFlags::INVALID)
-                || !cn.ctx().is_some_and(|c| ast.first(c) == ast.first(ns))
+                || cn.ctx().is_none_or(|c| ast.first(c) != ast.first(ns))
             {
                 continue;
             }

@@ -1281,7 +1281,7 @@ fn resolved_friend_fn_template(
     }
     let Some(qual) = form.qualifier else { return false };
     let Some(ns) = pure_namespace_nns(ast, qual) else { return false };
-    if !ast.decls.get(ft).ctx().is_some_and(|c| ast.first(c) == ast.first(ns)) {
+    if ast.decls.get(ft).ctx().is_none_or(|c| ast.first(c) != ast.first(ns)) {
         return false;
     }
     let Some(ft_info) = ast.template_info(ft) else { return false };
