@@ -1,0 +1,2 @@
+owned /case
+readonly /case/ro

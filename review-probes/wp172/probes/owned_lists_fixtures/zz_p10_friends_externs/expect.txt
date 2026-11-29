@@ -1,0 +1,14 @@
+file /case/b.h
+  space ns opened
+    wide ns::pf2(int) 2:6
+file /case/main.cpp
+  space ns opened
+    wide block_ext(int) 9:17
+    wide block_ext2() 12:32
+    wide block_var 10:16
+    wide ns::H 3:27
+    wide ns::first_in_main() 2:6
+    wide ns::g() 8:6
+    wide ns::hi 7:8
+    wide ns::pf1(int) 4:17
+    local ns::sg() 12:13
