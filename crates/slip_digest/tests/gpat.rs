@@ -200,6 +200,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let u_out = digest(&input, &u_opts);
                 for needle in spec.existing_names {
@@ -228,6 +229,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 names: true,
                 rule_use: !spec.rules.is_empty(),
                 owned_lists: false,
+                reach_net: false,
             };
             let base = digest(&input, &opts);
             let tables = spec
@@ -313,13 +315,14 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             names: true,
             rule_use: false,
             owned_lists: false,
+            reach_net: false,
         };
         let base = digest(&input, &opts);
         let tables = spec
             .tables_override
             .unwrap_or_else(|| RelaxTables::from_written_refs(&p.ast.written_refs, None));
         let out = match &post_out.relax_scope {
-            Some(scope) => digest_relaxed(&input, &opts, &[], Relax::for_pre(tables, scope)),
+            Some(scope) => digest_relaxed(&input, &opts, &[], Relax::for_pre(tables, scope, &[])),
             None => digest(&input, &opts),
         };
         (out, base)
@@ -354,6 +357,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
     let pre_g: Vec<&Group> = pre_out.digests.groups.iter().collect();
     let post_g: Vec<&Group> = post_out.digests.groups.iter().collect();
     let post_alts = post_out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+    let pre_alts = pre_out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
     let claim_holds = |_: u64| false;
     let rcx = RelaxedContext {
         pre: &pre_out.relaxed,
@@ -361,6 +365,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
         has_namespace_rule: has_ns_rule,
         namespace_rule_used: ns_used,
         claim_holds: &claim_holds,
+        pre_alternates: pre_alts,
     };
     let comparison =
         compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx)).expect("compare");
@@ -431,6 +436,7 @@ fn fold_results(
             path: b"/hdr.h".to_vec(),
             pre: Content { size: 1, content: Digest([0x51; 32]) },
             post: Content { size: 1, content: Digest([0x52; 32]) },
+            spans: Vec::new(),
         }],
         spellings: vec![],
     };
@@ -3199,6 +3205,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: true,
                             owned_lists: false,
+                            reach_net: false,
                         };
                         let tables = RelaxTables::from_written_refs(&ast.written_refs, None);
                         let out_ns = digest_relaxed(
@@ -3218,6 +3225,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: false,
                             owned_lists: false,
+                            reach_net: false,
                         };
                         let out_empty = digest_relaxed(
                             &input,

@@ -1490,6 +1490,7 @@ fn digest_units(
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -4387,6 +4388,7 @@ fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );

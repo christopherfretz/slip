@@ -99,7 +99,7 @@ pub fn build_into(
     let mut spellings = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
         let Some(planned_size) = lay.post_sizes[f] else { continue };
-        let (post, spells) = work.post_image(f, files)?;
+        let (post, spells, spans) = work.post_image(f, files)?;
         let size = post.len() as u64;
         if size > POST_MAX {
             return Err(ApplyError::TooLarge(set.files[f].path.clone()));
@@ -112,6 +112,7 @@ pub fn build_into(
             path: file.path.clone(),
             pre: Content { size: file.size, content: file.content },
             post: Content { size, content: content_digest(&post) },
+            spans,
         };
         sink(&entry, &post).map_err(|e| ApplyError::Io(file.path.clone(), e.to_string()))?;
         let ofile = out_files.len() as u64;

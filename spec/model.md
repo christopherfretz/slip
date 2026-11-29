@@ -484,7 +484,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+040bc36bf`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fd3b10ed0`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -1693,7 +1693,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
-  (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
   1 to 5; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).

@@ -33,6 +33,7 @@ pub(crate) enum UnitClass {
 
 /// A unit as written, before grouping.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Written {
     /// The entity (its first declaration); `None` for the order unit.
     pub entity: Option<DeclId>,
@@ -77,6 +78,10 @@ pub(crate) struct Written {
     /// unit emits unreferenced (`emitted.rs`, WP-155): `Unit::EMITTED`,
     /// part of no digest.
     pub emitted: bool,
+    /// Whether this unit's stream is templated under WP-041's stream predicate
+    /// (templated declaration chain OR generic lambda walked in the stream;
+    /// `reach.rs`, WP-122).
+    pub templated_stream: bool,
     /// For an operand unit (`operands.rs`, WP-156), its parent's key
     /// kind, which names it (`names::names`); `None` for every other
     /// unit. An operand unit's `owner` is its parent's key, and its
@@ -812,12 +817,13 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let content = matches!(info(w.ast.decls.get(e).kind()).role, Role::Content(_));
     let outside = !content && outside_only(w, e);
     let read = if outside { canonical_decl(w, e) } else { w.representative(e) };
-    let (hashed, emits, relaxed) = if content {
+    let (hashed, emits, stream_templated, relaxed) = if content {
         let h = w.content_hash(e);
         w.pending_operands = w.content_operands.get(&e).copied().flatten();
         (
             h,
             w.content_emits.get(&e).cloned().unwrap_or_default(),
+            w.content_templated.contains(&e) || crate::own_spelling::templated_decl_chain(w, e),
             w.content_relaxed.get(&e).cloned(),
         )
     } else {
@@ -836,6 +842,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         crate::own_spelling::write_unit_list(w, &mut s);
         let relaxed = w.relax_finish(&s);
         let emits = std::mem::take(&mut w.unit.emits);
+        let stream_generic = w.unit.has_templated_stream;
         // The unit's stream ends before its operand unit's begins (an
         // armed stream module records one stream at a time, `trace.rs`).
         let h = s.finish(UNIT_TAG);
@@ -844,7 +851,10 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         w.unit = saved;
         #[cfg(test)]
         tests::count_read(e);
-        (w.hashed(h), emits, relaxed)
+        let templated = stream_generic
+            || crate::own_spelling::templated_decl_chain(w, from)
+            || crate::own_spelling::templated_decl_chain(w, e);
+        (w.hashed(h), emits, templated, relaxed)
     };
     let (key, kind, key_cause) = match w.key(e) {
         KeyRes::Key { id, kind, cause } => (id, kind, cause),
@@ -898,6 +908,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         stays: false,
         denotes: None,
         emitted,
+        templated_stream: stream_templated,
         operands: None,
         relaxed,
         alternates: Vec::new(),
@@ -1150,6 +1161,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        templated_stream: false,
         operands: None,
         relaxed: None,
         alternates: Vec::new(),
@@ -1850,6 +1862,7 @@ mod tests {
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let t = std::time::Instant::now();
@@ -1987,6 +2000,7 @@ mod tests {
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             crate::digest(&input, &options)
@@ -2204,28 +2218,42 @@ CB<lib::X> cb;
         assert_eq!(a.digests, b.digests, "kind4: failed attempt and no attempt must be equal");
         assert_eq!(counter(&a, "digest.invalid.unmarked"), 0);
 
-        // Kind 4 fail-closed path (M10): a SFINAE ambiguity on `X<int, int>`
-        // followed by an explicit specialisation `template<> struct X<int, int>`
-        // leaves `ClassPartialAmbiguity` on a record with a definition/members,
-        // so `invalid_cause` fails closed with `decl/class-partial-ambiguity`.
-        let kind4_then_spec = "template <class T, class U> struct X {};\n\
-                               template <class T> struct X<T, int> { using t = int; };\n\
-                               template <class U> struct X<int, U> { using t = int; };\n\
-                               template <class T> auto probe(T) -> typename X<T, int>::t;\n\
+        // Kind 4 + later explicit specialisation (Kiln WP-3697, WP-191):
+        // since Kiln WP-3697 clears `INVALID` + `ClassPartialAmbiguity` when
+        // a later explicit specialisation defines `a::X<a::S, a::S>`, both the
+        // SFINAE-probed TU and the untried TU are valid, determinate, and
+        // equal!
+        let kind4_then_spec = "namespace a {\n\
+                               struct S {};\n\
+                               template <class T, class U> struct X {};\n\
+                               template <class T> struct X<T, S> { using t = int; };\n\
+                               template <class U> struct X<S, U> { using t = int; };\n\
+                               template <class T> auto probe(T) -> typename X<T, S>::t;\n\
+                               }\n\
                                int probe(...);\n\
-                               int first = probe(1);\n\
-                               template <> struct X<int, int> { using t = int; };\n\
-                               X<int, int>::t after = 0;\n";
+                               int u() { return probe(a::S{}); }\n\
+                               template <> struct a::X<a::S, a::S> { using t = int; };\n\
+                               a::X<a::S, a::S>::t after = 0;\n";
+        let kind4_then_spec_untried = "namespace a {\n\
+                                       struct S {};\n\
+                                       template <class T, class U> struct X {};\n\
+                                       template <class T> struct X<T, S> { using t = int; };\n\
+                                       template <class U> struct X<S, U> { using t = int; };\n\
+                                       template <class T> auto probe(T) -> typename X<T, S>::t;\n\
+                                       }\n\
+                                       int probe(...);\n\
+                                       int u() { return ::probe(a::S{}); }\n\
+                                       template <> struct a::X<a::S, a::S> { using t = int; };\n\
+                                       a::X<a::S, a::S>::t after = 0;\n";
         let (k4_out, k4_err) = digest_src(kind4_then_spec);
-        assert_eq!(k4_err, 0);
+        let (k4_untried, untried_err) = digest_src(kind4_then_spec_untried);
+        assert_eq!((k4_err, untried_err), (0, 0));
         assert_eq!(counter(&k4_out, "digest.invalid.unmarked"), 0);
-        assert!(
-            k4_out.causes.iter().any(|&(k, c)| {
-                c == crate::Cause::Unaccounted("decl/class-partial-ambiguity")
-                    && k4_out.names.iter().any(|(nk, n)| *nk == k && n == "X<int, int>")
-            }),
-            "expected decl/class-partial-ambiguity on X<int, int>, got: {:?}",
-            k4_out.causes
+        assert!(k4_out.causes.is_empty(), "WP-3697: expected determinate, got {:?}", k4_out.causes);
+        assert!(k4_untried.causes.is_empty(), "{:?}", k4_untried.causes);
+        assert_eq!(
+            k4_out.digests, k4_untried.digests,
+            "WP-3697: explicit spec after ClassPartialAmbiguity must equal untried explicit spec"
         );
 
         // Real error (unmarked INVALID): stays Cause::Error and counts in
@@ -2242,6 +2270,63 @@ CB<lib::X> cb;
             err_out.causes
         );
         assert!(counter(&err_out, "digest.invalid.unmarked") >= 1);
+    }
+
+    // Kind 4 fail-closed guard (M10): if a record ever carries BOTH a
+    // definition and `INVALID` + `ClassPartialAmbiguity`, `invalid_cause`
+    // must still fail closed with `decl/class-partial-ambiguity`.
+    #[test]
+    fn wp136_kind4_defined_record_fails_closed_m10() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::Ast;
+        use slip_kiln::kiln::ast::decl::{
+            DeclFlags, DeclKind, DeclMisc, DefinitionBits, Members, NewDecl, Payload, RecordData,
+            Redecl, SubstFailedKind, TagKind, TemplLink,
+        };
+        use slip_kiln::kiln::ast::ids::ListId;
+        use slip_kiln::kiln::ast::names::DeclName;
+        use slip_kiln::kiln::ast::types::TypeContext;
+        use slip_kiln::kiln::source::Loc;
+        use slip_kiln::kiln::source::symbol::Interner;
+
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let tu = ast.tu;
+        let next_id = DeclId::new(u32::try_from(ast.decls.len() + 1).unwrap());
+        let group = ast.redecls.new_group(next_id);
+        let rec = ast.decls.push(
+            NewDecl {
+                kind: DeclKind::CXXRecord,
+                flags: DeclFlags::INVALID,
+                misc: DeclMisc::default(),
+                name: DeclName::EMPTY,
+                ctx: Some(tu),
+                loc: Loc::INVALID,
+                ty: None,
+            },
+            Payload::Record(RecordData {
+                redecl: Redecl { prev: None, group },
+                members: Members::default(),
+                bases: ListId::EMPTY,
+                defn: DefinitionBits::default(),
+                templ: TemplLink::default(),
+                lambda: None,
+                tag: TagKind::Struct,
+            }),
+        );
+        assert_eq!(rec, next_id);
+        ast.decls.set_subst_failed(rec, SubstFailedKind::ClassPartialAmbiguity);
+        assert_eq!(
+            super::invalid_cause(&ast, rec),
+            None,
+            "incomplete record is never-instantiated"
+        );
+        ast.set_definition(rec).unwrap();
+        assert_eq!(
+            super::invalid_cause(&ast, rec),
+            Some(crate::Cause::Unaccounted("decl/class-partial-ambiguity")),
+            "defined record still marked ClassPartialAmbiguity must fail closed (M10)"
+        );
     }
 
     // WP-136 item 2 kind 6 (`spec/digest.md` §10): an `OtherTrapped`
@@ -2311,6 +2396,7 @@ CB<lib::X> cb;
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             crate::digest(&input, &options)
@@ -2667,6 +2753,7 @@ CB<lib::X> cb;
                                         detail: crate::Detail::All,
                                         names: true,
                                         rule_use: false,
+                                        reach_net: false,
                                         owned_lists: false,
                                     };
                                     crate::digest(&input, &options)

@@ -50,6 +50,10 @@ const TEXT_MAX: usize = 100;
 /// note (§7.1, WP-112).
 const NAMES_CHANGED: &str = "names_changed";
 
+/// The finding kind under `--strict-strings` (`spec/verify.md` §6, §7.1,
+/// `m4-trusted-base-gaps.md` §4.3; WP-188).
+const STRINGS_CHANGED: &str = "strings_changed";
+
 /// How many `rebuilt file` lines the text shows (WP-118 R7.3).
 const REBUILT_FILE_MAX: usize = 100;
 
@@ -462,6 +466,24 @@ struct NameGroup {
     file: Vec<u8>,
 }
 
+/// A key noted `strings_changed` by at least one observer (`spec/verify.md`
+/// §4.4, §7.1, `m4-trusted-base-gaps.md` §4.3; WP-188).
+#[derive(Clone, Debug)]
+struct StringGroup {
+    /// How many observers accepted a changed string site for this key.
+    observers: u64,
+    /// The main file of the first observer in plan order that noted it,
+    /// and that observer's plan position.
+    first: Vec<u8>,
+    first_at: u64,
+    /// The note shown: the first observer's in plan order.
+    name: String,
+    file: Vec<u8>,
+    /// Greatest changed string-site count (`Accepted::strings`) observed for
+    /// this key across observers (order-free).
+    count: u64,
+}
+
 /// An entry of `not_verified` (§7.1).
 #[derive(Clone, Debug)]
 struct NotVerified {
@@ -585,6 +607,14 @@ pub struct PatternsReport {
     pub unwitnessed: Vec<UnwitnessedPattern>,
 }
 
+/// Strict-mode flags set before the first `add` (`--strict-names`,
+/// `--strict-strings`; `spec/verify.md` §7.1).
+#[derive(Clone, Copy, Debug, Default)]
+struct StrictMode {
+    names: bool,
+    strings: bool,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -638,14 +668,17 @@ pub struct Report {
     /// it without keeping the states.
     any_bad: bool,
     all_good: bool,
-    /// `--strict-names` (§7.1, WP-112): each note is a finding.
-    strict_names: bool,
+    /// `--strict-names` / `--strict-strings` (§7.1, WP-112, WP-188).
+    strict: StrictMode,
     /// The file identities the caller found ([`Report::identities`]), and
     /// the overlay's files' among them; `None` until given.
     identities: Option<Identities>,
     /// The notes `names_changed` of the `verified` and `mismatch` shards,
     /// by key.
     names: BTreeMap<Digest, NameGroup>,
+    /// The notes `strings_changed` of the `verified` and `mismatch` shards
+    /// (`Accepted` entries with `strings > 0`), by key.
+    strings: BTreeMap<Digest, StringGroup>,
     /// Section 33's fold (WP-118).
     rebuilt: RebuiltFold,
     /// Section 23's fold (WP-143 Item 5): per rule, `(references, observers)`
@@ -730,8 +763,9 @@ impl Report {
             used,
             any_bad: false,
             all_good: true,
-            strict_names: false,
+            strict: StrictMode::default(),
             names: BTreeMap::new(),
+            strings: BTreeMap::new(),
             identities: None,
             rebuilt,
             surplus: BTreeMap::new(),
@@ -772,7 +806,21 @@ impl Report {
     /// If called after an `add`: a defect of the caller.
     pub fn strict_names(&mut self) {
         assert!(self.selected == 0, "Report::strict_names after Report::add");
-        self.strict_names = true;
+        self.strict.names = true;
+    }
+
+    /// Before the first `add`: `--strict-strings` (`spec/verify.md` §7.1,
+    /// `m4-trusted-base-gaps.md` §4.3; WP-188). Each accepted pair with
+    /// `strings > 0` of a `verified` or `mismatch` shard is then a finding of
+    /// kind `strings_changed` (ranked with `names_changed`), which no
+    /// exemption prevents: an observer with one is `mismatch`.
+    ///
+    /// # Panics
+    ///
+    /// If called after an `add`: a defect of the caller.
+    pub fn strict_strings(&mut self) {
+        assert!(self.selected == 0, "Report::strict_strings after Report::add");
+        self.strict.strings = true;
     }
 
     /// Before the first `add`, for a run whose image is an overlay (§9.5):
@@ -788,6 +836,7 @@ impl Report {
         assert!(self.selected == 0, "Report::overlay after Report::add");
         assert!(self.overlay.is_none(), "Report::overlay called twice");
         assert!(self.header.image.is_empty(), "Report::overlay with a tree image in the header");
+        self.relaxed_fold.overlay_has_spans = overlay.has_spans();
         self.overlay =
             Some(Box::new(OverlayRun { id, overlay: overlay.clone(), fold: Fold::new(overlay) }));
     }
@@ -1320,25 +1369,8 @@ impl Report {
             refused = Some(e);
         }
         // The notes of a shard that was compared (§4.4): read whatever the
-        // option; under it, each is a finding.
-        let notes: &[NameNote] = match (ours, judged.state) {
-            (Some(s), State::Verified | State::Mismatch) => {
-                // WP-136 (`spec/digest.md` §10): an `ok` observer (no error
-                // diagnostic) with an invalid declaration lacking Kiln's
-                // `subst_failed` mark on either side is a defect of Kiln or Slip.
-                self.record_unmarked_invalid(
-                    counter(s, "digest.invalid.unmarked")
-                        .unwrap_or(0)
-                        .saturating_add(counter(s, "verify.invalid.unmarked.pre").unwrap_or(0)),
-                );
-                s.names.as_ref().map_or(&[][..], |n| n.notes.as_slice())
-            }
-            _ => &[],
-        };
-        for n in notes {
-            self.note(index, main, n);
-        }
-        let strict = if self.strict_names { notes.len() as u64 } else { 0 };
+        // option; under `--strict-names` / `--strict-strings`, each is a finding.
+        let strict = self.fold_notes(index, main, ours, judged.state);
         let state = if strict > 0 { State::Mismatch } else { judged.state };
         self.states[state.index()] += 1;
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
@@ -1709,6 +1741,31 @@ impl Report {
         }
     }
 
+    /// Folds the `names_changed` and `strings_changed` notes (and WP-136
+    /// unmarked-invalid counts) of a compared shard, returning how many strict
+    /// findings (`--strict-names` / `--strict-strings`) they contribute.
+    fn fold_notes(&mut self, index: u64, main: &[u8], ours: Option<&Shard>, state: State) -> u64 {
+        let Some(s) = ours.filter(|_| matches!(state, State::Verified | State::Mismatch)) else {
+            return 0;
+        };
+        self.record_unmarked_invalid(
+            counter(s, "digest.invalid.unmarked")
+                .unwrap_or(0)
+                .saturating_add(counter(s, "verify.invalid.unmarked.pre").unwrap_or(0)),
+        );
+        let notes = s.names.as_ref().map_or(&[][..], |n| n.notes.as_slice());
+        for n in notes {
+            self.note(index, main, n);
+        }
+        let mut string_count = 0u64;
+        for a in s.relaxed.as_deref().unwrap_or_default().iter().filter(|a| a.strings > 0) {
+            self.string_note(index, main, a);
+            string_count += 1;
+        }
+        (if self.strict.names { notes.len() as u64 } else { 0 })
+            .saturating_add(if self.strict.strings { string_count } else { 0 })
+    }
+
     /// Folds one note of the observer at plan position `index` into the
     /// run's notes (each key once).
     fn note(&mut self, index: u64, main: &[u8], n: &NameNote) {
@@ -1746,6 +1803,54 @@ impl Report {
     /// whatever the number of observers that noted it).
     pub fn names_changed(&self) -> usize {
         self.names.len()
+    }
+
+    /// Folds one accepted stringised-argument entry (`strings > 0`) of the
+    /// observer at plan position `index` into the run's string notes (each key
+    /// once).
+    fn string_note(&mut self, index: u64, main: &[u8], a: &slip_model::relaxed::Accepted) {
+        match self.strings.get_mut(&a.key) {
+            None => {
+                let g = StringGroup {
+                    observers: 1,
+                    first: main.to_vec(),
+                    first_at: index,
+                    name: a.name.clone(),
+                    file: a.file.clone(),
+                    count: a.strings,
+                };
+                self.strings.insert(a.key, g);
+            }
+            Some(g) => {
+                g.observers += 1;
+                g.count = g.count.max(a.strings);
+                if index < g.first_at {
+                    g.first_at = index;
+                    main.clone_into(&mut g.first);
+                    a.name.clone_into(&mut g.name);
+                    a.file.clone_into(&mut g.file);
+                }
+            }
+        }
+    }
+
+    /// The run's string notes in the report's order: by name, then key.
+    fn sorted_strings(&self) -> Vec<(&Digest, &StringGroup)> {
+        let mut v: Vec<_> = self.strings.iter().collect();
+        v.sort_by(|a, b| (&a.1.name, a.0).cmp(&(&b.1.name, b.0)));
+        v
+    }
+
+    /// How many keys were noted `strings_changed` in this run (each once,
+    /// whatever the number of observers that noted it).
+    pub fn strings_changed(&self) -> usize {
+        self.strings.len()
+    }
+
+    /// Total changed string-site markers across unique keys noted
+    /// `strings_changed` in this run (`m4-trusted-base-gaps.md` §4.3).
+    pub fn string_markers(&self) -> u64 {
+        self.strings.values().map(|g| g.count).fold(0u64, u64::saturating_add)
     }
 
     /// Folds one listed finding of the observer at plan position `index`
@@ -1955,6 +2060,7 @@ impl Report {
             })
             .collect();
         groups.extend(self.strict_names_groups());
+        groups.extend(self.strict_strings_groups());
         let not_verified = self.not_verified_json();
         let exemptions = self
             .exemptions()
@@ -1997,6 +2103,9 @@ impl Report {
         ]);
         if !self.names.is_empty() {
             members.push((NAMES_CHANGED, self.names_json()));
+        }
+        if !self.strings.is_empty() {
+            members.push(("strings", self.strings_json()));
         }
         if self.has_rules() {
             members.push(("agreement", self.agreement_json()));
@@ -2090,7 +2199,7 @@ impl Report {
     /// Under `--strict-names`, each noted key is a finding group of kind
     /// `names_changed`, after every other kind; without it, none.
     fn strict_names_groups(&self) -> Vec<Value> {
-        if !self.strict_names {
+        if !self.strict.names {
             return Vec::new();
         }
         self.sorted_names()
@@ -2129,6 +2238,57 @@ impl Report {
             })
             .collect();
         obj(vec![("total", uv(self.names.len() as u64)), ("listed", Value::Array(listed))])
+    }
+
+    /// Under `--strict-strings`, each noted string-change key is a finding
+    /// group of kind `strings_changed`, ranked with `names_changed` after
+    /// every other kind; without it, none.
+    fn strict_strings_groups(&self) -> Vec<Value> {
+        if !self.strict.strings {
+            return Vec::new();
+        }
+        self.sorted_strings()
+            .into_iter()
+            .map(|(k, g)| {
+                obj(vec![
+                    ("kind", Value::Str(STRINGS_CHANGED.to_owned())),
+                    ("key", digest(k)),
+                    ("name", Value::Str(g.name.clone())),
+                    ("observers", uv(g.observers)),
+                    ("first", bytes(&g.first)),
+                    ("file", bytes(&g.file)),
+                    ("pre", Value::Null),
+                    ("post", Value::Null),
+                    ("where", Value::Null),
+                ])
+            })
+            .collect()
+    }
+
+    /// §7.1 `strings` (`m4-trusted-base-gaps.md` §4.3, WP-188): count of keys
+    /// (`changed`), total markers (`markers`), and the first [`TEXT_MAX`]
+    /// entries in the report's order.
+    fn strings_json(&self) -> Value {
+        let listed = self
+            .sorted_strings()
+            .into_iter()
+            .take(TEXT_MAX)
+            .map(|(k, g)| {
+                obj(vec![
+                    ("key", digest(k)),
+                    ("name", Value::Str(g.name.clone())),
+                    ("file", bytes(&g.file)),
+                    ("count", uv(g.count)),
+                    ("observers", uv(g.observers)),
+                    ("first", bytes(&g.first)),
+                ])
+            })
+            .collect();
+        obj(vec![
+            ("changed", uv(self.strings.len() as u64)),
+            ("markers", uv(self.string_markers())),
+            ("listed", Value::Array(listed)),
+        ])
     }
 
     /// §9.4 `agreement`.
@@ -2382,7 +2542,8 @@ impl Report {
         }
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let groups = self.sorted_groups();
-        let strict_names = if self.strict_names { self.sorted_names() } else { Vec::new() };
+        let strict_names = if self.strict.names { self.sorted_names() } else { Vec::new() };
+        let strict_strings = if self.strict.strings { self.sorted_strings() } else { Vec::new() };
         for g in groups.iter().take(TEXT_MAX) {
             let f = &g.shown;
             let key = f.key.map_or_else(|| "-".to_owned(), |k| short(&k));
@@ -2400,10 +2561,20 @@ impl Report {
                 site_line(&mut out, "  post ", &w.post);
             }
         }
-        for (k, g) in strict_names.iter().take(TEXT_MAX.saturating_sub(groups.len())) {
+        let mut shown = groups.len().min(TEXT_MAX);
+        for (k, g) in strict_names.iter().take(TEXT_MAX.saturating_sub(shown)) {
             line(
                 &mut out,
                 &format!("finding {NAMES_CHANGED} {} observers {}", short(k), g.observers),
+                &[&text(&g.name)],
+            );
+            let _ = writeln!(out, "  first {}", path(&g.first));
+            shown += 1;
+        }
+        for (k, g) in strict_strings.iter().take(TEXT_MAX.saturating_sub(shown)) {
+            line(
+                &mut out,
+                &format!("finding {STRINGS_CHANGED} {} observers {}", short(k), g.observers),
                 &[&text(&g.name)],
             );
             let _ = writeln!(out, "  first {}", path(&g.first));
@@ -2413,7 +2584,7 @@ impl Report {
             "findings {} total, {} listed, {} group(s)",
             self.total,
             self.listed,
-            groups.len() + strict_names.len()
+            groups.len() + strict_names.len() + strict_strings.len()
         );
         for e in self.exemptions() {
             match e.file {
@@ -2439,6 +2610,7 @@ impl Report {
             }
         }
         self.names_text(&mut out);
+        self.strings_text(&mut out);
         self.agreement_text(&mut out);
         self.ownership_text(&mut out);
         self.rebuilt_text(&mut out);
@@ -2519,6 +2691,29 @@ impl Report {
         }
         if names.len() > TEXT_MAX {
             let _ = writeln!(out, "note: {} more (see the report)", names.len() - TEXT_MAX);
+        }
+    }
+
+    /// The lines of §7.1 `strings_changed` (`m4-trusted-base-gaps.md` §4.3,
+    /// WP-188), when the run has a string note: one per key, at most
+    /// [`TEXT_MAX`], then how many more.
+    fn strings_text(&self, out: &mut String) {
+        let strings = self.sorted_strings();
+        for (_, g) in strings.iter().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "note: stringised argument changed {} {} ({})",
+                path(&g.file),
+                text(&g.name),
+                g.count,
+            );
+        }
+        if strings.len() > TEXT_MAX {
+            let _ = writeln!(
+                out,
+                "note: stringised argument changed: {} more",
+                strings.len() - TEXT_MAX
+            );
         }
     }
 

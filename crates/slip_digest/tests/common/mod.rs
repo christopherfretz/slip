@@ -477,6 +477,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             Ok::<_, String>(slip_digest::digest(&input, &options))
@@ -560,6 +561,27 @@ pub fn with_side<R: Send>(
     side: Side,
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> Result<R, String> {
+    with_side_inner(dir, side, true, f)
+}
+
+/// [`with_side`] with Kiln's written-reference and exact `decl_extents` tables
+/// enabled (`slip_kiln::snippet::parse_with_tables`), for tests such as the
+/// reach audit that require exact declaration extents.
+#[allow(dead_code, reason = "used by tests/reach.rs")]
+pub fn with_side_tables<R: Send>(
+    dir: &Path,
+    side: Side,
+    f: impl FnOnce(&Input<'_>) -> R + Send,
+) -> Result<R, String> {
+    with_side_inner(dir, side, true, f)
+}
+
+fn with_side_inner<R: Send>(
+    dir: &Path,
+    side: Side,
+    tables: bool,
+    f: impl FnOnce(&Input<'_>) -> R + Send,
+) -> Result<R, String> {
     let (list, head) = side_files(&files(dir)?, side)?;
     let refs: Vec<(&str, &str)> = list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let snippet = slip_kiln::snippet::Snippet {
@@ -570,7 +592,7 @@ pub fn with_side<R: Send>(
     };
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
     let extra = slip_kiln::snippet::Extra { args: &args, target: head.target.as_deref() };
-    let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+    let run_cb = |p: &slip_kiln::snippet::Parsed<'_>| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
@@ -584,7 +606,12 @@ pub fn with_side<R: Send>(
             f(&input)
         });
         (r, p.errors, p.diagnostics.clone())
-    })
+    };
+    let out = if tables {
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, run_cb)
+    } else {
+        slip_kiln::snippet::parse_with(&snippet, &extra, run_cb)
+    }
     .map_err(|e| format!("side {side:?} (`kiln {}`): {e}", head.line()))?;
     let (r, errors, diagnostics) = out;
     if errors > 0 && !head.errors {

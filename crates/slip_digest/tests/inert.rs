@@ -163,6 +163,7 @@ fn walk_opts(
             detail: Detail::All,
             names: true,
             rule_use: true,
+            reach_net: false,
             owned_lists,
         },
     )

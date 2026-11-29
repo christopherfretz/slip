@@ -1549,19 +1549,38 @@ Overlay := edits:     digest                  the edit set id
            files:     list<OverlayFile>       sorted by path, no two equal; not empty
            spellings: list<Obligation>        verify.md §10.1; sorted by (file, lo, hi, key), no two equal
 
-OverlayFile := path: path                     real path: canonical, not `/` (§2.1)
-               pre:  Content
-               post: Content
+OverlayFile := path:  path                    real path: canonical, not `/` (§2.1)
+               pre:   Content
+               post:  Content
+               spans: list<Span>              version 2 only (WP-188): strictly ascending and disjoint in both coordinates
+
+Span := pre_lo: uv, pre_hi: uv, post_lo: uv, post_hi: uv   pre_lo <= pre_hi <= pre.size, post_lo <= post_hi <= post.size, not empty in both
 
 Content := size: uv, content: digest
 ```
 
-Kind `OVLY`, version 1, deterministic, one required section `overlay`
-(id 1). The **overlay id** is the container's content id. Invariants,
-checked in this order, each over its whole list: `files` not empty;
-every `path` canonical (`transform::is_canonical`); `files` strictly
-ascending by path; `spellings` strictly ascending; each `file` an index
-of `files`; `lo < hi <= post.size`.
+Kind `OVLY`, version 1 or 2, deterministic, one required section `overlay`
+(id 1). The **overlay id** is the container's content id. A writer writes
+version 2 iff at least one file carries a `Span` (as `slip_apply` does for
+every applied edit, one span per landed top-level edit — the edit's own
+pre/post byte ranges, never a minimised diff; a multi-piece edit therefore
+produces one span covering all its pieces and is never markable by G-str;
+WP-188), and version 1 otherwise (preserving version 1 bytes and content ids). Invariants, checked in this order, each over
+its whole list: `files` not empty; every `path` canonical
+(`transform::is_canonical`); `files` strictly ascending by path; a version 1
+container has no span and a version 2 container has at least one span; every
+span's `pre_lo <= pre_hi <= pre.size`, `post_lo <= post_hi <= post.size`, not
+empty in both coordinates (`pre_lo < pre_hi || post_lo < post_hi`), and spans
+of each file strictly ascending and disjoint in both coordinates; `spellings`
+strictly ascending; each `file` an index of `files`; `lo < hi <= post.size`.
+
+**Span guard (trusted base, WP-188).** `slip_model`'s reader checks structural
+span invariants only; the verify job checks the spans against the pre and post
+bytes for every loaded file of a version 2 overlay (`verify.md` §5.3): outside
+the spans `pre` and `post` must be byte-for-byte equal gap by gap and end with
+equal remaining tails, else `unverifiable` with reason
+`overlay: spans do not match the contents`. A version 1 overlay and the tree
+form carry no span, and G-str fails closed (does nothing).
 
 An overlay replaces the content of existing files. It creates and removes
 none (later versions). A file whose edits leave its bytes as they were is

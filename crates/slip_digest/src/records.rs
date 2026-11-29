@@ -74,6 +74,7 @@ pub fn records(
         detail: Detail::None,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, output| collect(w, written, &output))
@@ -123,6 +124,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, _| {
@@ -194,6 +196,7 @@ pub fn key_agreement(
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
@@ -826,6 +829,7 @@ mod tests {
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
@@ -980,6 +984,7 @@ mod tests {
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
@@ -1065,6 +1070,7 @@ mod tests {
             detail: crate::Detail::None,
             names: false,
             rule_use: false,
+            reach_net: false,
             owned_lists: false,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {

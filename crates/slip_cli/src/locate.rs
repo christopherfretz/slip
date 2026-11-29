@@ -142,6 +142,7 @@ pub fn take(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     let run = trace(input, &options, keys);

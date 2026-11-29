@@ -1843,13 +1843,13 @@ void h() { n::f(1); }
     });
 }
 
-// WP-160 item 1 (`spec/edits.md` §4.2): what the front end records for a
-// label's declaration (`f:`, GNU `__label__ f;`) and for its uses (`goto f`,
-// GNU `&&f`, and a label in a function that does not mention the subject).
-// Declarations have rows in `decl_extents` (`DeclKind::Label`), so rename
-// claims `keep` for them; uses are recorded in neither `written_refs` nor
-// `decl_extents`, so rename cannot claim `keep` for them without Kiln
-// recording them.
+// WP-160 item 1 / WP-191 item 2 (`spec/edits.md` §4.2, Kiln WP-3688):
+// what the front end records for a label's declaration (`f:`, GNU `__label__ f;`)
+// and for its uses (`goto f`, GNU `&&f`, and a label in a function that does not
+// mention the subject). Declarations have rows in `decl_extents` (`DeclKind::Label`),
+// and since Kiln WP-3688 (`fd3b10ed0`) uses have rows in `written_refs` with
+// `RefRole::Label = 17` pointing to the `DeclKind::Label` declaration, so rename
+// claims `keep` for both declarations and uses.
 #[test]
 fn wp160_label_recording() {
     let src = "\
@@ -1899,18 +1899,18 @@ f:
                 "label declaration `{ctx}`"
             );
         }
-        // Uses: `goto f` (in both `u` and `other`) and `&&f` (in `addr`) are
-        // recorded in neither `written_refs` nor `decl_extents`.
+        // Uses: since Kiln WP-3688 (`RefRole::Label = 17`), `goto f` (in both
+        // `u` and `other`) and `&&f` (in `addr`) are recorded in `written_refs`
+        // with `Role::Label` pointing to `DeclKind::Label`.
         for ctx in ["goto f;\n  return r;", "&&f;", "goto f;\n  }\n  return r;"] {
-            nothing_at(u, src, ctx, "f");
+            assert_eq!(
+                refs_at(u, src, ctx, "f"),
+                [(Role::Label, DeclKind::Label)],
+                "label use `{ctx}`"
+            );
             assert!(
                 names_at(u, src, ctx, "f").is_empty(),
                 "label use `{ctx}` has no decl_extents row"
-            );
-            let want = at(src, ctx, "f");
-            assert!(
-                u.ast().written_refs.iter().all(|(_, r)| bytes(u, r.range) != want),
-                "raw ast.written_refs has no entry for `{ctx}`"
             );
         }
     });
@@ -2032,5 +2032,171 @@ fn wp163_default_template_argument_rows_are_left_out() {
             slip_kiln::written::instances(u).keys().map(|s| bytes(u, *s).1).collect();
         assert!(!kept.contains(&head), "{kept:?}");
         assert!(kept.contains(&body), "{kept:?}");
+    });
+}
+
+// WP-191 item 2 (`RefRole::Label = 17`, Kiln WP-3688): every label reference
+// (`goto`, GNU `&&`, inside a function or inside a lambda) is mapped as a local
+// entity (`FoundScope::Local(Block | Lambda)`), never a namespace entity, and
+// its referent stays the local `DeclKind::Label`.
+#[test]
+fn wp191_ref_role_label_local_scope() {
+    use slip_kiln::written::{FoundScope, LocalScope, all_written_refs};
+    let src = "\
+int fn_label(int x) {
+    void *p = &&lbl;
+lbl:
+    if (x > 0) { --x; goto lbl; }
+    auto lam = [&]() {
+    inner:
+        if (x < 0) { ++x; goto inner; }
+        return x;
+    };
+    (void)p;
+    return lam();
+}
+";
+    with_unit("wp191-label-local", src, |u| {
+        let refs = all_written_refs(u);
+        let label_refs: Vec<_> = refs.iter().filter(|r| r.role == Role::Label).collect();
+        assert_eq!(label_refs.len(), 3, "expected &&lbl, goto lbl, goto inner: {label_refs:?}");
+
+        let by_span = |ctx: &str, name: &str| {
+            let want = at(src, ctx, name);
+            label_refs
+                .iter()
+                .find(|r| bytes(u, r.name) == want)
+                .unwrap_or_else(|| panic!("missing Label ref for `{ctx}`"))
+        };
+        let addr_lbl = by_span("&&lbl;", "lbl");
+        let goto_lbl = by_span("goto lbl;", "lbl");
+        let goto_inner = by_span("goto inner;", "inner");
+
+        assert_eq!(addr_lbl.referent, goto_lbl.referent);
+        assert_ne!(addr_lbl.referent, goto_inner.referent);
+        assert_eq!(u.ast().decls.get(addr_lbl.referent).kind(), DeclKind::Label);
+        assert_eq!(u.ast().decls.get(goto_inner.referent).kind(), DeclKind::Label);
+
+        assert_eq!(addr_lbl.found_in, FoundScope::Local(LocalScope::Block));
+        assert_eq!(goto_lbl.found_in, FoundScope::Local(LocalScope::Block));
+        assert_eq!(goto_inner.found_in, FoundScope::Local(LocalScope::Lambda));
+    });
+}
+
+// WP-191 item 2 (Kiln WP-3690 / WP-3721): a member explicitly instantiated
+// twice — once with a written qualifier and once without — records both
+// explicit-instantiation qualifiers in source order via
+// `Ast::explicit_inst_qualifiers(d)`, while `Ast::decl_qualifier(d)` returns
+// `None` for the member specialisation (narrowed in WP-3721).
+#[test]
+fn wp191_explicit_inst_qualifiers_in_order() {
+    use slip_kiln::kiln::ast::ids::DeclId;
+    let src = "\
+namespace A {
+template <class T> struct S {
+    void f();
+};
+template <class T> void S<T>::f() {}
+extern template void S<int>::f();
+}
+template void A::S<int>::f();
+";
+    with_unit("wp191-explicit-inst-qualifiers", src, |u| {
+        let ast = u.ast();
+        // Find the `S<int>::f` member specialisation decl that carries the
+        // explicit-instantiation qualifier list.
+        let mut found = None;
+        for i in 1..=ast.decls.len() {
+            let d = DeclId::try_new(u32::try_from(i).unwrap()).unwrap();
+            let quals: Vec<_> = ast.explicit_inst_qualifiers(d).collect();
+            if !quals.is_empty() {
+                assert!(found.is_none(), "expected one explicit-inst target, got another {d:?}");
+                found = Some((d, quals));
+            }
+        }
+        let (spec, quals) = found.expect("explicit_inst_qualifiers entry for S<int>::f");
+        assert_eq!(
+            ast.decl_qualifier(spec),
+            None,
+            "WP-3721: decl_qualifier must not conflate explicit-inst qualifiers"
+        );
+        assert_eq!(quals.len(), 2, "expected 2 explicit instantiations in order, got {quals:?}");
+        // First: `extern template void S<int>::f();` inside `namespace A` — has
+        // qualifier `S<int>::` (no `A::`), second: `template void A::S<int>::f();`
+        // at global scope — has qualifier `A::S<int>::`. Both in source order!
+        assert!(quals[0].0.to_raw() < quals[1].0.to_raw(), "qualifiers must be in source order");
+        assert!(quals[0].1.is_some() && quals[1].1.is_some());
+
+        // Also check a free function template explicitly instantiated once
+        // qualified (`extern template`) and once unqualified (`template`),
+        // giving `[Some(_), None]` in source order.
+        let src2 = "\
+namespace B {
+template <class T> void g(T) {}
+}
+extern template void B::g<int>(int);
+namespace B {
+template void g<int>(int);
+}
+";
+        with_unit("wp191-explicit-inst-qualifiers-free", src2, |u2| {
+            let ast2 = u2.ast();
+            let mut found2 = None;
+            for i in 1..=ast2.decls.len() {
+                let d = DeclId::try_new(u32::try_from(i).unwrap()).unwrap();
+                let q: Vec<_> = ast2.explicit_inst_qualifiers(d).collect();
+                if !q.is_empty() {
+                    found2 = Some((d, q));
+                }
+            }
+            let (spec2, q2) = found2.expect("explicit_inst_qualifiers entry for B::g<int>");
+            assert_eq!(ast2.decl_qualifier(spec2), None);
+            assert_eq!(q2.len(), 2, "expected 2 explicit instantiations in order, got {q2:?}");
+            assert!(q2[0].0.to_raw() < q2[1].0.to_raw(), "must be in source order");
+            assert!(
+                q2[0].1.is_some(),
+                "first (`extern template void B::g<int>(int);`) is qualified"
+            );
+            assert!(q2[1].1.is_none(), "second (`template void g<int>(int);`) is unqualified");
+        });
+    });
+}
+
+// WP-191 Decision 5 (Kiln WP-3724 is NOT at pin `fd3b10ed0`): a dependent
+// `T(a, b)` records no `(` in the template pattern, so its instantiated
+// aggregate `CXXParenListInitExpr` carries no extent and a reader of
+// `ExprExtents::written_extent` fails closed (`None`) rather than inventing a
+// range.
+#[test]
+fn wp191_decision5_dependent_paren_list_init_no_extent() {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::ids::ExprId;
+    use slip_kiln::kiln::parse::ExprExtents;
+    let src = "\
+struct Agg { int x; int y; };
+template <class T>
+T make(int a, int b) {
+    return T(a, b);
+}
+Agg use_agg() { return make<Agg>(1, 2); }
+";
+    with_unit("wp191-wp3724-no-extent", src, |u| {
+        let ast = u.ast();
+        let ee = ExprExtents::new(ast, u.sm(), u.tokens().interner(), u.tokens().lex_options());
+        let paren_inits: Vec<ExprId> = (1..=ast.exprs.len())
+            .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CXXParenListInitExpr)
+            .collect();
+        assert!(
+            !paren_inits.is_empty(),
+            "expected instantiated CXXParenListInitExpr for T(a, b) with Agg"
+        );
+        for e in paren_inits {
+            assert_eq!(
+                ee.written_extent(e),
+                None,
+                "WP-3724 not at this pin: instantiated CXXParenListInitExpr must fail closed (None)"
+            );
+        }
     });
 }

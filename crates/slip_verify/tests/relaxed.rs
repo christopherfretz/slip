@@ -135,6 +135,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -193,6 +194,7 @@ fn step_2r_rejects_multiplicity_two() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -268,6 +270,7 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -329,6 +332,7 @@ fn step_2r_hider_and_created_refusal() {
         pre: &ru_pre_h,
         post: &ru_post_h,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -412,6 +416,7 @@ fn zz_step_2r_with_alternate_for_key() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -454,6 +459,152 @@ fn zz_step_2r_with_alternate_for_key() {
     assert_eq!(cmp2.findings[0].kind, FindingKind::Changed);
 }
 
+/// **WP-187 Merge V case** (kills mutant B2: passing `&[]` for `alt_keys` at
+/// step 2r's `V` call site in `compare_derived`): a derived unit whose key is
+/// named by an alternate (`written_key == k` or `alt_key == k`) MUST be
+/// refused by step 2r.
+#[test]
+fn step_2r_derived_key_named_by_alternate_refused() {
+    let k = 0x33;
+    let pre = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x10)]);
+    let post = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let ru_pre = vec![relaxed_unit(
+        GroupClass::Derived,
+        k,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    )];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Derived,
+        k,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post])],
+    )];
+    let holds = |_: u64| true;
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+
+    // Baseline without alternates: accepted in V.
+    let ok = compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(ok.accepted.len(), 1);
+    assert!(ok.findings.is_empty());
+
+    // Alternate naming `written_key == k`: refused in V (kills B2).
+    let alt_written = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(k),
+        written_digest: d(0x11),
+        alt_key: d(0x77),
+        alt_digest: d(0x88),
+    };
+    let cmp1 =
+        compare_groups_full(&[&pre], &[&post], &[alt_written], &Exemptions::none(), Some(&cx))
+            .unwrap();
+    assert!(cmp1.accepted.is_empty(), "alternate with written_key == k must refuse in V");
+    assert_eq!(cmp1.findings.len(), 1);
+    assert_eq!(cmp1.findings[0].kind, FindingKind::DerivedChanged);
+
+    // Alternate naming `alt_key == k`: refused in V (kills B2).
+    let alt_target = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(0x77),
+        written_digest: d(0x88),
+        alt_key: d(k),
+        alt_digest: d(0x99),
+    };
+    let cmp2 =
+        compare_groups_full(&[&pre], &[&post], &[alt_target], &Exemptions::none(), Some(&cx))
+            .unwrap();
+    assert!(cmp2.accepted.is_empty(), "alternate with alt_key == k must refuse in V");
+    assert_eq!(cmp2.findings.len(), 1);
+    assert_eq!(cmp2.findings[0].kind, FindingKind::DerivedChanged);
+}
+
+/// **WP-187 Merge N-b**: "neither image has an alternate for k" checks
+/// `pre_alternates` as well as post alternates, in both `D` and `V`.
+#[test]
+fn step_2r_pre_image_alternate_refused() {
+    let k = 0x44;
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let holds = |_: u64| true;
+
+    let alt_written = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(k),
+        written_digest: d(0x10),
+        alt_key: d(0x88),
+        alt_digest: d(0x99),
+    };
+    let alt_target = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(0x88),
+        written_digest: d(0x99),
+        alt_key: d(k),
+        alt_digest: d(0x10),
+    };
+
+    for (class, want_kind) in [
+        (GroupClass::Declared, FindingKind::Changed),
+        (GroupClass::Derived, FindingKind::DerivedChanged),
+    ] {
+        let pre = group(class, b"/a.h", vec![u(k, 0x10)]);
+        let post = group(class, b"/a.h", vec![u(k, 0x11)]);
+        let ru_pre = vec![relaxed_unit(
+            class,
+            k,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, false, vec![e_pre.clone()])],
+        )];
+        let ru_post = vec![relaxed_unit(
+            class,
+            k,
+            0x11,
+            b"sp",
+            vec![set_site(false, 1, false, vec![e_post.clone()])],
+        )];
+
+        // Baseline without pre alternates: accepted.
+        let cx_ok = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        };
+        let ok =
+            compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx_ok)).unwrap();
+        assert_eq!(ok.accepted.len(), 1);
+
+        // Pre alternate naming `k` (either written_key or alt_key): refused.
+        for pre_alt in [&alt_written, &alt_target] {
+            let pre_alts = [pre_alt.clone()];
+            let cx = RelaxedContext { pre_alternates: &pre_alts, ..cx_ok };
+            let cmp = compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx))
+                .unwrap();
+            assert!(cmp.accepted.is_empty(), "pre alternate must refuse step 2r in {class:?}");
+            assert_eq!(cmp.findings.len(), 1);
+            assert_eq!(cmp.findings[0].kind, want_kind);
+        }
+    }
+}
+
 /// **MF2** (`compare.rs:881`): a keyless (`key: None`) differing element MUST
 /// refuse, never be treated as "not in created".
 #[test]
@@ -480,6 +631,7 @@ fn step_2r_refuses_keyless_differing_element() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -515,6 +667,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -597,6 +750,7 @@ fn step_2r_kills_m6_class_mismatch() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -623,6 +777,7 @@ fn step_2r_kills_m7_marks_mismatch_and_empty() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -674,6 +829,7 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: false,
         claim_holds: &holds,
     };
@@ -724,6 +880,7 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
         pre: &dup_pre,
         post: &one_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -773,6 +930,7 @@ fn step_2r_populates_and_clips_accepted_name() {
         pre: &pre_v,
         post: &post_v,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -1172,6 +1330,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
             path: b"/src/pat.h".to_vec(),
             pre: slip_model::overlay::Content { size: 1, content: d(0x51) },
             post: slip_model::overlay::Content { size: 1, content: d(0x52) },
+            spans: Vec::new(),
         }],
         spellings: Vec::new(),
     };
@@ -1370,4 +1529,119 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
         txt.contains("note: pattern_accepted: 5 more (see the report)"),
         "overflow line missing:\n{txt}"
     );
+}
+
+#[test]
+fn wp188_fold_strings_report_and_strict_strings() {
+    use slip_model::formats::content_id;
+    use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
+
+    let decl_ns = make_declared(vec![ns_rule()]);
+    let v1_overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![OverlayFile {
+            path: b"/src/a.h".to_vec(),
+            pre: Content { size: 20, content: d(0x11) },
+            post: Content { size: 20, content: d(0x22) },
+            spans: Vec::new(),
+        }],
+        spellings: Vec::new(),
+    };
+    let v1_id = content_id(&v1_overlay.to_bytes()).unwrap();
+    let mut v2_overlay = v1_overlay.clone();
+    v2_overlay.files[0].spans =
+        vec![OverlaySpan { pre_lo: 2, pre_hi: 10, post_lo: 2, post_hi: 10 }];
+    let v2_id = content_id(&v2_overlay.to_bytes()).unwrap();
+
+    let mut entry = accepted_entry(vec![], 2);
+    entry.file = b"/src/a.h".to_vec();
+    entry.name = "acme::check()".to_owned();
+
+    // 1) OVLY v1 (no spans) with strings > 0 -> fold refuses the shard!
+    let (h1, mut s1, p1) = verify_shard_with_relaxed(
+        &decl_ns,
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+        Some(vec![entry.clone()]),
+    );
+    s1.binding.as_mut().unwrap().overlay = Some(v1_id);
+    let mut rep_v1 = Report::new(h1, &decl_ns);
+    rep_v1.overlay(v1_id, &v1_overlay);
+    rep_v1.add(
+        &s1.observer,
+        b"/src/m.cpp",
+        Some(&s1),
+        Some(MapShard::Read { status: Status::Ok, id: p1 }),
+    );
+    assert_eq!(rep_v1.verdict(), RunVerdict::Incomplete);
+    assert_eq!(state_count(&rep_v1, State::Failed), 1);
+
+    // 2) OVLY v2 (with spans) + namespace rule -> Verified with strings note!
+    let (h2, mut s2, p2) = verify_shard_with_relaxed(
+        &decl_ns,
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+        Some(vec![entry.clone()]),
+    );
+    s2.binding.as_mut().unwrap().overlay = Some(v2_id);
+    let mut rep_v2 = Report::new(h2.clone(), &decl_ns);
+    rep_v2.overlay(v2_id, &v2_overlay);
+    rep_v2.add(
+        &s2.observer,
+        b"/src/m.cpp",
+        Some(&s2),
+        Some(MapShard::Read { status: Status::Ok, id: p2 }),
+    );
+    assert_eq!(rep_v2.verdict(), RunVerdict::Verified);
+    assert_eq!(rep_v2.strings_changed(), 1);
+    assert_eq!(rep_v2.string_markers(), 2);
+    let json = rep_v2.to_json();
+    let strings_obj = json.get("strings").expect("strings JSON member");
+    assert_eq!(strings_obj.get("changed").unwrap().as_u64(), Some(1));
+    assert_eq!(strings_obj.get("markers").unwrap().as_u64(), Some(2));
+    let listed = strings_obj.get("listed").unwrap().as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].get("count").unwrap().as_u64(), Some(2));
+    assert_eq!(listed[0].get("name").unwrap().as_str(), Some("acme::check()"));
+    let text = rep_v2.to_text();
+    assert!(
+        text.contains("note: stringised argument changed /src/a.h acme::check() (2)\n"),
+        "{text}"
+    );
+
+    // 3) Under `--strict-strings`: same shard becomes Mismatch / NotVerified
+    //    with finding kind `strings_changed`.
+    let mut rep_strict = Report::new(h2, &decl_ns);
+    rep_strict.overlay(v2_id, &v2_overlay);
+    rep_strict.strict_strings();
+    rep_strict.add(
+        &s2.observer,
+        b"/src/m.cpp",
+        Some(&s2),
+        Some(MapShard::Read { status: Status::Ok, id: p2 }),
+    );
+    assert_eq!(rep_strict.verdict(), RunVerdict::NotVerified);
+    assert_eq!(state_count(&rep_strict, State::Mismatch), 1);
+    let sjson = rep_strict.to_json();
+    let findings = sjson.get("findings").unwrap();
+    assert_eq!(findings.get("total").unwrap().as_u64(), Some(1));
+    let groups = findings.get("groups").unwrap().as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].get("kind").unwrap().as_str(), Some("strings_changed"));
+    let stext = rep_strict.to_text();
+    assert!(stext.contains("finding strings_changed "), "{stext}");
+    assert!(stext.contains("findings 1 total, 1 listed, 1 group(s)\n"), "{stext}");
+}
+
+#[test]
+#[should_panic(expected = "Report::strict_strings after Report::add")]
+fn wp188_strict_strings_after_add_panics() {
+    let decl_ns = make_declared(vec![ns_rule()]);
+    let (h, s, p) = verify_shard_with_relaxed(&decl_ns, vec![], None);
+    let mut rep = Report::new(h, &decl_ns);
+    rep.add(
+        &s.observer,
+        b"/src/m.cpp",
+        Some(&s),
+        Some(MapShard::Read { status: Status::Ok, id: p }),
+    );
+    rep.strict_strings();
 }

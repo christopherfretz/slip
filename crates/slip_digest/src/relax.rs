@@ -28,6 +28,7 @@ use slip_model::relaxed::{
 use slip_model::wire::Encoder;
 
 use crate::gpat::{RelaxScope, RuleScope, SetJoin};
+use crate::relax_str::{MarkableEdit, RelaxSide};
 use crate::stream::Stream;
 use crate::units::Written;
 use crate::walk::Walk;
@@ -205,6 +206,10 @@ pub struct Candidate<'a> {
     /// The exact strict payload bytes that follow byte `0` (or that byte `1`/`2`
     /// replace).
     pub strict_payload: &'a [u8],
+    /// For set candidates: the deduplicated, sorted `write_ref` byte encodings
+    /// produced by `Walk::write_refs_sorted_encoded` (empty for `StringLiteral`
+    /// and empty sets; WP-187 N-a).
+    pub encoded_refs: &'a [Vec<u8>],
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
     pub pp_record: Option<&'a PpRecord>,
@@ -217,9 +222,22 @@ impl std::fmt::Debug for Candidate<'_> {
             .field("expr", &self.expr)
             .field("decayed", &self.decayed)
             .field("strict_payload_len", &self.strict_payload.len())
+            .field("encoded_refs_len", &self.encoded_refs.len())
             .field("pp_record", &self.pp_record.is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// Per-element metadata supplied by a set-site predicate, parallel to
+/// [`Candidate::encoded_refs`] (`m4-trusted-base-gaps.md` §3.1; WP-187 N-a).
+///
+/// The walk takes each element's `ref_bytes` directly from `write_refs_sorted`
+/// rather than from the predicate, so no predicate can re-split the payload
+/// bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SetElemMeta {
+    pub key: Option<Digest>,
+    pub scoped: u64,
 }
 
 /// Per-set-site data returned by a site predicate.
@@ -228,7 +246,10 @@ pub struct SetSiteData {
     pub keep: bool,
     pub rows: u64,
     pub hider: bool,
-    pub elems: Vec<SetElem>,
+    /// Per-element `(key, scoped)` metadata, parallel to
+    /// [`Candidate::encoded_refs`]. Must match `encoded_refs.len()` (else the
+    /// candidate fails closed as `NotAdmitted`).
+    pub elem_meta: Vec<SetElemMeta>,
     /// Encoded selection rows for `sel` (§3.2); sorted and deduplicated when
     /// building `sel`.
     pub sel_rows: Vec<Vec<u8>>,
@@ -317,16 +338,25 @@ pub enum SiteDecision {
 /// Site predicate callback signature.
 pub type SitePredicate<'a> = &'a dyn Fn(&Candidate<'_>) -> SiteDecision;
 
-/// Configuration for a relaxed walk (`m4-trusted-base-gaps.md` §1.1, §3).
+/// Configuration for a relaxed walk (`m4-trusted-base-gaps.md` §1.1, §3,
+/// §4.2).
 ///
 /// Production post-image walks (step 1) construct this via
-/// [`Relax::production`], which enables G-pat set sites when a namespace rule
-/// is used in this observer (`rule_use`). Pre-image walks (step 4) construct
-/// this via [`Relax::for_pre`] with the [`RelaxScope`] returned by step 1.
-/// Tests can also drive the splice directly via [`Relax::with_predicate`].
+/// [`Relax::production`] or [`Relax::for_strings`] (with `OVLY` v2 markable
+/// edits for G-str, WP-188); either enables G-pat set sites when a namespace
+/// rule is used in this observer (`rule_use`). Pre-image walks (step 4)
+/// construct this via [`Relax::for_pre`] with the [`RelaxScope`] returned by
+/// step 1, or via [`Relax::for_strings`] when step 1 returned none. Tests can
+/// also drive the splice directly via [`Relax::with_predicate`].
 #[derive(Clone, Copy)]
 pub struct Relax<'a> {
     pub tables: RelaxTables<'a>,
+    /// Which image this walk is digesting (`Pre` reads `pre_lo..pre_hi`,
+    /// `Post` reads `post_lo..post_hi`).
+    pub side: RelaxSide,
+    /// Markable edits for G-str (`m4-trusted-base-gaps.md` §4.2); empty when
+    /// no namespace rule or no `OVLY` v2 markable span is present.
+    pub edits: &'a [MarkableEdit],
     predicate: Option<SitePredicate<'a>>,
     scope: Option<&'a RelaxScope>,
 }
@@ -335,6 +365,8 @@ impl std::fmt::Debug for Relax<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Relax")
             .field("tables", &self.tables)
+            .field("side", &self.side)
+            .field("edits_len", &self.edits.len())
             .field("predicate", &self.predicate.is_some())
             .field("scope", &self.scope.is_some())
             .finish()
@@ -345,22 +377,53 @@ impl<'a> Relax<'a> {
     /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
     /// production `slip verify` (`docs/wp/WP-187.md`, `docs/wp/WP-189.md`).
     ///
-    /// `true` since WP-189 (G-pat enabled).
+    /// `true` since WP-188 (G-str) and WP-189 (G-pat).
     pub const fn any_site_enabled() -> bool {
+        Self::set_sites_enabled() || Self::string_sites_enabled()
+    }
+
+    /// Whether set sites (G-pat) are switched on in production `slip verify`
+    /// (`true` since WP-189; active only under a used namespace rule).
+    pub const fn set_sites_enabled() -> bool {
         true
     }
 
-    /// Production configuration for the post-image walk (step 1): checks
-    /// recording tables and runs G-pat set sites using the observer's own
-    /// `rule_use` (emits nothing when no namespace rule is used).
+    /// Whether string sites (G-str) are switched on in production `slip verify`
+    /// (`true` in WP-188, active only for `OVLY` v2 overlays with markable
+    /// edits under a namespace rule).
+    pub const fn string_sites_enabled() -> bool {
+        true
+    }
+
+    /// Production configuration for the post-image walk (step 1) with no
+    /// markable edits: checks recording tables and runs G-pat set sites using
+    /// the observer's own `rule_use` (emits nothing when no namespace rule is
+    /// used); admits no string sites.
     pub const fn production(tables: RelaxTables<'a>) -> Relax<'a> {
-        Relax { tables, predicate: None, scope: None }
+        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: None, scope: None }
+    }
+
+    /// Production configuration for G-str (`m4-trusted-base-gaps.md` §4.2,
+    /// WP-188): admits string sites whose edited tokens align with `edits` on
+    /// `side`. On the post-image it also runs G-pat as [`Relax::production`]
+    /// does.
+    pub const fn for_strings(
+        tables: RelaxTables<'a>,
+        side: RelaxSide,
+        edits: &'a [MarkableEdit],
+    ) -> Relax<'a> {
+        Relax { tables, side, edits, predicate: None, scope: None }
     }
 
     /// Production configuration for the pre-image walk (step 4): runs G-pat set
-    /// sites against the used-namespace-rule [`RelaxScope`] carried from step 1.
-    pub const fn for_pre(tables: RelaxTables<'a>, scope: &'a RelaxScope) -> Relax<'a> {
-        Relax { tables, predicate: None, scope: Some(scope) }
+    /// sites against the used-namespace-rule [`RelaxScope`] carried from step 1,
+    /// and G-str string sites against `edits` on [`RelaxSide::Pre`].
+    pub const fn for_pre(
+        tables: RelaxTables<'a>,
+        scope: &'a RelaxScope,
+        edits: &'a [MarkableEdit],
+    ) -> Relax<'a> {
+        Relax { tables, side: RelaxSide::Pre, edits, predicate: None, scope: Some(scope) }
     }
 
     /// Test-only configuration that drives the relaxed-pair splice via
@@ -371,7 +434,7 @@ impl<'a> Relax<'a> {
     /// incremented).
     #[doc(hidden)]
     pub fn with_predicate(tables: RelaxTables<'a>, predicate: SitePredicate<'a>) -> Relax<'a> {
-        Relax { tables, predicate: Some(predicate), scope: None }
+        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: Some(predicate), scope: None }
     }
 }
 
@@ -394,7 +457,7 @@ impl<'a> RelaxState<'a> {
         for m in config.tables.missing_for_sets() {
             missing.insert(m);
         }
-        if config.predicate.is_some()
+        if (config.predicate.is_some() || !config.edits.is_empty())
             && let Some(m) = config.tables.missing_for_strings()
         {
             missing.insert(m);
@@ -454,8 +517,26 @@ struct StreamEdit {
 /// strict walk finishes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PendingEdit {
-    Strict { start: usize, end: usize },
-    Candidate { start: usize, end: usize, decls: Vec<DeclId>, join: SetJoin },
+    Strict {
+        start: usize,
+        end: usize,
+    },
+    Candidate {
+        start: usize,
+        end: usize,
+        decls: Vec<DeclId>,
+        join: SetJoin,
+    },
+    /// A G-str string site (WP-188), final when recorded: byte `2` and its
+    /// marked content replace the strict payload.
+    String {
+        start: usize,
+        end: usize,
+        kind_tag: u64,
+        elem_type_digest: Digest,
+        parts: Vec<MarkedPart>,
+        site: RelaxedSite,
+    },
 }
 
 /// One fact-list entry recorded during production G-pat, finalized after the
@@ -668,6 +749,9 @@ impl Walk<'_> {
             self.unit.relax = Some(UnitRelax::new(s.id(), false));
         } else if self.relax_is_production() {
             self.unit.relax = Some(UnitRelax::new(s.id(), true));
+        } else if self.relax.as_ref().is_some_and(|r| !r.config.edits.is_empty()) {
+            // G-str alone (WP-188): synchronous finalization, no set site.
+            self.unit.relax = Some(UnitRelax::new(s.id(), false));
         }
     }
 
@@ -751,6 +835,7 @@ impl Walk<'_> {
         expr: ExprId,
         decayed: bool,
         strict_payload: &[u8],
+        encoded_refs: &[Vec<u8>],
     ) -> SiteDecision {
         let Some(state) = &mut self.relax else {
             return SiteDecision::NotSite;
@@ -773,24 +858,53 @@ impl Walk<'_> {
             }
             return SiteDecision::NotSite;
         }
-        let Some(pred) = state.config.predicate else {
+        let pred = state.config.predicate;
+        let pp_record = state.config.tables.pp_record;
+        let side = state.config.side;
+        let edits = state.config.edits;
+        let decision = if let Some(pred) = pred {
+            let cand = Candidate {
+                kind,
+                expr,
+                decayed,
+                strict_payload,
+                encoded_refs,
+                ast: self.ast,
+                sm: self.sm,
+                pp_record,
+            };
+            pred(&cand)
+        } else if kind.is_string() && !edits.is_empty() {
+            let Some(pp) = pp_record else {
+                return SiteDecision::NotSite;
+            };
+            let elem_ty = self.string_elem_type_digest(expr);
+            crate::relax_str::eval_string_site(
+                self.ast,
+                self.sm,
+                pp,
+                self.subject_path,
+                expr,
+                decayed,
+                elem_ty,
+                side,
+                edits,
+            )
+        } else {
+            SiteDecision::NotSite
+        };
+        let Some(state) = &mut self.relax else {
             return SiteDecision::NotSite;
         };
-        let cand = Candidate {
-            kind,
-            expr,
-            decayed,
-            strict_payload,
-            ast: self.ast,
-            sm: self.sm,
-            pp_record: state.config.tables.pp_record,
-        };
-        let decision = pred(&cand);
         match decision {
             SiteDecision::NotSite => SiteDecision::NotSite,
-            SiteDecision::Set(mut data) if kind.is_set() => {
-                data.elems.sort();
-                data.elems.dedup();
+            SiteDecision::Set(data) if kind.is_set() => {
+                // WP-187 N-a: `elem_meta` must align 1-to-1 with the walk's
+                // `write_refs_sorted` encoding; otherwise fail closed.
+                if data.elem_meta.len() != encoded_refs.len() {
+                    state.sites_not_admitted += 1;
+                    return SiteDecision::NotAdmitted;
+                }
                 state.sites_sets += 1;
                 SiteDecision::Set(data)
             }
@@ -806,6 +920,21 @@ impl Walk<'_> {
         }
     }
 
+    /// Zips `encoded_refs` from `write_refs_sorted_encoded` with `elem_meta`
+    /// into sorted `SetElem` records (`WP-187` N-a).
+    fn build_set_elems(encoded_refs: &[Vec<u8>], elem_meta: &[SetElemMeta]) -> Vec<SetElem> {
+        debug_assert_eq!(encoded_refs.len(), elem_meta.len());
+        encoded_refs
+            .iter()
+            .zip(elem_meta)
+            .map(|(ref_bytes, meta)| SetElem {
+                ref_bytes: ref_bytes.clone(),
+                key: meta.key,
+                scoped: meta.scoped,
+            })
+            .collect()
+    }
+
     /// Records a set candidate (`UnresolvedLookupExpr.b` or `oper_lookups`)
     /// whose strict payload occupies `s.as_bytes()[start..end]`.
     pub(crate) fn relax_set_candidate(
@@ -816,6 +945,7 @@ impl Walk<'_> {
         decls: &[DeclId],
         start: usize,
         end: usize,
+        encoded_refs: &[Vec<u8>],
     ) {
         if !self.relax_in_unit_stream(s) {
             return;
@@ -843,10 +973,11 @@ impl Walk<'_> {
             return;
         }
         let strict_payload = &s.as_bytes()[start..end];
-        let decision = self.eval_candidate(kind, expr, false, strict_payload);
+        let decision = self.eval_candidate(kind, expr, false, strict_payload, encoded_refs);
         match decision {
             SiteDecision::Set(data) => {
                 let payload = payload_digest(strict_payload);
+                let elems = Self::build_set_elems(encoded_refs, &data.elem_meta);
                 let Some(ur) = &mut self.unit.relax else { return };
                 ur.has_stream_site = true;
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Set });
@@ -856,7 +987,7 @@ impl Walk<'_> {
                     keep: data.keep,
                     rows: data.rows,
                     hider: data.hider,
-                    elems: data.elems,
+                    elems,
                     non_overloadable: false,
                     constraint_spine: false,
                     marks: Vec::new(),
@@ -883,17 +1014,51 @@ impl Walk<'_> {
         if !self.relax_in_unit_stream(s) {
             return;
         }
+        let strict_payload = &s.as_bytes()[start..end];
+        let can_decay = decayed && self.by_value == 0;
+        // A string candidate is evaluated only by a test predicate or with
+        // markable edits (G-str, WP-188); G-pat alone leaves it strict.
+        let strings_on = self
+            .relax
+            .as_ref()
+            .is_some_and(|r| r.config.predicate.is_some() || !r.config.edits.is_empty());
+        let decision = if strings_on {
+            self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload, &[])
+        } else {
+            SiteDecision::NotSite
+        };
         if self.unit.relax.as_ref().is_some_and(UnitRelax::is_production) {
-            // G-str is WP-190; in WP-189 string literals remain strict (byte 0).
-            if let Some(ur) = &mut self.unit.relax {
-                ur.pending_edits.push(PendingEdit::Strict { start, end });
+            // Deferred G-pat mode: a G-str site (WP-188) is final now, and is
+            // spliced in order with the pending set sites.
+            let Some(ur) = &mut self.unit.relax else { return };
+            match decision {
+                SiteDecision::String(data) => {
+                    ur.has_pending_site = true;
+                    ur.pending_edits.push(PendingEdit::String {
+                        start,
+                        end,
+                        kind_tag: data.kind_tag,
+                        elem_type_digest: data.elem_type_digest,
+                        parts: data.parts,
+                        site: RelaxedSite {
+                            kind: SiteKind::String,
+                            payload: payload_digest(strict_payload),
+                            keep: false,
+                            rows: 0,
+                            hider: false,
+                            elems: Vec::new(),
+                            non_overloadable: false,
+                            constraint_spine: false,
+                            marks: data.marks,
+                        },
+                    });
+                }
+                SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
+                    ur.pending_edits.push(PendingEdit::Strict { start, end });
+                }
             }
             return;
         }
-        let strict_payload = &s.as_bytes()[start..end];
-        let can_decay = decayed && self.by_value == 0;
-        let decision =
-            self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload);
         match decision {
             SiteDecision::String(data) => {
                 let payload = payload_digest(strict_payload);
@@ -937,14 +1102,16 @@ impl Walk<'_> {
         kind: CandidateKind,
         expr: ExprId,
         strict_payload: &[u8],
+        encoded_refs: &[Vec<u8>],
     ) -> bool {
         if self.unit.relax.as_ref().is_none_or(|ur| ur.stream_id() != s.id()) {
             return false;
         }
-        let decision = self.eval_candidate(kind, expr, false, strict_payload);
+        let decision = self.eval_candidate(kind, expr, false, strict_payload, encoded_refs);
         match decision {
             SiteDecision::Set(data) => {
                 let payload = payload_digest(strict_payload);
+                let elems = Self::build_set_elems(encoded_refs, &data.elem_meta);
                 let Some(ur) = &mut self.unit.relax else { return false };
                 ur.sites.push(RelaxedSite {
                     kind: SiteKind::Set,
@@ -952,7 +1119,7 @@ impl Walk<'_> {
                     keep: data.keep,
                     rows: data.rows,
                     hider: data.hider,
-                    elems: data.elems,
+                    elems,
                     non_overloadable: false,
                     constraint_spine: false,
                     marks: Vec::new(),
@@ -1044,10 +1211,11 @@ pub(crate) fn collect_relaxed(
                 finalized.push((i, draft.clone()));
             }
             Some(UnitRelaxOut::Pending(pending)) => {
-                if let (Some(rs), Some(specs)) = (&rule_scope, &specs_by_entry)
-                    && rs.has_used_ns_rule()
-                    && let Some(draft) = finalize_pending_unit(w, pending, rs, specs)
-                {
+                let scope = match (&rule_scope, &specs_by_entry) {
+                    (Some(rs), Some(specs)) if rs.has_used_ns_rule() => Some((rs, specs)),
+                    _ => None,
+                };
+                if let Some(draft) = finalize_pending_unit(w, pending, scope) {
                     finalized.push((i, draft));
                 }
             }
@@ -1105,8 +1273,7 @@ pub(crate) fn collect_relaxed(
 fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,
-    rule_scope: &RuleScope,
-    specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
+    scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
 ) -> Option<RelaxedDraft> {
     let strict = &pending.strict_stream;
     let mut stream_prime = Vec::with_capacity(strict.len() + pending.edits.len());
@@ -1134,6 +1301,13 @@ fn finalize_pending_unit(
                 );
                 stream_prime.extend_from_slice(&strict[cursor..*start]);
                 let payload_bytes = &strict[*start..*end];
+                let Some((rule_scope, specs_by_entry)) = scope else {
+                    // No used namespace rule: G-pat is off, the set stays strict.
+                    stream_prime.push(0);
+                    stream_prime.extend_from_slice(payload_bytes);
+                    cursor = *end;
+                    continue;
+                };
                 if let Some((site, sel_rows)) =
                     finalize_set_site(w, payload_bytes, decls, join, rule_scope, specs_by_entry)
                 {
@@ -1159,6 +1333,22 @@ fn finalize_pending_unit(
                 }
                 cursor = *end;
             }
+            PendingEdit::String { start, end, kind_tag, elem_type_digest, parts, site } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                stream_prime.push(2);
+                stream_prime.extend_from_slice(&encode_marked_content(
+                    *kind_tag,
+                    elem_type_digest,
+                    parts,
+                ));
+                sites.push(site.clone());
+                has_stream_site = true;
+                cursor = *end;
+            }
         }
     }
     stream_prime.extend_from_slice(&strict[cursor..]);
@@ -1169,6 +1359,10 @@ fn finalize_pending_unit(
         match fact {
             PendingFact::Raw(_) => fact_sites.push(false),
             PendingFact::Set { decls, strict_bytes, join, .. } => {
+                let Some((rule_scope, specs_by_entry)) = scope else {
+                    fact_sites.push(false);
+                    continue;
+                };
                 if join.is_admitted()
                     && let Some((site, sel_rows)) =
                         finalize_set_site(w, strict_bytes, decls, join, rule_scope, specs_by_entry)

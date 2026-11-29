@@ -218,7 +218,7 @@ note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))
 
 ### 4.2 Spans, claims and string sites
 
-**Spans.** `Overlay` version 2 gives each file the applied edits, one span per landed piece, **the piece's own ranges, never a minimised diff**:
+**Spans.** `Overlay` version 2 gives each file the applied edits, one span per landed edit, **the edit's own ranges, never a minimised diff** (a multi-piece edit produces one span covering all its pieces and is therefore never markable):
 
 ```
 OverlayFile := path, pre, post                as today
@@ -235,7 +235,7 @@ The trusted base **checks them against the bytes** when it loads the overlay: ou
 
 `Relax.edits` is the list of them, empty without a namespace rule. A walk reads the pre range in the pre-image and the post range in the post-image. An insertion, a deletion, an edit of several pieces or with a literal piece is not markable.
 
-**The claim holds in an observer** when it holds in both of its parses (S3): *post*, the obligation is in this parse's `held` (`spec/verify.md` §10.2), or the token is read here (a `QToken`'s entries with `rejected` 0); *pre*, the step-4 parse has a written reference whose range as written, qualifier included, is **exactly** the pre range, and whose referent's key is `K` (kind 1), or a `DEPENDENT` entry with no referent whose name range is the pre range and whose identifier is `was` or `name` (kinds 2, 3). So the pre range is one name, on token boundaries, that denoted what the post range is declared to denote.
+**The claim holds in an observer** when it holds in both of its parses (S3): *post*, the obligation is in this parse's `held` (`spec/verify.md` §10.2), or the token is read here (a `QToken`'s entries with `rejected` 0); *pre*, the step-4 parse has a written reference whose range as written, qualifier included, is **exactly** the pre range, and whose referent's key is `K` (kind 1), or a `DEPENDENT` entry with no referent whose name range is the pre range and whose identifier is `was` or `name` (kinds 2, 3). Notice that the exact-range check is **one-sided**: on the pre range, the bytes are strictly one name on token boundaries denoting `K`; on the post range, §10.2's `held` is answered by every recorded name ending at `hi` (`lo >= post_lo && hi == post_hi`), so the post range may hold extra tokens before the name (e.g., `(acme::f)` or `0 + acme::f`)—the marked bytes are the edit's own text, and any semantic change those extra tokens introduce in the substituted copy is caught by `stream'` equality.
 
 **A string site** is a `StringLiteral` candidate with all of:
 
@@ -245,11 +245,11 @@ The trusted base **checks them against the bytes** when it loads the overlay: ou
 4. **Alignment.** With `t_1 … t_n` the tokens of `args(e)[arg]` (`n >= 1`) and `sp_j` the bytes at each one's spelling location, the literal's bytes are exactly `sp_1 s_2 sp_2 … s_n sp_n`, each `s_j` empty or one space (no token begins with a space, so the reading is unique).
 5. **Edited tokens.** `t_j` is edited by markable edit `m` when its spelling location is in a file with `m`'s subject path, not re-encoded on load, and its bytes lie inside `m`'s range of this image. A maximal run of consecutive tokens edited by one `m` is a **marked run** only if its first token begins at the range's `lo` and its last ends at its `hi`; a run that does not makes the literal strict. At least one marked run.
 
-After the byte `2`, the marked content: the literal's kind and element type (no bound), a count, then in order `uv 0, uv length, bytes` for each maximal stretch of tokens outside marked runs (their spellings with the `s_j` between them) and `uv 1, uv length, payload` for each marked run. The `s_j` on either side of a marked run is not written. `marks` is the claims of the markers.
+After the byte `2`, the marked content: the literal's kind and element type (no bound), a count, then in order `uv 0, uv length, bytes` for each maximal unmarked byte stretch outside marked runs (every unmarked token's spelling together with every separator `s_j` not strictly inside a marked run—between unmarked tokens, immediately before or after a marked run, and between two adjacent marked runs) and `uv 1, uv length, payload` for each marked run. Only separators `s_j` strictly inside one marked run are absorbed into the marker. `marks` is the claims of the markers.
 
 ### 4.3 The rule and the report
 
-A string site whose payloads differ passes step 2r when the declaration has a namespace rule, the two sites' `marks` are equal, and **every claim in them holds in this observer** (§4.2). Otherwise the pair is `changed`. Each accepted pair with `strings > 0` is a **note** `strings_changed` (key, file, name, count), in the shard and the report:
+A string site whose payloads differ passes step 2r when the declaration has a namespace rule, the two sites' `marks` are equal, and **every claim in them holds in this observer** (§4.2). Otherwise the pair is `changed`. Each accepted pair with `strings > 0` is a **note** `strings_changed` (key, file, name, count), in the shard and the report (`markers` sums each key's greatest observed `strings` count—i.e., changed string sites/literals rather than individual markers within one literal; a literal with two markers counts as `1`):
 
 ```
 "strings": { "changed": <n keys>, "markers": <n> }
@@ -264,7 +264,7 @@ Under `--strict-strings` each such pair is a finding of kind `strings_changed`, 
 |---|---|
 | a string change outside an applied edit range | the token is in no marked run; its bytes are in the marked content; `relaxed` differs |
 | a span wider than the name, or one that swallows other tokens (`CHECK(legacy::f && legacy::g)` → `CHECK(acme::f)` with `sizeof(x)` equal) | the pre range is not exactly one reference with key `K`: the claim does not hold; `changed`. Declared as two spans, the deletion is not markable and its tokens are unmarked content of the pre-image |
-| white space | between two unmarked tokens it is written. Beside a marker it is file bytes outside every span (equal by the guard) or bytes inside the edit |
+| white space | every separator `s_j` outside a marked run (between unmarked tokens, before or after a marked run, or between two adjacent marked runs) is written into unmarked content, so an unexplained space, comment, newline, or removed space beside a marked run (including via an adjacent non-markable edit or insertion span) makes `relaxed` differ. Only separators strictly inside one marked run are absorbed into the marker |
 | an argument stringised and never substituted (`#define NAME(x) #x`) | no reference answers the claim in either parse here: `changed` |
 | stringised in one holder, substituted in another | the claim holds; the string's holder gets the note |
 | nested stringising | the outer literal's argument token is a made token: never edited, written by its bytes; `changed`. The inner literal, if the program keeps it, is its own site |
@@ -272,6 +272,7 @@ Under `--strict-strings` each such pair is a finding of kind `strings_changed`, 
 | the marker | carries the claim: two edits cannot stand for one another, and a string is not accepted as naming `K` where the same bytes, as code, denote something else in either image |
 | the length is observed (`sizeof(#x)`, a deduced bound), or a pointer constant names the string | condition 1 fails, or the value is written by content elsewhere: `changed` |
 | an inserted or removed token | not markable (the ruling on O7: insertions stay refused) |
+| fail-closed shapes (accepted cost: a `changed` finding) | a span on `legacy::g` inside `::legacy::g` (the whole written range includes the leading `::`; spanning `::legacy::g` is accepted); a span covering a full template-id `legacy::f<int>` (the written reference covers only `legacy::f`; spanning `legacy::f` is accepted); a requalified macro body forwarded through `XSTR` (the edited tokens live on a `#define` directive line, where no written-reference file range is produced) |
 
 What it shows: outside the names the run respelled, the string is what it was; inside, the old bytes named `K` and the new bytes name `K`, as code, in this observer. What it does not: that a program which **reads** the string (a test matching a failure message, a registry keyed by `#x`) behaves as before. That is the note, and `--strict-strings`.
 

@@ -209,7 +209,11 @@ pub(crate) fn joined(refs_r: &WrittenRef, qualified_lo: Loc, ctad: &CtadSet) -> 
         // name expression (the `InitListExpr` writes it by position).
         | RefRole::Designator
         // A qualified declarator-id: the redeclared entity itself.
-        | RefRole::Redecl => false,
+        | RefRole::Redecl
+        // A label use (`goto l`, `&&l`, `asm goto`, Kiln WP-3688): a local
+        // label walked by `GotoStmt` / `AddrLabelExpr` / `GCCAsmStmt`, never
+        // an operand of a written type.
+        | RefRole::Label => false,
     }
 }
 

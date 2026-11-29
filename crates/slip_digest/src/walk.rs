@@ -80,6 +80,10 @@ pub(crate) struct UnitState {
     /// The stream's holder and the local types it declared
     /// (`local::UnitLocals`).
     pub local: crate::local::UnitLocals,
+    /// Whether this unit's stream entered a templated local context (a generic
+    /// lambda body, `local::lambda_expr`), matching WP-041's stream predicate
+    /// for the reach net (`reach.rs`, WP-122).
+    pub has_templated_stream: bool,
     /// The unit's operand unit being collected (`operands.rs`, WP-156).
     pub operands: crate::operands::State,
     /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
@@ -343,6 +347,9 @@ pub(crate) struct Walk<'a> {
     /// stream (`Walk::content_hash`, memoised), read when its unit is
     /// written.
     pub content_emits: HashMap<DeclId, Vec<DeclId>>,
+    /// Content-keyed entities whose stream entered a templated local context
+    /// (`UnitState::has_templated_stream`, memoised for `units::write`).
+    pub content_templated: HashSet<DeclId>,
     /// The local functions with `constructor`, `destructor` or `used` the
     /// mark placed: met by rule 1 in a unit's own stream, or reached by
     /// [`crate::emitted`]'s second way (`emitted::unplaced`).
@@ -407,6 +414,10 @@ pub(crate) struct Walk<'a> {
     /// [`Walk::const_memo`] (computed with [`Walk::by_value`] at 0); a
     /// constant with no entry has none (`value::const_names`).
     pub const_names: HashMap<u32, Digest>,
+    /// The reach record (`reach.rs`, WP-122): one bit per `Ast::exprs` node
+    /// written or read by the walk. `None` unless asked for, so the ordinary
+    /// walk allocates nothing and does not touch it.
+    pub reach: Option<crate::reach::ReachBits>,
     /// How many references to an entity the walk has written
     /// (`Walk::write_ref`, and a type digest that holds one,
     /// `TypeRef::refs`): an operand is written only if its walk moved it
@@ -534,6 +545,7 @@ impl<'a> Walk<'a> {
             lets: None,
             emitted_hosts: None,
             content_emits: HashMap::new(),
+            content_templated: HashSet::new(),
             emits_placed: HashSet::new(),
             hosts_hit: HashSet::new(),
             held_bodies: HashSet::new(),
@@ -549,6 +561,7 @@ impl<'a> Walk<'a> {
             rule_use: None,
             names: None,
             const_names: HashMap::new(),
+            reach: None,
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             pending_operands: None,
@@ -558,6 +571,32 @@ impl<'a> Walk<'a> {
             order_names: None,
             relax: None,
             content_relaxed: HashMap::new(),
+        }
+    }
+
+    /// Records expression `e` in the reach bitset when recording is on and
+    /// the walk is not in numbering mode or a dropped scratch stream (WP-122).
+    #[inline]
+    pub(crate) fn record_reach(&mut self, e: slip_kiln::kiln::ast::ExprId) {
+        if self.reach.is_some()
+            && !crate::local::numbering_mode(self)
+            && self.dropped == 0
+            && let Some(r) = self.reach.as_mut()
+        {
+            r.mark(e);
+        }
+    }
+
+    /// Records a site-9 entry written into the operands of `unit`'s unit
+    /// ([`crate::reach::ReachBits`], WP-122 FR3 MF2), under the same guards
+    /// as [`Walk::record_reach`].
+    pub(crate) fn record_site9(&mut self, lo: slip_kiln::kiln::source::Loc, unit: Option<DeclId>) {
+        if self.reach.is_some()
+            && !crate::local::numbering_mode(self)
+            && self.dropped == 0
+            && let Some(r) = self.reach.as_mut()
+        {
+            r.mark_site9(lo, unit);
         }
     }
 
@@ -948,7 +987,16 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept(input, options, &[], f)
+    run_kept_inner(input, options, &[], None, false, f)
+}
+
+/// The walk with the reach record enabled (`reach.rs`, WP-122).
+pub(crate) fn run_with_reach<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_kept_inner(input, options, &[], None, true, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -964,14 +1012,13 @@ pub(crate) enum Hold {
 
 /// [`run_with`], counting rule use with `Declared.kept` (`kept`,
 /// ascending; `spec/verify.md` §9.2).
-#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
 pub(crate) fn run_kept<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_relaxed(input, options, kept, None, f)
+    run_kept_inner(input, options, kept, None, false, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -983,7 +1030,22 @@ pub(crate) fn run_relaxed<R>(
     relax: Option<crate::relax::Relax<'_>>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
+    run_kept_inner(input, options, kept, relax, false, f)
+}
+
+#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
+fn run_kept_inner<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    record_reach: bool,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
     let mut w = Walk::new(input, options.rules);
+    if record_reach || options.reach_net {
+        w.reach = Some(crate::reach::ReachBits::new(input.ast.exprs.len()));
+    }
     w.read_only = options.read_only;
     w.existing = options.existing;
     w.existing_local = options.existing_local;
@@ -1018,6 +1080,11 @@ pub(crate) fn run_relaxed<R>(
     written.extend(order_operands);
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);
+    if let Some(r) = w.reach.as_mut() {
+        r.seal();
+    }
+    let net_counts =
+        if options.reach_net { Some(crate::reach::apply_net(&w, &mut written)) } else { None };
     let collisions = crate::units::mark_collisions(&mut written)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
     let collisions = collisions + crate::units::mark_part_collisions(&mut written);
@@ -1031,6 +1098,20 @@ pub(crate) fn run_relaxed<R>(
     let causes = causes(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
+    if let Some(nc) = net_counts {
+        counters.push(slip_model::Counter {
+            name: "digest.reach.unowned_unaccounted".to_owned(),
+            value: nc.unowned_unaccounted,
+        });
+        counters.push(slip_model::Counter {
+            name: "digest.reach.tu_wide_triggers".to_owned(),
+            value: nc.tu_wide_triggers,
+        });
+        counters.push(slip_model::Counter {
+            name: "digest.reach.locator_broken".to_owned(),
+            value: nc.locator_broken,
+        });
+    }
     crate::operands::counters(&w, &mut counters);
     // Sorted by name (`spec/model.md` §8.1) whether or not `Relax` is on:
     // the operand counters come after the others.

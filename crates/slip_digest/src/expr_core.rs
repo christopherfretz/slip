@@ -393,13 +393,13 @@ pub(crate) fn paren(s: &mut Stream, n: &Node, out: &mut Vec<Item>) {
 // ---------------------------------------------------------------------
 // Calls.
 
-/// `CallExpr`: the flag word (`assume-ignored`; `adl` is `out`), `a` the
-/// callee, `b` the arguments.
+/// `CallExpr`: the flag word (`assume-ignored`; `member-syntax` and `adl` are
+/// `out`), `a` the callee, `b` the arguments.
 pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, n: &Node, out: &mut Vec<Item>) {
     check_bits(
         s,
         n,
-        bit(ExprFlags::ADL) | bit(ExprFlags::ASSUME_IGNORED),
+        bit(ExprFlags::MEMBER_SYNTAX) | bit(ExprFlags::ADL) | bit(ExprFlags::ASSUME_IGNORED),
         Cause::Unaccounted("ExprNode/CallExpr.bits"),
     );
     out.push(Item::Flags(FlagWord::new().bit(has(n, ExprFlags::ASSUME_IGNORED))));

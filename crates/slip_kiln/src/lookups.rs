@@ -233,21 +233,37 @@ impl Lookups {
             found: found.out,
             ..Lookups::default()
         };
-        for file in fe.sm.file_ids() {
-            let read = match fe.sm.file_origin(file) {
-                FileOrigin::Virtual => false,
-                FileOrigin::Disk | FileOrigin::Overlay => true,
-                FileOrigin::Lazy => fe.sm.original_bytes(file).is_some(),
-            };
-            if read {
-                out.read.push(fe.sm.file_name(file).to_owned());
-            }
-            if fe.sm.has_line_directives(file) {
-                out.line_names.extend(fe.sm.line_directives(file).into_iter().filter_map(|d| d.2));
+        collect_read_and_line_names(fe, &mut out);
+        Some(out)
+    }
+}
+
+fn collect_read_and_line_names(fe: &FrontEnd<'_, '_>, out: &mut Lookups) {
+    let mut seen_read: HashSet<String> = HashSet::new();
+    for file in fe.sm.file_ids() {
+        let read = match fe.sm.file_origin(file) {
+            FileOrigin::Virtual => false,
+            FileOrigin::Disk | FileOrigin::Overlay => true,
+            FileOrigin::Lazy => fe.sm.original_bytes(file).is_some(),
+        };
+        if read {
+            let name = fe.sm.file_name(file).to_owned();
+            if seen_read.insert(name.clone()) {
+                out.read.push(name);
             }
         }
-        out.read.extend(fe.consulted.iter().map(|c| c.path.clone()));
-        Some(out)
+        if fe.sm.has_line_directives(file) {
+            out.line_names.extend(fe.sm.line_directives(file).into_iter().filter_map(|d| d.2));
+        }
+    }
+    // Kiln WP-3692 reports every `#embed` read in `fe.consulted` even when
+    // the preprocessor also entered the file, and may report multiple reads
+    // of one path with differing content; deduplicate so `out.read` stays
+    // the exact set of read paths.
+    for c in fe.consulted {
+        if seen_read.insert(c.path.clone()) {
+            out.read.push(c.path.clone());
+        }
     }
 }
 
@@ -458,7 +474,7 @@ impl HeaderFs for Pretend<'_> {
         RealFs::in_dir(self.work_dir.clone()).open(sm, path)
     }
 
-    fn read(&mut self, path: &str) -> Option<Vec<u8>> {
+    fn read(&mut self, path: &str) -> Option<std::sync::Arc<[u8]>> {
         RealFs::in_dir(self.work_dir.clone()).read(path)
     }
 }

@@ -7,8 +7,8 @@ payload, side record and cold map it says whether the fact enters the
 digest and how. `digest.md` defines everything the tables plug into (units,
 keys, streams, references); section numbers written "digest §N" are
 sections of that file. The Kiln revision described is the one the `kiln`
-submodule pins (`040bc36bf`, Kiln's `main`, since WP-173,
-`spec/landed/digest-kinds/WP-173.md`; before it `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
+submodule pins (`fd3b10ed0`, Kiln's `main`, since WP-191,
+`spec/landed/digest-kinds/WP-191.md`; before it `040bc36bf`, WP-173; `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
 `research/kiln-ast-inventory.md` of the context repository and then checked
 against the Kiln source, which wins where the two differ (§13).
 
@@ -1438,15 +1438,19 @@ The rest of profile mode:
      written once, after the unit stream (`UnitState::facts`,
      `units::write`, `Walk::content_hash`): `count`, then per entry
      `uv` kind (`1` `Found`, `2` `Oper`, `3` `Alias`, `4` `Chosen`,
-     `5` `Profile`, `6` `Round`) and its payload: `ref*sorted` (sorted by
+     `5` `Profile`, `6` `Round`, `7` `Redecl`) and its payload: `ref*sorted` (sorted by
      the `Ref`'s bytes, duplicates removed, a using-shadow written as its
      target, as the full walk writes an `UnresolvedLookupExpr`) for `Found`
      and `Oper`, `ref` for `Alias`, `count` and `ref?` each (allocation
-     then deallocation function) for `Chosen`, `bytes` for `Profile`, and
+     then deallocation function) for `Chosen`, `bytes` for `Profile`,
      for `Round` `uv` the reading's ordinal in the unit, `count`, then per
      node `uv` its pre-order ordinal in the reading and `tag` its
-     `FpRound`. The list is written only when an entry is due: a non-empty
-     set, a chosen function, an alias, a profile, a rounding. A unit with no
+     `FpRound`, and for `Redecl` `count` and `bytes` each (the encoded
+     fact list of each distinct non-defining redeclaration of a templated
+     entity whose spellings differ from the defining declaration's, sorted
+     and deduplicated, rule 13). The list is written only when an entry is due: a non-empty
+     set, a chosen function, an alias, a profile, a rounding, a differing
+     redeclaration. A unit with no
      such entry writes nothing more, so its bytes are those it had before
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
@@ -1633,6 +1637,47 @@ The rest of profile mode:
      parenthesis (`It<T, (n::k)>` against `It<T, n::k>`) is a difference:
      a known false mismatch, the loud direction, and the profile of the
      pin before (`differ/_/converted-arg-paren`).
+  13. *Non-defining redeclarations of a templated entity* (WP-122).
+     Because a unit's stream is read from its defining declaration
+     (`units::read_decl`), an overload declared between a forward (or
+     in-class) declaration of a templated entity and its definition
+     changes the earlier declaration's found sets or instantiation-dependent
+     spellings without changing the defining declaration's. For any
+     templated entity with multiple non-implicit, non-instantiated
+     declarations in `Walk::redecls(e)` (`!IMPLICIT && !made_by_instantiation`,
+     pinned by the unit test
+     `reach::tests::s1_q4g_redecl_skips_instantiated_member_template`; the
+     pair `differ/_/spelling-redecl-nested-class-tmpl` exercises it but
+     passes without the filter too),
+     `own_spelling::redecl_spellings` reads each redeclaration's
+     written signature (`ty`, parameter `original_ty`, `own_proto`
+     exception specification, template head `requires`/parameter constraints,
+     and `trailing_requires`) and emits a sorted, deduplicated `Redecl`
+     entry (tag `7`) for every redeclaration whose encoded facts differ
+     from the read declaration's (`differ/_/spelling-redecl-*`). When
+     every redeclaration agrees with the read declaration, nothing is
+     written (`equal/_/spelling-redecl-identical`). **Limitation (Kiln #2,
+     WP-122 W1):** redeclared class template partial specialisations are not
+     yet covered because Kiln matches against the forward declaration's head
+     and drops the definition's `TemplateParamList` and `args_as_written`
+     (`kiln_sema/src/templ/spec.rs:632-656`); pinned as `# pending`
+     (`# needs: kiln`) in `differ/_/spelling-redecl-partial-spec-{requires,args}`
+     with no Slip workaround. This is a wrong answer, not only a gap: with
+     the reach net off, `use()` in `differ/_/spelling-redecl-partial-spec-requires`
+     stays `equal` (Kiln takes the forward declaration's `requires` for
+     the definition's, so `P<long*>::v` is 1 on both sides where clang
+     gives 0 on side B) until Kiln #2 (Kiln WP-3714, fixed by Kiln #972) is
+     pinned. With the net on, `P<T*>` is refused (the definition's dropped
+     `requires` is unreached) but `use()` is still `equal`: Kiln
+     instantiates the wrong specialisation, a front-end answer no digest
+     can correct. Under the opt-in reach net
+     (`Options::reach_net`, `reach.rs`), `UnitLocator` locates strictly
+     by exact `decl_extents` (including explicit instantiations' own written
+     extents): any unit (templated or non-templated) whose exact extent holds
+     an unaccounted unreached audited expression node becomes indeterminate
+     with `Cause::Unaccounted("spelling/unreached")`, and any unaccounted
+     node with no exact owner (including when the locator skipped a non-friend
+     `Derived` owner) fails closed across every unit of the TU.
   A key reads no spelling: two declarations are one entity by
   [temp.over.link] whatever their found sets, and a difference in the
   sets is a difference of the units. No hazard of first spellings is
@@ -3133,6 +3178,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `friend_form` | bookkeeping | out | - | index of the friend's written form in `DeclArena` `friend_forms` (Kiln WP-3164, `decl.rs:1921`); the form's rows are `FriendForm`'s |
 | `subst_failed` | flag | out | - | what failed to form, silently, in an invalid declaration (Kiln WP-3281, `decl.rs:1925`; WP-136, digest §2.1, §8, §10): read by the walk to classify `DeclFlags` `0-invalid` — kinds 1, 2, 3 and 5 are no entity and no unit (a `Ref` to one is `Unaccounted("ref/failed-substitution")`), kind 4 is written as a never-instantiated class specialisation, kind 6 is `Unaccounted("decl/trapped")`; never written into a stream |
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
+| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 
 `lexical_ctx` is written as `ref*sorted`: for each declaration counted,
 a `Ref` to the nearest context that encloses the place it was written
@@ -3196,6 +3242,7 @@ were trapped (Kiln WP-3281, `kiln_ast/src/decl.rs:401`). Read with
 | `fn_def_insts` | bookkeeping | demand | - | §11: function definitions in the order they were instantiated |
 | `cold` | bookkeeping | out | - | the cold maps: `ColdDeclData` |
 | `ty_journal` | bookkeeping | out | - | the log of in-place type rewrites |
+| `decl_gen` | bookkeeping | out | - | monotonic declaration generation counter invalidating memoised substitution failures after new declarations (Kiln WP-3697, `kiln_ast/src/decl.rs:2105`) |
 | `friend_forms` | bookkeeping | out | - | arena of friends' written forms (Kiln WP-3164, `kiln_ast/src/decl.rs:2062`): reached through `ColdDeclData` `friend_form` |
 | `friend_form_decls` | bookkeeping | out | - | the friend of each `friend_forms` row: the inverse of `ColdDeclData` `friend_form` |
 
@@ -3845,7 +3892,7 @@ Rules the rows refer to:
 | `CharacterLiteral.aux` | flag | in | enum CharKind |  |
 | `CharacterLiteral.a` | value | in | uv | the code unit's value |
 | `StringLiteral.aux` | flag | in | enum StringKind |  |
-| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9) |
+| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9; G-str WP-188) |
 | `CXXBoolLiteralExpr.a` | value | in | bool |  |
 | `ImaginaryLiteral.a` | child | in | child |  |
 | `DeclRefExpr.bits-names-closure-copy` | flag | in | bit | bit 4 |
@@ -3899,6 +3946,7 @@ Rules the rows refer to:
 | `ArraySubscriptExpr.b` | child | in | child |  |
 | `ParenExpr.a` | child | in | child |  |
 | `ParenExpr.b` | location | out | - | the closing parenthesis |
+| `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
 | `CallExpr.a` | child | in | child | the callee |
@@ -5458,6 +5506,7 @@ item 5), so no row below reaches a stream.
 | `dependent_depth` | bookkeeping | out | - | state of the builder |
 | `specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
 | `member_specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
+| `explicit_inst_qualifiers` | written | unsupported | - | every explicit instantiation targeting a declaration in source order as `(directive_loc, Option<NnsId>)`, keyed on `first(d)`, no-effect ones included (Kiln WP-3721, `kiln_ast/src/templates.rs:475`): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
 | `explicit_member_insts` | bookkeeping | out | - | where an explicitly instantiated member is emitted; that it is explicitly instantiated is its `MemberSpecInfo` `kind` or its class's `SpecInfo` `kind` |
 | `end_of_tu_defs` | bookkeeping | demand | - | §11: the definitions instantiated at the end of the translation unit, in instantiation order |
 | `ref_var_insts` | bookkeeping | demand | - | §11: the variables instantiated at a reference, with the declaration each is emitted beside |
@@ -6617,7 +6666,10 @@ not written: a digest is relative to its command (digest §1 rule 8).
 
 `Ast` `written_refs`, the table of references as written, is transient
 and has no descriptor; like `decl_extents` it records positions only and
-is off unless a client turns it on, so neither is written. `Ast`
+is off unless a client turns it on, so neither is written. In
+`WrittenRefs`, `SpecRef::naming_class` and `SubstRef::naming_class`
+(Kiln WP-3695, `kiln_ast/src/written_refs.rs`) are `unsupported` (not
+read here; a later package — WP-152's follow-up — reads them). `Ast`
 `static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default.
 

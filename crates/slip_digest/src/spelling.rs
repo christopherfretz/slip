@@ -42,13 +42,14 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
-use slip_kiln::ranges;
-use slip_kiln::written::{self, Role};
+use slip_kiln::ranges::{self, FileRange, Tier};
+use slip_kiln::written::{self, Role, WrittenRef};
 use slip_model::Digest;
 use slip_model::declared::ExistingLocal;
 use slip_model::keys::{KeyKind, RuleTable};
 
 use crate::query::Keys;
+use crate::relax_str::MarkableEdit;
 use crate::{Cause, Detail, Input, Options, ReadOnly};
 
 /// One obligation of `spec/verify.md` §10.1 as the check takes it: the
@@ -157,6 +158,180 @@ pub fn check_spellings(
     obligations.iter().map(|ob| check.one(&placed, ob)).collect()
 }
 
+/// Checks which markable edits' pre-image ranges hold as claim kind 1 in the
+/// step-4 pre-image parse (`m4-trusted-base-gaps.md` §4.2 S3, WP-188).
+///
+/// Returns the set of `claim_id`s that hold in `unit`: for each edit `m` with
+/// non-empty pre range `[m.pre_lo, m.pre_hi)` in `m.file` and expected key `K`,
+/// the claim holds iff:
+/// - Kiln's written-reference table is recorded (`written::recorded(unit)`),
+/// - there is at least one recorded resolved written reference in `m.file`
+///   (with a clean load report) whose whole written range, qualifier included,
+///   is **exact**ly `[m.pre_lo, m.pre_hi)`,
+/// - no recorded name without a referent (dependent or unresolved) answers that
+///   range (`lo >= pre_lo && hi == pre_hi`), and
+/// - every resolved written reference with exact whole range `[m.pre_lo, m.pre_hi)`
+///   has an origin whose unmapped, non-colliding pre-image key equals `m.key`.
+pub fn check_pre_string_claims(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    edits: &[MarkableEdit],
+) -> HashSet<u64> {
+    let mut held = HashSet::new();
+    if edits.is_empty() {
+        return held;
+    }
+    if !std::ptr::eq(unit.ast(), input.ast) || !std::ptr::eq(unit.sm(), input.sm) {
+        debug_assert!(false, "check_pre_string_claims: the unit and the input are of two parses");
+        return held;
+    }
+    if !written::recorded(unit) {
+        return held;
+    }
+
+    let sm = unit.sm();
+    let ast = input.ast;
+    let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
+
+    // Resolved written references with their exact whole written range
+    // (qualifier and any leading `::` or `~` included).
+    let mut resolved: Vec<(Vec<u8>, u32, u32, DeclId)> = Vec::new();
+    for r in written::written_refs(unit) {
+        if !takes_part(r.role) {
+            continue;
+        }
+        let destructor = ast.decls.get(r.referent).kind() == DeclKind::CXXDestructor;
+        let Some(fr) = whole_written_range(unit, &r, destructor) else { continue };
+        if !text_is_bytes(sm, fr.file) {
+            continue;
+        }
+        let path = paths.entry(fr.file).or_insert_with(|| (input.subject_path)(fr.file));
+        if path.is_empty() {
+            continue;
+        }
+        resolved.push((path.clone(), fr.lo, fr.hi, r.referent));
+    }
+
+    // Dependent / unresolved names (names without a referent): fail closed if
+    // any answers the pre range.
+    let mut unresolved: Vec<(Vec<u8>, u32, u32)> = Vec::new();
+    for d in written::dependent_names(unit) {
+        if !takes_part(d.role) {
+            continue;
+        }
+        let Some(fr) = ranges::file_range_of_span(sm, d.name) else { continue };
+        if !text_is_bytes(sm, fr.file) {
+            continue;
+        }
+        let path = paths.entry(fr.file).or_insert_with(|| (input.subject_path)(fr.file));
+        if path.is_empty() {
+            continue;
+        }
+        unresolved.push((path.clone(), fr.lo, fr.hi));
+    }
+
+    let no_rules = RuleTable::empty();
+    let mut check = Check {
+        unit,
+        input,
+        keys: Keys::new(input),
+        rules: &no_rules,
+        read_only: ReadOnly::EVERY_FILE,
+        existing: &[],
+        existing_local: &[],
+        origins: HashMap::new(),
+        walk: None,
+    };
+
+    for m in edits {
+        if m.pre_lo >= m.pre_hi || m.file.is_empty() {
+            continue;
+        }
+        let (Ok(pre_lo), Ok(pre_hi)) = (u32::try_from(m.pre_lo), u32::try_from(m.pre_hi)) else {
+            continue;
+        };
+        if unresolved.iter().any(|(p, lo, hi)| p == &m.file && *hi == pre_hi && *lo >= pre_lo) {
+            continue;
+        }
+        let mut saw_any = false;
+        let mut all_match = true;
+        for (p, lo, hi, referent) in &resolved {
+            if p != &m.file || *lo != pre_lo || *hi != pre_hi {
+                continue;
+            }
+            saw_any = true;
+            let origin = written::origin(unit, *referent);
+            if check.key(origin) != Some(m.key) {
+                all_match = false;
+                break;
+            }
+        }
+        if saw_any && all_match {
+            held.insert(m.claim_id);
+        }
+    }
+    held
+}
+
+/// Whole written range of `r`, qualifier (and any leading `::` or unqualified
+/// destructor `~`) included (`m4-trusted-base-gaps.md` §4.2, matching
+/// `slip_script::kiln_subject::references::extent_span`).
+fn whole_written_range(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<FileRange> {
+    let start = if r.global {
+        global_start(unit, r)?
+    } else if destructor && r.first == r.name.lo {
+        match token_before(unit, r.name.lo)? {
+            (at, "~" | "compl") => at,
+            _ => return None,
+        }
+    } else {
+        // An unlinked qualifier (`decltype(s)::m`) ends the chain before `::`,
+        // so `r.first` would under-report the whole written range.
+        if let Some((_, "::")) = token_before(unit, r.first) {
+            return None;
+        }
+        r.first
+    };
+    ranges::file_range_of_span(unit.sm(), Span::new(start, r.name.hi))
+}
+
+/// Leading `::` token just before `r.first` (in the same entry or before a
+/// file-tier macro invocation that produced `r.first`).
+fn global_start(unit: &Unit<'_>, r: &WrittenRef) -> Option<Loc> {
+    if let Some((at, "::")) = token_before(unit, r.first) {
+        return Some(at);
+    }
+    let sm = unit.sm();
+    if r.first.is_macro() {
+        let e = ranges::file_range_of_span(sm, Span::new(r.first, r.name.hi))?;
+        let outer = sm.expansion_loc(r.first);
+        if e.tier == Tier::File
+            && sm.offset_of(outer) == Some((e.file, e.lo))
+            && let Some((at, "::")) = token_before(unit, outer)
+        {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The token immediately preceding `at` on the same line and in `at`'s entry.
+fn token_before<'u>(unit: &Unit<'u>, at: Loc) -> Option<(Loc, &'u str)> {
+    let sm = unit.sm();
+    let (file, off) = sm.offset_of(sm.spelling_loc(at))?;
+    let text = sm.text(file).as_bytes();
+    let line = text.get(..off as usize)?.iter().rposition(|&c| c == b'\n').map_or(0, |k| k + 1);
+    let line = u32::try_from(line).ok()?;
+    let k = (line..off).rev().find(|&k| unit.is_token_start(sm.loc(file, k)))?;
+    let back = off - k;
+    let before = Loc::from_raw(at.to_raw().checked_sub(back)?);
+    if sm.same_entry_distance(before, at) != Some(back) {
+        return None;
+    }
+    let end = unit.token_end(before)?;
+    Some((before, sm.span_text(Span::new(before, end))?))
+}
+
 /// `found_name` of a name Kiln records without a referent because it is
 /// dependent (`REF_DEPENDENT`): what it denotes is decided per
 /// instantiation, and Kiln does not say per instantiation.
@@ -209,7 +384,11 @@ fn takes_part(role: Role) -> bool {
         | Role::Concept
         | Role::Designator
         // The qualified declarator-id of a redeclaration (Kiln WP-1932).
-        | Role::Redecl => true,
+        | Role::Redecl
+        // A written label use (`goto l`, `&&l`, `asm goto`; Kiln WP-3688).
+        // A label is a local entity (no key), so any spelled-entity obligation
+        // pointing at a label use fails closed.
+        | Role::Label => true,
         // Left out at the boundary (`slip_kiln::written::left_out`, WP-163):
         // an operator token and a ud-suffix (Kiln WP-2820 F1), which Kiln
         // did not record at `4a83f6e3c`; never given, so never reached here.
@@ -618,6 +797,7 @@ fn collisions(
         detail: Detail::None,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     crate::walk::run_with(input, &options, |w, written, output| {
@@ -666,8 +846,12 @@ mod tests {
             Role::SpecTarget,
             Role::Concept,
             Role::Designator,
+            Role::Redecl,
+            Role::Label,
         ];
         assert!(all.iter().all(|&r| takes_part(r)));
+        assert!(!takes_part(Role::Operator));
+        assert!(!takes_part(Role::UdSuffix));
     }
 
     // Digest §3.4, §12: a part's key (a resolved or `default_argument`
@@ -712,6 +896,7 @@ mod tests {
                     detail: Detail::None,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
