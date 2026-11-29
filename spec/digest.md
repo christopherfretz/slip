@@ -1079,8 +1079,10 @@ declaration of which was **made by instantiation** (a hidden friend Kiln
 declares in an instantiation of a class template: a member of the
 namespace, [namespace.memdef]/3, that no declaration in source writes) is
 named by neither list, and is existing iff the class each of its
-declarations was instantiated in is (WP-172: the class or class template
-keyed directly under a namespace that the declaration's class climbs to,
+declarations was instantiated in is (WP-172: starting from the
+declaration's lexical class, climbing semantic contexts (`ctx()`) through
+enclosing classes and from each class specialisation to its template to
+the first class or class template keyed directly under a namespace,
 `Walk::instantiating_class`; not existing when there is none). The
 definition and the reason are `verify.md` §2.1 "Rules rename
 owned entities only" and "Entities that were already there". A file may
@@ -1091,7 +1093,17 @@ above is therefore: a parent that is not a namespace has its own key; a
 namespace parent is mapped from the point of view of the entity being
 keyed: the same namespace can have two keys in one walk, one in the
 **mapped** (owned, moved) view and one in the **unmapped** (dependency or
-existing) view, and its own unit has the key of its own view.
+existing) view, and its own unit has the key of its own view. Likewise,
+a stream row that writes an enclosing namespace scope
+(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace in the same
+view — mapped or unmapped — as the entity's semantic parent chain uses
+for its enclosing namespaces (`Walk::key_namespace_view`), rather than
+in the namespace's own view: an out-of-line member defined inside a
+namespace opening (`namespace acme { int C::f() {…} }`) writes the
+opening in the mapped view when its class moves and in the unmapped view
+when its class stays (existing or dependency), whatever `Declared.existing`
+holds, while any real lexical change (moving to file scope, to another
+opening, or into an unmoved namespace) still differs.
 
 **A namespace's unit in each view** (WP-140, WP-144). A namespace is
 owned iff none of its openings lies in a read-only file (`verify.md`
