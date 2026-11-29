@@ -265,6 +265,7 @@ fn write_part(
         denotes: None,
         emitted,
         operands: None,
+        alternates: Vec::new(),
     };
     // The part's operand unit, which the arm's caller takes
     // (`Walk::part_operands`).
@@ -1215,6 +1216,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         denotes: None,
         emitted: false,
         operands: None,
+        alternates: Vec::new(),
     }
 }
 

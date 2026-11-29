@@ -494,7 +494,7 @@ Claim := file:     uv                index into `files`
          stance:   Stance
          pieces:   list<Piece>       the replacement; empty unless stance = replace
          subjects: list<KeyId>       the subjects the bytes denote here; sorted, no two equal
-         reason:   Reason            `none` unless stance = refuse
+         reason:   Reason            `none` unless stance = refuse, or `outcome_only` when stance = unresolved
          tiers:    uv                bit t set: the claim was derived at tier t (t = 0, 1, 2, 3; bit 4: X)
          macro:    opt<MacroSite>    absent if `tiers` is bit 0 alone
          votes:    uv                times this observer derived the claim; at least 1
@@ -510,11 +510,12 @@ Piece := literal = 0: bytes                         not empty
        | spelled = 2: (key: KeyId, text: bytes)     `text` not empty
        | identifier = 3: (text: bytes, key: opt<KeyId>)
                                                     `text` one plain identifier (WP-132)
+       | dependent  = 4: (text: bytes, was: bytes)  `text` and `was` plain identifiers, `text != was` (WP-154)
 
 Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4 | not_owned = 5
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
-        | unsupported_role = 15
+        | unsupported_role = 15 | outcome_only = 16
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -539,8 +540,14 @@ in an instantiation by a non-subject declaration named like the new
 name. `unsupported_role` = 15 (WP-149): a written reference to a subject
 in a syntactic role that §9.3's role × target kind table does not serve
 for that target kind, accompanied by a `note` report at the claim's
-place naming the role. Added without a change of format version, as
-`instantiated`, `rebuilt` and `captured_at_instance` were.
+place naming the role. `outcome_only` = 16 (WP-154): a dependent name
+whose pre-image rows all bind a subject, at least one of which has no
+witness in a matched unit, so the rename leaves it `unresolved` rather
+than editing it. Unlike every other non-`none` reason, `outcome_only` is
+allowed only on a claim of stance `unresolved` and is refused on
+`refuse` (and in `EditSet` refusals). Both were added without a change
+of shard format version, as `instantiated`, `rebuilt` and
+`captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
@@ -550,18 +557,22 @@ place naming the role. Added without a change of format version, as
 | copy | the text of the range in the result of the run: its bytes with every accepted edit that lies properly inside the range applied (§5.4, §7.1). Copy is by reference, not by value |
 | spelled | `text`, written as a name that is meant to denote the entity `key`. Verification checks that it does (`verify.md` §10); nothing else in this file reads `key` |
 | identifier | `text`, written as a name (`api.md` §7.1 rule 7). Without `key` it claims nothing about what the name denotes; with `key` it means what a spelled piece means and is checked as one (`api.md` §7.2 rule 6) |
+| dependent | `text`, written as a dependent name that was spelled `was` (WP-154). Carries no key and produces no spelled-entity obligation; reduce derives a `Declared.tokens` entry from each landing of the piece (§6.2) |
 
 An identifier piece's `text` is not empty and is one *plain* identifier
 (`api.md` §6.1 rule 1: ASCII letters, digits and `_`, not starting with a
 digit, not a keyword or an alternative token); a reader refuses one that
 is not as Malformed (§4.7). Its JSON form is `{"identifier": bytes}`, with
 a second member `"key": id` after it only when the key is present.
-Identifier pieces were added by WP-132 without a change of format
-version (the scheme stays 1, the shard's version stays): a reader of
-before them lists tags 0 to 2 and refuses a shard with an identifier
-piece as Malformed at the unlisted tag (`spec/model.md` §2), rather than
-misreading it. The refusal of an unlisted tag is shown by
-`crates/slip_model/tests/edits.rs` `identifier_piece_unlisted_tag_is_refused`.
+A dependent piece's `text` and `was` are both plain identifiers and must
+differ (`text != was`); its JSON form is `{"dependent": {"text": bytes,
+"was": bytes}}`.
+Identifier pieces (WP-132) and dependent pieces (WP-154) were each added
+without a change of format version (the scheme stays 1, the shard's
+version stays): a reader of before them refuses an unlisted tag as
+Malformed (`spec/model.md` §2), rather than misreading it. The refusal
+of an unlisted tag is shown by `crates/slip_model/tests/edits.rs`
+`identifier_piece_unlisted_tag_is_refused`.
 
 No two literal pieces are adjacent. A `replace` with no piece deletes the
 bytes. A `KeyId` in a piece is in the key space of the pre-image
@@ -748,8 +759,8 @@ the job.
 | flag bits above 3 are 0 | the `flags` field | `sections.edits.subjects[i].flags` |
 | `links` strictly ascending; `a < b` | that link's first byte | `sections.edits.links[i]` |
 | a claim's `file` is an index of `files`; `lo <= hi <= size`; `lo < hi` for `replace` | the claim's first byte | `sections.edits.claims[i]` |
-| `pieces` empty unless `replace`; no empty literal or spelled text; an identifier piece's text one plain identifier; no two literals adjacent; a copy's place is within its file and not empty | that piece's first byte, or the `pieces` field | `sections.edits.claims[i].pieces[j]` |
-| `reason` is `none` iff the stance is not `refuse` | the `reason` field | `sections.edits.claims[i].reason` |
+| `pieces` empty unless `replace`; no empty literal or spelled text; an identifier piece's `text` one plain identifier; a dependent piece's `text` and `was` plain identifiers with `text != was`; no two literals adjacent; a copy's place is within its file and not empty | that piece's first byte, or the `pieces` field | `sections.edits.claims[i].pieces[j]` |
+| `reason` is `none` for `replace` and `keep`; `none` or `outcome_only` for `unresolved`; not `none` and not `outcome_only` for `refuse` | the `reason` field | `sections.edits.claims[i].reason` |
 | `subjects` and `notes` strictly ascending | the field | `sections.edits.claims[i].subjects`, `sections.edits.claims[i].notes` |
 | `tiers` not 0, bits above 4 are 0, bits 2 to 4 only for `refuse`; `macro` absent if `tiers` is 1 | the `tiers` field | `sections.edits.claims[i].tiers` |
 | `votes` at least 1 | the `votes` field | `sections.edits.claims[i].votes` |
@@ -1127,8 +1138,8 @@ the store by `slip_cli` and over a vector by tests.
 
 ## 6. The edit set
 
-Kind `EDTS`, version 3, deterministic. One required section `set` (id 1).
-The **edit set id** is the container's content id.
+Kind `EDTS`, version 3 or 4, deterministic. One required section `set`
+(id 1). The **edit set id** is the container's content id.
 
 ```
 EditSet := scheme:     uv                    1
@@ -1152,6 +1163,13 @@ EditSet := scheme:     uv                    1
            unparsed:   list<digest>          observers without an `ok` shard; in plan order
            counters:   list<Counter>         §6.3; sorted by name
            instances:  list<Seen>            §9.4, §10.5; sorted by `instance` as §4.5 sorts instances, no two equal
+           unresolved_reasons: list<UnresolvedReason>  version 4 (WP-154): reasons on `unresolved` sites; sorted by (place, reason, text), no two equal
+
+UnresolvedReason := place:     Place         one of `unresolved`
+                    reason:    Reason        `outcome_only`
+                    text:      str           reason text for reports
+                    observers: uv
+                    first:     list<digest>  least 8 observer indices, in plan order
 
 Basis    := observer: digest, shard: opt<digest>      in plan order; `shard` the content id, absent if unparsed
 SetState := accepted = 0 | refused = 1
@@ -1241,7 +1259,13 @@ an unselected subject of `mixed_set`) is printed with its display rather
 than its key id (§10.5). Changing the container version byte from 2 to 3
 changes every edit set content id — sets with no refusal included — and
 every content id built from one (`Overlay`, `TransformResult`,
-`TransformRun`). Older versions (1 and 2) are refused
+`TransformRun`). `unresolved_reasons` (version 4, WP-154 §5.2) carries the reasons left
+on `unresolved` sites (such as `outcome_only` with the specialisation
+and context text). A writer writes version 4 iff `unresolved_reasons` is
+not empty, else version 3, so every edit set without `unresolved_reasons`
+keeps its version-3 bytes and content id; a reader reads version 3 as
+`unresolved_reasons` empty and refuses a version-4 container with an
+empty `unresolved_reasons` list. Older versions (1 and 2) are refused
 (`model.md` §2, `UnsupportedVersion`): no reader of earlier versions is
 kept before a release.
 
@@ -1270,11 +1294,12 @@ row's rules and messages).
 | a `changed` entry's `in_force` is true iff an edit shares a byte with its place (§6.2) | the field | `sections.set.changed[i].in_force` |
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
 | `changed`, `kept`, `unresolved`, `refusals`, `reports`, `failures` strictly ascending in their keys | that record | its path |
-| a refusal's `reason` is not `none` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
+| a refusal's `reason` is not `none` and not `outcome_only` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
 | a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
 | `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
+| `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and
@@ -1312,6 +1337,13 @@ refused one has none.
 - **`files`**: the request's `ownership` when `rules` is not empty, else
   absent (`verify.md` §2: a container holds the run's files exactly when
   it has rules).
+- **`tokens`** (WP-154 §5.2): each landing of a `dependent` piece of the
+  set's accepted edits in the post-image, computed from the edit set
+  alone by `slip_model::landings::landings` (the same layout calculation
+  apply uses for spelling obligations, §7.1): `(file, lo, hi, was, now)`
+  sorted by `(file, lo)`. `set.instances` is never read to derive
+  `tokens`. When no edit has a `dependent` piece, `tokens` is empty and
+  `Declared` keeps its earlier version.
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
@@ -1369,10 +1401,14 @@ text landed.
 (§5.4). For a range `r` of a file, the **text of `r`** is the bytes of
 `r` in which each edit that is properly inside `r`, and within no other
 edit properly inside `r`, is replaced by its **expansion**. The expansion
-of an edit is its pieces in order: a literal's bytes; a spelled piece's
-`text`; for a copy, the text of the copied range. The **post-image** of a
-file is its bytes in which each outermost edit (§5.5) is replaced by its
-expansion.
+of an edit is its pieces in order: a literal's bytes; a spelled,
+identifier or dependent piece's `text`; for a copy, the text of the
+copied range. The **post-image** of a file is its bytes in which each
+outermost edit (§5.5) is replaced by its expansion. The layout of
+expansions and where spelled and dependent pieces land in the post-image
+depend on the edit set alone (not on file bytes) and live in one shared
+implementation, `slip_model::landings` (WP-154 §5.2), used by both apply
+(step 5) and `slip_reduce::declared` (§6.2).
 
 So an edit properly inside a copied range is applied to the copy; an
 edit of exactly the copied range is not, which is what lets two ranges be
@@ -1402,8 +1438,9 @@ own place: it appears wherever a copy carries it.
    edit's own place or in a copy that carries the edit, that is one
    obligation: the file, the byte range of the text in the post-image,
    and the piece's `key` (`api.md` §7.6 rule 4). The same piece carried
-   to three places gives three. An identifier piece without a key gives
-   none.
+   to three places gives three. An identifier piece without a key, or a
+   dependent piece (whose check comes from `Declared.tokens`, §6.2),
+   gives none.
 
 ```
 Overlay := edits:     digest                  the edit set id
@@ -1892,12 +1929,15 @@ there):
 
 ```
 Residue := category: Category, file: path, lo: uv, hi: uv, line: uv, column: uv
+           reasons: uv      version 3 (WP-154): bit 0 `not_instantiated` (1), bit 1 `outcome_only` (2); 0 unless `dependent`
 Category := dependent = 0 | not_compiled = 1 | not_planned = 2 | mention = 3
 ```
 
 sorted by `(file, lo)`, no two equal in that key; `file` a canonical
 real path (`transform::is_canonical`, not `/`); line and column are 1-based, the
-column in bytes.
+column in bytes. In version 2 of `RSLT`, `reasons` is absent and read as
+0; in version 3 it has no bit above bit 1 set and is 0 unless `category`
+is `dependent`.
 
 The scan is made for a request of kind `rename`. A script has no old
 name to scan for: its result has no residue, and what its run did not
@@ -1906,11 +1946,17 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, deterministic. One required section `result`
+Kind `RSLT`, version 2 or 3, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
 than the reader's is: no reader of version 1 is kept before a release.
+Version 3 (WP-154) adds `Residue.reasons` and `tokens: Tokens`; a writer
+writes version 3 iff `tokens` is not empty or some `residue` entry has
+`reasons != 0`, else version 2, so every result without dependent tokens
+or residue reasons keeps its version-2 bytes and content id. A reader
+reads version 2 as `tokens` empty and `reasons` 0, and refuses a
+version-3 container that has neither.
 
 ```
 Result := scheme:    uv               1
@@ -1931,6 +1977,7 @@ Result := scheme:    uv               1
           spellings: Spellings        verify.md §10.3
           residue:   list<Residue>
           exempt:    list<KeyId>      Declared.changed, repeated here for the report
+          tokens:    Tokens           version 3 (WP-154): folded dependent-token records
 
 Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
          verified: uv, unchanged: uv, mismatch: uv, not_parsed: uv, unverifiable: uv,
@@ -1949,6 +1996,15 @@ FailedSpelling := obligation: uv              its index in the overlay's `spelli
                   found:      opt<KeyId>
                   name:       str
 
+Tokens := tokens: list<TokenSummary>          strictly ascending by `token`
+          failed: list<FailedTokenRow>        strictly ascending by (token, spec, spec_name, found, name)
+TokenSummary := token: uv                     index into `Declared.tokens`
+                read: uv, vouched: uv, covered: uv, not_instantiated: uv, outcome_only: uv
+                reason: str                   empty iff `outcome_only == 0`
+FailedTokenRow := token: uv, spec: opt<KeyId>, spec_name: str, found: opt<KeyId>, name: str
+                  observers: uv               at least 1
+                  first: digest               first observer in plan order
+
 State := verified = 0 | verified_with_residue = 1 | not_verified = 2 | incomplete = 3 | refused = 4
 ```
 
@@ -1956,7 +2012,7 @@ The seven states of `Tally` are those of `verify.md` §7, over the
 observers the verify phase selected (§8.2); they add up to `selected`
 less `unparsed`. `failed_runs` and `error_reports` are the counts of
 `ok` shards with a failure and of joined reports of severity `error`
-(§6). `verdict`, `agreement`, `unused` and `spellings` are
+(§6). `verdict`, `agreement`, `unused`, `spellings` and `tokens` are
 what the trusted run report computed (`slip_verify::run::Report`, `verify.md`
 §9.5, §10.6); conclude copies them and decides none.
 
@@ -1968,28 +2024,38 @@ for each failed spelling, `observers` is 0 and `first` and `found` are
 absent if it is `unseen`, and `observers` is not 0 and `first` is
 present if it is `denotes_other`; every `residue` file canonical, then
 `residue` strictly ascending by `(file, lo)`, then each entry's `lo <
-hi`, `line` and `column` at least 1; `overlay`, then `declared`, absent
+hi`, `line` and `column` at least 1, `reasons` has no bit above 1 set and
+is 0 unless `category` is `dependent`; `overlay`, then `declared`, absent
 iff `state` is `refused`, and a `refused` result has no `verdict` and a
 tally of 0 in every field but `selected`, `unparsed`, `failed_runs` and
 `error_reports`; `unparsed` at most `selected`; with a `verdict`, the
 seven states add up to `selected` less `unparsed`, and without one each
 of them is 0 (no verify phase finished, so no observer has a state);
 every `agreement` entry's `direct` or `kept_via` not 0 (a stale pair,
-`verify.md` §9.2); with the verdict `verified`, `agreement` and
-`spellings.failed` empty (`verify.md` §9.3); the
+`verify.md` §9.2); with the verdict `verified`, `agreement`,
+`spellings.failed` and `tokens.failed` empty (`verify.md` §9.3); the
 state the one rows 2 to 5 below give as far as the file decides them:
 `verified` and `verified_with_residue` only with the verdict `verified`
 and `unparsed` 0 or `allow_unparsed`; `not_verified` only with the
 verdict `not_verified`; `incomplete` never with it, and with the verdict
-`verified` only when `unparsed` is not 0 without `allow_unparsed`; and a
-`verified` result
-with no residue entry that is not a `mention` and `failed_runs` and
-`error_reports` 0. The format checks nothing else: not a residue's range
-against its file, nor whether a `verified_with_residue` has a reason (a
-refusal is in the edit set), which is conclude's (below). (The rows on
-failed spellings, on a residue's range, line and column, on the tally,
-and on the verdict and the state are `spec/landed/verify/WP-070.md`
-§1.)
+`verified` only when `unparsed` is not 0 without `allow_unparsed`; a
+`verified` result with no residue entry that is not a `mention` and
+`failed_runs` and `error_reports` 0; then `tokens` (WP-154):
+`tokens.tokens` strictly ascending by `token`, `vouched + covered <=
+read`, `not_instantiated <= unvouched`, `outcome_only <= unvouched`, and
+`not_instantiated + outcome_only >= unvouched` (where `unvouched = read -
+(vouched + covered)`), `reason` empty iff `outcome_only == 0`, and when
+`state` is `verified`, every entry has `read == vouched + covered`
+(otherwise the run ends `verified_with_residue`); `tokens.failed`
+strictly ascending by `(token, spec, spec_name, found, name)` with
+`observers >= 1` and each entry's `token` present in `tokens.tokens`;
+and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
+0`. The format checks nothing else: not a
+residue's range against its file, nor whether a `verified_with_residue`
+has a reason (a refusal is in the edit set), which is conclude's (below).
+(The rows on failed spellings, on a residue's range, line and column, on
+the tally, and on the verdict and the state are
+`spec/landed/verify/WP-070.md` §1.)
 
 The state is the first that applies:
 

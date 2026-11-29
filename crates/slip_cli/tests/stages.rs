@@ -487,8 +487,11 @@ impl Fx {
             negatives: None,
             found: None,
             rebuilt_use: None,
+            surplus: None,
             existing_use: None,
             ownership: None,
+            token_use: None,
+            watched_rows: None,
         }
     }
 
@@ -635,6 +638,7 @@ impl Fx {
             spellings: Spellings::default(),
             residue: vec![],
             exempt: vec![],
+            tokens: slip_model::result::Tokens::default(),
         }
     }
 
@@ -1042,6 +1046,7 @@ fn s8_5_apply_permits_table() {
             hi: 1,
             line: 1,
             column: 1,
+            reasons: 0,
         });
     }
     fn partial(r: &mut TransformResult, _: &Fx) {
@@ -1713,6 +1718,7 @@ fn s10_5_apply_result_prefix_of_two() {
             hi: 1,
             line: 1 + i,
             column: 1,
+            reasons: 0,
         });
         let id = fx.publish_result(&r);
         if let Some(other) = seen.insert(id[..4].to_owned(), id.clone()) {

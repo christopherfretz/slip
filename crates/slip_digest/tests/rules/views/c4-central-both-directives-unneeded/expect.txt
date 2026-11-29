@@ -1,4 +1,5 @@
 # C4 (O2): C1 where no lookup needs the second directive.
-# Pinned as it is before WP-141's build.
-added <using_directive acme>
+# WP-143: step 1a takes the alternate: no finding.
+alternate <using_directive acme> => <using_directive legacy>
 use 1 via 1 direct 0
+surplus 1 1

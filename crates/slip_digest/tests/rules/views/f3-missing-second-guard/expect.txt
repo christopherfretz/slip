@@ -1,0 +1,6 @@
+# WP-143 F3: same observer without the second guard (namespace acme {}): acme has one
+# view only, so no alternate; finding plus the F3 note telling the user to add the owned opening.
+added <using_directive acme>
+opening acme
+use 1 via 0 direct 0
+surplus 1 0

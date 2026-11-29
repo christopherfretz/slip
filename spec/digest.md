@@ -1164,10 +1164,14 @@ named namespace has two view keys.
 nominates, and the target of a namespace alias. In a read-only file
 (by the path of the file the declaration is written in) it is written
 with its key in the unmapped view (its one view key if it has no unmapped
-part), never `Ref::part`. In an owned file it has a **reading** for each
-of its view keys `k`. A namespace **holds something under `k`** if a view
-of it whose key is `k` exists, by the definition of the paragraph above
-(the same predicate). `E(k)` is the set of namespaces of the image that
+part), never `Ref::part`, and offers no alternate; a declaration entered
+through a read-only includer likewise offers no alternate (`Walk::owned`).
+In an owned file it has a **reading** for each of its view keys `k`. A
+namespace **holds something under `k`** if a view of it whose key is `k`
+exists, by the definition of the paragraph above (the same predicate). An
+owned opening with nothing in it holds nothing (it enters no `E(k)` and
+writes no view unit), yet gives the namespace its mapped view key for
+references (WP-143 F3). `E(k)` is the set of namespaces of the image that
 hold something under `k`. The reference is **whole for `k`** if every
 namespace of `E(k)` is named: by this alias; or, for a using-directive,
 by the using-directives of the same enclosing namespace **entity** in the
@@ -1176,9 +1180,23 @@ the same mapped key). The reading for `k` is `Ref::unit(k)` if the
 reference is whole for `k`, else `Ref::part(k, view)`, `view` the own
 view of the named namespace's own unit. The unit is written with the
 reading of the namespace's own key. A directive or an alias at block
-scope is written as before. *(The other readings, the alternates of
-`verify.md` §4 step 1a, are WP-143's and not built: a unit has no
-alternate, and §11 has no `tu_alt`.)*
+scope is written as before.
+
+**Alternates** (WP-143). For an owned whole-namespace reference
+(using-directive or namespace alias at namespace scope, `Walk::owned`,
+determinate), each other view key `k'` of its target namespace whose
+reading is whole for `k'` yields an **alternate** `(alt_key, alt_digest)`
+of its declaration's unit, where `alt_key` and `alt_digest` are the key
+and digest the unit would have with `Ref::unit(k')` in place of the
+written reading (for a using-directive, the content key recomputed from
+`alt_digest`; for a namespace alias, the alias's own key with the
+recomputed digest). An alternate belongs to declarations, while
+`verify.md` §4 step 1a is stated on units: **a unit `(class, file, key,
+digest)` has an alternate only if every declaration that writes that
+unit offers it** (WP-143 F6; intersection when deduplicating within a
+group). An indeterminate unit has no alternate. Under the empty table or
+a table that gives no namespace a second view key, no unit has an
+alternate.
 
 **Probe writing** (WP-144 amendment 2). To test whether an owned entity
 or namespace is in `Declared.existing` or `Declared.existing_local`, the
@@ -1233,9 +1251,17 @@ Each owned using-directive and alias whose reading for a view key is
 not whole is reported, informational only (`Output::namespace_parts`):
 the unit, the key, whether it is the written reading, and the
 namespaces of `E(k)` it misses with the file of each one's first
-opening. The display name of a using-directive whose written reading is
-`Ref::part` says which part it names (`verify.md` §2.1; the words are
-provisional).
+opening. An owned whole-namespace reference whose target is a dependency
+namespace with no owned opening here, where a rule maps its owned view
+to another key and the reference would be whole for that key, is
+reported in `Output::namespace_openings` (WP-143 F3: tells the user to
+add the empty owned opening). When `rule_use` is on, each owned
+whole-namespace reference naming a namespace that holds a dependency
+part and has an owned view mapped by rule `r` to a different key is
+counted per rule in `Output::namespace_surplus` (WP-143 item 5; the
+surplus, `verify.md` §8, §9.4). The display name of a using-directive
+whose written reading is `Ref::part` says which part it names
+(`verify.md` §2.1; the words are provisional).
 
 Every site that writes a key (a unit's
 own, a reference from another unit's stream, a parent, a
@@ -2029,28 +2055,59 @@ Digests are produced only for an observer whose shard is `ok`.
 
 ## 11. The `digests` section
 
-Section 19 of the shard (`spec/model.md` §8).
+Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests := scheme: uv              3; changes whenever any stream, key or table of this spec changes (rule below)
-           tu:     digest          H("slip.tu.v1", list<GroupSum>), groups in the order below
-           groups: list<Group>     sorted by (class, file)
+Digests     := scheme: uv                  3; changes whenever any stream, key or table of this spec changes (rule below)
+               tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
+               groups: list<Group>         sorted by (class, file)
+               alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
 
-Group   := class:  GroupClass
-           file:   bytes           the subject path of a file; empty for class `tu`
-           count:  uv              units in the group
-           indeterminate: uv       units in the group with the indeterminate flag
-           digest: digest          H("slip.group.v1", list<Unit>) over the group's units,
-                                   each unit's flags without bit 1
-           units:  opt<list<Unit>> sorted by (key, digest); present when detail was asked for
+Group       := class:  GroupClass
+               file:   bytes               the subject path of a file; empty for class `tu`
+               count:  uv                  units in the group
+               indeterminate: uv           units in the group with the indeterminate flag
+               digest: digest              H("slip.group.v1", list<Unit>) over the group's units,
+                                           each unit's flags without bit 1
+               units:  opt<list<Unit>>     sorted by (key, digest); present when detail was asked for
 
-GroupSum   := class, file, count, indeterminate, digest
-GroupClass := declared = 0 | derived = 1 | tu = 2
+AltDigests  := tu:         digest              H("slip.tu.v1", list<GroupSum>) taking each group's
+                                               AltGroupSum (indeterminate = 0) where present and its
+                                               written GroupSum otherwise (`tu_alt`)
+               groups:     list<AltGroupSum>   sorted by (class, file); one per determinate group with alternates
+               alternates: list<Alternate>     non-empty, strictly ascending by all fields
 
-Unit    := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
-                                                         unreferenced (WP-155, below); bit 2: operand
-                                                         unit (WP-156, below); other bits must be 0
+AltGroupSum := class:  GroupClass              declared or tu (never derived)
+               file:   bytes
+               count:  uv                      units in the group's alternate unit set
+               digest: digest                  H("slip.group.v1", alt_group_units(units, group_alts))
+
+Alternate   := class:          GroupClass      declared or tu (never derived)
+               file:           bytes
+               written_key:    digest
+               written_digest: digest
+               alt_key:        digest
+               alt_digest:     digest          (alt_key, alt_digest) != (written_key, written_digest)
+
+GroupSum    := class, file, count, indeterminate, digest
+GroupClass  := declared = 0 | derived = 1 | tu = 2
+
+Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
+                                                             unreferenced (WP-155, below); bit 2: operand
+                                                             unit (WP-156, below); other bits must be 0
 ```
+
+For a determinate group `(class, file)` with non-empty alternates `alts`,
+`alt_group_units(units, alts)` is the set `(Qg − {a : (a, b) ∈ alts}) ∪
+{b : (a, b) ∈ alts}` sorted and deduplicated by `(key, digest)` (with
+flags 0 on added units). A group with `indeterminate > 0` never has an
+`AltGroupSum`. `alt` is `None` whenever no unit has an alternate, so an
+image digested under the empty table or a table that gives no namespace a
+second view key has `alt = None` and identical digests (`tu`, every
+group's `digest`, every unit's `key` and `digest`). WP-143 retires
+section id 19 and assigns id 22 to `digests` (`spec/model.md` §8);
+`scheme` stays 3 because no stream, key or table row changes and no
+baseline is voided.
 
 From the first release, `scheme` changes with every change to a stream,
 a key or a table of this spec, without exception. Before that release no

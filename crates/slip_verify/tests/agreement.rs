@@ -546,19 +546,21 @@ fn s9_3_combine_exhaustive() {
     for v in verdicts {
         for s in counts {
             for o in counts {
-                // The table of §9.3 written out, not derived from combine.
-                let expect = match (v, s, o) {
-                    (RunVerdict::NotVerified, _, _) => RunVerdict::NotVerified,
-                    (_, 1.., _) | (_, _, 1..) => RunVerdict::NotVerified,
-                    (RunVerdict::Verified, 0, 0) => RunVerdict::Verified,
-                    (RunVerdict::Incomplete, 0, 0) => RunVerdict::Incomplete,
-                };
-                assert_eq!(combine(v, s, o), expect, "{v:?} {s} {o}");
-                rows += 1;
+                for own in counts {
+                    // The table of §9.3 / §9.6 written out, not derived from combine.
+                    let expect = match (v, s, o, own) {
+                        (RunVerdict::NotVerified, _, _, _) => RunVerdict::NotVerified,
+                        (_, 1.., _, _) | (_, _, 1.., _) | (_, _, _, 1..) => RunVerdict::NotVerified,
+                        (RunVerdict::Verified, 0, 0, 0) => RunVerdict::Verified,
+                        (RunVerdict::Incomplete, 0, 0, 0) => RunVerdict::Incomplete,
+                    };
+                    assert_eq!(combine(v, s, o, own), expect, "{v:?} {s} {o} {own}");
+                    rows += 1;
+                }
             }
         }
     }
-    assert_eq!(rows, 48);
+    assert_eq!(rows, 192);
 }
 
 // §9.3, §9.5: `Report::verdict` is `combine` of the states' verdict: a
@@ -1211,8 +1213,11 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         negatives: None,
         found: None,
         rebuilt_use: None,
+        surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
     }
 }
 
@@ -1322,6 +1327,62 @@ fn s7_3_unchanged_at_a_position_twice() {
     let mut r = report_with(&no_rules, Some(ids(&[])));
     r.add_unchanged_at(0, &d(0x10), b"/m/a.cc", &map_shard(0x10, &[]));
     r.add_unchanged_at(0, &d(0x11), b"/m/b.cc", &map_shard(0x11, &[]));
+}
+
+// WP-143 Item 5 (§9.4): surplus counts are folded across `verified` and
+// `mismatch` shards (not `unverifiable`), never affect the verdict, are
+// omitted when empty, and refuse out-of-range rules or runs without rules.
+#[test]
+fn wp143_surplus_folded_and_informational() {
+    use slip_model::agreement::Surplus;
+    let run = two_rules();
+    let v = run.verdict(VerdictKind::Verified);
+    let mut s0 = run.ok(0xa0, v.clone(), &[], &[used(0, 1, 0)]);
+    s0.surplus = Some(vec![Surplus { rule: 0, references: 2 }]);
+    let mut s1 = run.ok(0xa1, v.clone(), &[], &[used(0, 1, 0), used(1, 1, 0)]);
+    s1.surplus = Some(vec![Surplus { rule: 0, references: 1 }, Surplus { rule: 1, references: 3 }]);
+    let mut v_unv = run.verdict(VerdictKind::Unverifiable);
+    v_unv.reason = "post-image: x".to_owned();
+    let mut s2 = run.ok(0xa2, v_unv, &[], &[]);
+    s2.surplus = Some(vec![Surplus { rule: 0, references: 99 }]);
+
+    // Folded across verified shards; informational only (verdict stays Verified).
+    let mut r = run.report();
+    add(&mut r, &s0);
+    add(&mut r, &s1);
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.surplus(), vec![(0, 3, 2), (1, 3, 1)]);
+    let text = r.to_text();
+    assert!(text.contains("surplus rule 0 references 3 observers 2\n"), "{text}");
+    assert!(text.contains("surplus rule 1 references 3 observers 1\n"), "{text}");
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(
+        json.contains(
+            r#""surplus":[{"rule":0,"references":3,"observers":2},{"rule":1,"references":3,"observers":1}]"#
+        ),
+        "{json}"
+    );
+
+    // Unverifiable shard's surplus is checked (valid rule index) but NOT folded.
+    let mut r2 = run.report();
+    add(&mut r2, &s0);
+    add(&mut r2, &s2);
+    assert_eq!(r2.surplus(), vec![(0, 2, 1)]);
+
+    // Out-of-range rule index is refused as Failed.
+    let mut bad_idx = run.ok(0xa3, v.clone(), &[], &[used(0, 1, 0)]);
+    bad_idx.surplus = Some(vec![Surplus { rule: 2, references: 1 }]);
+    let mut r3 = run.report();
+    add(&mut r3, &bad_idx);
+    assert_eq!(count(&r3, State::Failed), 1);
+
+    // Surplus on a run with no rules is refused as Failed.
+    let no_rules = Run::new(vec![], None);
+    let mut bad_norules = no_rules.ok(0xa4, no_rules.verdict(VerdictKind::Verified), &[], &[]);
+    bad_norules.surplus = Some(vec![Surplus { rule: 0, references: 1 }]);
+    let mut r4 = no_rules.report();
+    add(&mut r4, &bad_norules);
+    assert_eq!(count(&r4, State::Failed), 1);
 }
 
 // WP-150 stage 2 (`spec/model.md` §8.9, `spec/verify.md` §9.3): section 35

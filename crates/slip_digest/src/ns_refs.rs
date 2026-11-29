@@ -38,20 +38,22 @@
 //! view, C3), but a namespace alone under its key is whole, and its one
 //! reading is the bytes `write_ref` writes (`tests/inert.rs`).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
-use slip_model::keys::KeyKind;
+use slip_model::agreement::Surplus;
+use slip_model::digests::GroupClass;
+use slip_model::keys::{Key, KeyKind, Name};
 
 use crate::Cause;
 use crate::keys::{KeyRes, Role, info};
 use crate::owned::{At, Class};
 use crate::refs::{REF_NONE, REF_UNIT};
-use crate::stream::Stream;
+use crate::stream::{Stream, UNIT_TAG};
 use crate::units::REDECL_LIMIT;
 use crate::walk::Walk;
 
@@ -91,6 +93,10 @@ pub(crate) struct NsRefState {
     /// (`Walk::write_canonical_nns`): set by an R1 site just before it
     /// writes its qualifier, taken by that write.
     pub pending: Option<Vec<DeclId>>,
+    /// When computing an alternate unit digest (`alternates`, WP-143):
+    /// `write_ns_whole` for this declaration writes `Ref::unit(key)` instead
+    /// of the written reading.
+    pub override_whole: Option<(DeclId, Digest)>,
 }
 
 /// One namespace entity.
@@ -128,6 +134,11 @@ struct NsInfo {
     /// transitively. An opening alone holds nothing (unless read-only or
     /// listed).
     holds: [bool; 2],
+    /// Some opening of this namespace lies in an owned file (WP-143 F3):
+    /// an empty owned opening holds nothing (`holds[1]` stays `false`, so it
+    /// enters no `E(k)` and writes no view unit), yet gives a dependency
+    /// namespace its mapped view key for references.
+    owned_opening: bool,
     /// Cleanly holds something in the mapped view (`[1]`), transitively.
     clean_holds_mapped: bool,
     /// Probe-abort cause when `holds[0] == false` and an aborted probe
@@ -271,6 +282,42 @@ pub struct NamespacePart {
     /// name as a person would write it and the subject path of the file
     /// of its first opening (empty: in no file); ascending.
     pub missing: Vec<(String, Vec<u8>)>,
+}
+
+impl NamespacePart {
+    /// Human-readable note naming the namespaces of `E(key)` this reference
+    /// misses and where each is first opened (`spec/verify.md` §2.1, §6.1).
+    pub fn note(&self) -> String {
+        let mut items = Vec::with_capacity(self.missing.len());
+        for (ns, file) in &self.missing {
+            if file.is_empty() {
+                items.push(format!("`{ns}`"));
+            } else {
+                items.push(format!("`{ns}` (opened in {})", String::from_utf8_lossy(file)));
+            }
+        }
+        format!("does not name {}", items.join(", "))
+    }
+}
+
+/// An owned whole-namespace reference whose target is a dependency namespace
+/// with no owned opening in this observer, while a namespace rule maps its
+/// owned view to another key (`docs/wp/WP-143.md` F3), informational.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NamespaceOpening {
+    /// The key of the unit that holds the reference.
+    pub unit: Digest,
+    /// The target namespace's name as a person would write it.
+    pub namespace: String,
+    /// The key the target namespace would have in the owned view.
+    pub owned_key: Digest,
+}
+
+impl NamespaceOpening {
+    /// Human-readable note telling the user to add the empty owned opening.
+    pub fn note(&self) -> String {
+        format!("add an owned opening `namespace {} {{}}` before the directives", self.namespace)
+    }
 }
 
 /// What a route gives one found declaration.
@@ -476,6 +523,14 @@ impl Walk<'_> {
             self.write_ref(s, target);
             return;
         }
+        if let Some((od, key)) = self.ns_refs.override_whole
+            && od == d
+        {
+            let ns = self.entity(self.ast.resolve_alias(target));
+            s.uv(REF_UNIT).digest(&key);
+            crate::units::demand(self, ns);
+            return;
+        }
         let ns = self.entity(self.ast.resolve_alias(target));
         // At namespace scope only: a directive or an alias at block scope
         // is written as before (row B1).
@@ -678,6 +733,7 @@ impl Walk<'_> {
                     member: [listed, false],
                     clean_member_mapped: false,
                     holds: [false; 2],
+                    owned_opening: false,
                     clean_holds_mapped: false,
                     holds0_cause: if listed { None } else { listed_cause },
                     holds1_cause: None,
@@ -690,11 +746,17 @@ impl Walk<'_> {
         // (an empty owned opening is what a transform leaves behind, and
         // holds nothing). Decided per inclusion (`in_owned_file`), as
         // entity ownership is.
+        // WP-143 F3: an owned opening in a file gives a dependency namespace
+        // its mapped view key for references even when empty.
         for &d in &ids {
-            if ast.decls.get(d).kind() == DeclKind::Namespace && !self.in_owned_file(d) {
+            if ast.decls.get(d).kind() == DeclKind::Namespace {
                 let e = self.entity(d);
                 if let Some(i) = info_of.get_mut(&e) {
-                    i.member[0] = true;
+                    if !self.in_owned_file(d) {
+                        i.member[0] = true;
+                    } else if self.ns_file_of(d).is_some() {
+                        i.owned_opening = true;
+                    }
                 }
             }
         }
@@ -954,7 +1016,12 @@ impl Walk<'_> {
         let table = self.ns_table();
         let Some(&ni) = table.info.get(&ns) else { return vec![(mine, own)] };
         let mut out = vec![(ni.own_view(), own)];
-        if ni.exists(!ni.own_view())
+        let has_other = if ni.own_view() {
+            ni.exists(false)
+        } else {
+            ni.exists(true) || (!ni.owned && !ni.listed && ni.owned_opening)
+        };
+        if has_other
             && let KeyRes::Key { id, cause: None, .. } = self.view_key(ns, !ni.own_view())
             && id != own
         {
@@ -1099,6 +1166,230 @@ pub(crate) fn notes(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Vec<
     out.sort();
     out.dedup();
     out
+}
+
+/// Computes the alternates offered by each written whole-namespace
+/// declaration (`spec/digest.md` §3.4, §11; WP-143), after collisions are
+/// marked so an indeterminate unit never gets an alternate.
+///
+/// Each other view key `alt_ns_key` of the target namespace whose reading is
+/// whole for `alt_ns_key` yields an alternate `(alt_key, alt_digest)` of the
+/// declaration's unit. Only owned declarations (`Walk::owned`) offer
+/// alternates: a declaration in a read-only file, or entered through a
+/// read-only includer (F6 shape 1), has one reading and no alternate.
+/// `groups::build` intersects the alternates of declarations that share a
+/// `(class, file, key, digest)` (F6).
+pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]) {
+    if !w.ns_rules() {
+        return;
+    }
+    let ast = w.ast;
+    for u in written.iter_mut() {
+        if u.cause.is_some()
+            || u.class == GroupClass::Derived
+            || u.view.is_some()
+            || u.resolved.is_some()
+            || u.default_argument.is_some()
+        {
+            continue;
+        }
+        let Some(d) = u.entity else { continue };
+        let kind = ast.decls.get(d).kind();
+        if !matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias)
+            || w.directive_scope(d).is_none()
+        {
+            continue;
+        }
+        if !w.owned(d) {
+            continue;
+        }
+        let Some(target) = ast.using_target(d) else { continue };
+        let ns = w.entity(ast.resolve_alias(target));
+        if w.ns_r2_plain(ns) {
+            continue;
+        }
+        let KeyRes::Key { id: own, cause: None, .. } = w.key(ns) else { continue };
+        let by_key = w.ns_by_key();
+        if by_key.cause.is_some() {
+            continue;
+        }
+        let table = w.ns_table();
+        let named = w.named_by(&table, d, ns);
+        let view_keys = w.ns_view_keys(ns);
+        let from = u.read.unwrap_or_else(|| crate::units::read_decl(w, d));
+        for (_, alt_ns_key) in view_keys {
+            if alt_ns_key == own {
+                continue;
+            }
+            if by_key.key_causes.contains_key(&alt_ns_key) {
+                continue;
+            }
+            if missing(&by_key, &alt_ns_key, &named).next().is_some() {
+                continue;
+            }
+            let saved_unit = w.take_unit();
+            let saved_types = w.take_types();
+            let saved_names = w.names_off();
+            let saved_bytes = w.bytes;
+            w.dropped += 1;
+            w.ns_refs.override_whole = Some((from, alt_ns_key));
+            let mut stream = Stream::new();
+            w.decl_stream(&mut stream, from, d);
+            if kind == DeclKind::NamespaceAlias {
+                crate::enclosing::write(w, &mut stream, d);
+            }
+            crate::own_spelling::write_unit_list(w, &mut stream);
+            let hashed = stream.finish(UNIT_TAG);
+            w.ns_refs.override_whole = None;
+            w.dropped -= 1;
+            w.names_end(saved_names);
+            w.restore_types(saved_types);
+            w.unit = saved_unit;
+            w.bytes = saved_bytes;
+            if hashed.cause.is_some() {
+                continue;
+            }
+            let alt_key = if kind == DeclKind::UsingDirective {
+                let Ok((parent, None)) = w.parent_in(d, None) else { continue };
+                w.map_key(
+                    d,
+                    None,
+                    Key {
+                        kind: KeyKind::UsingDirective,
+                        parent,
+                        name: Name::Content,
+                        disc: Some(hashed.digest),
+                    },
+                )
+                .id()
+            } else {
+                u.key
+            };
+            if (alt_key, hashed.digest) != (u.key, u.digest) {
+                u.alternates.push((alt_key, hashed.digest));
+            }
+        }
+        u.alternates.sort_unstable();
+        u.alternates.dedup();
+    }
+}
+
+/// F3 notes (`Output::namespace_openings`, WP-143): owned whole-namespace
+/// references whose target is a dependency namespace with no owned opening
+/// here, where a namespace rule maps its owned view to another key and the
+/// reference would be whole for that key.
+pub(crate) fn openings(
+    w: &mut Walk<'_>,
+    written: &[crate::units::Written],
+) -> Vec<NamespaceOpening> {
+    if !w.ns_rules() {
+        return Vec::new();
+    }
+    let ast = w.ast;
+    let table = w.ns_table();
+    let by_key = w.ns_by_key();
+    let mut out = Vec::new();
+    for u in written {
+        let Some(d) = u.entity else { continue };
+        if u.view.is_some() || u.resolved.is_some() || u.default_argument.is_some() {
+            continue;
+        }
+        let kind = ast.decls.get(d).kind();
+        if !matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias)
+            || w.directive_scope(d).is_none()
+            || !w.owned(d)
+        {
+            continue;
+        }
+        let Some(t) = ast.using_target(d) else { continue };
+        let ns = w.entity(ast.resolve_alias(t));
+        let Some(&ni) = table.info.get(&ns) else { continue };
+        if ni.owned || ni.listed || ni.holds[1] || ni.owned_opening {
+            continue;
+        }
+        let KeyRes::Key { id: own, cause: None, .. } = w.key(ns) else { continue };
+        let KeyRes::Key { id: owned_key, cause: None, .. } = w.view_key(ns, true) else {
+            continue;
+        };
+        if owned_key == own {
+            continue;
+        }
+        if by_key.cause.is_some() || by_key.key_causes.contains_key(&owned_key) {
+            continue;
+        }
+        let named = w.named_by(&table, d, ns);
+        if missing(&by_key, &owned_key, &named).next().is_some() {
+            continue;
+        }
+        out.push(NamespaceOpening {
+            unit: u.key,
+            namespace: crate::names::display_name(ast, ns),
+            owned_key,
+        });
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Per-rule surplus reference counts (`Output::namespace_surplus`,
+/// `spec/verify.md` §8, §9.4; WP-143 Item 5): owned whole-namespace
+/// references that name a namespace holding both an owned part mapped by
+/// rule `r` and a dependency part (the surplus, T1 and T2). Counted only
+/// when `rule_use` is on; runs after counters so `digest.bytes` is untouched.
+pub(crate) fn surplus(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Vec<Surplus> {
+    if w.rule_use.is_none() || !w.ns_rules() {
+        return Vec::new();
+    }
+    let ast = w.ast;
+    let table = w.ns_table();
+    let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
+    for u in written {
+        let Some(d) = u.entity else { continue };
+        if u.view.is_some() || u.resolved.is_some() || u.default_argument.is_some() {
+            continue;
+        }
+        let kind = ast.decls.get(d).kind();
+        if !matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias)
+            || w.directive_scope(d).is_none()
+            || !w.owned(d)
+        {
+            continue;
+        }
+        let Some(target) = ast.using_target(d) else { continue };
+        let ns = w.entity(ast.resolve_alias(target));
+        let Some(&ni) = table.info.get(&ns) else { continue };
+        let has_mapped = ni.holds[1] || (!ni.owned && !ni.listed && ni.owned_opening);
+        if !ni.holds[0] || !has_mapped {
+            continue;
+        }
+        let (KeyRes::Key { id: dep_key, .. }, KeyRes::Key { id: own_key, .. }) =
+            (w.ns_view_key(ns, false), w.ns_view_key(ns, true))
+        else {
+            continue;
+        };
+        if dep_key == own_key {
+            continue;
+        }
+        let mut cur = Some(ns);
+        let mut matched: Vec<u64> = Vec::new();
+        for _ in 0..ROUTE_LIMIT {
+            let Some(ns_cur) = cur else { break };
+            if let Ok((key, _)) = w.compute_view_key(ns_cur, true)
+                && let (_, Some(rule_idx)) = w.rules.map_traced(key)
+            {
+                let rule_idx = rule_idx as u64;
+                if !matched.contains(&rule_idx) {
+                    matched.push(rule_idx);
+                }
+            }
+            cur = table.info.get(&ns_cur).and_then(|i| i.parent);
+        }
+        for rule_idx in matched {
+            *counts.entry(rule_idx).or_default() += 1;
+        }
+    }
+    counts.into_iter().map(|(rule, references)| Surplus { rule, references }).collect()
 }
 
 impl Walk<'_> {

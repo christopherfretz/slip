@@ -704,7 +704,7 @@ impl Walk<'_> {
     ///
     /// An enclosing namespace is keyed in `view` (`None`: in `e`'s own;
     /// rule 2, [`Walk::namespace_parent`]).
-    fn parent_in(
+    pub(crate) fn parent_in(
         &mut self,
         e: DeclId,
         view: Option<bool>,

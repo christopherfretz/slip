@@ -1560,9 +1560,8 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     // A specialisation's own row no join takes is written
                     // whatever its slot (WP-156 fix round 6, ruling 1):
                     // which stream would meet it is not known.
-                    let why = triggers
-                        .covers(ranges, refs, row)
-                        .or_else(|| row.spec.map(|_| "unjoined"));
+                    let why =
+                        triggers.covers(ranges, refs, row).or_else(|| row.spec.map(|_| "unjoined"));
                     if let Some(why) = why {
                         write_row(w, count.then_some(why), row, &mut out);
                     }
@@ -2267,6 +2266,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         denotes: None,
         emitted: false,
         operands: Some(parent.kind),
+        alternates: Vec::new(),
     }
 }
 
@@ -2347,6 +2347,7 @@ mod tests {
             denotes: None,
             emitted: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
+            alternates: Vec::new(),
         }
     }
 
