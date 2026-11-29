@@ -1,0 +1,3 @@
+# WP-156 fix round 4 (ruling 1): the limit `limit-operands-pack-index` is closed for a name in the index.
+exact derived
+derived-changed P<n::S, n::S, long>::f::<operands>

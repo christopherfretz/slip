@@ -1,0 +1,15 @@
+# WP-156 fix round 1 (S4).
+# WP-156 fix round 3 (L5): a site-9 entry in the operand unit of the unit that holds the name and walks it in no stream (a friend's holder; `<order>` for a parameter of a function type, which no unit holds).
+exact derived
+removed lib::make(lib::X)
+derived-changed <order>::<operands>
+derived-changed at::<operands>
+derived-changed fpp::<operands>
+derived-changed pm::<operands>
+derived-changed qa::<operands>
+derived-changed qb::<operands>
+derived-changed template <class> void f24(type-parameter-0-0, typename Tn<type-parameter-0-0>::inner::t)::<operands>
+derived-changed tot::<operands>
+derived-changed tt::<operands>
+derived-changed vp::<operands>
+derived-added make<lib::X>(lib::X)
