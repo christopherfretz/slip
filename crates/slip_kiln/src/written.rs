@@ -50,9 +50,11 @@
 //!   the using-directive, the found-in scope ([`FoundScope`] / [`LocalScope`]),
 //!   using-shadow details ([`UsingShadow`]), ADL associated sets
 //!   ([`AssocSet`]), closing tokens, and `rewritten` / `reversed` flags;
-//! - [`associated_set`] / [`associated_set_of_types`]: computes the associated
-//!   set from canonical types under `[basic.lookup.argdep]/3`, failing closed
-//!   with [`AssocSetResult::Unknown`] on any dependent or unknown type;
+//! - `associated_set` / `associated_set_of_types` (hidden; test and
+//!   diagnostic use only): the walk's associated set from canonical types
+//!   under `[basic.lookup.argdep]/3`, failing closed with
+//!   [`AssocSetResult::Unknown`] on any dependent or unknown type, never
+//!   cross-checked against Kiln's;
 //! - [`operator_exprs`] (`Vec<OperatorExpr>`): walks the written AST for every
 //!   operator expression with a class, enumeration, or dependent-overloadable
 //!   operand (built-in selections included), pairing with Kiln's rows where
@@ -297,7 +299,7 @@ pub struct DetailedRef {
     /// enclosing class, base class, member enum's class, or template-template
     /// argument's class before being reached as a type. Consumers MUST use
     /// [`OperatorExpr::assoc`] (which cross-checks Kiln's set against Slip's
-    /// walk and fails closed on disagreement) or [`associated_set`] instead of
+    /// walk and fails closed on disagreement) instead of
     /// `DetailedRef::adl` until Slip's Kiln pin holds WP-3730.
     pub adl: Option<AssocSet>,
     /// The closing `]` or `)` location for `Role::Operator` subscript or call

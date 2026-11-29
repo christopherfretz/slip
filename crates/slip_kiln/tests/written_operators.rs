@@ -4692,7 +4692,8 @@ template<class... T> bool fe(T... t) { (... , t); return (t && ...) || (... || t
 /// (a class-template constructor and a constructor template), giving each
 /// dependent operator a `Dependent` entry at Kiln's token; the walk
 /// visits a dependent `p->~T()`'s `->`; fix round 3 MF-1 walks a call's
-/// explicit template argument (`gi<(T::v ^ 1)>`); and a main-table
+/// explicit template argument (`gi<(T::v ^ 1)>`) and the type of a
+/// functional cast or temporary object (`I2<(T::c | 1)>{}`); and a main-table
 /// DEPENDENT row the walk never reaches (a dependent `_BitInt` width, which
 /// no `written_exprs` holds) is reported as
 /// `Unknown(operator/unwalked-dependent-row)`, never dropped. Fix round 3
@@ -4719,6 +4720,9 @@ template <class T> struct K {
 template <int N> int gi(int x) { return x + N; }
 template <class T> int ex(int x) { return gi<(ID(T::v ^ 1))>(x); }
 template <class T> void bi() { _BitInt(ID(T::w & 7)) x = 0; (void)x; }
+template <int N> struct I2 {};
+template <class T> auto ct() { return I2<(ID(T::c | 1))>{}; }
+template <class T> auto ct2() { return I2<(ID(T::c << 1))>(); }
 ";
 
 fn sf5_check(src: &str, mac: bool) {
@@ -4738,6 +4742,8 @@ fn sf5_check(src: &str, mac: bool) {
             ("a / b", "/"),
             ("v % 3", "%"),
             ("T::v ^ 1", "^"),
+            ("T::c | 1", "|"),
+            ("T::c << 1", "<<"),
         ] {
             let es = entries(at(needle, op));
             assert_eq!(es.len(), 1, "{needle} mac={mac}: one Phase 1 entry: {main:#?}");
@@ -4799,7 +4805,7 @@ fn wp191_fr3_mf1_positions_walked_or_reported() {
                     assert!(known_has(es[0], lib, rec_a), "add={add} `{needle}`@{o}: {es:#?}");
                 }
             }
-            assert_eq!(n, 32, "every probe position");
+            assert_eq!(n, 37, "every probe position");
             let bw: Vec<usize> = src
                 .match_indices("L{}()")
                 .map(|(i, _)| i + 3)
@@ -4942,6 +4948,14 @@ static_assert(same<decltype(ID(ga == ga)), WT>);
 void fm() { static_assert(g<sizeof(ID(ga == ga))>() == sizeof(WT)); }
 enum Em { em1 = ID(ga == ga) };
 static_assert(em1 == W);
+// a type trait's type operand, a functional cast's and a temporary
+// object's type, and a diagnose_if condition
+static_assert(__is_same(decltype(ga == ga), WT));
+static_assert(I<(ga == ga)>{}.value == W);
+static_assert(I<(ga == ga)>().value == W);
+void fct() { static_assert(__is_same(decltype(I<(ga == ga)>{}), I<W>)); }
+void dg(lib::A a) __attribute__((diagnose_if((a == a) == 3, "never", "warning")));
+void udg() { dg(lib::A{}); }
 "#;
 
 /// WP-191 fix round 3 MF-2 (Kiln K5): an `explicit(bool)` whose operator
