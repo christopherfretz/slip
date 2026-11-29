@@ -4921,3 +4921,44 @@ fn fr7_split_bytes_consecutive() {
         fr4_refused(name, f, edits, vec![ie.clone()], 0, FR6_POST);
     }
 }
+
+/// FR7 SF-g4 (the re-check's splice shapes, named over-refusals): a split
+/// `>>` spelled across a splice, `>\⏎>` or `>??/⏎>`. A run at the splice's
+/// ends, `after` the first `>` at its end and `before` the second `>` at
+/// its start, is the source's split: accepted at the root and through a
+/// copy of the line, alike, and clang reads it. A run inside the splice,
+/// or `after` the first `>` at the second's start, is refused before the
+/// context check ("a token lies between"); the rule is not widened.
+#[test]
+fn fr7_split_through_a_splice() {
+    let path: &[u8] = b"/src/a.cc";
+    for (pre, gap, args) in [
+        ("template <class T> struct A {};\nA<A<int>\\\n> x;\n", 2u64, &["-std=c++20"][..]),
+        (
+            "template <class T> struct A {};\nA<A<int>??/\n> x;\n",
+            4,
+            &["-std=c++14", "-trigraphs"][..],
+        ),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let g = fr3_find(pre, "int>") + 3;
+        let far = g + 1 + gap;
+        let line = fr3_nest(0, &[(fr3_find(pre, "A<A"), pre.len() as u64 - 1)]);
+        let after = (g, g + 1);
+        let before = (far, far + 1);
+        for (at, side, tok) in [(g + 1, Side::After, after), (far, Side::Before, before)] {
+            let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
+            let (root, _) = fr3_image(f, vec![], inss.clone(), 0)
+                .unwrap_or_else(|e| panic!("{pre:?} {side:?}: {e:?}"));
+            let (img, _) = fr3_image(f, line.clone(), inss, 0).unwrap();
+            assert_eq!(img, root, "{pre:?} {side:?}");
+            fr5_clang_e("fr7-splice", &img, args, "A<A<int> > x;");
+        }
+        for (at, side, tok) in [(g + 1, Side::Before, before), (far, Side::After, after)] {
+            let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
+            for edits in [vec![], line.clone()] {
+                fr4_refused(&format!("{pre:?} {side:?}"), f, edits, inss.clone(), 0, FR4_TOKEN);
+            }
+        }
+    }
+}

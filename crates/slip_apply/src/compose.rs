@@ -850,9 +850,11 @@ fn split_kept(at: SplitAt<'_>) -> bool {
     // Every insertion of the run is bound at that cut of that file. Where
     // runs land makes this hold already: a run between bytes `x - 1` and
     // `x` of one file holds only insertions carried at offset `x` of that
-    // file (a copy is never empty), an insertion's `at` lies in its bound
-    // token's gap, and a split has no gap, so each is bound at `x`. It is
-    // kept as the statement of the rule (mutant K2b is equivalent).
+    // file (a copy is never empty), and an insertion carried at a split is
+    // at its bound token's edge there: a split has no gap but a splice,
+    // and an `at` in the splice or past it is refused before
+    // (`check_gaps`; `fr7_split_through_a_splice`). It is kept as the
+    // statement of the rule (mutant K2b is equivalent).
     if cuts.is_empty() || cuts.iter().any(|&c| c != (f as u64, cut)) {
         return false;
     }
