@@ -594,6 +594,10 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
     Ok(out)
 }
 
+/// A run of a [`Level`]: its offset in the text, its range of `afters` and
+/// its range of `cuts`.
+type LevelRun = (usize, (usize, usize), (usize, usize));
+
 /// The text of one level of a post-image without its runs of insertions,
 /// for [`check_contexts`]: the whole post-image, or one insertion's text.
 #[derive(Debug, Default)]
@@ -604,9 +608,8 @@ struct Level {
     cur: usize,
     /// The length of the text so far.
     len: usize,
-    /// Each run of the level: its offset in the text, its range of
-    /// `afters` and its range of `cuts`.
-    runs: Vec<(usize, (usize, usize), (usize, usize))>,
+    /// Each run of the level.
+    runs: Vec<LevelRun>,
     /// The bound tokens of the runs' `after` insertions, in the text
     /// (`None`: not known).
     afters: Vec<Option<(usize, usize)>>,
@@ -800,6 +803,7 @@ fn check_level(
 /// insertions' cuts (`Level::cuts`), the trigraph reading, the punctuator
 /// and the token before it in the text, the run's offset, and where text
 /// was written from (`check_level`'s `src_run`).
+#[derive(Clone, Copy)]
 struct SplitAt<'a> {
     splits: &'a [Vec<Split>],
     cuts: &'a [(u64, u64)],
@@ -956,8 +960,7 @@ impl<'a, 'b> Work<'a, 'b> {
         for g in lay.files_needed(f, &needed) {
             let content = read_checked(lay.set, g, files)?;
             if !self.checked_files[g] {
-                self.splits[g] =
-                    check_file_insertions(lay, g, &content, &self.carrying_copies[g])?;
+                self.splits[g] = check_file_insertions(lay, g, &content, &self.carrying_copies[g])?;
                 self.checked_files[g] = true;
             }
             bytes.insert(g, content);

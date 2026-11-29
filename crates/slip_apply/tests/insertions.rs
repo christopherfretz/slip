@@ -4713,12 +4713,14 @@ fn fr7_split_must_be_the_sources() {
     let pre = "struct S { int* operator->(); bool operator>>(int); };\n\
                template <auto F> struct X {};\nX<&S::operator->> x;\n"
         .to_string();
-    let m = fr3_find(&pre, "->>");
-    cases.push(("arrow-cut", pre.clone(), m + 2, Side::Before, vec![rep(m, m + 1, vec![])]));
+    let arrow = fr3_find(&pre, "->>");
+    let del = vec![rep(arrow, arrow + 1, vec![])];
+    cases.push(("arrow-cut", pre.clone(), arrow + 2, Side::Before, del));
     let pre = "int a[1] = {4};\nbool b = a<:0:>>1;\n".to_string();
-    let m = fr3_find(&pre, ":>>");
-    let s = fr3_find(&pre, "<:");
-    cases.push(("digraph-cut", pre.clone(), m + 2, Side::Before, vec![rep(s, m + 1, lit("[0]"))]));
+    let close = fr3_find(&pre, ":>>");
+    let open = fr3_find(&pre, "<:");
+    let bracket = vec![rep(open, close + 1, lit("[0]"))];
+    cases.push(("digraph-cut", pre.clone(), close + 2, Side::Before, bracket));
     let pre = "template <class T> struct A {};\nA<A<int>> x;\nint v = 8;\nvoid f() { v Q 1; }\n"
         .to_string();
     let g = fr3_find(&pre, ">>");
@@ -4768,7 +4770,8 @@ fn fr7_split_keeps_the_token_before() {
     let q = fr3_find(pre, "Q");
     for (side, tok) in fr7_sides(g) {
         let ie = ins(g + 1, side, 0, tok, lit("/*INS*/"));
-        for pieces in [vec![fr5_cp(0, g, g + 2)], vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)]]
+        for pieces in
+            [vec![fr5_cp(0, g, g + 2)], vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)]]
         {
             let edits = vec![rep(q, q + 1, pieces)];
             let (img, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
@@ -4776,19 +4779,22 @@ fn fr7_split_keeps_the_token_before() {
             fr4_refused(&format!("copy-gg-{side:?}"), f, edits, vec![ie.clone()], 0, FR6_POST);
         }
         // Inside an insertion's own text.
-        let z = fr3_find(pre, "int v");
+        let iv = fr3_find(pre, "int v");
         let own = ins(
-            z,
+            iv,
             Side::Before,
             0,
-            (z, z + 3),
+            (iv, iv + 3),
             vec![fr5_lit("int w = 8 "), fr5_cp(0, g, g + 2), fr5_lit(" 1;")],
         );
         fr4_refused(&format!("in-text-{side:?}"), f, vec![], vec![ie.clone(), own], 0, FR6_POST);
     }
     // `>>=` and `>=`, split in the source, copied into an expression.
     for (pre, punct) in [
-        ("template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\nint v = 8;\nvoid f() { v Q 1; }\n", ">>="),
+        (
+            "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\nint v = 8;\nvoid f() { v Q 1; }\n",
+            ">>=",
+        ),
         ("template <class T> int t = 0;\nvoid f() { t<int>=1; }\nbool c = 2 Q 1;\n", ">="),
     ] {
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
@@ -4804,7 +4810,7 @@ fn fr7_split_keeps_the_token_before() {
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
     let g = fr3_find(pre, ">> x");
     let int = fr3_find(pre, "int>>");
-    let h = fr3_find(pre, ">> y");
+    let paren = fr3_find(pre, ">> y");
     let line = |at: u64| {
         let lo = pre[..at as usize].rfind('\n').unwrap() as u64 + 1;
         let hi = at + pre[at as usize..].find('\n').unwrap() as u64;
@@ -4814,7 +4820,7 @@ fn fr7_split_keeps_the_token_before() {
         ("int-deleted", g, rep(int, int + 3, vec![])),
         ("int-replaced", g, rep(int, int + 3, lit("long"))),
         ("int-cut", g, rep(int + 1, int + 3, lit("nt"))),
-        ("paren-deleted", h, rep(h - 1, h, vec![])),
+        ("paren-deleted", paren, rep(paren - 1, paren, vec![])),
     ];
     for (name, at, edit) in shapes {
         for (side, tok) in fr7_sides(at) {
