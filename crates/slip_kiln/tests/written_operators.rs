@@ -148,13 +148,16 @@ fn walked_with_text(u: &Unit<'_>, src: &str, tok: &str) -> Vec<OperatorExpr> {
 /// Test-local linear O(N) agreement checker using only the public API
 /// (`operator_exprs`, `all_written_refs`, and Kiln `SpecRef` rows; WP-191 SF4).
 fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
-    use slip_kiln::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN, RefRole, SPEC_BUILTIN};
     let walked = operator_exprs(unit);
+    let mut mismatches = Vec::new();
+    check_main_walk_agrees(unit, &walked, &mut mismatches);
+    check_spec_walk_agrees(unit, &walked, &mut mismatches);
+    mismatches
+}
+
+fn check_main_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: &mut Vec<String>) {
     let refs = all_written_refs(unit);
     let ast = unit.ast();
-    let table = &ast.written_refs;
-    let mut mismatches = Vec::new();
-
     let mut kiln_by_lo: HashMap<Loc, Vec<&DetailedRef>> = HashMap::new();
     let mut kiln_ops: Vec<&DetailedRef> = Vec::new();
     for r in &refs {
@@ -164,124 +167,54 @@ fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
         }
     }
 
-    let mut spec_ops_by_key: HashMap<(DeclId, Loc), Vec<_>> = HashMap::new();
-    let mut spec_builtins_by_key: HashMap<(DeclId, Loc), Vec<_>> = HashMap::new();
-    for (_, r) in table.specs() {
-        let entry = table.get(r.entry);
-        if entry.role != RefRole::Operator {
-            continue;
-        }
-        if r.flags & SPEC_BUILTIN != 0 {
-            spec_builtins_by_key
-                .entry((r.spec, entry.range.lo))
-                .or_default()
-                .push((entry.range, r));
-        } else if r.entity.is_some() {
-            spec_ops_by_key.entry((r.spec, entry.range.lo)).or_default().push((entry.range, r));
-        }
-    }
-
     let mut walked_by_lo: HashMap<Loc, Vec<&OperatorExpr>> = HashMap::new();
-    let mut walked_spec_by_key: HashMap<(DeclId, Loc), Vec<&OperatorExpr>> = HashMap::new();
-    for op in &walked {
-        match op.spec {
-            None => match op.callee {
-                OperatorCallee::Function {
-                    decl,
-                    how,
-                    using_directive,
-                    found_in,
-                    using_shadow,
-                    rewritten,
-                    reversed,
-                } => {
-                    walked_by_lo.entry(op.op_range.lo).or_default().push(op);
-                    let hit = kiln_by_lo.get(&op.op_range.lo).is_some_and(|rows| {
-                        rows.iter().any(|r| {
-                            r.name == op.op_range
-                                && r.referent == decl
-                                && r.how == how
-                                && r.using_directive == using_directive
-                                && r.found_in == found_in
-                                && r.using_shadow == using_shadow
-                                && r.rewritten == rewritten
-                                && r.reversed == reversed
-                        })
-                    });
-                    if !hit {
-                        mismatches.push(format!(
-                            "walked operator {:?} at {:?} naming {:?} has no matching Kiln row",
-                            op.kind, op.op_range, decl
-                        ));
-                    }
-                }
-                OperatorCallee::Builtin => {
-                    if let Some(rows) = kiln_by_lo.get(&op.op_range.lo)
-                        && let Some(r) = rows.first()
-                    {
-                        mismatches.push(format!(
-                            "walked built-in {:?} at {:?} conflicts with Kiln row naming {:?}",
-                            op.kind, op.op_range, r.referent
-                        ));
-                    }
-                }
-                OperatorCallee::Dependent => {}
-                OperatorCallee::Unknown(cause) => {
+    for op in walked.iter().filter(|o| o.spec.is_none()) {
+        match op.callee {
+            OperatorCallee::Function {
+                decl,
+                how,
+                using_directive,
+                found_in,
+                using_shadow,
+                rewritten,
+                reversed,
+            } => {
+                walked_by_lo.entry(op.op_range.lo).or_default().push(op);
+                let hit = kiln_by_lo.get(&op.op_range.lo).is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r.name == op.op_range
+                            && r.referent == decl
+                            && r.how == how
+                            && r.using_directive == using_directive
+                            && r.found_in == found_in
+                            && r.using_shadow == using_shadow
+                            && r.rewritten == rewritten
+                            && r.reversed == reversed
+                    })
+                });
+                if !hit {
                     mismatches.push(format!(
-                        "walked operator {:?} at {:?} failed closed with Unknown({cause:?})",
-                        op.kind, op.op_range
+                        "walked operator {:?} at {:?} naming {:?} has no matching Kiln row",
+                        op.kind, op.op_range, decl
                     ));
                 }
-            },
-            Some(spec) => {
-                walked_spec_by_key.entry((spec, op.op_range.lo)).or_default().push(op);
-                match op.callee {
-                    OperatorCallee::Function {
-                        decl,
-                        how,
-                        using_directive,
-                        rewritten,
-                        reversed,
-                        ..
-                    } => {
-                        let hit =
-                            spec_ops_by_key.get(&(spec, op.op_range.lo)).is_some_and(|rows| {
-                                rows.iter().any(|(range, r)| {
-                                    *range == op.op_range
-                                        && r.entity == Some(decl)
-                                        && r.how == how
-                                        && r.udir == using_directive
-                                        && (r.flags & REF_REWRITTEN != 0) == rewritten
-                                        && (r.flags & REF_REVERSED != 0) == reversed
-                                })
-                            });
-                        if !hit {
-                            mismatches.push(format!(
-                                "walked spec operator {:?} at {:?} (spec={spec:?}) naming {decl:?} has no matching Kiln SpecRef row",
-                                op.kind, op.op_range
-                            ));
-                        }
-                    }
-                    OperatorCallee::Builtin => {
-                        let hit =
-                            spec_builtins_by_key.get(&(spec, op.op_range.lo)).is_some_and(|rows| {
-                                rows.iter().any(|(range, _)| *range == op.op_range)
-                            });
-                        if !hit {
-                            mismatches.push(format!(
-                                "walked spec built-in {:?} at {:?} (spec={spec:?}) has no matching Kiln SPEC_BUILTIN row",
-                                op.kind, op.op_range
-                            ));
-                        }
-                    }
-                    OperatorCallee::Dependent => {}
-                    OperatorCallee::Unknown(cause) => {
-                        mismatches.push(format!(
-                            "walked spec operator {:?} at {:?} (spec={spec:?}) failed closed with Unknown({cause:?})",
-                            op.kind, op.op_range
-                        ));
-                    }
+            }
+            OperatorCallee::Builtin => {
+                if let Some(rows) = kiln_by_lo.get(&op.op_range.lo)
+                    && let Some(r) = rows.first()
+                {
+                    mismatches.push(format!(
+                        "walked built-in {:?} at {:?} conflicts with Kiln row naming {:?}",
+                        op.kind, op.op_range, r.referent
+                    ));
                 }
+            }
+            OperatorCallee::Dependent => {}
+            OperatorCallee::Unknown(cause) => {
+                mismatches.push(format!(
+                    "walked operator {:?} at {:?} failed closed with Unknown({cause:?})",
+                    op.kind, op.op_range
+                ));
             }
         }
     }
@@ -313,8 +246,99 @@ fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
             ));
         }
     }
+}
 
-    for ((spec, lo), rows) in &spec_ops_by_key {
+fn check_spec_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: &mut Vec<String>) {
+    use slip_kiln::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN, RefRole, SPEC_BUILTIN};
+    let ast = unit.ast();
+    let table = &ast.written_refs;
+    let mut spec_ops_by_key: HashMap<(DeclId, Loc), Vec<_>> = HashMap::new();
+    let mut spec_builtins_by_key: HashMap<(DeclId, Loc), Vec<_>> = HashMap::new();
+    for (_, r) in table.specs() {
+        let entry = table.get(r.entry);
+        if entry.role != RefRole::Operator {
+            continue;
+        }
+        if r.flags & SPEC_BUILTIN != 0 {
+            spec_builtins_by_key
+                .entry((r.spec, entry.range.lo))
+                .or_default()
+                .push((entry.range, r));
+        } else if r.entity.is_some() {
+            spec_ops_by_key.entry((r.spec, entry.range.lo)).or_default().push((entry.range, r));
+        }
+    }
+
+    let mut walked_spec_by_key: HashMap<(DeclId, Loc), Vec<&OperatorExpr>> = HashMap::new();
+    for op in walked {
+        let Some(spec) = op.spec else { continue };
+        walked_spec_by_key.entry((spec, op.op_range.lo)).or_default().push(op);
+        match op.callee {
+            OperatorCallee::Function {
+                decl, how, using_directive, rewritten, reversed, ..
+            } => {
+                let hit = spec_ops_by_key.get(&(spec, op.op_range.lo)).is_some_and(|rows| {
+                    rows.iter().any(|(range, r)| {
+                        *range == op.op_range
+                            && r.entity == Some(decl)
+                            && r.how == how
+                            && r.udir == using_directive
+                            && (r.flags & REF_REWRITTEN != 0) == rewritten
+                            && (r.flags & REF_REVERSED != 0) == reversed
+                    })
+                });
+                if !hit {
+                    mismatches.push(format!(
+                        "walked spec operator {:?} at {:?} (spec={spec:?}) naming {decl:?} has no matching Kiln SpecRef row",
+                        op.kind, op.op_range
+                    ));
+                }
+            }
+            OperatorCallee::Builtin => {
+                let hit = spec_builtins_by_key
+                    .get(&(spec, op.op_range.lo))
+                    .is_some_and(|rows| rows.iter().any(|(range, _)| *range == op.op_range));
+                if !hit {
+                    mismatches.push(format!(
+                        "walked spec built-in {:?} at {:?} (spec={spec:?}) has no matching Kiln SPEC_BUILTIN row",
+                        op.kind, op.op_range
+                    ));
+                }
+            }
+            OperatorCallee::Dependent => {}
+            OperatorCallee::Unknown(cause) => {
+                mismatches.push(format!(
+                    "walked spec operator {:?} at {:?} (spec={spec:?}) failed closed with Unknown({cause:?})",
+                    op.kind, op.op_range
+                ));
+            }
+        }
+    }
+
+    check_spec_walk_agrees_reverse(
+        ast,
+        &spec_ops_by_key,
+        &spec_builtins_by_key,
+        &walked_spec_by_key,
+        mismatches,
+    );
+}
+
+fn check_spec_walk_agrees_reverse(
+    ast: &slip_kiln::kiln::ast::Ast,
+    spec_ops_by_key: &HashMap<
+        (DeclId, Loc),
+        Vec<(Span, &slip_kiln::kiln::ast::written_refs::SpecRef)>,
+    >,
+    spec_builtins_by_key: &HashMap<
+        (DeclId, Loc),
+        Vec<(Span, &slip_kiln::kiln::ast::written_refs::SpecRef)>,
+    >,
+    walked_spec_by_key: &HashMap<(DeclId, Loc), Vec<&OperatorExpr>>,
+    mismatches: &mut Vec<String>,
+) {
+    use slip_kiln::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN};
+    for ((spec, lo), rows) in spec_ops_by_key {
         for (range, r) in rows {
             let entity = r.entity.unwrap();
             let is_alloc = matches!(
@@ -343,7 +367,7 @@ fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
             }
         }
     }
-    for ((spec, lo), rows) in &spec_builtins_by_key {
+    for ((spec, lo), rows) in spec_builtins_by_key {
         for (range, r) in rows {
             if r.adl.is_none() {
                 continue;
@@ -358,8 +382,6 @@ fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
             }
         }
     }
-
-    mismatches
 }
 
 /// Normalises an [`AssocSet`] into sorted `(namespaces, classes, enums)` for
