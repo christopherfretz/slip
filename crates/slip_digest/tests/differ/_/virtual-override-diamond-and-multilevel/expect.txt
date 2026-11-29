@@ -1,0 +1,4 @@
+# WP-207 adversarial variant: multi-level chain, diamond virtual inheritance, and multiple inheritance.
+derived-changed Chain<n::S>::<definition>
+derived-changed Diamond<n::S>::<definition>
+derived-changed Multi<n::S>::<definition>
