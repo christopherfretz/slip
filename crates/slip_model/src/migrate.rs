@@ -684,6 +684,13 @@ pub struct OwnershipEntry {
     /// (WP-175 fix round 7, SF-G2). Encoded as bit 1 of the flags byte, set when
     /// `false`, so a blob written before the bit reads every entry as a unit.
     pub is_unit: bool,
+    /// The fold key of the namespace-scope unit whose text writes the entity, for an
+    /// entry that is no unit of its own (`is_unit == false`) when the extractor knows it
+    /// (an anonymous union's member: the union's; a member specialisation: its class's).
+    /// Policy resolution maps an entry naming such an entity to this unit (WP-175 fix
+    /// round 9, SF-I2). Encoded after the flags byte, which sets bit 2 when present; a
+    /// blob written before the field has none. `None` when `is_unit`.
+    pub unit: Option<Digest>,
     /// Qualified display name (for policy resolution and diagnostics).
     pub name: String,
     /// Enclosing namespace path (or own path for a namespace), for `stay-namespace`.
@@ -710,6 +717,9 @@ fn validate_ownership_list(
         if e.name.is_empty() {
             return Err("OwnershipEntry has an empty name");
         }
+        if e.is_unit && e.unit.is_some() {
+            return Err("OwnershipEntry names a unit for an entity that is one");
+        }
         if e.namespace_path.iter().any(|c| c.is_empty() || c.contains(&0)) {
             return Err("OwnershipEntry has an invalid namespace_path component");
         }
@@ -725,8 +735,14 @@ fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
     for ent in list {
         e.digest(&ent.key);
         ent.kind.encode(e);
-        let flags = u8::from(ent.dependency) | (u8::from(!ent.is_unit) << 1);
-        e.u8(flags).str(&ent.name).count(ent.namespace_path.len());
+        let flags = u8::from(ent.dependency)
+            | (u8::from(!ent.is_unit) << 1)
+            | (u8::from(ent.unit.is_some()) << 2);
+        e.u8(flags);
+        if let Some(unit) = &ent.unit {
+            e.digest(unit);
+        }
+        e.str(&ent.name).count(ent.namespace_path.len());
         for comp in &ent.namespace_path {
             e.bytes(comp);
         }
@@ -745,11 +761,15 @@ fn decode_ownership_list(
         let kind = KeyKind::decode(d)?;
         let dep_at = d.offset();
         let flags = d.u8()?;
-        if flags > 3 {
-            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 1 set"));
+        if flags > 7 {
+            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 2 set"));
         }
         let dependency = flags & 1 != 0;
         let is_unit = flags & 2 == 0;
+        if is_unit && flags & 4 != 0 {
+            return Err(malformed(dep_at, "OwnershipEntry names a unit for an entity that is one"));
+        }
+        let unit = if flags & 4 != 0 { Some(d.digest()?) } else { None };
         let name_at = d.offset();
         let name = d.str()?.to_owned();
         if name.is_empty() {
@@ -771,7 +791,7 @@ fn decode_ownership_list(
         if i > 0 && list[i - 1].key >= key {
             return Err(malformed(entry_at, not_sorted_msg));
         }
-        list.push(OwnershipEntry { key, kind, dependency, is_unit, name, namespace_path });
+        list.push(OwnershipEntry { key, kind, dependency, is_unit, unit, name, namespace_path });
     }
     Ok(list)
 }
@@ -1069,6 +1089,13 @@ pub struct NamespaceOpening {
     pub namespace_path: Vec<Vec<u8>>,
     /// Whether this opening has the `inline` keyword.
     pub is_inline: bool,
+    /// Whether some of the opening's tokens (its name, its braces) are written by a macro,
+    /// and every such token is spelled in an owned file: an owned
+    /// `#define BEGIN_NS namespace legacy {` (`09` §9.3 row 1), whose block is renamed
+    /// through the macro body's vote, so macro-written braces refuse nothing on their own
+    /// (WP-175 fix round 9, N3). Encoded as bit 1 of the `is_inline` byte, so a blob
+    /// written before the bit reads `false`, the refusing reading.
+    pub owned_macro: bool,
     /// File byte offset of the start of the opening (`namespace` / `inline`).
     pub open_offset: u64,
     /// File byte offset immediately after `{`.
@@ -1168,7 +1195,7 @@ impl MembersFact {
             for comp in &op.namespace_path {
                 e.bytes(comp);
             }
-            e.u8(u8::from(op.is_inline))
+            e.u8(u8::from(op.is_inline) | (u8::from(op.owned_macro) << 1))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
@@ -1219,11 +1246,12 @@ impl MembersFact {
                 namespace_path.push(comp);
             }
             let inl_at = d.offset();
-            let is_inline = match d.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(malformed(inl_at, "boolean byte is not 0 or 1")),
-            };
+            let opening_flags = d.u8()?;
+            if opening_flags > 3 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 1 set"));
+            }
+            let is_inline = opening_flags & 1 != 0;
+            let owned_macro = opening_flags & 2 != 0;
             let open_offset = d.uv()?;
             let body_lo = d.uv()?;
             let body_hi = d.uv()?;
@@ -1289,6 +1317,7 @@ impl MembersFact {
             let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
+                owned_macro,
                 open_offset,
                 body_lo,
                 body_hi,

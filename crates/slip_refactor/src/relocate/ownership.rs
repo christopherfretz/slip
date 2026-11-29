@@ -27,7 +27,7 @@ use slip_model::transform::is_file_path;
 
 use super::{
     FileCache, NsCache, deduction_guide_template, is_internal_linkage, is_synthetic_or_invalid,
-    namespace_scope_unit,
+    namespace_scope_unit, unit_key,
 };
 
 type LocKey = (Vec<u8>, u64, u64);
@@ -39,6 +39,8 @@ struct EntityMeta {
     namespace_path: Vec<Vec<u8>>,
     /// SF-G2 (FR7): the entity is its own namespace-scope unit.
     is_unit: bool,
+    /// SF-I2 (FR9): the fold key of its unit when it is no unit of its own.
+    unit: Option<Digest>,
 }
 
 #[derive(Default)]
@@ -133,14 +135,23 @@ pub(super) fn collect(
             continue;
         };
         if needed_keys.contains(&id) {
-            meta.entry(id).or_insert_with(|| {
+            if !meta.contains_key(&id) {
                 let ns = ns_cache
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                let is_unit = namespace_scope_unit(ast, keys, d) == e;
-                EntityMeta { pre_key: id, kind: key_kind, namespace_path: ns, is_unit }
-            });
+                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+                meta.insert(
+                    id,
+                    EntityMeta {
+                        pre_key: id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        is_unit,
+                        unit: unit_of,
+                    },
+                );
+            }
         } else if !is_internal_unit && meta.len() < needed_keys.len() {
             under_from_decls.push((d, e, id, key_kind));
         }
@@ -163,11 +174,13 @@ pub(super) fn collect(
                 if name.is_empty() {
                     name = format!("{id}");
                 }
+                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
                 let entry = OwnershipEntry {
                     key: id,
                     kind: key_kind,
                     dependency,
-                    is_unit: namespace_scope_unit(ast, keys, d) == e,
+                    is_unit,
+                    unit: unit_of,
                     name,
                     namespace_path: ns,
                 };
@@ -249,10 +262,16 @@ pub(super) fn collect(
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                let is_unit = namespace_scope_unit(ast, keys, d) == e;
+                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
                 meta.insert(
                     list_key,
-                    EntityMeta { pre_key: pre_id, kind: key_kind, namespace_path: ns, is_unit },
+                    EntityMeta {
+                        pre_key: pre_id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        is_unit,
+                        unit: unit_of,
+                    },
                 );
             }
         }
@@ -272,9 +291,9 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path, is_unit) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone(), true),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit),
+        let (pre_key, kind, namespace_path, is_unit, unit_of) = meta.get(&list_key).map_or_else(
+            || (list_key, KeyKind::Class, rule.from.clone(), true, None),
+            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
         );
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
@@ -282,6 +301,7 @@ pub(super) fn collect(
             kind,
             dependency: false,
             is_unit,
+            unit: unit_of,
             name,
             namespace_path,
         });
@@ -299,9 +319,9 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path, is_unit) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone(), true),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit),
+        let (pre_key, kind, namespace_path, is_unit, unit_of) = meta.get(&list_key).map_or_else(
+            || (list_key, KeyKind::Class, rule.from.clone(), true, None),
+            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
         );
         let name = if f.name.is_empty() { format!("{pre_key}") } else { f.name.clone() };
         by_file
@@ -320,6 +340,7 @@ pub(super) fn collect(
                 kind,
                 dependency: true,
                 is_unit,
+                unit: unit_of,
                 name,
                 namespace_path,
             });
@@ -334,6 +355,7 @@ pub(super) fn collect(
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
                 cur.is_unit |= ent.is_unit;
+                cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
                 }
@@ -352,6 +374,7 @@ pub(super) fn collect(
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
                 cur.is_unit |= ent.is_unit;
+                cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
                 }
@@ -372,6 +395,25 @@ pub(super) fn collect(
         }
     }
     result
+}
+
+/// SF-I2 (FR9): whether `e` (seen at declaration `d`) is its own namespace-scope unit,
+/// and, when it is not, the fold key of the unit whose text writes it (`None` when that
+/// unit has no key or no file: the policy then cannot name the entity through it, and
+/// says so).
+fn unit_of(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+    e: DeclId,
+) -> (bool, Option<Digest>) {
+    let u = namespace_scope_unit(ast, keys, d);
+    if u == e {
+        return (true, None);
+    }
+    (false, unit_key(ast, sm, keys, file_cache, u))
 }
 
 /// A synthetic or invalid declaration has no row of its own, except (SF-H1, FR8) an

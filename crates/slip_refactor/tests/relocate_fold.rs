@@ -1354,6 +1354,84 @@ fn fold_w2_n3_macro_openings_and_braces() {
     assert_eq!(fp_ro.blocks[0].refusals[0].pins, vec![k_m]);
 }
 
+/// N3 (WP-175 FR9, from WP-193's review p05; `09` §9.3 row 1): a root block whose braces
+/// an owned macro writes (`#define BEGIN_NS namespace legacy {` in an owned header) and
+/// whose members all move is renamed through the macro body's vote: the fold records no
+/// `macro_body` refusal for it, in two blocks of one translation unit, nor for a block of
+/// stayers beside it. A Mixed block written by the same macro is still refused (the wrap
+/// would spell the chain the expansion opened, which the fold does not build), and a
+/// read-only macro's block still is (`fold_w2_n3_macro_refusals`, part 4).
+#[test]
+fn fold_n3_owned_macro_braces_refuse_nothing() {
+    let ns = "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n";
+    let fx = Fixture::build(
+        "fold_n3_owned_macro_p05",
+        &[
+            ("ns.h", ns),
+            (
+                "a.cpp",
+                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\n\
+                 BEGIN_NS\ninline int m2() { return 2; }\nEND_NS\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let fp = out.file_parts.get(&fx.path("a.cpp")).unwrap();
+    assert_eq!(fp.blocks.len(), 2, "{fp:?}");
+    for b in &fp.blocks {
+        assert_eq!(b.body_lo, b.open_offset, "macro-written braces: {fp:?}");
+        assert_eq!(b.disposition, BlockDisposition::AllMovers, "{fp:?}");
+        assert!(b.refusals.is_empty(), "p05: no macro_body refusal: {fp:?}");
+        assert!(b.runs.is_empty(), "{fp:?}");
+    }
+
+    // p05b: one block of stayers, one of movers, the same owned macro.
+    let fx_b = Fixture::build(
+        "fold_n3_owned_macro_p05b",
+        &[
+            ("ns.h", ns),
+            (
+                "a.cpp",
+                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\n\
+                 BEGIN_NS\ninline int s() { return 2; }\nEND_NS\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
+    let out_b = fx_b.fold_with(&mut opts).unwrap();
+    let fp_b = out_b.file_parts.get(&fx_b.path("a.cpp")).unwrap();
+    let disp: Vec<_> = fp_b.blocks.iter().map(|b| b.disposition).collect();
+    assert_eq!(disp, vec![BlockDisposition::AllMovers, BlockDisposition::AllStayers], "{fp_b:?}");
+    assert!(fp_b.blocks.iter().all(|b| b.refusals.is_empty()), "p05b: {fp_b:?}");
+
+    // One block of both: still `macro_body` at the root, pinning its movers.
+    let fx_m = Fixture::build(
+        "fold_n3_owned_macro_mixed",
+        &[
+            ("ns.h", ns),
+            (
+                "a.cpp",
+                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\n\
+                 inline int s() { return 2; }\nEND_NS\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
+    let out_m = fx_m.fold_with(&mut opts).unwrap();
+    let fp_m = out_m.file_parts.get(&fx_m.path("a.cpp")).unwrap();
+    let r: Vec<_> = fp_m.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
+    assert_eq!(
+        r,
+        vec![(BlockRefusalKind::MacroBody, vec![fx_m.key_named("legacy::m1()")])],
+        "{fp_m:?}"
+    );
+}
+
 /// W3: nested unnamed namespaces participate in block dispositions, and an internal-linkage
 /// entity declared in a read-only file is S1 (not in `kept`).
 #[test]

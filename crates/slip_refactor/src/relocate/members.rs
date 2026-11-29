@@ -62,6 +62,8 @@ struct OpeningCandidate {
     file_path: Vec<u8>,
     ns_path: Vec<Vec<u8>>,
     is_inline: bool,
+    /// N3 (FR9): `NamespaceOpening::owned_macro`.
+    owned_macro: bool,
     in_included_root: bool,
     open_offset: u64,
     body_lo: u64,
@@ -226,6 +228,22 @@ pub(super) fn collect(
         }
 
         let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+        // N3 (FR9, `09` §9.3 row 1): the opening's macro-written tokens (its name, its
+        // braces) are all spelled in owned files, as an owned `#define BEGIN_NS namespace
+        // legacy {` writes them.
+        let mut macro_tokens = 0u32;
+        let mut owned_macro = true;
+        for l in [ast.decls.get(d).loc(), ext.full.lo, ext.body.lo, ext.body.hi] {
+            if !l.is_macro() {
+                continue;
+            }
+            macro_tokens += 1;
+            let sp = sm.spelling_loc(l);
+            let owned = sp.is_valid()
+                && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
+            owned_macro &= owned;
+        }
+        let owned_macro = owned_macro && macro_tokens > 0;
         let open_loc =
             if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
         let incl = sm.entry_bounds(open_loc).map_or(open_loc, |(lo, _)| lo);
@@ -241,6 +259,7 @@ pub(super) fn collect(
             file_path,
             ns_path,
             is_inline,
+            owned_macro,
             in_included_root,
             open_offset,
             body_lo,
@@ -705,6 +724,7 @@ pub(super) fn collect(
             by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
                 namespace_path: cand.ns_path,
                 is_inline: cand.is_inline,
+                owned_macro: cand.owned_macro,
                 open_offset: cand.open_offset,
                 body_lo,
                 body_hi,
@@ -797,6 +817,7 @@ pub(super) fn collect(
                 v.insert(NamespaceOpening {
                     namespace_path: cand.ns_path,
                     is_inline: cand.is_inline,
+                    owned_macro: cand.owned_macro,
                     open_offset: cand.open_offset,
                     body_lo,
                     body_hi,
@@ -816,6 +837,7 @@ pub(super) fn collect(
                 op.members = members.into_iter().collect();
                 op.barriers = barriers.into_iter().collect();
                 op.has_skipped_group |= has_skipped_group;
+                op.owned_macro &= cand.owned_macro;
             }
         }
     }
@@ -1495,4 +1517,49 @@ fn file_span_offsets_allow_empty(sm: &SourceManager, span: Span) -> Option<(File
     let (f1, lo) = loc_offset(sm, span.lo)?;
     let (f2, hi) = loc_offset(sm, span.hi)?;
     (f1 == f2 && lo <= hi).then_some((f1, lo, hi))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use slip_model::Digest;
+    use slip_model::migrate::MemberUnit;
+
+    use super::check_member_spans;
+
+    fn set(spans: &[(u64, u64, u8)]) -> BTreeSet<MemberUnit> {
+        spans
+            .iter()
+            .map(|&(lo, hi, k)| MemberUnit { lo, hi, key: Digest([k; 32]) })
+            .collect()
+    }
+
+    /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one
+    /// declaration of several units, a tie recorded at its writer's span) and disjoint
+    /// or abutting spans pass; a span inside another, or two crossing, fail closed with
+    /// the cause named.
+    #[test]
+    fn member_spans_overlapping_without_being_equal_fail_closed() {
+        let ns = [b"legacy".to_vec()];
+        for ok in [
+            vec![(0, 10, 1), (0, 10, 2), (10, 20, 3)],
+            vec![(0, 10, 1), (11, 12, 2), (11, 12, 3), (30, 40, 4)],
+            vec![],
+        ] {
+            assert!(check_member_spans(&set(&ok), b"/x.h", &ns).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            vec![(0, 10, 1), (5, 8, 2)],
+            vec![(0, 10, 1), (0, 10, 2), (5, 12, 3)],
+            vec![(0, 10, 1), (2, 4, 2), (12, 14, 3)],
+            vec![(0, 10, 1), (0, 4, 2)],
+        ] {
+            let e = check_member_spans(&set(&bad), b"/x.h", &ns).unwrap_err();
+            assert!(
+                e.starts_with("unit_unknown: overlapping_members: in /x.h (namespace legacy), the member spans "),
+                "{bad:?}: {e}"
+            );
+        }
+    }
 }

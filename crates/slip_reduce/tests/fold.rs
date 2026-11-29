@@ -134,6 +134,7 @@ fn members_row(keys: &[Digest]) -> FactRow {
             NamespaceOpening {
                 namespace_path: vec![b"legacy".to_vec()],
                 is_inline: false,
+                owned_macro: false,
                 open_offset: base,
                 body_lo: base + 1,
                 body_hi: base + 8,
@@ -168,6 +169,7 @@ fn fold_fixed_point_three_steps() {
                             kind: KeyKind::ClassTemplate,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::A".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -176,6 +178,7 @@ fn fold_fixed_point_three_steps() {
                             kind: KeyKind::PartialSpecialisation,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::B".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -184,6 +187,7 @@ fn fold_fixed_point_three_steps() {
                             kind: KeyKind::Specialisation,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::C".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -192,6 +196,7 @@ fn fold_fixed_point_three_steps() {
                             kind: KeyKind::DeductionGuide,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::D".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -242,6 +247,7 @@ fn basis_digest_stable_under_observer_order() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::One".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -253,6 +259,7 @@ fn basis_digest_stable_under_observer_order() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 40,
@@ -278,6 +285,7 @@ fn basis_digest_stable_under_observer_order() {
                         kind: KeyKind::Class,
                         dependency: true,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::One".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -299,6 +307,7 @@ fn basis_digest_stable_under_observer_order() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::Two".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -358,6 +367,7 @@ fn basis_stale_content() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -401,6 +411,7 @@ fn basis_stale_content() {
                         kind: KeyKind::Class,
                         dependency: true,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -450,6 +461,7 @@ fn basis_stale_observer_missing() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -506,6 +518,7 @@ fn basis_stale_preprocessing_incomplete() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -559,6 +572,7 @@ fn consulted_negative_lookup_remaps() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::K1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -567,6 +581,7 @@ fn consulted_negative_lookup_remaps() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::K2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -627,6 +642,7 @@ fn fold_rejects_blob_not_named_by_content() {
                     kind: KeyKind::Class,
                     dependency: false,
                     is_unit: true,
+                    unit: None,
                     name: "legacy::A".to_owned(),
                     namespace_path: vec![b"legacy".to_vec()],
                 }],
@@ -703,6 +719,7 @@ fn pluggable_fold_rule_custom_fact_kind() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -808,6 +825,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: format!("legacy::Move_{b}"),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -816,6 +834,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             kind: KeyKind::Class,
                             dependency: b % 10 == 0,
                             is_unit: true,
+                            unit: None,
                             name: format!("legacy::Stay_{b}"),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -828,6 +847,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 80,
@@ -922,6 +942,7 @@ fn fold_rejects_shard_without_facts_section() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -987,6 +1008,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 40,
@@ -1011,6 +1033,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 50,
@@ -1113,6 +1136,7 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             kind: KeyKind::Function,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::dead_decl()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1121,6 +1145,7 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             kind: KeyKind::Function,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::dep_decl()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1175,6 +1200,7 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             kind: KeyKind::ClassTemplate,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::T".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1183,6 +1209,7 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             kind: KeyKind::Specialisation,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::T<int>".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1251,6 +1278,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::K1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1259,6 +1287,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::K2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1479,6 +1508,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         kind: KeyKind::Class,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1490,6 +1520,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 40,
@@ -1515,6 +1546,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         kind: KeyKind::Class,
                         dependency: true,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1527,6 +1559,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 0,
                             body_lo: 18,
                             body_hi: 40,
@@ -1539,6 +1572,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 50,
                             body_lo: 68,
                             body_hi: 90,
@@ -1642,6 +1676,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: KeyKind::Class,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::S1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1650,6 +1685,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: KeyKind::Class,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::S2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1658,6 +1694,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::M".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1670,6 +1707,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 80,
@@ -1733,6 +1771,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: KeyKind::Class,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::S1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1741,6 +1780,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: KeyKind::Class,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::S2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1749,6 +1789,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::M".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1761,6 +1802,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 80,
@@ -1800,6 +1842,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         kind: KeyKind::Class,
                         dependency: true,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::S1".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1811,6 +1854,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 40,
@@ -1855,6 +1899,7 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             kind: KeyKind::Function,
                             dependency: true,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::dep_s2()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1863,6 +1908,7 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::TwoObs".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1891,6 +1937,7 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                         kind: KeyKind::Class,
                         dependency: true,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::TwoObs".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -2026,6 +2073,7 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             kind: KeyKind::Function,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::hash_value(const legacy::Mine &)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2034,6 +2082,7 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::compat::Old".to_owned(),
                             namespace_path: vec![b"legacy".to_vec(), b"compat".to_vec()],
                         },
@@ -2042,6 +2091,7 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             kind: KeyKind::Class,
                             dependency: false,
                             is_unit: true,
+                            unit: None,
                             name: "legacy::Fresh".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2276,6 +2326,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 0,
                             body_lo: 18,
                             body_hi: 58,
@@ -2288,6 +2339,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 29,
                             body_lo: 42,
                             body_hi: 56,
@@ -2332,6 +2384,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 0,
                             body_lo: 18,
                             body_hi: 65,
@@ -2344,6 +2397,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 29,
                             body_lo: 42,
                             body_hi: 63,
@@ -2387,6 +2441,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 0,
                             body_lo: 18,
                             body_hi: 57,
@@ -2399,6 +2454,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 32,
                             body_lo: 45,
                             body_hi: 56,
@@ -2455,6 +2511,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 54,
@@ -2509,6 +2566,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 13,
                         body_hi: 37,
@@ -2550,6 +2608,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 0, // == open_offset!
                         body_hi: 29,
@@ -2620,6 +2679,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 35,
@@ -2645,6 +2705,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                     openings: vec![NamespaceOpening {
                         namespace_path: vec![b"legacy".to_vec(), b"legacy".to_vec()],
                         is_inline: false,
+                        owned_macro: false,
                         open_offset: 0,
                         body_lo: 18,
                         body_hi: 35,
@@ -2725,6 +2786,7 @@ fn x_opening(
     NamespaceOpening {
         namespace_path: path.iter().map(|c| c.as_bytes().to_vec()).collect(),
         is_inline: false,
+        owned_macro: false,
         open_offset: 0,
         body_lo: 18,
         body_hi: 60,
@@ -2936,6 +2998,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 0,
                             body_lo: 18,
                             body_hi: 57,
@@ -2948,6 +3011,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
+                            owned_macro: false,
                             open_offset: 19,
                             body_lo: 19, // macro-written opening brace!
                             body_hi: 43,
@@ -3010,6 +3074,7 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         kind: KeyKind::Function,
                         dependency: true,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::helper()".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3030,6 +3095,7 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         kind: KeyKind::Function,
                         dependency: false,
                         is_unit: true,
+                        unit: None,
                         name: "legacy::helper()".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3131,6 +3197,7 @@ fn opening_at(
     NamespaceOpening {
         namespace_path: path.iter().map(|c| c.as_bytes().to_vec()).collect(),
         is_inline: false,
+        owned_macro: false,
         open_offset: open,
         body_lo,
         body_hi,
@@ -3362,6 +3429,7 @@ fn owned(key: Digest, kind: KeyKind, name: &str, dependency: bool) -> OwnershipE
         kind,
         dependency,
         is_unit: true,
+        unit: None,
         name: name.to_owned(),
         namespace_path: vec![b"legacy".to_vec()],
     }
@@ -3396,6 +3464,7 @@ fn fold_mff1_mover_unknown_fails_closed() {
                                 owned(k_known, KeyKind::Class, "legacy::K", false),
                                 OwnershipEntry {
                                     is_unit: ghost_unit,
+                                    unit: None,
                                     ..owned(k_ghost, ghost_kind, "legacy::Y", ghost_dep)
                                 },
                             ],
@@ -3446,6 +3515,7 @@ fn fold_mff1_foreign_opening_refuses_root() {
             openings.push(NamespaceOpening {
                 namespace_path: vec![b"legacy".to_vec(), b"v2".to_vec()],
                 is_inline: false,
+                owned_macro: false,
                 open_offset: 30,
                 body_lo: 40,
                 body_hi: 55,
@@ -3537,4 +3607,105 @@ fn fold_sff1_conflicting_bounds_split_at_root() {
     assert_eq!(fp.blocks[0].refusals.len(), 1, "{:?}", fp.blocks);
     assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
     assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_m]);
+}
+
+/// SF-I2 (WP-175 FR9): an entity no observer saw as its own unit, with the unit whose
+/// text writes it recorded (`OwnershipEntry::unit`: an anonymous union's member `au`,
+/// unit `U`), stays exactly when its unit does, whatever keeps the unit (S6 here, S3
+/// through a policy naming the member, whose note the fold returns), and needs no
+/// members entry of its own; with units on both sides the fold fails closed; one with no
+/// recorded unit still fails `unit_unknown` when a policy names it.
+#[test]
+fn fold_sfi2_member_follows_its_unit() {
+    let (k_u, k_u2, k_au, k_k) = (d(1), d(2), d(3), d(4));
+    let fold_with = |units: &[Digest], pins: Vec<Digest>, policy: &str| {
+        let mut store = BTreeMap::new();
+        let mut au = owned(k_au, KeyKind::Variable, "legacy::au", false);
+        au.is_unit = false;
+        au.unit = units.first().copied();
+        let mut blobs = vec![put_blob(
+            &mut store,
+            &FactBlob::new(
+                b"/src/a.h".to_vec(),
+                vec![
+                    OwnershipFact {
+                        entities: vec![
+                            owned(k_u, KeyKind::Class, "legacy::(anonymous union)", false),
+                            owned(k_u2, KeyKind::Class, "legacy::(anonymous union 2)", false),
+                            au,
+                            owned(k_k, KeyKind::Class, "legacy::K", false),
+                        ],
+                        local: Vec::new(),
+                    }
+                    .into_row(),
+                    members_row(&[k_u, k_u2, k_k]),
+                ],
+            ),
+        )];
+        if let Some(&second) = units.get(1) {
+            // A second observer records `au` under another unit.
+            let mut au = owned(k_au, KeyKind::Variable, "legacy::au", false);
+            au.is_unit = false;
+            au.unit = Some(second);
+            blobs.push(put_blob(
+                &mut store,
+                &FactBlob::new(
+                    b"/src/b.h".to_vec(),
+                    vec![OwnershipFact { entities: vec![au], local: Vec::new() }.into_row()],
+                ),
+            ));
+        }
+        let shards = VecShards {
+            items: blobs
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| {
+                    let o = d(0x10 + i as u8);
+                    (o, Some(make_shard(o, true, vec![b])))
+                })
+                .collect(),
+        };
+        let mut opts = FoldOptions::new(rule());
+        opts.pins = pins;
+        opts.policy = Policy::parse(policy).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+    // No policy, nothing pinned: all move, `au` with them (it is in no members fact).
+    let out = fold_with(&[k_u], Vec::new(), "").unwrap();
+    assert!(!out.stay_set.contains(&k_au) && !out.stay_set.contains(&k_u), "{:?}", out.stay_set);
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    // The union pinned (S6): `au` stays with it (S7), in `kept` as well.
+    let out = fold_with(&[k_u], vec![k_u], "").unwrap();
+    let reasons: Vec<StayReason> = out
+        .stay_set
+        .entries
+        .iter()
+        .find(|e| e.key == k_au)
+        .map(|e| e.reasons.clone())
+        .unwrap_or_default();
+    assert_eq!(reasons, vec![StayReason::S7Primary], "{:?}", out.stay_set);
+    assert!(out.stay_set.kept.contains(&k_au), "{:?}", out.stay_set);
+    assert!(!out.stay_set.contains(&k_k), "{:?}", out.stay_set);
+    // `stay legacy::au` applies to the union, and says so.
+    let out = fold_with(&[k_u], Vec::new(), "stay legacy::au\n").unwrap();
+    assert!(out.stay_set.contains(&k_u) && out.stay_set.contains(&k_au), "{:?}", out.stay_set);
+    assert!(!out.stay_set.contains(&k_u2) && !out.stay_set.contains(&k_k), "{:?}", out.stay_set);
+    assert_eq!(
+        out.notes,
+        vec![
+            "policy: stay legacy::au: `legacy::au` is a member of unit legacy::(anonymous union); \
+             the policy applies to the unit"
+                .to_owned()
+        ]
+    );
+    // Two observers, two units: both follow a policy naming `au`; one of them pinned
+    // alone splits the member's units, and the fold fails closed.
+    let out = fold_with(&[k_u, k_u2], Vec::new(), "stay legacy::au\n").unwrap();
+    assert!(out.stay_set.contains(&k_u) && out.stay_set.contains(&k_u2), "{:?}", out.stay_set);
+    let err = fold_with(&[k_u, k_u2], vec![k_u], "").unwrap_err();
+    assert_eq!(err, FoldError::FriendFirstDeclaration { dependent: k_au, primary: k_u2 });
+    // No unit recorded (a blob written before the field): the policy names the member
+    // itself, which no members fact records.
+    let err = fold_with(&[], Vec::new(), "stay legacy::au\n").unwrap_err();
+    assert!(matches!(err, FoldError::UnitUnknown { key, .. } if key == k_au), "{err:?}");
 }

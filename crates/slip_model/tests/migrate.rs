@@ -167,6 +167,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 kind: KeyKind::Class,
                 dependency: false,
                 is_unit: true,
+                unit: None,
                 name: "legacy::A".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
@@ -175,7 +176,18 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 kind: KeyKind::Function,
                 dependency: true,
                 is_unit: true,
+                unit: None,
                 name: "legacy::f()".to_owned(),
+                namespace_path: vec![b"legacy".to_vec()],
+            },
+            // SF-I2 (WP-175 FR9): no unit of its own, its unit recorded.
+            OwnershipEntry {
+                key: d(3),
+                kind: KeyKind::Variable,
+                dependency: false,
+                is_unit: false,
+                unit: Some(d(1)),
+                name: "legacy::au".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
         ],
@@ -184,6 +196,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             kind: KeyKind::Function,
             dependency: false,
             is_unit: true,
+            unit: None,
             name: "legacy::local_helper()".to_owned(),
             namespace_path: vec![b"legacy".to_vec()],
         }],
@@ -203,6 +216,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
         openings: vec![NamespaceOpening {
             namespace_path: vec![b"legacy".to_vec()],
             is_inline: false,
+            owned_macro: true,
             open_offset: 0,
             body_lo: 18,
             body_hi: 60,
@@ -307,6 +321,40 @@ fn fact_blob_and_payload_reader_guards() {
         assert_eq!((f.entities[0].dependency, f.entities[0].is_unit), (dependency, is_unit));
         assert_eq!(f.to_bytes(), e.as_bytes(), "flags byte {byte} round-trips");
     }
+    // Bit 2 (WP-175 FR9, SF-I2): a unit digest follows the byte; only with bit 1 (an
+    // entity that is no unit of its own); bits 3..7 are malformed.
+    for byte in [6u8, 7] {
+        let mut e = Encoder::new();
+        e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).digest(&d(9));
+        e.str("a").count(0).count(0);
+        let f = OwnershipFact::from_bytes(e.as_bytes()).unwrap();
+        assert_eq!((f.entities[0].is_unit, f.entities[0].unit), (false, Some(d(9))), "{byte}");
+        assert_eq!(f.entities[0].dependency, byte == 7);
+        assert_eq!(f.to_bytes(), e.as_bytes(), "flags byte {byte} round-trips");
+    }
+    for byte in [5u8, 8, 14] {
+        let mut e = Encoder::new();
+        e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).digest(&d(9));
+        e.str("a").count(0).count(0);
+        assert_eq!(
+            OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed,
+            "{byte}"
+        );
+    }
+    let bad = OwnershipFact {
+        entities: vec![OwnershipEntry {
+            key: d(1),
+            kind: KeyKind::Class,
+            dependency: false,
+            is_unit: true,
+            unit: Some(d(2)),
+            name: "a".to_owned(),
+            namespace_path: Vec::new(),
+        }],
+        local: Vec::new(),
+    };
+    assert!(bad.validate().is_err());
     let mut e = Encoder::new();
     e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(0).str("").count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
@@ -363,6 +411,37 @@ fn fact_blob_and_payload_reader_guards() {
     let mut e = Encoder::new();
     e.count(0).count(0);
     assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // The opening's flags byte (WP-175 FR9, N3): bit 0 `is_inline`, bit 1 `owned_macro`
+    // (a blob written before the bit reads `false`); a higher bit is malformed.
+    let one = |is_inline: bool, owned_macro: bool| MembersFact {
+        openings: vec![NamespaceOpening {
+            namespace_path: vec![b"legacy".to_vec()],
+            is_inline,
+            owned_macro,
+            open_offset: 0,
+            body_lo: 1,
+            body_hi: 8,
+            close_offset: 9,
+            members: vec![MemberUnit { lo: 2, hi: 7, key: d(1) }],
+            barriers: Vec::new(),
+            has_skipped_group: false,
+            in_included_root: false,
+        }],
+        outside: Vec::new(),
+    };
+    let mut prefix = Encoder::new();
+    prefix.count(1).count(1).bytes(b"legacy");
+    let at = prefix.as_bytes().len();
+    for (byte, is_inline, owned_macro) in
+        [(0u8, false, false), (1, true, false), (2, false, true), (3, true, true)]
+    {
+        let bytes = one(is_inline, owned_macro).to_bytes();
+        assert_eq!(bytes[at], byte);
+        assert_eq!(MembersFact::from_bytes(&bytes).unwrap(), one(is_inline, owned_macro));
+    }
+    let mut bytes = one(false, false).to_bytes();
+    bytes[at] = 4;
+    assert_eq!(MembersFact::from_bytes(&bytes).unwrap_err().kind, ErrorKind::Malformed);
     // FR4 MF3: a fact holding only outside-opening units is valid; unsorted ones are not.
     let only_outside = MembersFact { openings: Vec::new(), outside: vec![d(1), d(2)] };
     assert_eq!(MembersFact::from_bytes(&only_outside.to_bytes()).unwrap(), only_outside);
