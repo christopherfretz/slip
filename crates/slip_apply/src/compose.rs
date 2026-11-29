@@ -35,6 +35,11 @@ pub(crate) type Landing = (u64, u64, KeyId);
 /// bytes, so an insertion is written alike whether its file's own text or a
 /// copy (at any depth, cut anywhere) reaches it (WP-174 decision 7, fix
 /// round 3).
+///
+/// Two runs with only `[ \t]` between them are made one run as soon as they
+/// meet ([`Expansion::merge_runs`]), with their insertions in the claims'
+/// `(at, side, rank)` order whatever placed them: the file's own text, a
+/// copy's edge, two neighbouring copies (fix round 4, MF-1).
 #[derive(Debug, Default)]
 pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
@@ -45,15 +50,31 @@ pub(crate) struct Expansion {
 /// A line-structure mark at an offset of an expansion's bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
-    /// A run of insertions at one offset starts; the line ending of its
-    /// first insertion's bound token's line.
-    Open(&'static [u8]),
-    /// An insertion of the run starts (its indentation follows).
-    Item,
-    /// That insertion ends; the line ending of its bound token's line.
-    End(&'static [u8]),
+    /// A run of insertions starts.
+    Open,
+    /// An insertion of the run starts (its indentation follows): its node,
+    /// whose order is the claims' `(file, at, side, rank)` order, its file,
+    /// and the line ending of its bound token's line.
+    Item { node: usize, file: u64, eol: &'static [u8] },
+    /// That insertion ends.
+    End,
     /// The run ends.
     Close,
+}
+
+/// One insertion of a run, for [`Expansion::merge_runs`]: its marks
+/// `item..=end` and bytes `lo..hi`.
+#[derive(Clone, Copy, Debug)]
+struct Seg {
+    marks: (usize, usize),
+    bytes: (usize, usize),
+    node: usize,
+    file: u64,
+}
+
+/// Only spaces and tabs.
+fn blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| b == b' ' || b == b'\t')
 }
 
 /// Whether text written after `bytes` would continue the last line of
@@ -91,17 +112,131 @@ impl Expansion {
         self.marks.push((self.bytes.len(), mark));
     }
 
-    /// Appends `other`'s bytes, landings and marks, shifted.
+    /// Appends `other`'s bytes, landings and marks, shifted; a run that
+    /// `other` starts with meets the run `self` ends with when only `[ \t]`
+    /// lies between them, and the two become one.
     fn append(&mut self, other: &Expansion, limit: u64, path: &[u8]) -> Result<(), ApplyError> {
         if (self.bytes.len() as u64).saturating_add(other.bytes.len() as u64) > limit {
             return Err(ApplyError::TooLarge(path.to_vec()));
         }
+        let meet = if other.opens_at_head() { self.open_at_tail() } else { None };
+        let b = self.marks.len();
         let shift = self.bytes.len();
         self.spells.extend(
             other.spells.iter().map(|&(lo, hi, k)| (lo + shift as u64, hi + shift as u64, k)),
         );
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
         self.bytes.extend_from_slice(&other.bytes);
+        if let Some(a) = meet {
+            self.merge_runs(a, b, path)?;
+        }
+        Ok(())
+    }
+
+    /// The mark index of the `Open` of the run whose `Close` is the last
+    /// mark, when only `[ \t]` (holding no landing) follows that `Close`: a
+    /// run placed next meets it.
+    fn open_at_tail(&self) -> Option<usize> {
+        let &(at, Mark::Close) = self.marks.last()? else { return None };
+        if !blank(&self.bytes[at..]) || self.spells.last().is_some_and(|s| s.1 > at as u64) {
+            return None;
+        }
+        let mut depth = 0usize;
+        for (i, &(_, m)) in self.marks.iter().enumerate().rev() {
+            match m {
+                Mark::Close => depth += 1,
+                Mark::Open => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                Mark::Item { .. } | Mark::End => {}
+            }
+        }
+        unreachable!("every run that closes was opened")
+    }
+
+    /// Whether `self` starts with `[ \t]*` (holding no landing) and then a run.
+    fn opens_at_head(&self) -> bool {
+        matches!(self.marks.first(), Some(&(at, Mark::Open))
+            if blank(&self.bytes[..at]) && self.spells.first().is_none_or(|s| s.0 >= at as u64))
+    }
+
+    /// The top-level insertions of the run opened at mark `open`, pushed to
+    /// `items`; returns the index of its `Close`.
+    fn run_items(&self, open: usize, items: &mut Vec<Seg>) -> usize {
+        let mut depth = 0usize;
+        let mut start = None;
+        for i in open..self.marks.len() {
+            let (at, m) = self.marks[i];
+            match m {
+                Mark::Open => depth += 1,
+                Mark::Close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                Mark::Item { node, file, .. } if depth == 1 => start = Some((i, at, node, file)),
+                Mark::End if depth == 1 => {
+                    let (item, lo, node, file) = start.take().expect("an insertion ends once");
+                    items.push(Seg { marks: (item, i), bytes: (lo, at), node, file });
+                }
+                Mark::Item { .. } | Mark::End => {}
+            }
+        }
+        unreachable!("every run that opens is closed")
+    }
+
+    /// Makes the run opened at mark `a` and the next run, opened at mark
+    /// `b = a`'s `Close` + 1 with only `[ \t]` between them, one run: its
+    /// insertions in node order, which is the claims' `(at, side, rank)`
+    /// order (a stable sort: one insertion reached twice keeps its places),
+    /// each with its bytes, landings and inner marks, then the `[ \t]` that
+    /// was between them, which [`settle`] writes after the run as it does
+    /// the white space after any run. The insertions of two files have no
+    /// order between them: the set is refused.
+    fn merge_runs(&mut self, a: usize, b: usize, path: &[u8]) -> Result<(), ApplyError> {
+        let mut items = Vec::new();
+        let a_close = self.run_items(a, &mut items);
+        debug_assert_eq!(a_close + 1, b, "the runs are next to each other");
+        let b_close = self.run_items(b, &mut items);
+        if items.iter().any(|it| it.file != items[0].file) {
+            return Err(ApplyError::Invalid(format!(
+                "{}: insertions of two files meet at one place of the post-image, and no claim \
+                 orders them (spec/edits.md §7.1)",
+                String::from_utf8_lossy(path)
+            )));
+        }
+        let s = self.marks[a].0;
+        let (gap_lo, gap_hi) = (self.marks[a_close].0, self.marks[b].0);
+        let e = self.marks[b_close].0;
+        items.sort_by_key(|it| it.node);
+        let sp_lo = self.spells.partition_point(|l| l.0 < s as u64);
+        let sp_hi = self.spells.partition_point(|l| l.0 < e as u64);
+        let mut bytes = Vec::with_capacity(e - s);
+        let mut marks = Vec::with_capacity(b_close + 1 - a);
+        let mut spells = Vec::with_capacity(sp_hi - sp_lo);
+        marks.push((s, Mark::Open));
+        for it in &items {
+            let (lo, hi) = it.bytes;
+            let at = s + bytes.len();
+            marks
+                .extend(self.marks[it.marks.0..=it.marks.1].iter().map(|&(p, m)| (p - lo + at, m)));
+            let l0 = self.spells.partition_point(|l| l.0 < lo as u64);
+            let l1 = self.spells.partition_point(|l| l.0 < hi as u64);
+            let shift = |x: u64| x - lo as u64 + at as u64;
+            spells.extend(self.spells[l0..l1].iter().map(|&(x, y, k)| (shift(x), shift(y), k)));
+            bytes.extend_from_slice(&self.bytes[lo..hi]);
+        }
+        marks.push((s + bytes.len(), Mark::Close));
+        bytes.extend_from_slice(&self.bytes[gap_lo..gap_hi]);
+        debug_assert_eq!(s + bytes.len(), e, "a run is its insertions");
+        debug_assert_eq!(spells.len(), sp_hi - sp_lo, "every landing of the runs is in one");
+        self.bytes[s..e].copy_from_slice(&bytes);
+        self.marks.splice(a..=b_close, marks);
+        self.spells.splice(sp_lo..sp_hi, spells);
         Ok(())
     }
 
@@ -153,8 +288,13 @@ impl Expansion {
 struct Run {
     /// The run follows code on its line (a line break was written before it).
     after_code: bool,
+    /// The run was at a logical line start: only `[ \t]` since a line ending
+    /// that no splice takes. The text after it was then at one too.
+    was_bol: bool,
     /// The `[ \t]*` that ended the line before the run, written after it.
     pending_ws: Vec<u8>,
+    /// The line ending of the insertion being written.
+    item_eol: Option<&'static [u8]>,
     /// The line ending of the insertion that ended last, not yet written.
     eol: Option<&'static [u8]>,
 }
@@ -167,13 +307,17 @@ struct Run {
 ///   follows it; then line breaks close any open line splice.
 /// - Each insertion is its indentation and text, then its line ending,
 ///   then line breaks closing any splice its text leaves open. The line
-///   ending of the last one is left out when the run follows code and the
-///   next byte is a line ending (it ends the line), unless its text leaves
-///   a splice open.
+///   ending of the last one is left out when the run follows code and,
+///   after `[ \t]*`, the next byte is a line ending (it ends the line) or
+///   the insertion that holds the run ends, unless its text leaves a
+///   splice open.
+/// - When the run is written on a line that was not a line start, and text
+///   follows it on that new line, that text must not begin a directive
+///   ([`starts_directive`]): it would be read as one. The set is refused.
 ///
-/// Two runs with no byte between them (two copies meeting at one offset)
-/// are one run. Landings move with their bytes; none lies in moved white
-/// space.
+/// Runs with only `[ \t]` between them were made one run when they met
+/// ([`Expansion::merge_runs`]). Landings move with their bytes; none lies
+/// in moved white space.
 fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyError> {
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
@@ -189,7 +333,10 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
         cur = at;
         k += 1;
         match mark {
-            Mark::Open(eol) => {
+            Mark::Open => {
+                let Some(&(_, Mark::Item { eol: first_eol, .. })) = raw.marks.get(k) else {
+                    unreachable!("a run starts with an insertion")
+                };
                 let line_start = out.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
                 let keep = out.spells.last().map_or(0, |s| s.1 as usize).max(line_start);
                 let mut ws = out.bytes.len();
@@ -198,35 +345,68 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
                 }
                 let pending_ws = out.bytes.split_off(ws);
                 let after_code = ws > line_start;
+                let was_bol = !after_code && !splice_open(&out.bytes);
                 if after_code {
-                    out.push_bytes(eol, limit, path)?;
+                    out.push_bytes(first_eol, limit, path)?;
                 }
-                out.close_splices(eol, limit, path)?;
-                runs.push(Run { after_code, pending_ws, eol: None });
+                out.close_splices(first_eol, limit, path)?;
+                runs.push(Run { after_code, was_bol, pending_ws, item_eol: None, eol: None });
             }
-            Mark::Item => {
+            Mark::Item { eol, .. } => {
                 let run = runs.last_mut().expect("an insertion is inside a run");
-                if let Some(eol) = run.eol.take() {
-                    out.push_bytes(eol, limit, path)?;
-                    out.close_splices(eol, limit, path)?;
+                if let Some(prev) = run.eol.take() {
+                    out.push_bytes(prev, limit, path)?;
+                    out.close_splices(prev, limit, path)?;
                 }
+                run.item_eol = Some(eol);
             }
-            Mark::End(eol) => {
-                runs.last_mut().expect("an insertion is inside a run").eol = Some(eol);
+            Mark::End => {
+                let run = runs.last_mut().expect("an insertion is inside a run");
+                run.eol = run.item_eol.take();
             }
             Mark::Close => {
-                if matches!(raw.marks.get(k), Some(&(a, Mark::Open(_))) if a == at) {
-                    k += 1;
-                    continue;
-                }
                 let run = runs.pop().expect("a run closes once");
                 let eol = run.eol.expect("a run holds an insertion");
-                let next_ends_line = matches!(raw.marks.get(k), Some(&(a, Mark::End(_))) if a == at)
-                    || matches!(raw.bytes.get(at), Some(b'\n' | b'\r'));
-                if !(run.after_code && next_ends_line && !splice_open(&out.bytes)) {
+                // What follows the run on its line: `[ \t]*`, then a byte, the
+                // next mark or the end.
+                let (next_at, next) =
+                    raw.marks.get(k).map_or((raw.bytes.len(), None), |&(a, m)| (a, Some(m)));
+                let mut p = at;
+                while p < next_at && matches!(raw.bytes[p], b' ' | b'\t') {
+                    p += 1;
+                }
+                if p == next_at
+                    && next == Some(Mark::Open)
+                    && raw.spells.get(next_spell).is_none_or(|s| s.0 >= p as u64)
+                {
+                    return Err(ApplyError::Invalid(format!(
+                        "{}: two runs of insertions meet unmerged (internal)",
+                        String::from_utf8_lossy(path)
+                    )));
+                }
+                let ends_line = if p < next_at {
+                    matches!(raw.bytes[p], b'\n' | b'\r')
+                } else {
+                    next == Some(Mark::End)
+                };
+                let write_eol = !(run.after_code && ends_line && !splice_open(&out.bytes));
+                if write_eol {
                     out.push_bytes(eol, limit, path)?;
                 }
                 out.close_splices(eol, limit, path)?;
+                if write_eol
+                    && !run.was_bol
+                    && !ends_line
+                    && p < next_at
+                    && starts_directive(&raw.bytes, p)
+                {
+                    return Err(ApplyError::Invalid(format!(
+                        "{}: an insertion would start a line with text that then begins a \
+                         directive (`#`, `%:`, `??=`, or a module or import line), which it did \
+                         not before (spec/edits.md §7.1)",
+                        String::from_utf8_lossy(path)
+                    )));
+                }
                 out.push_bytes(&run.pending_ws, limit, path)?;
             }
         }
@@ -248,8 +428,10 @@ pub(crate) struct Work<'a, 'b> {
     epoch: u32,
     uses: Vec<usize>,
     expansions: Vec<Option<Expansion>>,
-    /// Files whose insertions have already passed the directive check.
-    checked_directives: Vec<bool>,
+    /// Files whose insertions have already passed the source checks.
+    checked_files: Vec<bool>,
+    /// For each file, the copies of its bytes that carry insertions.
+    carrying_copies: Vec<Vec<usize>>,
     /// Maximum permitted post-image size in bytes (defaults to [`POST_MAX`]).
     post_max: u64,
 }
@@ -265,6 +447,12 @@ impl<'a, 'b> Work<'a, 'b> {
         for (k, &e) in lay.order.iter().enumerate() {
             position[e] = k;
         }
+        let mut carrying_copies = vec![Vec::new(); lay.set.files.len()];
+        for (ci, c) in lay.copies.iter().enumerate() {
+            if !lay.carried_inserts[ci].is_empty() {
+                carrying_copies[c.file].push(ci);
+            }
+        }
         Work {
             lay,
             position,
@@ -272,7 +460,8 @@ impl<'a, 'b> Work<'a, 'b> {
             epoch: 0,
             uses: vec![0; n],
             expansions: (0..n).map(|_| None).collect(),
-            checked_directives: vec![false; lay.set.files.len()],
+            checked_files: vec![false; lay.set.files.len()],
+            carrying_copies,
             post_max,
         }
     }
@@ -315,9 +504,9 @@ impl<'a, 'b> Work<'a, 'b> {
         let mut bytes: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
         for g in lay.files_needed(f, &needed) {
             let content = read_checked(lay.set, g, files)?;
-            if !self.checked_directives[g] {
-                check_file_directives(lay, g, &content)?;
-                self.checked_directives[g] = true;
+            if !self.checked_files[g] {
+                check_file_insertions(lay, g, &content, &self.carrying_copies[g])?;
+                self.checked_files[g] = true;
             }
             bytes.insert(g, content);
         }
@@ -452,7 +641,9 @@ impl<'a, 'b> Work<'a, 'b> {
 
     /// Places a non-empty run of insertions at one offset, already sorted by
     /// `(at, side, rank)`: each is the indentation of its bound token's line
-    /// and its expansion, between marks that [`settle`] reads.
+    /// and its expansion, between marks that [`settle`] reads. A run that
+    /// `out` ends with, with only `[ \t]` after it, meets this one, and the
+    /// two become one.
     fn emit_insertions(
         &mut self,
         out: &mut Expansion,
@@ -462,11 +653,13 @@ impl<'a, 'b> Work<'a, 'b> {
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
         let limit = self.post_max;
-        let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
-        out.mark(Mark::Open(first_eol));
+        let meet = out.open_at_tail();
+        let b = out.marks.len();
+        out.mark(Mark::Open);
         for &node in batch {
-            let (indent, eol) = indent_and_eol(file, lay.insert_edit(node).token.lo);
-            out.mark(Mark::Item);
+            let ie = lay.insert_edit(node);
+            let (indent, eol) = indent_and_eol(file, ie.token.lo);
+            out.mark(Mark::Item { node, file: ie.file, eol });
             out.push_bytes(indent, limit, path)?;
             let x = self.expansions[node]
                 .as_ref()
@@ -476,9 +669,12 @@ impl<'a, 'b> Work<'a, 'b> {
             if self.uses[node] == 0 {
                 self.expansions[node] = None;
             }
-            out.mark(Mark::End(eol));
+            out.mark(Mark::End);
         }
         out.mark(Mark::Close);
+        if let Some(a) = meet {
+            out.merge_runs(a, b, path)?;
+        }
         Ok(())
     }
 }
@@ -499,13 +695,35 @@ fn indent_and_eol(file: &[u8], offset: u64) -> (&[u8], &'static [u8]) {
     (&file[line_start..indent_end], eol)
 }
 
-/// Enforces WP-174 decision 4 for every insertion in file `file_idx`: no
-/// preprocessing directive may lie between the insertion offset and its bound
-/// token, nor may the insertion offset lie strictly inside a directive.
-fn check_file_directives(
+/// The bytes between an insertion's offset and its bound token: `[at,
+/// token.lo)` before it, `[token.hi, at)` after it.
+fn gap(ie: &InsertEdit) -> (u64, u64) {
+    match ie.side {
+        Side::Before => (ie.at, ie.token.lo),
+        Side::After => (ie.token.hi, ie.at),
+    }
+}
+
+/// The source checks of the insertions of file `file_idx`, made where its
+/// bytes are read (`spec/edits.md` §4.2, §7.1), under both trigraph
+/// readings (apply does not know whether trigraphs are on; either reading's
+/// finding counts):
+///
+/// - WP-174 decision 4: no preprocessing directive lies between the offset
+///   and the bound token, nor strictly contains the offset
+///   ([`check_directives`]);
+/// - the bytes between the offset and the bound token are white space:
+///   no token or literal, and no comment or literal across either end
+///   ([`check_gaps`]);
+/// - a copy of `file_idx` that carries an insertion whose offset lies
+///   outside it (the insertion is written at the copy's nearer edge) leaves
+///   only spaces and tabs, outside any comment or literal, between the
+///   offset and that edge ([`check_clamps`]).
+fn check_file_insertions(
     lay: &Layout<'_>,
     file_idx: usize,
     bytes: &[u8],
+    copies: &[usize],
 ) -> Result<(), ApplyError> {
     let f = file_idx as u64;
     let ins_ed = &lay.set.insertions.edits;
@@ -514,12 +732,37 @@ fn check_file_directives(
     if lo == hi {
         return Ok(());
     }
-    // Apply does not know whether trigraphs are on, so a directive under
-    // either reading counts (`??/` then a line ending continues one only
-    // when they are).
-    let readings = [scan_directives(bytes, false), scan_directives(bytes, true)];
-    for dirs in &readings {
-        check_directives(dirs, lo, &ins_ed[lo..hi])?;
+    let n = lay.edits();
+    let mut clamps = Vec::new();
+    for &ci in copies {
+        let c = &lay.copies[ci];
+        for &node in &lay.carried_inserts[ci] {
+            let ie = lay.insert_edit(node);
+            debug_assert_eq!(ie.file, f, "a copy carries insertions of its own file");
+            let between = match ie.side {
+                Side::Before if ie.at < c.lo => (ie.at, c.lo),
+                Side::After if ie.at > c.hi => (c.hi, ie.at),
+                Side::Before | Side::After => continue,
+            };
+            clamps.push((node - n, between));
+        }
+    }
+    // The lexical elements worth keeping: those that meet a gap (a clamp's
+    // bytes lie in its insertion's gap), with its ends.
+    let mut keep: Vec<(u64, u64)> = ins_ed[lo..hi].iter().map(gap).collect();
+    keep.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(keep.len());
+    for (a, b) in keep {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    for trigraphs in [false, true] {
+        let lexed = scan(bytes, trigraphs, &merged);
+        check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
+        check_gaps(&lexed.near, lo, &ins_ed[lo..hi])?;
+        check_clamps(bytes, &lexed.near, &clamps)?;
     }
     Ok(())
 }
@@ -530,10 +773,7 @@ fn check_directives(dirs: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Resul
     }
     for (idx, ie) in ins.iter().enumerate() {
         let edit_idx = lo + idx;
-        let (gap_lo, gap_hi) = match ie.side {
-            Side::Before => (ie.at, ie.token.lo),
-            Side::After => (ie.token.hi, ie.at),
-        };
+        let (gap_lo, gap_hi) = gap(ie);
         let hits_gap = gap_lo < gap_hi && {
             // Any directive `(d_lo, d_hi)` with `d_lo < gap_hi && gap_lo < d_hi`.
             let k = dirs.partition_point(|d| d.1 <= gap_lo);
@@ -553,44 +793,385 @@ fn check_directives(dirs: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Resul
     Ok(())
 }
 
-/// Scans `bytes` for C/C++ preprocessing directives, returning their sorted,
-/// disjoint byte spans `[dir_lo, dir_hi)` (from `#` or `%:`, up to excluding
-/// the terminating `\n`). Skips comments, string literals, raw string
-/// literals, char literals and line splices: `\\` (or, with `trigraphs`,
-/// `??/`), then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`, as Kiln and clang
-/// read them. A lone `\r` ends a line, as in clang and Kiln; a directive
-/// is taken to run to the next `\n`, which only widens it.
-#[allow(clippy::too_many_lines, clippy::many_single_char_names)]
-fn scan_directives(bytes: &[u8], trigraphs: bool) -> Vec<(u64, u64)> {
-    let mut out = Vec::new();
+/// `spec/edits.md` §4.2: the bytes between each insertion's offset and its
+/// bound token are white space (spaces, tabs, form feeds, vertical tabs,
+/// line endings, line splices, whole comments). A token or literal there,
+/// or a comment, literal or token across either end of the gap (the
+/// offset inside one), refuses the set.
+fn check_gaps(near: &[(u64, u64, Lex)], lo: usize, ins: &[InsertEdit]) -> Result<(), ApplyError> {
+    for (idx, ie) in ins.iter().enumerate() {
+        let (g_lo, g_hi) = gap(ie);
+        let first = near.partition_point(|e| e.1 <= g_lo);
+        for &(e_lo, e_hi, kind) in near[first..].iter().take_while(|e| e.0 <= g_hi) {
+            let in_gap = e_lo < g_hi && e_hi > g_lo;
+            let across = |x: u64| e_lo < x && x < e_hi;
+            if across(g_lo) || across(g_hi) {
+                return Err(ApplyError::Invalid(format!(
+                    "sections.insertions.edits[{}]: the insertion offset or its bound token lies \
+                     inside a comment, a literal or a token (spec/edits.md §4.2)",
+                    lo + idx
+                )));
+            }
+            if in_gap && kind != Lex::Comment {
+                return Err(ApplyError::Invalid(format!(
+                    "sections.insertions.edits[{}]: a token lies between the insertion offset \
+                     and its bound token (spec/edits.md §4.2)",
+                    lo + idx
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `spec/edits.md` §7.1: the bytes between an insertion's offset and the
+/// edge of a copy that carries it from outside are spaces and tabs, none
+/// in a comment or literal; otherwise (a token, part of a comment or of a
+/// literal, a line ending, a splice) the set is refused.
+fn check_clamps(
+    bytes: &[u8],
+    near: &[(u64, u64, Lex)],
+    clamps: &[(usize, (u64, u64))],
+) -> Result<(), ApplyError> {
+    for &(idx, (c_lo, c_hi)) in clamps {
+        let first = near.partition_point(|e| e.1 <= c_lo);
+        let in_element = near.get(first).is_some_and(|e| e.0 < c_hi);
+        if in_element || !blank(&bytes[c_lo as usize..c_hi as usize]) {
+            return Err(ApplyError::Invalid(format!(
+                "sections.insertions.edits[{idx}]: a copy carries the insertion from outside its \
+                 range, and the bytes between the insertion offset and the copy's edge are not \
+                 only spaces and tabs outside comments and literals (spec/edits.md §7.1)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A lexical element [`scan`] reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lex {
+    Comment,
+    Literal,
+    Token,
+}
+
+/// What [`scan`] finds: every directive, and the elements that meet the
+/// kept intervals.
+#[derive(Debug, Default)]
+struct Lexed {
+    directives: Vec<(u64, u64)>,
+    near: Vec<(u64, u64, Lex)>,
+}
+
+/// The elements of a scan worth keeping: those that meet one of `keep`'s
+/// closed intervals (sorted, disjoint). Elements come in ascending order.
+struct Near<'k> {
+    keep: &'k [(u64, u64)],
+    k: usize,
+    out: Vec<(u64, u64, Lex)>,
+}
+
+impl Near<'_> {
+    fn emit(&mut self, kind: Lex, lo: usize, hi: usize) {
+        let (lo, hi) = (lo as u64, hi as u64);
+        while self.keep.get(self.k).is_some_and(|u| u.1 < lo) {
+            self.k += 1;
+        }
+        if self.keep.get(self.k).is_some_and(|u| u.0 < hi) {
+            self.out.push((lo, hi, kind));
+        }
+    }
+}
+
+/// The length of the line splice at `p` (`\\` or, with `trigraphs`,
+/// `??/`, then `[ \t\f\v]*`, then `\r\n`, `\n` or `\r`, as Kiln and clang
+/// read them), or 0.
+fn splice_len(bytes: &[u8], p: usize, trigraphs: bool) -> usize {
+    let after = if bytes.get(p) == Some(&b'\\') {
+        p + 1
+    } else if trigraphs && bytes[p..].starts_with(b"??/") {
+        p + 3
+    } else {
+        return 0;
+    };
+    let mut q = after;
+    while q < bytes.len() && matches!(bytes[q], b' ' | b'\t' | 0x0b | 0x0c) {
+        q += 1;
+    }
+    match (bytes.get(q), bytes.get(q + 1)) {
+        // Not `\n\r`: clang pairs it, Kiln reads the `\r` as a line
+        // ending that a directive may follow, and the narrower splice is
+        // the one that finds every directive.
+        (Some(b'\r'), Some(b'\n')) => q + 2 - p,
+        (Some(b'\n' | b'\r'), _) => q + 1 - p,
+        _ => 0,
+    }
+}
+
+/// The first index at or after `i` that does not start a line splice.
+fn skip_splices(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
+    while i < bytes.len() {
+        let n = splice_len(bytes, i, trigraphs);
+        if n == 0 {
+            break;
+        }
+        i += n;
+    }
+    i
+}
+
+/// The logical byte at `i` (after any splices) and the index after it.
+fn logical(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(u8, usize)> {
+    let i = skip_splices(bytes, i, trigraphs);
+    bytes.get(i).map(|&b| (b, i + 1))
+}
+
+fn ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+fn ident_char(b: u8) -> bool {
+    ident_start(b) || b.is_ascii_digit()
+}
+
+/// The identifier starting at `i` (an [`ident_start`] byte), read through
+/// splices: its end, and its first 8 logical bytes with its logical length.
+fn identifier(bytes: &[u8], i: usize, trigraphs: bool) -> (usize, [u8; 8], usize) {
+    let (mut word, mut len, mut end) = ([0u8; 8], 0usize, i);
+    while let Some((c, next)) = logical(bytes, end, trigraphs) {
+        if !ident_char(c) {
+            break;
+        }
+        if len < word.len() {
+            word[len] = c;
+        }
+        len += 1;
+        end = next;
+    }
+    (end, word, len)
+}
+
+/// The end of the comment starting at `i`, if one does (`//` or `/*`,
+/// read through splices), and whether it holds a line ending. A line
+/// comment ends before its line ending; a block comment that is not closed
+/// runs to the end.
+fn comment_at(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(usize, bool)> {
+    if bytes.get(i) != Some(&b'/') {
+        return None;
+    }
+    let (second, mut j) = logical(bytes, i + 1, trigraphs)?;
+    match second {
+        b'/' => {
+            while j < bytes.len() {
+                let sl = splice_len(bytes, j, trigraphs);
+                if sl > 0 {
+                    j += sl;
+                } else if matches!(bytes[j], b'\n' | b'\r') {
+                    break;
+                } else {
+                    j += 1;
+                }
+            }
+            Some((j, false))
+        }
+        b'*' => {
+            let mut saw_eol = false;
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'\n' | b'\r' => {
+                        saw_eol = true;
+                        j += 1;
+                    }
+                    b'*' => match logical(bytes, j + 1, trigraphs) {
+                        Some((b'/', after)) => return Some((after, saw_eol)),
+                        _ => j += 1,
+                    },
+                    _ => j += 1,
+                }
+            }
+            Some((j, saw_eol))
+        }
+        _ => None,
+    }
+}
+
+/// The end of the string or character literal whose quote is at `i`: its
+/// closing quote, or the line ending that ends it unclosed.
+fn quoted_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
+    let q = bytes[i];
+    let mut j = i + 1;
+    while j < bytes.len() {
+        let sl = splice_len(bytes, j, trigraphs);
+        if sl > 0 {
+            j += sl;
+        } else if bytes[j] == b'\\' && j + 1 < bytes.len() {
+            j += 2;
+        } else if bytes[j] == q {
+            return j + 1;
+        } else if matches!(bytes[j], b'\n' | b'\r') {
+            return j;
+        } else {
+            j += 1;
+        }
+    }
+    j
+}
+
+/// The end of the raw string literal whose `"` is at `q`
+/// (`"delim( ... )delim"`), or `None` when no valid delimiter and `(`
+/// follow. Splices are not read inside a raw string.
+fn raw_string_end(bytes: &[u8], q: usize) -> Option<usize> {
+    let d0 = q + 1;
+    let mut d = d0;
+    while d < bytes.len()
+        && d - d0 < 16
+        && !matches!(bytes[d], b'(' | b')' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+    {
+        d += 1;
+    }
+    if bytes.get(d) != Some(&b'(') {
+        return None;
+    }
+    let delim = &bytes[d0..d];
+    let mut j = d + 1;
+    while j < bytes.len() {
+        if bytes[j] == b')'
+            && bytes[j + 1..].starts_with(delim)
+            && bytes.get(j + 1 + delim.len()) == Some(&b'"')
+        {
+            return Some(j + 2 + delim.len());
+        }
+        j += 1;
+    }
+    Some(bytes.len())
+}
+
+/// The end of the pp-number starting at `i` (a digit, or `.` before one):
+/// digits, letters, `_`, `.`, `'` before a digit or letter (a digit
+/// separator, not a character literal), and `e`, `E`, `p` or `P` with a
+/// sign.
+fn pp_number_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
+    let mut end = i + 1;
+    while let Some((c, next)) = logical(bytes, end, trigraphs) {
+        if matches!(c, b'e' | b'E' | b'p' | b'P')
+            && let Some((b'+' | b'-', after)) = logical(bytes, next, trigraphs)
+        {
+            end = after;
+        } else if ident_char(c) || c == b'.' {
+            end = next;
+        } else if c == b'\''
+            && let Some((d, after)) = logical(bytes, next, trigraphs)
+            && (d.is_ascii_alphanumeric() || d == b'_')
+        {
+            end = after;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+/// The index of the first byte of the next token at or after `i` on its
+/// logical line, past `[ \t\f\v]`, splices and block comments; `None` at
+/// a line ending, a line comment or the end.
+fn next_token(bytes: &[u8], mut i: usize, trigraphs: bool) -> Option<usize> {
+    loop {
+        i = skip_splices(bytes, i, trigraphs);
+        match *bytes.get(i)? {
+            b' ' | b'\t' | 0x0b | 0x0c => i += 1,
+            b'\n' | b'\r' => return None,
+            b'/' => match comment_at(bytes, i, trigraphs) {
+                Some((end, _)) if logical(bytes, i + 1, trigraphs).map(|c| c.0) == Some(b'*') => {
+                    i = end;
+                }
+                Some(_) => return None,
+                None => return Some(i),
+            },
+            _ => return Some(i),
+        }
+    }
+}
+
+/// Whether a logical line whose first token starts at `i` is a
+/// preprocessing directive ([cpp.pre]): it starts with `#`, `%:` or (with
+/// `trigraphs`) `??=`; or with `import` followed by `<`, a string, an
+/// identifier or `:`; or with `module` followed by an identifier, `:` or
+/// `;`; or with `export` followed by `import` or `module` (taken as a
+/// directive whatever follows: the wider reading).
+fn introduces_directive(bytes: &[u8], i: usize, trigraphs: bool) -> bool {
+    match bytes.get(i) {
+        Some(b'#') => return true,
+        Some(b'%') if logical(bytes, i + 1, trigraphs).is_some_and(|c| c.0 == b':') => {
+            return true;
+        }
+        Some(b'?') if trigraphs && bytes[i..].starts_with(b"??=") => return true,
+        Some(&b) if ident_start(b) => {}
+        _ => return false,
+    }
+    let (end, word, len) = identifier(bytes, i, trigraphs);
+    let word = &word[..len.min(8)];
+    let next = next_token(bytes, end, trigraphs).map(|j| (j, bytes[j]));
+    match word {
+        b"import" => {
+            matches!(next, Some((_, c)) if c == b'<' || c == b'"' || c == b':' || ident_start(c))
+        }
+        b"module" => matches!(next, Some((_, c)) if c == b':' || c == b';' || ident_start(c)),
+        b"export" => next.is_some_and(|(j, c)| {
+            ident_start(c) && {
+                let (_, w, l) = identifier(bytes, j, trigraphs);
+                matches!(&w[..l.min(8)], b"import" | b"module")
+            }
+        }),
+        _ => false,
+    }
+}
+
+/// Whether text that starts a line at `i` would begin a directive under
+/// either trigraph reading (WP-174 fix round 4, N-2).
+fn starts_directive(bytes: &[u8], i: usize) -> bool {
+    [false, true].into_iter().any(|trigraphs| {
+        next_token(bytes, i, trigraphs).is_some_and(|j| introduces_directive(bytes, j, trigraphs))
+    })
+}
+
+/// The end of the directive starting at `i`: the next `\n` (a lone `\r`
+/// is taken not to end it, which only widens it), read through splices,
+/// comments and quotes.
+fn directive_end(bytes: &[u8], mut i: usize, trigraphs: bool) -> usize {
+    while i < bytes.len() {
+        let sl = splice_len(bytes, i, trigraphs);
+        if sl > 0 {
+            i += sl;
+            continue;
+        }
+        match bytes[i] {
+            b'\n' => break,
+            b'/' => i = comment_at(bytes, i, trigraphs).map_or(i + 1, |c| c.0),
+            b'"' | b'\'' => i = quoted_end(bytes, i, trigraphs),
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Scans `bytes` as C/C++ under one trigraph reading: every preprocessing
+/// directive, as sorted, disjoint spans `[lo, hi)` (from its first token to
+/// its line's `\n`), and the comments, literals and tokens that meet one of
+/// `keep`'s closed intervals. A directive starts at a logical line start
+/// ([`introduces_directive`]); a line splice (`\\` or, with `trigraphs`,
+/// `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`) joins lines, and a
+/// lone `\r` ends one, as Kiln and clang read them. Comments, string,
+/// character and raw string literals and pp-numbers (with digit
+/// separators) are read whole, two-byte openers and closers through
+/// splices.
+fn scan(bytes: &[u8], trigraphs: bool, keep: &[(u64, u64)]) -> Lexed {
     let n = bytes.len();
+    let mut directives = Vec::new();
+    let mut near = Near { keep, k: 0, out: Vec::new() };
     let mut i = 0usize;
     let mut at_bol = true;
-
-    let splice_len = |p: usize| -> usize {
-        let after = if bytes[p] == b'\\' {
-            p + 1
-        } else if trigraphs && bytes[p..].starts_with(b"??/") {
-            p + 3
-        } else {
-            return 0;
-        };
-        let mut q = after;
-        while q < n && matches!(bytes[q], b' ' | b'\t' | 0x0b | 0x0c) {
-            q += 1;
-        }
-        match (bytes.get(q), bytes.get(q + 1)) {
-            // Not `\n\r`: clang pairs it, Kiln reads the `\r` as a line
-            // ending that a directive may follow, and the narrower splice is
-            // the one that finds every directive.
-            (Some(b'\r'), Some(b'\n')) => q + 2 - p,
-            (Some(b'\n' | b'\r'), _) => q + 1 - p,
-            _ => 0,
-        }
-    };
-
     while i < n {
-        let sl = splice_len(i);
+        let sl = splice_len(bytes, i, trigraphs);
         if sl > 0 {
             i += sl;
             continue;
@@ -601,186 +1182,56 @@ fn scan_directives(bytes: &[u8], trigraphs: bool) -> Vec<(u64, u64)> {
             at_bol = true;
             continue;
         }
-        if matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c') {
+        if matches!(b, b' ' | b'\t' | 0x0b | 0x0c) {
             i += 1;
             continue;
         }
-        // Line comment.
-        if b == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < n {
-                let sl = splice_len(i);
-                if sl > 0 {
-                    i += sl;
-                    continue;
-                }
-                if bytes[i] == b'\n' || bytes[i] == b'\r' {
-                    break;
-                }
-                i += 1;
-            }
+        if let Some((end, saw_eol)) = comment_at(bytes, i, trigraphs) {
+            near.emit(Lex::Comment, i, end);
+            at_bol |= saw_eol;
+            i = end;
             continue;
         }
-        // Block comment.
-        if b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
-            i += 2;
-            let mut saw_nl = false;
-            while i < n {
-                if bytes[i] == b'\n' || bytes[i] == b'\r' {
-                    saw_nl = true;
-                    i += 1;
-                } else if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
-                    i += 2;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            if saw_nl {
-                at_bol = true;
-            }
+        if at_bol && introduces_directive(bytes, i, trigraphs) {
+            let end = directive_end(bytes, i, trigraphs);
+            directives.push((i as u64, end as u64));
+            i = end;
             continue;
         }
-        // Directive at logical beginning of line: `#` or digraph `%:`.
-        if at_bol && (b == b'#' || (b == b'%' && i + 1 < n && bytes[i + 1] == b':')) {
-            let dir_lo = i;
-            i += if b == b'#' { 1 } else { 2 };
-            while i < n {
-                let sl = splice_len(i);
-                if sl > 0 {
-                    i += sl;
-                    continue;
-                }
-                let c = bytes[i];
-                if c == b'\n' {
-                    break;
-                }
-                if c == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
-                    i += 2;
-                    while i < n {
-                        let sl = splice_len(i);
-                        if sl > 0 {
-                            i += sl;
-                            continue;
-                        }
-                        if bytes[i] == b'\n' {
-                            break;
-                        }
-                        i += 1;
-                    }
-                    break;
-                }
-                if c == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i < n {
-                        if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
-                            i += 2;
-                            break;
-                        }
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == b'"' || c == b'\'' {
-                    let q = c;
-                    i += 1;
-                    while i < n {
-                        let sl = splice_len(i);
-                        if sl > 0 {
-                            i += sl;
-                            continue;
-                        }
-                        if bytes[i] == b'\\' && i + 1 < n {
-                            i += 2;
-                        } else if bytes[i] == q {
-                            i += 1;
-                            break;
-                        } else if bytes[i] == b'\n' || bytes[i] == b'\r' {
-                            break;
-                        } else {
-                            i += 1;
-                        }
-                    }
-                    continue;
-                }
-                i += 1;
-            }
-            let dir_hi = i;
-            out.push((dir_lo as u64, dir_hi as u64));
-            if i < n && bytes[i] == b'\n' {
-                i += 1;
-            }
-            at_bol = true;
-            continue;
-        }
-
-        // Raw string literal `R"delim(...)delim"` (not preceded by an ident char
-        // other than encoding prefixes u8/u/U/L).
-        if b == b'R' && i + 1 < n && bytes[i + 1] == b'"' {
-            let prev_ident = i > 0
-                && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
-                && !matches!(&bytes[..i], [.., b'u' | b'U' | b'L'] | [.., b'u', b'8']);
-            if !prev_ident {
-                let delim_start = i + 2;
-                let mut d = delim_start;
-                while d < n
-                    && d - delim_start <= 16
-                    && !matches!(
-                        bytes[d],
-                        b'(' | b')' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | b'\x0b' | b'\x0c'
-                    )
-                {
-                    d += 1;
-                }
-                if d < n && bytes[d] == b'(' {
-                    let delim = &bytes[delim_start..d];
-                    i = d + 1;
-                    while i < n {
-                        if bytes[i] == b')'
-                            && i + 1 + delim.len() < n
-                            && &bytes[i + 1..i + 1 + delim.len()] == delim
-                            && bytes[i + 1 + delim.len()] == b'"'
-                        {
-                            i += 2 + delim.len();
-                            break;
-                        }
-                        i += 1;
-                    }
-                    at_bol = false;
-                    continue;
-                }
-            }
-        }
-
-        // Normal string or char literal.
-        if b == b'"' || b == b'\'' {
-            let q = b;
-            i += 1;
-            while i < n {
-                let sl = splice_len(i);
-                if sl > 0 {
-                    i += sl;
-                    continue;
-                }
-                if bytes[i] == b'\\' && i + 1 < n {
-                    i += 2;
-                } else if bytes[i] == q {
-                    i += 1;
-                    break;
-                } else if bytes[i] == b'\n' || bytes[i] == b'\r' {
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            at_bol = false;
-            continue;
-        }
-
         at_bol = false;
+        if ident_start(b) {
+            let (end, word, len) = identifier(bytes, i, trigraphs);
+            let raw_prefix = matches!(&word[..len.min(8)], b"R" | b"uR" | b"UR" | b"LR" | b"u8R");
+            if raw_prefix
+                && let Some((b'"', after)) = logical(bytes, end, trigraphs)
+                && let Some(lit_end) = raw_string_end(bytes, after - 1)
+            {
+                near.emit(Lex::Literal, i, lit_end);
+                i = lit_end;
+                continue;
+            }
+            near.emit(Lex::Token, i, end);
+            i = end;
+            continue;
+        }
+        if b.is_ascii_digit()
+            || (b == b'.' && logical(bytes, i + 1, trigraphs).is_some_and(|c| c.0.is_ascii_digit()))
+        {
+            let end = pp_number_end(bytes, i, trigraphs);
+            near.emit(Lex::Token, i, end);
+            i = end;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let end = quoted_end(bytes, i, trigraphs);
+            near.emit(Lex::Literal, i, end);
+            i = end;
+            continue;
+        }
+        near.emit(Lex::Token, i, i + 1);
         i += 1;
     }
-    out
+    Lexed { directives, near: near.out }
 }
 
 #[cfg(test)]
