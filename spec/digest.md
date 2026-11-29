@@ -2250,7 +2250,16 @@ this spec says:
   symbol's visibility depends on where each use is
   (`visibility_by_use`, WP-113);
 - it holds a use of a default too large for the walk to follow
-  (`Unsupported("default/reach-limit")`, §9 "Defaults at a use").
+  (`Unsupported("default/reach-limit")`, §9 "Defaults at a use");
+- it holds an operator whose callee or associated set
+  `slip_kiln::written::operator_exprs` gives as `Unknown`
+  (`OperatorCallee::Unknown`, `AssocSetResult::Unknown`;
+  `spec/landed/edits/WP-176.md`, `spec/landed/digest-kinds/WP-191.md` §8),
+  for any consumer that reads those facts. An `Unknown` associated set is
+  never an empty one: a consumer that reads it as empty would claim that
+  no namespace or class can supply a candidate, which is what the set
+  could not establish. No consumer reads these facts at this pin; the
+  rule binds the first one (WP-191 fix round 2 N-1).
 
 **No unit vanishes.** An entity that §2.1 makes a unit and whose key
 cannot be formed (an unexpected parent or name, a cycle, a kind whose key
