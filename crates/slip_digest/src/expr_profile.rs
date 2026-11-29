@@ -327,7 +327,7 @@ fn push_args(w: &mut Walk<'_>, s: &mut Stream, l: Option<ArgListId>, stack: &mut
         w.write_args(s, l);
         return;
     }
-    if w.in_profile_first == 0 && l != canon {
+    if l != canon {
         s.absorb(crate::types::lost_sugar_args_cause(w.ast, l));
     }
     s.uv(ARGS_EACH).count(args.len());

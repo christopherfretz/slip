@@ -1,0 +1,3 @@
+indeterminate U
+indeterminate template <class> decltype(__builtin_choose_expr(1, (U<T> *)0, 0)) g(type-parameter-0-0)
+indeterminate h()

@@ -1413,8 +1413,9 @@ indet("_", "typeof-unqual-decltype-static-cast-f-first",
 indet("_", "typeof-unqual-decltype-static-cast-g-first",
       "template <class T> auto g(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));\n"
       "template <class T> auto f(T t) -> decltype(static_cast<T>(t));",
-      ["indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g(type-parameter-0-0)"],
-      note="WP-106 FR1 (W3): reverse-order control (g first then f); type_memo must not over-refuse f.")
+      ["indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g(type-parameter-0-0)",
+       "indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) f(type-parameter-0-0)"],
+      note="WP-106 FR2 (WA1 / Kiln WP-3736): reverse-order control (g first then f). Kiln merges both into one ProfileId whose first_expr is g's typeof_unqual, so expr_dep::profile poisons the shared profile and refuses both g and f.")
 indet("_", "typeof-unqual-decltype-cstyle-cast",
       "template <class T> auto f(T t) -> decltype((T)t);\n"
       "template <class T> auto g(T t) -> decltype((__typeof_unqual__(T))t);",
@@ -1463,6 +1464,321 @@ indet("_", "typeof-unqual-through-sugar",
        "indeterminate S::x",
        "indeterminate S::c"],
       note="WP-106 FR1 (R05): lost_sugar_cause scans through Typedef (S::a), Using (S::D::b), and Decltype (S::c).")
+
+# --- WP-106 Fix Round 2: WA1, WA2, WA3, MF1, SF1-SF4 ---
+# WA1 (Kiln WP-3736 / K2): DependentBitInt & ProfileId::first_expr scanning
+indet("_", "typeof-unqual-bitint-sig",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> void g(T, _BitInt(8 + __is_same(U<T>, int)));",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(U<T>, int)))"],
+      note="WP-106 FR2 (WA1 / n05 / Kiln WP-3736): DependentBitInt width profile holds U<T> in signature.")
+indet("_", "typeof-unqual-bitint-body",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> int g(T) { using X = _BitInt(8 + __is_same(U<T>, int)); return (int)(X)256; }",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)"],
+      note="WP-106 FR2 (WA1 / n06 / Kiln WP-3736): DependentBitInt width profile holds U<T> in body.")
+indet("_", "typeof-unqual-bitint-direct",
+      "template <class T> void g(T, _BitInt(8 + __is_same(__typeof_unqual__(T), int)));",
+      ["indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))"],
+      note="WP-106 FR2 (WA1 / n07 / Kiln WP-3736): DependentBitInt width profile holds __typeof_unqual__(T) directly.")
+indet("_", "typeof-unqual-concept-bitint",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> concept C = __is_const(T);\n"
+      "template <class T> auto g(T t) -> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1)) g(type-parameter-0-0)"],
+      note="WP-106 FR2 (WA1 / n14 / Kiln WP-3736): nested DependentBitInt width profile inside decltype(static_cast<...>(1)).")
+indet("_", "typeof-unqual-bitint-cast-written-ref",
+      "template <class X> struct Box { static constexpr int v = 0; };\n"
+      "Box<_Atomic int> *clean_box;\n"
+      "template <class T> void g(_BitInt(8 + Box<__typeof_unqual__(_Atomic int)>::v + sizeof(T)));\n"
+      "template <class T> void caller_g() { g<T>(0); }",
+      ["indeterminate template <class> void g(_BitInt(8 + Box<typeof_unqual(_Atomic(int))>::v + sizeof(T)))",
+       "indeterminate template <class> void caller_g()"],
+      note="WP-106 FR2 (WA1 / Kiln WP-3735 + WP-3736): caller_g keys g's canonical DependentBitInt parameter (keys ignore spelling/bit-int and expr_profile ignores DeclRefExpr.qualifier); killed exclusively by profile_lost_sugar in expr_dep::profile.")
+indet("_", "typeof-unqual-profile-order-pos1",
+      "template <class T> auto g1(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));\n"
+      "template <class T> auto g2(T t) -> decltype(static_cast<T>(t));\n"
+      "template <class T> auto g3(T t) -> decltype(static_cast<T>(t));",
+      ["indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0)",
+       "indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0)",
+       "indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)"],
+      note="WP-106 FR2 (WA1 / o3_pos1 / Kiln WP-3736): 3 units sharing poisoned ProfileId are all indeterminate, independent of unit order.")
+
+# WA2 & MF1: push_expr_scan via ExprArena::children_into + typed accessors
+indet("_", "typeof-unqual-generic-assoc",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> auto f(T t) -> decltype(_Generic(t, T: 1, default: 2.0));\n"
+      "template <class T> auto g(T t) -> decltype(_Generic(t, U<T>: 1, default: 2.0));\n"
+      "auto h(int t) -> decltype(_Generic(t, __typeof_unqual__(_Atomic int): 1, default: 2.0));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(_Generic(t, U<T>: 1, default: 2.)) g(type-parameter-0-0)",
+       "indeterminate h(int)"],
+      note="WP-106 FR2 (WA2 / n01): GenericSelectionExpr association types scanned via generic_assocs (h has non-dependent decltype double so only push_expr_scan catches it); f stays determinate.")
+indet("_", "typeof-unqual-generic-type-ctrl",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> auto f(T t) -> decltype(_Generic(T, int: 1, default: 2.0));\n"
+      "template <class T> auto g(T t) -> decltype(_Generic(U<T>, int: 1, default: 2.0));\n"
+      "auto h() -> decltype(_Generic(__typeof_unqual__(_Atomic int), int: 1, default: 2.0));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(_Generic(U<T>, int: 1, default: 2.)) g(type-parameter-0-0)",
+       "indeterminate h()"],
+      note="WP-106 FR2 (WA2 / n02): GenericSelectionExpr type-operand control scanned via generic_control (h has non-dependent decltype double so only push_expr_scan catches it); f stays determinate.")
+differ("_", "generic-type-control-differ",
+       "template <class T> auto g(T t) -> decltype(_Generic(T, int: 1, default: 2.0));",
+       "template <class T> auto g(T t) -> decltype(_Generic(T, long: 1, default: 2.0));",
+       ["removed template <class> decltype(_Generic(T, int: 1, default: 2.)) g(type-parameter-0-0)",
+        "added template <class> decltype(_Generic(T, long: 1, default: 2.)) g(type-parameter-0-0)"],
+       note="WP-106 FR2 (MF1 / n02): _Generic with type operand (no typeof) must not panic and must differ cleanly.")
+indet("_", "typeof-unqual-choose-expr",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> auto f(T t) -> decltype(__builtin_choose_expr(1, (T *)0, 0));\n"
+      "template <class T> auto g(T t) -> decltype(__builtin_choose_expr(1, (U<T> *)0, 0));\n"
+      "auto h() -> decltype(__builtin_choose_expr(0, (__typeof_unqual__(_Atomic int) *)0, 0));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(__builtin_choose_expr(1, (U<T> *)0, 0)) g(type-parameter-0-0)",
+       "indeterminate h()"],
+      note="WP-106 FR2 (WA2 / n03): ChooseExpr arms scanned via children_into (h has non-dependent decltype int so only push_expr_scan catches the untaken arm); f stays determinate.")
+indet("_", "typeof-unqual-stmtexpr-body",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> int g(T t) { using X = decltype(({ (U<T> *)0; })); return __is_same(X, int *); }\n"
+      "int h() { using X = decltype(({ (__typeof_unqual__(_Atomic int) *)0; 0; })); return (int)sizeof(X); }",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)",
+       "indeterminate h()"],
+      note="WP-106 FR2 (WA2 / n04): StmtExpr body scanned via stmt_expr_body and push_stmt_scan (h has non-dependent decltype int so only push_expr_scan catches it).")
+
+# WA3 (Kiln WP-3735 / K1): _Atomic and address-space qualifiers
+indet("_", "typeof-unqual-atomic-nondep",
+      "__typeof_unqual__(_Atomic int) *v;",
+      ["indeterminate v"],
+      note="WP-106 FR2 (WA3 / n25 / Kiln WP-3735): non-dependent __typeof_unqual__(_Atomic int) refused until Kiln WP-3735 strips _Atomic.")
+indet("_", "typeof-unqual-atomic-dep",
+      "template <class T> struct S { __typeof_unqual__(_Atomic(T)) *m; };",
+      ["indeterminate S::m"],
+      note="WP-106 FR2 (WA3 / n26 / Kiln WP-3735): dependent __typeof_unqual__(_Atomic(T)) refused until Kiln WP-3735 strips _Atomic.")
+indet("_", "typeof-unqual-addrspace-nondep",
+      "__typeof_unqual__(__attribute__((address_space(1))) int) *v;",
+      ["indeterminate v"],
+      note="WP-106 FR2 (WA3 / n27 / Kiln WP-3735): non-dependent __typeof_unqual__(address_space(1) int) refused until Kiln WP-3735 strips address spaces.")
+
+# SF1: C++ pair pins for W1 and W2 (p03, p12, p21, p22, p27 + direct requires-clause kills + e08)
+differ("_", "ctad-new-differ",
+       "template <class T> auto g(T t) -> decltype(new A(t));",
+       "template <class T> auto g(T t) -> decltype(new K(t));",
+       ["removed template <class> decltype(...) g(type-parameter-0-0)",
+        "added template <class> decltype(...) g(type-parameter-0-0)"],
+       pre="template <class T> struct A { A(T); };\ntemplate <class T> struct K { K(T); };",
+       note="WP-106 FR2 (SF1 / p03): decltype(new A(t)) vs decltype(new K(t)) differs determinately.")
+differ("_", "ctad-new-after-differ",
+       "template <class T> auto g(T t) -> decltype(new A(t));",
+       "template <class T> auto g(T t) -> decltype(new K(t));",
+       ["removed template <class> decltype(...) g(type-parameter-0-0)",
+        "added template <class> decltype(...) g(type-parameter-0-0)"],
+       pre="template <class T> struct A { A(T); };\ntemplate <class T> struct K { K(T); };\ntemplate <class T> auto f(T t) -> decltype(new A(t));",
+       note="WP-106 FR2 (SF1 / p12): decltype(new A(t)) vs decltype(new K(t)) after f(new A(t)) differs determinately.")
+equal("_", "ctad-new-same-equal",
+      "template <class T> struct A { A(T); };\ntemplate <class T> auto g(T t) -> decltype(new A(t));",
+      "template <class T> struct A { A(T); };\ntemplate <class T> auto g(T t) -> decltype(new A(t));",
+      note="WP-106 FR2 (SF1 / e08): identical decltype(new A(t)) is equal and determinate.")
+indet("_", "typeof-unqual-body-targ-alias",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> int h(T);\n"
+      "template <class T> int g(T t) { return h<U<T>>(t); }",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF1 / p21): W2 body call template arg h<U<T>>(t).")
+indet("_", "typeof-unqual-sig-targ-profile",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> int h(T);\n"
+      "template <class T> auto g(T t) -> decltype(h<U<T>>(t));",
+      ["indeterminate U",
+       "indeterminate template <class> decltype(h<U<T>>(t)) g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF1 / p22): W2 signature decltype(h<U<T>>(t)).")
+indet("_", "typeof-unqual-body-targ-inst",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> int h(T);\n"
+      "template <class T> int g(T t) { return h<U<T>>(t); }\n"
+      "template int g<const int>(const int);",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF1 / p27): W2 body call h<U<T>>(t) with explicit instantiation g<const int>.")
+indet("_", "typeof-unqual-functional-cast-requires-clause",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> void f(T t) requires (sizeof(T(t)) > 0);\n"
+      "template <class T> void g(T t) requires (sizeof(U<T>(t)) > 0);\n"
+      "template <class T> void caller_f(T t) { f(t); }\n"
+      "template <class T> void caller_g(T t) { g(t); }",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0) requires (sizeof (U<T>(t)) > 0)",
+       "indeterminate template <class> void caller_g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF1 / W1): caller_g keys g via expr_profile::walk only, killing CXXUnresolvedConstructExpr canonical(t) mutant while caller_f stays determinate.")
+indet("_", "typeof-unqual-call-args-requires-clause",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class X> constexpr bool h(X) { return true; }\n"
+      "template <class T> void f(T t) requires (h<T>(t));\n"
+      "template <class T> void g(T t) requires (h<U<T>>(t));\n"
+      "template <class T> void caller_f(T t) { f(t); }\n"
+      "template <class T> void caller_g(T t) { g(t); }",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0) requires (h<U<T>>(t))",
+       "indeterminate template <class> void caller_g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF1 / W2): caller_g keys g via expr_profile::walk -> write_args(!unit_level), killing W2 non-unit_level mutant while caller_f stays determinate.")
+
+# SF2: Reviewer probes n08-n13, n15, n20, n29-n31 + surviving scan-arm mutant kills (X04, X06, X07, X08, X11, X12)
+indet("_", "typeof-unqual-concept-requires",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> concept C = __is_const(T);\n"
+      "template <class T> requires C<U<T>> void g(T);",
+      ["indeterminate U",
+       "indeterminate template <class> requires C<U<T>> void g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n08): concept requires-clause C<U<T>>.")
+indet("_", "typeof-unqual-concept-noexcept",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> concept C = __is_const(T);\n"
+      "template <class T> void g(T) noexcept(C<U<T>>);",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n09): noexcept(C<U<T>>).")
+indet("_", "typeof-unqual-trait-noexcept",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> void g(T) noexcept(__is_const(U<T>));",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n10): noexcept(__is_const(U<T>)).")
+indet("_", "typeof-unqual-explicit-bool",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "struct S { template <class T> explicit(__is_const(U<T>)) S(T); };",
+      ["indeterminate U",
+       "indeterminate template <class> S::S(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n11): explicit(__is_const(U<T>)).")
+indet("_", "typeof-unqual-nttp-default",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T, int N = __is_const(U<T>)> int g(T) { return N; }",
+      ["indeterminate U",
+       "indeterminate template <class, int> int g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n12): NTTP default argument __is_const(U<T>).")
+indet("_", "typeof-unqual-concept-body",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> concept C = __is_const(T);\n"
+      "template <class T> int g(T) { return C<U<T>>; }",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n13): concept-id C<U<T>> in function body.")
+indet("_", "typeof-unqual-instdep-nondep-decltype",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> auto g(T t) -> decltype((void)static_cast<U<T> &>(t), 0);",
+      ["indeterminate U",
+       "indeterminate template <class> decltype((void)static_cast<U<T> &>(t) , 0) g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n15): instantiation-dependent non-type-dependent decltype.")
+indet("_", "typeof-unqual-base-spec",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class X> struct Bx {};\n"
+      "template <class T> struct S : Bx<U<T>> {};",
+      ["indeterminate U",
+       "indeterminate S"],
+      note="WP-106 FR2 (SF2 / n20): base-specifier Bx<U<T>>.")
+indet("_", "typeof-unqual-type-constraint",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class V, class T> concept C = __is_const(T);\n"
+      "template <class T, C<U<T>> V> void g(T, V);",
+      ["indeterminate U",
+       "indeterminate template <class, C<U<T>>> void g(type-parameter-0-0, type-parameter-0-1)"],
+      note="WP-106 FR2 (SF2 / n29): type-constraint C<U<T>> on template parameter.")
+indet("_", "typeof-unqual-trailing-requires",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> concept C = __is_const(T);\n"
+      "template <class T> void g(T) requires C<U<T>>;",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0) requires C<U<T>>"],
+      note="WP-106 FR2 (SF2 / n30): trailing requires-clause C<U<T>>.")
+indet("_", "typeof-unqual-nttp-type",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T, U<T> *N> void g(T);",
+      ["indeterminate U",
+       "indeterminate template <class, type-parameter-0-0 *> void g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / n31): NTTP type U<T> *.")
+indet("_", "typeof-unqual-declref-targs-scan",
+      "template <class X> constexpr int v = 0;\n"
+      "constexpr int k = v<_Atomic int>;\n"
+      "auto f() -> decltype(v<_Atomic int>);\n"
+      "auto g() -> decltype(v<__typeof_unqual__(_Atomic int)>);",
+      ["indeterminate g()"],
+      note="WP-106 FR2 (SF2 / X04): v<_Atomic int> is instantiated cleanly first; non-dependent DeclRefExpr template_args inside decltype (canonical type const int) kills r.template_args scan mutant while f and v stay determinate.")
+indet("_", "typeof-unqual-typetrait-scan",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> void f(T, char (*)[1 + __is_const(T)]);\n"
+      "template <class T> void g(T, char (*)[1 + __is_const(U<T>)]);",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0, char (*)[1 + __is_const(T)])"],
+      note="WP-106 FR2 (SF2 / X06): TypeTraitExpr arguments scan in push_expr_scan while f stays determinate.")
+indet("_", "typeof-unqual-sizeof-type-scan",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> struct Sz { char a[1 + __is_const(T)]; };\n"
+      "template <class T> void f(T, char (*)[sizeof(Sz<T>)]);\n"
+      "template <class T> void g(T, char (*)[sizeof(Sz<U<T>>)]);",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0, char (*)[sizeof(Sz<T>)])"],
+      note="WP-106 FR2 (SF2 / X07): UnaryExprOrTypeTraitExpr trait_type_arg scan in push_expr_scan while f stays determinate.")
+indet("_", "typeof-unqual-requires-expr-scan",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> void f(T, char (*)[1 + requires { requires __is_const(T); }]);\n"
+      "template <class T> void g(T, char (*)[1 + requires { requires __is_const(U<T>); }]);",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0, char (*)[1 + requires { requires __is_const(T); }])"],
+      note="WP-106 FR2 (SF2 / X08): RequiresExpr scan in push_expr_scan while f stays determinate.")
+indet("_", "typeof-unqual-nns-body",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T> struct Box { static constexpr int v = 0; };\n"
+      "template <class T> int f(T) { return Box<T>::v; }\n"
+      "template <class T> int g(T) { return Box<U<T>>::v; }",
+      ["indeterminate U",
+       "indeterminate template <class> int g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / X11): write_canonical_nns lost_sugar_nns_cause scan on DependentScopeDeclRefExpr Box<U<T>>::v while f stays determinate.")
+indet("_", "typeof-unqual-tname-ctad-requires",
+      "template <class X> struct Outer { template <class V> struct A { A(V); }; };\n"
+      "Outer<_Atomic int> *clean_outer;\n"
+      "template <class T> void f(T t) requires (sizeof(Outer<_Atomic int>::A(t)) > 0);\n"
+      "template <class T> void g(T t) requires (sizeof(Outer<__typeof_unqual__(_Atomic int)>::A(t)) > 0);\n"
+      "template <class T> void caller_f(T t) { f(t); }\n"
+      "template <class T> void caller_g(T t) { g(t); }",
+      ["indeterminate template <class> void f(type-parameter-0-0) requires (sizeof (Outer<_Atomic(int)>::<dependent type>(t)) > 0)",
+       "indeterminate template <class> void g(type-parameter-0-0) requires (sizeof (Outer<typeof_unqual(_Atomic(int))>::<dependent type>(t)) > 0)",
+       "indeterminate template <class> void caller_g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF2 / X12): Outer<_Atomic int> is clean; caller_g keys g via expr_profile::ctad -> write_template_name(Qualified), killing lost_sugar_tname_cause mutant while caller_f stays determinate.")
+
+# SF3 (X09): non-class template name vs class template in can_acquire_top_level_quals
+indet("_", "typeof-unqual-ttp-spec",
+      "template <template <class> class TT, class T> struct S { __typeof_unqual__(TT<T>) *m; };",
+      ["indeterminate S::m"],
+      note="WP-106 FR2 (SF3 / X09): template-template parameter specialisation TT<T> can instantiate to a cv-qualified type -> indeterminate.")
+equal("_", "typeof-unqual-class-template-equal",
+      "template <class T> struct S { W<T> m; };",
+      "template <class T> struct S { __typeof_unqual__(W<T>) m; };",
+      pre="template <class T> struct W {};",
+      note="WP-106 FR2 (SF3 / e04): class template specialisation W<T> cannot acquire top-level cv-qualifiers -> equal and determinate.")
+
+# SF4 (X13 & X14): pin templ.rs:420 and expr_profile.rs:331
+indet("_", "typeof-unqual-partial-spec-written-expr",
+      "template <class X> constexpr int v = 0;\n"
+      "constexpr int k = v<_Atomic int>;\n"
+      "template <class T, int N> struct F {};\n"
+      "template <class T> struct F<T, v<__typeof_unqual__(_Atomic int)>> { static constexpr int m = 1; };",
+      ["indeterminate F<type-parameter-0-0, 0>"],
+      note="WP-106 FR2 (SF4 / X13): v<_Atomic int> is clean, pi.args holds canonical Value(0), and own_spelling::profiled_expr skips non-dependent r.template_args; only templ.rs:420 scanning args_as_written catches it.")
+indet("_", "typeof-unqual-requires-args-each",
+      "template <class T> using U = __typeof_unqual__(T);\n"
+      "template <class T, int N> constexpr bool h(T) { return true; }\n"
+      "template <class T> void f(T t) requires (h<T, 1>(t));\n"
+      "template <class T> void g(T t) requires (h<U<T>, 1>(t));\n"
+      "template <class T> void caller_f(T t) { f(t); }\n"
+      "template <class T> void caller_g(T t) { g(t); }",
+      ["indeterminate U",
+       "indeterminate template <class> void g(type-parameter-0-0) requires (h<U<T>, 1>(t))",
+       "indeterminate template <class> void caller_g(type-parameter-0-0)"],
+      note="WP-106 FR2 (SF4 / X14): caller_g keys g via expr_profile::push_args ARGS_EACH branch, killing expr_profile.rs:331 mutant while caller_f stays determinate.")
 
 
 def write_all():
