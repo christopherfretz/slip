@@ -1,0 +1,30 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 8.51s
+     Running tests/zz_all_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/zz_all_lists-53e1cab2aa24e1bb)
+
+running 7 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+dirs=4250 bad=0 unkeyed_dirs=0
+test zz_every_root_lists_valid ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.19s
+
+     Running tests/zz_bytes.rs (/build/slip-helper/target-rev-172c/debug/deps/zz_bytes-23f2f993a2cb9475)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+dumped 270 sides of 136 dirs
+test zz_dump_outputs ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.13s
+

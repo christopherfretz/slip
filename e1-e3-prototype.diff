@@ -1,0 +1,54 @@
+diff --git a/crates/slip_digest/src/keys.rs b/crates/slip_digest/src/keys.rs
+index 7e1be6b3..cccc6327 100644
+--- a/crates/slip_digest/src/keys.rs
++++ b/crates/slip_digest/src/keys.rs
+@@ -542,7 +542,7 @@ impl Walk<'_> {
+         if !decomposition && !self.rules.is_empty() && follows_pattern(&key.name) {
+             let patterns = self.instantiated_patterns(e);
+             if !patterns.is_empty() {
+-                return self.follow_patterns(e, &patterns, key, cause);
++                return self.follow_patterns(e, &patterns, key, cause, view);
+             }
+         }
+         Ok((key, cause))
+@@ -611,6 +611,7 @@ impl Walk<'_> {
+         patterns: &[DeclId],
+         key: Key,
+         cause: Option<Cause>,
++        view: Option<bool>,
+     ) -> Result<(Key, Option<Cause>), Option<Cause>> {
+         let mut name: Option<Name> = None;
+         for &p in patterns {
+@@ -625,7 +626,7 @@ impl Walk<'_> {
+             return Ok((key, cause));
+         };
+         let followed = Key { name, ..key.clone() };
+-        if !self.rule_applies(e, None) {
++        if !self.rule_applies(e, view) {
+             return Ok((followed, cause));
+         }
+         match self.rules.map_traced(key.clone()) {
+diff --git a/crates/slip_digest/src/owned.rs b/crates/slip_digest/src/owned.rs
+index 9568e284..fecf17e8 100644
+--- a/crates/slip_digest/src/owned.rs
++++ b/crates/slip_digest/src/owned.rs
+@@ -593,7 +593,18 @@ impl Walk<'_> {
+         let (ans, cause) = if n_listed {
+             (true, None)
+         } else if self.candidate_namespace(e).is_none() {
+-            (false, n_cause)
++            // ZZ E3: an instantiated friend is existing iff every class
++            // template whose instantiation declared it is existing.
++            let chain = self.chain(e);
++            let mut all = !chain.is_empty();
++            let mut cause = n_cause;
++            for d in chain {
++                let t = self.ast.decls.lexical_ctx(d).and_then(|c| self.ast.spec_info(c)).map(|(_, si)| si.template);
++                let Some(t) = t else { all = false; break };
++                let (ex, c) = self.existing_res(t);
++                if !ex { all = false; cause = cause.or(c); break; }
++            }
++            if all { (true, None) } else { (false, cause) }
+         } else if let Some(kind) = self.key_kind_of(e) {
+             if self.is_program_wide(e, kind) {
+                 if self.existing.is_empty() {

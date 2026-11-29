@@ -1,0 +1,63 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.11s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 2 tests
+test rules_txt_forms ... ok
+SLIP_DIGEST_ONLY=zz_hf_: 9 of 716 directories
+rules: 9 run, 0 skipped, 2 failed
+
+thread 'rules' (81449) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 9 failed:
+rules/existing/zz_hf_a: [expect.txt, All] differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/zz_hf_f: [expect.txt, All] differs: u()
+only in A: acme::tf<int>(acme::S<int>, int)
+only in A: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+differs: legacy
+only in A: acme::tf<int>(acme::S<int>, int)::<definition>
+differs: acme::S<int>::<definition>
+only in A: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+differs: legacy::g()
+only in B: acme::tf<int>(acme::S<int>, int)
+only in B: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+only in B: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+only in B: acme::tf<int>(acme::S<int>, int)::<definition>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test rules ... FAILED
+
+failures:
+
+failures:
+    rules
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.25s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+     Running tests/zz_neon.rs (/build/slip-helper/target-rev-172c/debug/deps/zz_neon-d84bcd84bec487d2)
+
+running 1 test
+ZZ whole acme: tu_equal=true used=[0] hf_idx=None hf_used=false causes=["<order>::<operands> Unsupported(\"kiln/written-refs-not-recorded\")"]
+ZZ S si use: tu_equal=false used=[0, 1, 2] hf_idx=None hf_used=false causes=["<order>::<operands> Unsupported(\"kiln/written-refs-not-recorded\")"]
+ZZ S si use hf: tu_equal=true used=[0, 1, 2, 3] hf_idx=Some(3) hf_used=true causes=["<order>::<operands> Unsupported(\"kiln/written-refs-not-recorded\")"]
+test zz_neon_scenario ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
+
+error: 1 target failed:
+    `-p slip_digest --test rules`

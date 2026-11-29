@@ -1,0 +1,256 @@
+applied FR1-Add D crates/slip_digest/src/keys.rs
+ crates/slip_digest/src/keys.rs | 3 ---
+ 1 file changed, 3 deletions(-)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_model)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_verify)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_kiln)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+warning: method `all_instantiated` is never used
+   --> crates/slip_digest/src/keys.rs:767:19
+    |
+182 | impl Walk<'_> {
+    | ------------- method in this implementation
+...
+767 |     pub(crate) fn all_instantiated(&self, e: DeclId) -> bool {
+    |                   ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 16.92s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 362 filtered out; finished in 0.02s
+
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+warning: method `all_instantiated` is never used
+   --> crates/slip_digest/src/keys.rs:767:19
+    |
+182 | impl Walk<'_> {
+    | ------------- method in this implementation
+...
+767 |     pub(crate) fn all_instantiated(&self, e: DeclId) -> bool {
+    |                   ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 11.16s
+     Running tests/inert.rs (/build/slip-helper/target-rev-172c/debug/deps/inert-b44d7ec80f1e6ca5)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing has been running for over 60 seconds
+test a_rule_that_matches_nothing_changes_nothing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.56s
+
+     Running tests/map.rs (/build/slip-helper/target-rev-172c/debug/deps/map-078fbca54a437ed2)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test s8_5_cause_counters ... ok
+test s8_5_cause_word ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test s8_5_subject_maps_a_root ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_too_little_stack_is_err ... ok
+test s8_5_cause_word_on_every_cause_text ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 56.34s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... FAILED
+test wp172_instantiated_hidden_friend_variants ... FAILED
+test wp172_owned_lists_fixtures ... FAILED
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+failures:
+
+---- wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns stdout ----
+
+thread 'walk' (52734) panicked at crates/slip_digest/tests/owned_lists.rs:494:13:
+instantiated hidden friend must NOT be in owned_lists
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns' (52724) panicked at crates/slip_digest/tests/owned_lists.rs:527:6:
+called `Result::unwrap()` on an `Err` value: "the callback panicked: instantiated hidden friend must NOT be in owned_lists"
+
+---- wp172_instantiated_hidden_friend_variants stdout ----
+
+thread 'walk' (52735) panicked at crates/slip_digest/tests/owned_lists.rs:662:17:
+instantiated hidden friend matching `hf(` leaked into owned_lists: {
+    "ns::(anonymous namespace)::UnnTmpl",
+    "ns::(anonymous namespace)::unnamed_hf(ns::(anonymous namespace)::UnnTmpl<double>)",
+    "ns::(anonymous namespace)::unnamed_hf(ns::(anonymous namespace)::UnnTmpl<int>)",
+    "ns::MacroTmpl",
+    "ns::Outer",
+    "ns::Partial",
+    "ns::S",
+    "ns::both_after(ns::S<double>)",
+    "ns::both_after(ns::S<int>)",
+    "ns::both_before(ns::S<double>)",
+    "ns::both_before(ns::S<int>)",
+    "ns::explicit_spec_friend(ns::S<char>)",
+    "ns::hf(ns::S<double>)",
+    "ns::hf(ns::S<int>)",
+    "ns::macro_hf(ns::MacroTmpl<double>)",
+    "ns::macro_hf(ns::MacroTmpl<int>)",
+    "ns::md",
+    "ns::mi",
+    "ns::nested_hf(ns::Outer<double>::Inner)",
+    "ns::nested_hf(ns::Outer<int>::Inner)",
+    "ns::od",
+    "ns::oi",
+    "ns::partial_hf(ns::Partial<double *>)",
+    "ns::partial_hf(ns::Partial<int *>)",
+    "ns::pd",
+    "ns::pi",
+    "ns::sc",
+    "ns::sd",
+    "ns::si",
+    "ns::ud",
+    "ns::ui",
+    "ns::use()",
+    "ns::v1::InlineTmpl",
+    "ns::v1::inline_hf(ns::v1::InlineTmpl<double>)",
+    "ns::v1::inline_hf(ns::v1::InlineTmpl<int>)",
+    "ns::vd",
+    "ns::vi",
+}
+
+thread 'wp172_instantiated_hidden_friend_variants' (52725) panicked at crates/slip_digest/tests/owned_lists.rs:679:6:
+called `Result::unwrap()` on an `Err` value: "the callback panicked: instantiated hidden friend matching `hf(` leaked into owned_lists: {\n    \"ns::(anonymous namespace)::UnnTmpl\",\n    \"ns::(anonymous namespace)::unnamed_hf(ns::(anonymous namespace)::UnnTmpl<double>)\",\n    \"ns::(anonymous namespace)::unnamed_hf(ns::(anonymous namespace)::UnnTmpl<int>)\",\n    \"ns::MacroTmpl\",\n    \"ns::Outer\",\n    \"ns::Partial\",\n    \"ns::S\",\n    \"ns::both_after(ns::S<double>)\",\n    \"ns::both_after(ns::S<int>)\",\n    \"ns::both_before(ns::S<double>)\",\n    \"ns::both_before(ns::S<int>)\",\n    \"ns::explicit_spec_friend(ns::S<char>)\",\n    \"ns::hf(ns::S<double>)\",\n    \"ns::hf(ns::S<int>)\",\n    \"ns::macro_hf(ns::MacroTmpl<double>)\",\n    \"ns::macro_hf(ns::MacroTmpl<int>)\",\n    \"ns::md\",\n    \"ns::mi\",\n    \"ns::nested_hf(ns::Outer<double>::Inner)\",\n    \"ns::nested_hf(ns::Outer<int>::Inner)\",\n    \"ns::od\",\n    \"ns::oi\",\n    \"ns::partial_hf(ns::Partial<double *>)\",\n    \"ns::partial_hf(ns::Partial<int *>)\",\n    \"ns::pd\",\n    \"ns::pi\",\n    \"ns::sc\",\n    \"ns::sd\",\n    \"ns::si\",\n    \"ns::ud\",\n    \"ns::ui\",\n    \"ns::use()\",\n    \"ns::v1::InlineTmpl\",\n    \"ns::v1::inline_hf(ns::v1::InlineTmpl<double>)\",\n    \"ns::v1::inline_hf(ns::v1::InlineTmpl<int>)\",\n    \"ns::vd\",\n    \"ns::vi\",\n}"
+
+---- wp172_owned_lists_fixtures stdout ----
+
+thread 'wp172_owned_lists_fixtures' (52731) panicked at crates/slip_digest/tests/owned_lists.rs:269:5:
+2 of 15 owned_lists fixtures failed:
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/instantiated_hidden_friend: mismatch
+--- got ---
+file /case/main.cpp
+  space ns opened
+    wide ns::sd 4:11
+    wide ns::si 3:8
+    wide ns::use() 5:6
+file /case/s.h
+  space ns opened
+    wide ns::S 3:8
+    wide ns::hf(ns::S<double>) 4:17
+    wide ns::hf(ns::S<int>) 4:17
+    wide ns::operator==(const ns::S<double> &, const ns::S<double> &) 5:17
+    wide ns::operator==(const ns::S<int> &, const ns::S<int> &) 5:17
+--- want ---
+file /case/main.cpp
+  space ns opened
+    wide ns::sd 4:11
+    wide ns::si 3:8
+    wide ns::use() 5:6
+file /case/s.h
+  space ns opened
+    wide ns::S 3:8
+
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/zz_p10_friends_externs: mismatch
+--- got ---
+file /case/b.h
+  space ns opened
+    wide ns::pf2(int) 2:6
+file /case/main.cpp
+  space ns opened
+    wide block_ext(int) 9:17
+    wide block_ext2() 12:32
+    wide block_var 10:16
+    wide ns::H 3:27
+    wide ns::first_in_main() 2:6
+    wide ns::g() 8:6
+    wide ns::hi 7:8
+    wide ns::pf1(int) 4:17
+    local ns::sg() 12:13
+--- want ---
+file /case/b.h
+  space ns opened
+    wide ns::pf2(int) 2:6
+file /case/main.cpp
+  space ns opened
+    wide block_ext(int) 9:17
+    wide block_ext2() 12:32
+    wide block_var 10:16
+    wide ns::H 3:27
+    wide ns::first_in_main() 2:6
+    wide ns::g() 8:6
+    wide ns::hi 7:8
+    local ns::sg() 12:13
+
+
+
+failures:
+    wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns
+    wp172_instantiated_hidden_friend_variants
+    wp172_owned_lists_fixtures
+
+test result: FAILED. 7 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+error: test failed, to rerun pass `-p slip_digest --test owned_lists`
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test rules ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.20s
+
+error: 1 target failed:
+    `-p slip_digest --test owned_lists`

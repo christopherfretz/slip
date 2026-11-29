@@ -1,0 +1,140 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 4.82s
+     Running tests/inert.rs (/build/slip-helper/target-rev-172c/debug/deps/inert-b44d7ec80f1e6ca5)
+
+running 8 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.16s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... FAILED
+test probe_p3_existing_fixtures_pre_image_keys_match ... FAILED
+
+failures:
+
+---- wp172_owned_lists_fixtures stdout ----
+
+thread 'wp172_owned_lists_fixtures' (91170) panicked at crates/slip_digest/tests/owned_lists.rs:269:5:
+1 of 16 owned_lists fixtures failed:
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/zz_q2_shapes: mismatch
+--- got ---
+file /case/main.cpp
+  space ns opened
+    wide e_blk(int) 10:23
+    wide ns::A 2:8
+    wide ns::B 4:8
+    wide ns::C 6:27
+    wide ns::C2 8:8
+    wide ns::D 9:8
+    wide ns::DenseMapIterator 20:27
+    wide ns::F 12:8
+    wide ns::FX 12:25
+    wide ns::G 13:27
+    wide ns::GX 13:44
+    wide ns::GY 13:62
+    wide ns::J 25:27
+    wide ns::a_hf(ns::A) 2:24
+    wide ns::b_after(int) 4:51
+    wide ns::b_before(int) 3:6
+    wide ns::ci 7:8
+    wide ns::d_hf(ns::D::In) 9:36
+    wide ns::e_outer() 10:6
+    wide ns::f_exist() 11:6
+    wide ns::gi 14:8
+    wide ns::iterator_facade_base 17:42
+    wide ns::use_it() 24:13
+    wide template <class> void ns::c2_tf(ns::C2, type-parameter-0-0) 8:44
+  space ns::(anonymous) opened
+    local ns::(anonymous namespace)::I 16:20
+    local ns::(anonymous namespace)::i_unn(ns::(anonymous namespace)::I) 16:36
+  space ns::v1 opened
+    wide ns::v1::H 15:30
+    wide ns::v1::h_inl(ns::v1::H) 15:46
+--- want ---
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- probe_p3_existing_fixtures_pre_image_keys_match stdout ----
+Probe P3: checked 69 fixtures, 81 pre-image existing.txt entries, 1 failures
+
+thread 'probe_p3_existing_fixtures_pre_image_keys_match' (91163) panicked at crates/slip_digest/tests/owned_lists.rs:420:5:
+Probe P3 failures:
+rules/existing/zz_hf_b: `acme::hf(acme::S<int>)` (Function): key fe93a62a926e7f9078095f12f9581ba8dd9cbf108c4852580c9b15fa5945c7c3 was in digests but not in pre-image owned_lists
+
+
+failures:
+    probe_p3_existing_fixtures_pre_image_keys_match
+    wp172_owned_lists_fixtures
+
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+error: test failed, to rerun pass `-p slip_digest --test owned_lists`
+     Running tests/records.rs (/build/slip-helper/target-rev-172c/debug/deps/records-8d3cdc99da5ac205)
+
+running 14 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test one_record_for_a_repeated_content_keyed_unit ... ok
+test two_entities_of_one_name ... ok
+test records_of_a_snippet ... ok
+test wp144_record_local_and_files ... ok
+test records_under_rules ... ok
+test wp144_record_local_no_buffer_and_empty_path_clears_files ... ok
+test wp168_sweep_side_propagates_callback_panic ... ok
+test records_of_every_pair_test has been running for over 60 seconds
+test records_of_every_pair_test ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.86s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test rules_txt_forms ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test rules ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.14s
+
+error: 1 target failed:
+    `-p slip_digest --test owned_lists`

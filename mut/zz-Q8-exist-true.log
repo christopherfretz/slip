@@ -1,0 +1,93 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.12s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+test rules ... FAILED
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_hf_: 9 of 716 directories
+rules: 9 run, 0 skipped, 3 failed
+
+thread 'rules' (49003) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+3 of 9 failed:
+rules/existing/zz_hf_c: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+differs: legacy::g()
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/zz_hf_d: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+differs: legacy::g()
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/zz_hf_g: [expect.txt, All] differs: u()
+differs: legacy::S::friend legacy::operator==(legacy::S<type-parameter-0-0>, legacy::S<type-parameter-0-0>)
+only in A: legacy::hf(legacy::S<int>)
+only in A: legacy::S<int>::<friend legacy::operator==(legacy::S<int>, legacy::S<int>)>
+only in A: legacy::operator==(legacy::S<int>, legacy::S<int>)::<definition>
+differs: legacy::S<int>::S()::<exception_spec>
+only in A: legacy::operator==(legacy::S<int>, legacy::S<int>)
+differs: legacy::S<int>::S(const legacy::S<int> &)::<definition>
+differs: legacy
+differs: legacy::S<int>::S(const legacy::S<int> &)::<exception_spec>
+differs: legacy::S<int>::S(const legacy::S<int> &)
+differs: legacy::S<int>::S()
+only in A: legacy::hf(legacy::S<int>)::<definition>
+differs: legacy::S<int>::<definition>
+differs: legacy::S<int>
+only in A: legacy::S<int>::<friend legacy::hf(legacy::S<int>)>
+differs: legacy::S::friend legacy::hf(legacy::S<type-parameter-0-0>)
+differs: legacy::S::<friend legacy::hf(legacy::S<type-parameter-0-0>)>
+differs: legacy::si
+differs: legacy::S::<friend legacy::operator==(legacy::S<type-parameter-0-0>, legacy::S<type-parameter-0-0>)>
+differs: legacy::S
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+only in B: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

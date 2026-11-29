@@ -1,0 +1,429 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.51s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 1 test
+SLIP_DIGEST_ONLY=zz_hf_c: 1 of 716 directories
+ZZCYC existing DeclId(25) Function
+ZZBT    0: <std::backtrace::Backtrace>::create
+   1: slip_digest::owned::<impl slip_digest::walk::Walk>::existing_res::{{closure}}
+   2: std::sync::once::Once::call_once::{{closure}}
+   3: <std::sys::sync::once::futex::Once>::call
+   4: std::sync::once::Once::call_once
+   5: slip_digest::owned::<impl slip_digest::walk::Walk>::existing_res
+   6: slip_digest::owned::<impl slip_digest::walk::Walk>::mapped_res
+   7: slip_digest::owned::<impl slip_digest::walk::Walk>::entity_view_res
+   8: slip_digest::owned::<impl slip_digest::walk::Walk>::entity_view
+   9: slip_digest::owned::<impl slip_digest::walk::Walk>::rule_applies
+  10: slip_digest::keys::<impl slip_digest::walk::Walk>::follow_patterns
+  11: slip_digest::keys::<impl slip_digest::walk::Walk>::compute_key_by_value
+  12: slip_digest::keys::<impl slip_digest::walk::Walk>::compute_key_in
+  13: slip_digest::owned::<impl slip_digest::walk::Walk>::probe_u
+  14: slip_digest::owned::<impl slip_digest::walk::Walk>::existing_res
+  15: slip_digest::ns_refs::<impl slip_digest::walk::Walk>::ns_table
+  16: slip_digest::ns_refs::<impl slip_digest::walk::Walk>::ensure_ns_table
+  17: slip_digest::walk::run_relaxed
+  18: slip_digest::walk::run_kept
+  19: slip_digest::walk::run_with
+  20: slip_digest::records::records
+  21: rules::post_side::{{closure}}::{{closure}}
+  22: rules::with_own
+  23: rules::post_side::{{closure}}
+  24: rules::common::with_side::{{closure}}::{{closure}}
+  25: std::sys::backtrace::__rust_begin_short_backtrace
+  26: std::thread::lifecycle::spawn_unchecked::{{closure}}::{{closure}}
+  27: <core::panic::unwind_safe::AssertUnwindSafe<F> as core::ops::function::FnOnce<()>>::call_once
+  28: std::panicking::catch_unwind::do_call
+  29: __rust_try
+  30: std::thread::lifecycle::spawn_unchecked::{{closure}}
+  31: core::ops::function::FnOnce::call_once{{vtable.shim}}
+  32: <std::sys::thread::unix::Thread>::new::thread_start
+  33: <unknown>
+  34: <unknown>
+
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+ZZCYC existing DeclId(25) Function
+ZZPROBE e=DeclId(25) kind=Function computed_err=Ok(None) aborts_delta=1
+rules: 1 run, 0 skipped, 1 failed
+
+thread 'rules' (42558) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 1 failed:
+rules/existing/zz_hf_c: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+differs: legacy::g()
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<int>)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test rules ... FAILED
+
+failures:
+
+failures:
+    rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 2.33s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

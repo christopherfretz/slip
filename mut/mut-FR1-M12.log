@@ -1,0 +1,459 @@
+applied FR1-M12 D crates/slip_digest/src/walk.rs
+ crates/slip_digest/src/walk.rs | 1 +
+ 1 file changed, 1 insertion(+)
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.93s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test owned_lists::tests::restores_walk_bytes ... ok
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 362 filtered out; finished in 0.03s
+
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 18.20s
+     Running tests/inert.rs (/build/slip-helper/target-rev-172c/debug/deps/inert-b44d7ec80f1e6ca5)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing has been running for over 60 seconds
+test a_rule_that_matches_nothing_changes_nothing ... FAILED
+
+failures:
+
+---- a_rule_that_matches_nothing_changes_nothing stdout ----
+inert: 4192 directories, 107 failed, 67218 ms
+
+thread 'a_rule_that_matches_nothing_changes_nothing' (49903) panicked at crates/slip_digest/tests/inert.rs:399:5:
+107 of 4192 differ:
+equal/_/names-inline-namespace-unnamed-arguments: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+equal/_/operands-control-instantiated-qualifier: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+equal/_/operands-control-out-of-line-member: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+differ/Scalar/Pointer.base: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+differ/_/key-unnamed-namespaces-in-two-namespaces: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+differ/_/value-shared-chain-leaf: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/control-out-of-inline: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/control-type-visibility-split: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/control-unnamed-to-unnamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/local-extern-out-of-unnamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/nested-in-hidden: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/nested-later-outer-opening: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/nested-latest-inner-opening: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/nested-opening-in-hidden-outer: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/enclosing/outer-opening-def: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/c-linkage-in-listed-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/dep-opened-nested-existing-left: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/every-member-listed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/probe-abort-enclosing-clean: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/probe-abort-enclosing-depends: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/probe-abort-enclosing-holds0-r2: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/probe-abort-enclosing-holds1-clean: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/probe-abort-enclosing-holds1-depends: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/shared-detail: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/shared-detail-deprecated-opening: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/shared-detail-inline-opening: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/stays-propagates-to-parent: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/unnamed-namespace-not-listed-directly: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/unnamed-namespace-one-name-two-observers-existing: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/unnamed-namespace-one-name-two-observers-moved: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/whole-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/whole-namespace-dep-opened: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/whole-namespace-dep-opened-receives-moved: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/whole-namespace-empty: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/whole-namespace-empty-blocks-r2: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/existing/whole-namespace-receives-moved: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-closure-in-template: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-function-template: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-in-dependency: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-of-instantiation: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-rule-on-instantiated-member: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-to-member-and-function-pointer: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-to-relocated-type: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/conversion-using-shadow: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/expansion-local-class: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/explicit-member-specialisations: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/implicit-members: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/inherited-constructor-and-conversion-shadow: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/lambda-after-discarded: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/local-class-after-discarded: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/member-deduction-guide: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/partial-specialisation-members: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/special-members: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/unnamed-by-conversion-cxx26: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/unnamed-by-member: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/inert/unnamed-ordinal: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/kinds/namespace-in-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/kinds/namespace-nested-renamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/kinds/namespace_alias-in-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/kinds/using_declaration-in-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/kinds/using_directive-in-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/merge/two-levels: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/merge/unnamed-inside: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/merge/unnamed-inside-relocated: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/needs-wp113/namespace-into-unnamed: side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/needs-wp113/namespace-moved-from-under-unnamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/needs-wp113/namespace-out-of-unnamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/needs-wp113/namespace-out-of-unnamed-renamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/needs-wp113/nested-namespace-out-of-unnamed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/observers/places: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/owned/inline-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/owned/inline-namespace-both: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/owned/nested-both-open: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/owned/nested-owned-only: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/owned/nested-views: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/owned/unnamed-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/parents/mapped-parent: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/parents/mapped-parent-reversed: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/parents/unmapped-parent: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/pitfalls/n44-bad-2: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/pitfalls/n44-good: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/stale/inline-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/stale/nested-mapped-elsewhere: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/stale/two-levels-relocated: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/stale/two-levels-relocated-kept: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/stale/unnamed-member-left: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/stale/unnamed-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/a2-variable-template-control: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/a2-variable-template-qualifier-not-written: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/inline: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/inline-reopened-plain: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/n1-nested-directive-owned-only: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/n2-nested-directive-both: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/nested: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/parent-inline-namespace-empty: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/parent-inline-namespace-member: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/parent-unnamed-namespace: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/three-levels-middle-two-view: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/unnamed-in-target: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/unnamed-namespace-moved-alone: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/unnamed-top-level: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/untouched-nested-empty: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/views/untouched-unnamed-empty: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/wrong/parents-drop-inner: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/wrong/parents-drop-outer: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/wrong/parents-wrong-kind: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+rules/wrong/parents-wrong-target: side A: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+side B: empty table (WP-172 inert): owned_lists=true changed Output beyond its fields
+
+
+failures:
+    a_rule_that_matches_nothing_changes_nothing
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 68.75s
+
+error: test failed, to rerun pass `-p slip_digest --test inert`
+     Running tests/map.rs (/build/slip-helper/target-rev-172c/debug/deps/map-078fbca54a437ed2)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test s8_5_cause_word ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_cause_counters ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s8_5_subject_maps_a_root ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test s8_5_too_little_stack_is_err ... ok
+test s8_5_cause_word_on_every_cause_text has been running for over 60 seconds
+test s8_5_cause_word_on_every_cause_text ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 94.53s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... FAILED
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+failures:
+
+---- wp172_owned_lists_fixtures stdout ----
+
+thread 'wp172_owned_lists_fixtures' (55691) panicked at crates/slip_digest/tests/owned_lists.rs:269:5:
+6 of 15 owned_lists fixtures failed:
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/empty_nested: inertness violated (owned_lists changed Output)
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/inline_namespace: inertness violated (owned_lists changed Output)
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/local_kinds: inertness violated (owned_lists changed Output)
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/nested_unnamed: inertness violated (owned_lists changed Output)
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/no_opening_def: inertness violated (owned_lists changed Output)
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/zz_p08_static_same_file: inertness violated (owned_lists changed Output)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_owned_lists_fixtures
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+
+error: test failed, to rerun pass `-p slip_digest --test owned_lists`
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test rules_txt_forms ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp146_joins ... ok
+test rules ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.70s
+
+error: 2 targets failed:
+    `-p slip_digest --test inert`
+    `-p slip_digest --test owned_lists`

@@ -1,0 +1,48 @@
+applied FR1-M1 M crates/slip_model/src/formats/owned_lists.rs
+ crates/slip_model/src/formats/owned_lists.rs | 3 ---
+ 1 file changed, 3 deletions(-)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_model)
+warning: variant `SpaceDisc` is never constructed
+   --> crates/slip_model/src/formats/owned_lists.rs:140:5
+    |
+136 | enum ListLoc {
+    |      ------- variant in this enum
+...
+140 |     SpaceDisc(usize),
+    |     ^^^^^^^^^
+    |
+    = note: `ListLoc` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_model` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 3.90s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-9f6158b9fff41f53)
+
+running 9 tests
+test ownership_v3_blob_round_trip_and_invariants ... ok
+test owned_list_wire_errors ... ok
+test section_43_invariants ... ok
+test owned_list_format_rule ... ok
+test owned_list_reader_rows ... FAILED
+test owned_list_round_trip_and_goldens ... ok
+test section_43_round_trip_and_golden ... ok
+test owned_list_corruption_and_truncation_sweep ... ok
+test owned_list_property_round_trip ... ok
+
+failures:
+
+---- owned_list_reader_rows stdout ----
+
+thread 'owned_list_reader_rows' (87407) panicked at crates/slip_model/tests/owned_lists.rs:380:32:
+from_bytes accepted invalid list: OwnedList { scheme: 3, file: [47, 115, 114, 99, 47, 111, 119, 110, 47, 97, 46, 104], spaces: [Space { space: Key { kind: Namespace, parent: Unit(Digest(a7768b7acae7a468803663d02fe7060c115701b53688585659f2e4d396b8916a)), name: Anonymous, disc: Some(Digest(0707070707070707070707070707070707070707070707070707070707070707)) }, opened: true, wide: [], local: [Entry { key: Digest(4040404040404040404040404040404040404040404040404040404040404040), line: 8, column: 5, name: "acme::detail::(anonymous namespace)::k" }] }, Space { space: Key { kind: Namespace, parent: Unit(Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8)), name: Identifier([100, 101, 116, 97, 105, 108]), disc: None }, opened: false, wide: [], local: [] }, Space { space: Key { kind: Namespace, parent: Root, name: Identifier([97, 99, 109, 101]), disc: None }, opened: true, wide: [Entry { key: Digest(1010101010101010101010101010101010101010101010101010101010101010), line: 3, column: 5, name: "acme::f(int)" }, Entry { key: Digest(2020202020202020202020202020202020202020202020202020202020202020), line: 4, column: 8, name: "acme::S" }], local: [Entry { key: Digest(3030303030303030303030303030303030303030303030303030303030303030), line: 5, column: 12, name: "acme::helper()" }] }] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    owned_list_reader_rows
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+error: test failed, to rerun pass `-p slip_model --test owned_lists`
+error: 1 target failed:
+    `-p slip_model --test owned_lists`

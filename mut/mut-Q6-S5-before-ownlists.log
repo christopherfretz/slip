@@ -1,0 +1,101 @@
+applied Q6-S5-before-ownlists D crates/slip_digest/src/walk.rs
+ crates/slip_digest/src/walk.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 28.88s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 2 tests
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 362 filtered out; finished in 0.03s
+
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 41.28s
+     Running tests/inert.rs (/build/slip-helper/target-rev-172c/debug/deps/inert-b44d7ec80f1e6ca5)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing has been running for over 60 seconds
+test a_rule_that_matches_nothing_changes_nothing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 65.11s
+
+     Running tests/map.rs (/build/slip-helper/target-rev-172c/debug/deps/map-078fbca54a437ed2)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test s8_5_cause_counters ... ok
+test s8_5_cause_word ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test s8_5_align_val_t_redeclared ... ok
+test s8_5_operator_new_redeclared_is_in_its_file ... ok
+test s8_5_earliest_located_redeclaration ... ok
+test s8_5_same_shard_bytes_from_two_runs ... ok
+test s8_5_operator_new_redeclared_in_a_header ... ok
+test s8_5_subject_paths_of_inputs_and_predefines ... ok
+test wp172_map_unit_owned_non_input_buffer_without_decl_succeeds ... ok
+test s9_5_map_unit_passes_rule_use_through ... ok
+test s8_5_subject_maps_a_root ... ok
+test s8_5_pattern_friend_of_operator_new ... ok
+test s8_5_pattern_friend_instantiated_before_the_declaration ... ok
+test s8_5_too_little_stack_is_err ... ok
+test s8_5_cause_word_on_every_cause_text has been running for over 60 seconds
+test s8_5_cause_word_on_every_cause_text ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 83.21s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... ok
+test probe_p3_existing_fixtures_pre_image_keys_match ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test rules_txt_forms ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test rules ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.59s
+

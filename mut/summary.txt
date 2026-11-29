@@ -1,0 +1,19 @@
+R5 rc=101 compile_errors=0 failed: wp172_owned_lists_fixtures 
+R6 rc=101 compile_errors=0 failed: wp172_owned_lists_fixtures 
+R7 rc=101 compile_errors=0 failed: owned_lists::tests::counts_unkeyed_owned_member 
+FR1-M1 rc=101 compile_errors=0 failed: owned_list_reader_rows 
+FR1-S1 rc=101 compile_errors=0 failed: owned_list_reader_rows 
+FR1-Add rc=101 compile_errors=0 failed: wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns wp172_instantiated_hidden_friend_variants wp172_owned_lists_fixtures 
+FR1-N4 rc=101 compile_errors=0 failed: wp172_map_unit_owned_non_input_buffer_without_decl_succeeds 
+FR1-M12 rc=101 compile_errors=0 failed: a_rule_that_matches_nothing_changes_nothing wp172_owned_lists_fixtures 
+Q1-any rc=101 compile_errors=0 failed: wp172_instantiated_hidden_friend_variants wp172_owned_lists_fixtures 
+Q2-exist-nocheck rc=0 compile_errors=0 failed: 
+Q3-exist-before-listed rc=101 compile_errors=0 failed: wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns 
+Q8-exist-true rc=0 compile_errors=0 failed: 
+Q4-unkeyed-keyns rc=0 compile_errors=0 failed: 
+Q5-rep-only rc=0 compile_errors=0 failed: 
+Q6-S5-before-ownlists rc=0 compile_errors=0 failed: 
+Q7-empty-chain rc=0 compile_errors=0 failed: 
+R4 rc=0 compile_errors=0 failed: 
+H7 rc=0 compile_errors=0 failed: 
+ALLDONE

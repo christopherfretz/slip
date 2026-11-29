@@ -1,0 +1,22 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 8.54s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c/debug/deps/rules-a58de8ef68fa72b7)
+
+running 2 tests
+test rules_txt_forms ... ok
+SLIP_DIGEST_ONLY=zz_hf_: 9 of 716 directories
+rules: 9 run, 0 skipped, 0 failed
+test rules ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.19s
+
+     Running tests/zz_neon.rs (/build/slip-helper/target-rev-172c/debug/deps/zz_neon-d84bcd84bec487d2)
+
+running 1 test
+ZZ whole acme: tu_equal=true used=[0] hf_idx=None hf_used=false causes=["<order>::<operands> Unsupported(\"kiln/written-refs-not-recorded\")"]
+ZZ S si use: tu_equal=true used=[0, 1, 2] hf_idx=None hf_used=false causes=["<order>::<operands> Unsupported(\"kiln/written-refs-not-recorded\")"]
+ZZ S si use hf: tu_equal=true used=[0, 1, 2] hf_idx=Some(3) hf_used=false causes=["<order>::<operands> Unsupported(\"kiln/written-refs-not-recorded\")"]
+test zz_neon_scenario ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+

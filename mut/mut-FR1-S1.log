@@ -1,0 +1,44 @@
+applied FR1-S1 M crates/slip_model/src/formats/owned_lists.rs
+ crates/slip_model/src/formats/owned_lists.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_model)
+warning: unused import: `Name`
+  --> crates/slip_model/src/formats/owned_lists.rs:27:33
+   |
+27 | use crate::keys::{Key, KeyKind, Name, Parent};
+   |                                 ^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_model` (lib) generated 1 warning (run `cargo fix --lib -p slip_model` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 3.81s
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-9f6158b9fff41f53)
+
+running 9 tests
+test owned_list_wire_errors ... ok
+test ownership_v3_blob_round_trip_and_invariants ... ok
+test owned_list_format_rule ... ok
+test section_43_invariants ... ok
+test owned_list_reader_rows ... FAILED
+test owned_list_round_trip_and_goldens ... ok
+test section_43_round_trip_and_golden ... ok
+test owned_list_corruption_and_truncation_sweep ... ok
+test owned_list_property_round_trip ... ok
+
+failures:
+
+---- owned_list_reader_rows stdout ----
+
+thread 'owned_list_reader_rows' (88302) panicked at crates/slip_model/tests/owned_lists.rs:380:32:
+from_bytes accepted invalid list: OwnedList { scheme: 3, file: [47, 115, 47, 97, 46, 104], spaces: [Space { space: Key { kind: Namespace, parent: Root, name: Operator(1), disc: None }, opened: true, wide: [], local: [] }] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    owned_list_reader_rows
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+error: test failed, to rerun pass `-p slip_model --test owned_lists`
+error: 1 target failed:
+    `-p slip_model --test owned_lists`

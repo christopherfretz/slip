@@ -1,0 +1,15 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 1.42s
+     Running tests/zz_probe_172.rs (/build/slip-helper/target-rev-172c/debug/deps/zz_probe_172-b14468d019083b35)
+
+running 1 test
+ZZ disc: decode=Err((Malformed, 14, "space key has a discriminator")) validate=Err("spaces[0].space.disc: space key has a discriminator")
+ZZ ctor: decode=Err((Malformed, 14, "space name is neither an identifier nor anonymous")) validate=Err("spaces[0].space.name: space name is neither an identifier nor anonymous")
+ZZ unnamed_by: decode=Err((Malformed, 14, "space name is neither an identifier nor anonymous")) validate=Err("spaces[0].space.name: space name is neither an identifier nor anonymous")
+ZZ anon: decode=Ok("ok") validate=Ok(())
+ZZ ident: decode=Ok("ok") validate=Ok(())
+ZZ class: decode=Err((Malformed, 14, "space kind is not namespace")) validate=Err("spaces[0].space.kind: space kind is not namespace")
+test zz_reader_space_rows ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+

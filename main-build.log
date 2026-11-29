@@ -1,0 +1,212 @@
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_snap_derive)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_diag)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/crates/slip_model)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_driver)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/crates/slip_kiln)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/crates/slip_spelling)
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_source)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_llvm)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/crates/slip_verify)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_pp)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_abi)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_oven)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c-main/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 51.92s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172c-main/debug/deps/rules-a58de8ef68fa72b7)
+
+running 21 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test rules_txt_forms ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test rules ... FAILED
+test wp146_made_without_post ... ok
+test wp150_fixed_unkeyable ... ok
+test wp146_joins ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+
+failures:
+
+---- rules stdout ----
+SLIP_DIGEST_ONLY=zz_hf: 6 of 713 directories
+rules: 6 run, 0 skipped, 5 failed
+
+thread 'rules' (61432) panicked at crates/slip_digest/tests/common/mod.rs:1092:13:
+5 of 6 failed:
+rules/existing/zz_hf_a: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>)
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/zz_hf_b: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>)
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::operator==(acme::S<int>, acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+only in A: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+differs: legacy::g()
+only in A: acme::operator==(acme::S<int>, acme::S<int>)
+only in A: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::operator==(acme::S<int>, acme::S<int>)::<definition>
+only in B: acme::hf(acme::S<int>)
+only in B: acme::operator==(acme::S<int>, acme::S<int>)
+
+rules/existing/zz_hf_c: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+differs: legacy::g()
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/zz_hf_d: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)>
+side B: indeterminate acme::hf(acme::S<int>)
+side B: indeterminate acme::hf(acme::S<int>)::<definition>
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend acme::hf(acme::S<int>)> (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>) (unaccounted existing/probe)
+side B: indeterminate acme::hf(acme::S<int>)::<definition> (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+differs: legacy
+only in A: acme::hf(acme::S<int>)::<definition>
+only in A: acme::S<int>::<friend acme::hf(acme::S<int>)>
+differs: acme::S<int>::<definition>
+differs: legacy::g()
+only in A: acme::hf(acme::S<int>)
+only in B: acme::hf(acme::S<int>)::<definition>
+only in B: acme::S<int>::<friend acme::hf(acme::S<int>)>
+only in B: acme::hf(acme::S<int>)
+
+rules/existing/zz_hf_f: [expect.txt, All] side B: indeterminate acme::S<int>::<definition>
+side B: indeterminate acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+side B: indeterminate acme::tf<int>(acme::S<int>, int)
+side B: indeterminate acme::tf<int>(acme::S<int>, int)::<definition>
+side B: indeterminate template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+side B: indeterminate u()
+side B: indeterminate acme::S<int>::<definition> (unaccounted existing/probe)
+side B: indeterminate acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)> (unaccounted existing/probe)
+side B: indeterminate acme::tf<int>(acme::S<int>, int) (unaccounted existing/probe)
+side B: indeterminate acme::tf<int>(acme::S<int>, int)::<definition> (unaccounted existing/probe)
+side B: indeterminate template <class> int acme::tf(acme::S<int>, type-parameter-0-0) (unaccounted existing/probe)
+side B: indeterminate u() (unaccounted existing/probe)
+differs: u()
+only in A: acme::tf<int>(acme::S<int>, int)
+only in A: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+differs: legacy
+only in A: acme::tf<int>(acme::S<int>, int)::<definition>
+differs: acme::S<int>::<definition>
+only in A: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+differs: legacy::g()
+only in B: acme::tf<int>(acme::S<int>, int)
+only in B: template <class> int acme::tf(acme::S<int>, type-parameter-0-0)
+only in B: acme::S<int>::<friend template <class> int acme::tf(acme::S<int>, type-parameter-0-0)>
+only in B: acme::tf<int>(acme::S<int>, int)::<definition>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rules
+
+test result: FAILED. 20 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.41s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+     Running tests/zz_bytes.rs (/build/slip-helper/target-rev-172c-main/debug/deps/zz_bytes-23f2f993a2cb9475)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test zz_dump_outputs ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.96s
+
+error: 1 target failed:
+    `-p slip_digest --test rules`
+RC=101

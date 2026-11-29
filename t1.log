@@ -1,0 +1,116 @@
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_snap_derive)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_diag)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_driver)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_model)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_spelling)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_kiln)
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_source)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_llvm)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_verify)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_pp)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_abi)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_oven)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 2m 14s
+     Running tests/inert.rs (/build/slip-helper/target-rev-172c/debug/deps/inert-b44d7ec80f1e6ca5)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp168_pending_dir_propagates_callback_panic ... ok
+test a_rule_that_matches_nothing_changes_nothing has been running for over 60 seconds
+test a_rule_that_matches_nothing_changes_nothing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.99s
+
+     Running tests/owned_lists.rs (/build/slip-helper/target-rev-172c/debug/deps/owned_lists-90cbad77ac8aac69)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covered_by_whole_ns ... ok
+test wp172_instantiated_hidden_friend_variants ... ok
+test wp172_owned_lists_fixtures ... FAILED
+test probe_p3_existing_fixtures_pre_image_keys_match ... FAILED
+
+failures:
+
+---- wp172_owned_lists_fixtures stdout ----
+
+thread 'wp172_owned_lists_fixtures' (16808) panicked at crates/slip_digest/tests/owned_lists.rs:269:5:
+1 of 16 owned_lists fixtures failed:
+
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172c/crates/slip_digest/tests/owned_lists/zz_q2_shapes: mismatch
+--- got ---
+file /case/main.cpp
+  space ns opened
+    wide e_blk(int) 10:23
+    wide ns::A 2:8
+    wide ns::B 4:8
+    wide ns::C 6:27
+    wide ns::C2 8:8
+    wide ns::D 9:8
+    wide ns::DenseMapIterator 20:27
+    wide ns::F 12:8
+    wide ns::FX 12:25
+    wide ns::G 13:27
+    wide ns::GX 13:44
+    wide ns::GY 13:62
+    wide ns::J 25:27
+    wide ns::a_hf(ns::A) 2:24
+    wide ns::b_after(int) 4:51
+    wide ns::b_before(int) 3:6
+    wide ns::ci 7:8
+    wide ns::d_hf(ns::D::In) 9:36
+    wide ns::e_outer() 10:6
+    wide ns::f_exist() 11:6
+    wide ns::gi 14:8
+    wide ns::iterator_facade_base 17:42
+    wide ns::use_it() 24:13
+    wide template <class> void ns::c2_tf(ns::C2, type-parameter-0-0) 8:44
+  space ns::(anonymous) opened
+    local ns::(anonymous namespace)::I 16:20
+    local ns::(anonymous namespace)::i_unn(ns::(anonymous namespace)::I) 16:36
+  space ns::v1 opened
+    wide ns::v1::H 15:30
+    wide ns::v1::h_inl(ns::v1::H) 15:46
+--- want ---
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- probe_p3_existing_fixtures_pre_image_keys_match stdout ----
+Probe P3: checked 68 fixtures, 70 pre-image existing.txt entries, 5 failures
+
+thread 'probe_p3_existing_fixtures_pre_image_keys_match' (16802) panicked at crates/slip_digest/tests/owned_lists.rs:420:5:
+Probe P3 failures:
+rules/existing/zz_hf_a: `template <class T> acme::S` names no pre-image record
+rules/existing/zz_hf_b: `template <class T> acme::S` names no pre-image record
+rules/existing/zz_hf_c: `template <class T> acme::S` names no pre-image record
+rules/existing/zz_hf_d: `template <class T> acme::S` names no pre-image record
+rules/existing/zz_hf_f: `template <class T> acme::S` names no pre-image record
+
+
+failures:
+    probe_p3_existing_fixtures_pre_image_keys_match
+    wp172_owned_lists_fixtures
+
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+error: test failed, to rerun pass `-p slip_digest --test owned_lists`
+RC=101
