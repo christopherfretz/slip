@@ -23,10 +23,11 @@ use slip_verify::claims::{
 use super::effects::{expr_contains_stmt_expr, find_side_effect, stmt_contains_stmt_expr};
 use super::eval::{EvalErr, eval_expr, exp_overlaps_file_range};
 use super::repr::{
-    EvalValue, assumed_to_eval_checked, is_integral_or_enum_type, matches_assumed_value,
-    qualified_decl_name, same_value_repr, scalar_non_pointer_type, type_display,
+    EvalValue, RootValueError, assumed_to_eval_checked, is_integral_or_enum_type,
+    matches_assumed_value, qualified_decl_name, same_value_repr, scalar_non_pointer_type,
+    type_display,
 };
-use super::roots::canonical_function_counts;
+use super::roots::{RootLookup, canonical_function_counts};
 use super::{Checker, ParentNode, peel_implicit_wrappers};
 
 /// Check one [`TypedClaim`] against `declared` (and `post` for `same_value`).
@@ -47,19 +48,19 @@ pub fn check_claim(
     // Step 1b (W1): Fail closed (`NotProved`) on ANY claim place or assumed
     // root site inside a templated context (template pattern OR any
     // instantiation/specialisation).
-    if checker.is_place_in_template(&claim.place) {
+    if let Some(why) = checker.place_template_refusal(&claim.place) {
         return ClaimOutcome::NotProved {
             reason: NotProvedReason::DisallowedShape {
-                detail: "claim place is inside a template".to_owned(),
+                detail: format!("claim place is inside a template ({})", why.describe()),
             },
             place: claim.place.clone(),
         };
     }
     for site in &claim.assumed {
-        if checker.is_place_in_template(&site.place) {
+        if let Some(why) = checker.place_template_refusal(&site.place) {
             return ClaimOutcome::NotProved {
                 reason: NotProvedReason::DisallowedShape {
-                    detail: "assumed root site is inside a template".to_owned(),
+                    detail: format!("assumed root site is inside a template ({})", why.describe()),
                 },
                 place: site.place.clone(),
             };
@@ -67,24 +68,32 @@ pub fn check_claim(
     }
     if let ClaimKind::SameValue { landed } = &claim.kind
         && let Some(p) = post.as_deref_mut()
-        && p.is_place_in_template(landed)
+        && let Some(why) = p.place_template_refusal(landed)
     {
         return ClaimOutcome::NotProved {
             reason: NotProvedReason::DisallowedShape {
-                detail: "landed place is inside a template".to_owned(),
+                detail: format!("landed place is inside a template ({})", why.describe()),
             },
             place: landed.clone(),
         };
     }
 
-    // Step 2a (W3): Report `Finding::AmbiguousRootCallee` whenever more than
-    // one canonical `FunctionDecl` in the TU has an assumed root's spelled
-    // qualified name (counting overloads, anonymous-namespace functions,
-    // template specialisations, and instances of member templates).
+    // Step 2a (W3, FR2 W8): Report `Finding::AmbiguousRootCallee` whenever
+    // qualified lookup of an assumed root's spelled name may find more than
+    // one function (overloads, using-declarations, using-directives, inline
+    // namespaces, function templates; `spec/verify.md` §11.3), or more than
+    // one canonical `FunctionDecl` in the TU has that qualified name
+    // (anonymous-namespace functions, template specialisations, instances
+    // of member templates; FR1).
     if !claim.assumed.is_empty() {
         let fn_counts = canonical_function_counts(checker.unit.ast);
         for site in &claim.assumed {
-            let count = fn_counts.get(&site.shape.callee).copied().unwrap_or(0);
+            let by_name = fn_counts.get(&site.shape.callee).copied().unwrap_or(0);
+            let by_lookup = match checker.root_lookup(&site.shape.callee) {
+                RootLookup::Ambiguous { count } => count,
+                RootLookup::Unique(_) | RootLookup::NotFound => 0,
+            };
+            let count = by_name.max(by_lookup);
             if count > 1 {
                 return ClaimOutcome::Finding {
                     reason: FindingReason::AmbiguousRootCallee {
@@ -128,7 +137,13 @@ pub fn check_claim(
         let call_ty = checker.unit.ast.exprs.get(expr_id).ty();
         let ev = match assumed_to_eval_checked(checker.unit.ast, &root.value, call_ty) {
             Ok(ev) => ev,
-            Err(detail) => {
+            Err(RootValueError::Unsupported(detail)) => {
+                return ClaimOutcome::NotProved {
+                    reason: NotProvedReason::NotEvaluable { detail },
+                    place: root.place.clone(),
+                };
+            }
+            Err(RootValueError::Invalid(detail)) => {
                 return ClaimOutcome::Finding {
                     reason: FindingReason::InvalidRootValue {
                         shape: root.shape.clone(),

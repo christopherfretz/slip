@@ -4,6 +4,19 @@
 //! non-manifest fold (`Checker::kiln_plain_fold`) on every override-free,
 //! mode-independent constant expression across the `slip_digest` fixture corpus
 //! (WP-186 deliverable 7 + Fix Round 1 M2: `fold-differential`).
+//!
+//! Independence (FR2 SF4): the structural column is independent of Kiln's
+//! OPERATOR evaluation only. It still reads constants Kiln computed (the
+//! values of enumerators and of `constexpr` variables' initialisers, from
+//! the unit's `ConstStore`), so a wrong constant Kiln stored would be wrong
+//! in both columns and agree. What it checks independently is how operators,
+//! conversions and comparisons combine those constants.
+//!
+//! Every node only one side folds is logged (`fold_differential one-sided:`
+//! lines on stderr, with its class) and both one-sided counts are pinned:
+//! a change in either is a change in what the trusted base proves, to be
+//! looked at, not absorbed. No value the checker alone folds may be wider
+//! than 128 bits (FR2 W6).
 
 mod common;
 
@@ -14,10 +27,64 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::Side;
-use slip_digest::claims::{Checker, ClaimUnit};
-use slip_kiln::kiln::ast::ExprId;
-use slip_kiln::kiln::ast::expr::ExprDeps;
-use slip_kiln::snippet::{Extra, Snippet, parse_with};
+use slip_digest::claims::repr::is_wide_integer;
+use slip_digest::claims::{Checker, ClaimUnit, DiffValue};
+use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind, ValueCategory};
+use slip_kiln::kiln::ast::{Ast, ExprId};
+
+/// Pinned count of nodes the full checker folds and Kiln's plain fold does
+/// not (FR2 SF4); every one is logged with its class.
+const CHECKER_ONLY_PINNED: usize = 79;
+/// Pinned count of nodes Kiln's plain fold folds and the full checker does
+/// not (FR2 SF4); every one is logged with its class.
+const KILN_ONLY_PINNED: usize = 4;
+
+/// The class of a node only one side folds (FR2 SF4).
+fn one_sided_class(ast: &Ast, e: ExprId) -> &'static str {
+    let node = ast.exprs.get(e);
+    let mut kids = Vec::new();
+    let mut stack = vec![e];
+    let mut bitint_below = false;
+    while let Some(x) = stack.pop() {
+        if is_bit_int(ast, ast.exprs.get(x).ty()) {
+            bitint_below = true;
+            break;
+        }
+        kids.clear();
+        ast.exprs.children_into(x, &ast.lists, &mut kids);
+        stack.extend_from_slice(&kids);
+    }
+    if matches!(node.kind(), ExprKind::ExprWithCleanups | ExprKind::MaterializeTemporaryExpr) {
+        "reference binding (cleanups / materialised temporary)"
+    } else if node.value_category() != ValueCategory::PRValue {
+        "glvalue"
+    } else if matches!(
+        node.kind(),
+        ExprKind::ImplicitCastExpr
+            | ExprKind::CStyleCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+    ) && matches!(
+        ast.types.canonical_view(node.ty()),
+        slip_kiln::kiln::ast::types::TypeView::Enum(_)
+    ) {
+        // The checker withholds Kiln's fold from a conversion to an
+        // unscoped enumeration without a fixed type (its range is checked
+        // structurally, FR2 SF1), so the Kiln column is empty there.
+        "conversion to an enumeration (Kiln fold withheld)"
+    } else if is_bit_int(ast, node.ty()) {
+        "_BitInt-typed"
+    } else if bitint_below {
+        "_BitInt operand below"
+    } else {
+        "other"
+    }
+}
+
+fn is_bit_int(ast: &Ast, ty: slip_kiln::kiln::ast::QualType) -> bool {
+    matches!(ast.types.canonical_view(ty), slip_kiln::kiln::ast::types::TypeView::BitInt { .. })
+}
+use slip_kiln::snippet::{Extra, Snippet, parse_with, parse_with_pp_record};
 
 #[derive(Default)]
 struct Counts {
@@ -167,6 +234,8 @@ fn fold_differential() {
     let first_structural_disagreement = Mutex::new(None::<String>);
     let first_panic = Mutex::new(None::<String>);
     let first_internal_error = Mutex::new(None::<String>);
+    let one_sided = Mutex::new(Vec::<String>::new());
+    let wide_checker_only = Mutex::new(Vec::<String>::new());
 
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -201,7 +270,9 @@ fn fold_differential() {
                     let arg_refs: Vec<&str> = head.args.iter().map(String::as_str).collect();
                     let extra = Extra { args: &arg_refs, target: head.target.as_deref() };
 
-                    let parsed_res = parse_with(&snippet, &extra, |parsed| {
+                    // With the preprocessor record, so the FP-pragma source
+                    // fallback skips inactive groups (FR2 N-a).
+                    let parsed_res = parse_with_pp_record(&snippet, &extra, |parsed| {
                         if parsed.errors > 0 {
                             if head.errors {
                                 counts
@@ -261,11 +332,33 @@ fn fold_differential() {
                                 (None, None) => {
                                     counts.both_not_folded.fetch_add(1, Ordering::Relaxed);
                                 }
-                                (Some(_), None) => {
+                                (Some(kv), None) => {
                                     counts.kiln_only_folded.fetch_add(1, Ordering::Relaxed);
+                                    let why = checker
+                                        .eval_for_differential(e, &empty_overrides)
+                                        .err()
+                                        .unwrap_or_default();
+                                    one_sided.lock().unwrap().push(format!(
+                                        "{} ({side:?}) kiln_only {:?} [{}] kiln={kv:?} checker refused: {why}",
+                                        common::rel(dir),
+                                        node.kind(),
+                                        one_sided_class(parsed.ast, e),
+                                    ));
                                 }
-                                (None, Some(_)) => {
+                                (None, Some(cv)) => {
                                     counts.checker_only_folded.fetch_add(1, Ordering::Relaxed);
+                                    let class = one_sided_class(parsed.ast, e);
+                                    let line = format!(
+                                        "{} ({side:?}) checker_only {:?} [{class}] checker={cv:?}",
+                                        common::rel(dir),
+                                        node.kind(),
+                                    );
+                                    let wide = matches!(cv, DiffValue::Int { width, .. } if *width > 128)
+                                        || is_wide_integer(parsed.ast, node.ty());
+                                    if wide {
+                                        wide_checker_only.lock().unwrap().push(line.clone());
+                                    }
+                                    one_sided.lock().unwrap().push(line);
                                 }
                             }
 
@@ -372,6 +465,25 @@ fn fold_differential() {
          both_none_vs_structural={both_none_vs_struct}"
     );
 
+    let mut one_sided = one_sided.into_inner().unwrap();
+    one_sided.sort();
+    for line in &one_sided {
+        eprintln!("fold_differential one-sided: {line}");
+    }
+    let wide_checker_only = wide_checker_only.into_inner().unwrap();
+    assert!(
+        wide_checker_only.is_empty(),
+        "the checker alone folded a value wider than 128 bits (W6): {wide_checker_only:#?}"
+    );
+    assert_eq!(
+        checker_only, CHECKER_ONLY_PINNED,
+        "checker_only count changed: look at the `fold_differential one-sided:` lines and re-pin"
+    );
+    assert_eq!(
+        kiln_only, KILN_ONLY_PINNED,
+        "kiln_only count changed: look at the `fold_differential one-sided:` lines and re-pin"
+    );
+
     assert_eq!(
         panics,
         0,
@@ -402,4 +514,51 @@ fn fold_differential() {
         "structural-only differential disagreement: {:?}",
         first_structural_disagreement.into_inner().unwrap()
     );
+}
+
+/// FR2 SF4/W6: on sources full of `_BitInt` wider than 128 bits, neither of
+/// the checker's evaluators folds any node whose type is wider than 128
+/// bits, nor produces a value wider than 128 bits; 128-bit nodes still fold
+/// (the control).
+#[test]
+fn fold_differential_wide_integers() {
+    let src = "#define BIG(x) ((unsigned _BitInt(200))(x))\n\
+               constexpr unsigned _BitInt(200) kb = (unsigned _BitInt(200))-1;\n\
+               enum EV { V1 = ((unsigned _BitInt(200))1 << 150) != 0 };\n\
+               bool f1() { return (_BitInt(129))(unsigned __int128)-1 < 0; }\n\
+               bool f2() { return -(unsigned _BitInt(130))1 == (unsigned _BitInt(130))(unsigned __int128)-1; }\n\
+               bool f3() { return ~(unsigned _BitInt(200))0 == (unsigned _BitInt(200))(unsigned __int128)-1; }\n\
+               bool f4() { return BIG(-1) == BIG((unsigned __int128)-1); }\n\
+               bool f5() { return kb == (unsigned _BitInt(200))(unsigned __int128)-1; }\n\
+               bool f6() { return (_BitInt(128))(unsigned __int128)-1 < 0; }\n\
+               bool f7() { return ~(unsigned _BitInt(128))0 == (unsigned _BitInt(128))(unsigned __int128)-1; }\n";
+    let snippet =
+        Snippet { files: &[("main.cpp", src)], main: "main.cpp", include: &[], std: "c++20" };
+    let (wide_folded, narrow_folded) = parse_with(&snippet, &Extra::default(), |parsed| {
+        assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+        let mut checker = Checker::new(ClaimUnit::from_parsed(parsed));
+        let empty = HashMap::new();
+        let mut wide_folded = Vec::new();
+        let mut narrow_folded = 0usize;
+        for idx in 1..=parsed.ast.exprs.len() {
+            let e = ExprId::new(idx as u32);
+            let node = parsed.ast.exprs.get(e);
+            let full = checker.eval_for_differential(e, &empty).ok();
+            let structural = checker.eval_structural_for_differential(e, &empty).ok();
+            let wide_ty = is_wide_integer(parsed.ast, node.ty());
+            for v in [&full, &structural].into_iter().flatten() {
+                let wide_val = matches!(v, DiffValue::Int { width, .. } if *width > 128);
+                if wide_ty || wide_val {
+                    wide_folded.push(format!("{e:?} {:?} {v:?}", node.kind()));
+                }
+            }
+            if is_bit_int(parsed.ast, node.ty()) && !wide_ty && structural.is_some() {
+                narrow_folded += 1;
+            }
+        }
+        (wide_folded, narrow_folded)
+    })
+    .unwrap();
+    assert!(wide_folded.is_empty(), "wide nodes folded: {wide_folded:#?}");
+    assert!(narrow_folded > 0, "the 128-bit control folded nothing");
 }

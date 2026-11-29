@@ -35,8 +35,8 @@ use slip_kiln::kiln::source::Loc;
 use slip_verify::claims::{ConfigDep, ConfigDepKind};
 
 use super::repr::{
-    EvalValue, const_value_to_eval, int_type_layout, is_floating_type, mask_bits,
-    qualified_decl_name, sign_extend,
+    EvalValue, MAX_INT_WIDTH, const_value_to_eval, enum_value_range, int_type_layout,
+    is_floating_type, is_wide_integer, mask_bits, qualified_decl_name, sign_extend,
 };
 use super::roots::resolve_call_callee;
 use super::{Checker, ModeSafety, ParentNode};
@@ -362,9 +362,8 @@ fn check_fp_env_for_expr(checker: &mut Checker<'_>, expr: ExprId) -> Result<(), 
     if !expr_contains_fp_op(checker.unit.ast, expr) {
         return Ok(());
     }
-    let opts = checker.effective_fp_options(expr);
-    if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
-        return Err(EvalErr::NotEvaluable(reason.to_owned()));
+    if let Some(reason) = checker.fp_env_refusal(expr) {
+        return Err(EvalErr::NotEvaluable(reason));
     }
     // Also check if any compound stmt inside a called function has an unsafe FP pragma.
     if checker.unit.ast.stmts.any_env_dependent_fp(checker.unit.fp) {
@@ -481,6 +480,15 @@ fn eval_expr_inner(
         return Ok(v.clone());
     }
 
+    // 1b. W6: an integer wider than 128 bits is never represented (no
+    //     literal, cast, comparison operand, unary or arithmetic result of
+    //     such a type is evaluated).
+    if is_wide_integer(checker.unit.ast, checker.unit.ast.exprs.get(expr).ty()) {
+        return Err(EvalErr::NotEvaluable(format!(
+            "integer type wider than {MAX_INT_WIDTH} bits is not evaluated"
+        )));
+    }
+
     // 2. If the subtree holds NO override and Kiln fold delegation is enabled,
     //    check FP environment safety (W4) and mode-independence (S1) first.
     //    If both hold, delegate to Kiln's plain non-manifest fold
@@ -581,11 +589,10 @@ fn eval_expr_inner(
         }
 
         ExprKind::FloatingLiteral => {
-            if ast.exprs.fp_round(expr).is_some() {
-                let opts = checker.effective_fp_options(expr);
-                if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
-                    return Err(EvalErr::NotEvaluable(reason.to_owned()));
-                }
+            if ast.exprs.fp_round(expr).is_some()
+                && let Some(reason) = checker.fp_env_refusal(expr)
+            {
+                return Err(EvalErr::NotEvaluable(reason));
             }
             let cid = ast.exprs.literal_const(expr).ok_or_else(|| {
                 EvalErr::NotEvaluable("floating literal without value".to_owned())
@@ -715,11 +722,10 @@ fn eval_expr_inner(
                     }
                 }
                 CastKind::IntegralToBoolean | CastKind::FloatingToBoolean => {
-                    if ck == CastKind::FloatingToBoolean {
-                        let opts = checker.effective_fp_options(expr);
-                        if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
-                            return Err(EvalErr::NotEvaluable(reason.to_owned()));
-                        }
+                    if ck == CastKind::FloatingToBoolean
+                        && let Some(reason) = checker.fp_env_refusal(expr)
+                    {
+                        return Err(EvalErr::NotEvaluable(reason));
                     }
                     let v = eval_expr_inner(
                         checker,
@@ -772,7 +778,27 @@ fn eval_expr_inner(
                             ));
                         }
                     };
-                    Ok(EvalValue::Int { signed, width, bits: raw })
+                    let out = EvalValue::Int { signed, width, bits: raw };
+                    // A conversion to an unscoped enumeration without a fixed
+                    // underlying type of a value outside its value range is
+                    // undefined ([expr.static.cast]/10): not evaluable.
+                    if let TypeView::Enum(d) = ast.types.canonical_view(ty) {
+                        match enum_value_range(ast, d) {
+                            Ok(None) => {}
+                            Ok(Some((lo, hi))) => {
+                                let x = out.as_i128().ok_or_else(|| {
+                                    EvalErr::NotEvaluable("enumeration value".to_owned())
+                                })?;
+                                if x < lo || x > hi {
+                                    return Err(EvalErr::NotEvaluable(format!(
+                                        "value {x} outside the enumeration's value range [{lo}, {hi}]"
+                                    )));
+                                }
+                            }
+                            Err(e) => return Err(EvalErr::NotEvaluable(e.message().to_owned())),
+                        }
+                    }
+                    Ok(out)
                 }
                 _ => Err(EvalErr::NotEvaluable(format!("unsupported cast `{ck:?}`"))),
             }
@@ -802,11 +828,10 @@ fn eval_expr_inner(
                     Ok(EvalValue::Bool(!b))
                 }
                 UnaryOp::Plus => {
-                    if matches!(v, EvalValue::Float { .. }) {
-                        let opts = checker.effective_fp_options(expr);
-                        if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
-                            return Err(EvalErr::NotEvaluable(reason.to_owned()));
-                        }
+                    if matches!(v, EvalValue::Float { .. })
+                        && let Some(reason) = checker.fp_env_refusal(expr)
+                    {
+                        return Err(EvalErr::NotEvaluable(reason));
                     }
                     Ok(v)
                 }
@@ -831,9 +856,8 @@ fn eval_expr_inner(
                         bits: mask_bits(bits.wrapping_neg(), width),
                     }),
                     EvalValue::Float { format, bits } => {
-                        let opts = checker.effective_fp_options(expr);
-                        if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
-                            return Err(EvalErr::NotEvaluable(reason.to_owned()));
+                        if let Some(reason) = checker.fp_env_refusal(expr) {
+                            return Err(EvalErr::NotEvaluable(reason));
                         }
                         let sign_bit = 1u128 << (format.value_bits() - 1);
                         Ok(EvalValue::Float {

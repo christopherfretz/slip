@@ -110,6 +110,44 @@ pub enum ParentNode {
     Stmt(StmtId),
 }
 
+/// The expressions reached by the declaration walk of [`Checker::ensure_index`]
+/// (WP-186 FR2 W7): `templated` holds those reached from a templated
+/// declaration, `non_template` those reached from a non-template one. An
+/// expression in neither (held inside a type) is never checkable.
+#[derive(Debug, Default)]
+pub(crate) struct Reach {
+    pub(crate) templated: HashSet<ExprId>,
+    pub(crate) non_template: HashSet<ExprId>,
+}
+
+/// Why a place or expression is treated as templated code (WP-186 FR2 W7),
+/// ordered by the layer that detects it ([`Checker::template_refusal`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TemplateRefusal {
+    /// The expression or an expression ancestor carries dependence bits.
+    Dependent,
+    /// Reached by the walk of a templated declaration.
+    Templated,
+    /// Not reached by the walk of any non-template declaration.
+    NotReached,
+}
+
+impl TemplateRefusal {
+    /// A short phrase for refusal details.
+    pub fn describe(self) -> &'static str {
+        match self {
+            TemplateRefusal::Dependent => "dependent expression or dependent enclosing expression",
+            TemplateRefusal::Templated => "reached from a templated declaration",
+            TemplateRefusal::NotReached => {
+                "not reached from the body or initialiser of a non-template declaration"
+            }
+        }
+    }
+}
+
+/// Bound on `expr_parent` walks (a deeper chain fails closed).
+const MAX_PARENT_WALK: usize = 4096;
+
 /// Memoised result of checking whether a function body depends on
 /// `is_constant_evaluated` / `if consteval`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,12 +170,16 @@ pub struct Checker<'a> {
     pub(crate) expr_parent: HashMap<ExprId, ParentNode>,
     pub(crate) stmt_parent: HashMap<StmtId, StmtId>,
     pub(crate) expr_enclosing_decl: HashMap<ExprId, DeclId>,
-    pub(crate) templated_exprs: HashSet<ExprId>,
+    pub(crate) reach: Reach,
+    root_lookup_memo: HashMap<String, roots::RootLookup>,
     pub(crate) place_to_exprs: HashMap<BytePlace, Vec<ExprId>>,
     pub(crate) stmt_extents: HashMap<StmtId, (Loc, Loc)>,
     pub(crate) diagnostics: Vec<String>,
-    has_file_scope_fp_pragma: Option<bool>,
+    /// `None`: not scanned yet; `Some(None)`: no FP-pragma word found.
+    #[allow(clippy::option_option)]
+    has_file_scope_fp_pragma: Option<Option<&'static str>>,
     skip_fold_preconditions: bool,
+    const_store_resets: usize,
 }
 
 impl std::fmt::Debug for Checker<'_> {
@@ -155,9 +197,7 @@ impl<'a> Checker<'a> {
         let extents = WrittenExtents::new(unit.ast);
         // Clone `ast.consts` once via `kiln_snap` so the Oven can freeze
         // intermediate values without mutating `&Ast`.
-        let snap_bytes = snap::to_bytes(&unit.ast.consts);
-        let consts: ConstStore =
-            snap::from_bytes(&snap_bytes).expect("ConstStore snapshot round-trip");
+        let consts = clone_const_store(unit.ast);
         let mut oven = Oven::new(Budget::default());
         oven.set_cxx_year(unit.cxx_year);
         Self {
@@ -170,12 +210,14 @@ impl<'a> Checker<'a> {
             expr_parent: HashMap::new(),
             stmt_parent: HashMap::new(),
             expr_enclosing_decl: HashMap::new(),
-            templated_exprs: HashSet::new(),
+            reach: Reach::default(),
+            root_lookup_memo: HashMap::new(),
             place_to_exprs: HashMap::new(),
             stmt_extents: HashMap::new(),
             diagnostics: Vec::new(),
             has_file_scope_fp_pragma: None,
             skip_fold_preconditions: false,
+            const_store_resets: 0,
         }
     }
 
@@ -199,10 +241,28 @@ impl<'a> Checker<'a> {
         self.skip_fold_preconditions = skip;
     }
 
+    /// Test hook (FR2 SF3): how many times a caught `Oven::try_fold` panic
+    /// replaced the cloned `ConstStore`, and the number of values it holds.
+    #[doc(hidden)]
+    pub fn const_store_state_for_test(&self) -> (usize, usize) {
+        (self.const_store_resets, self.consts.len())
+    }
+
     /// Find every root site matching `declared.assumptions()` in this unit
     /// (`08` §9.3 rule 4, WP-186 deliverable 2).
     pub fn find_root_sites(&mut self, declared: &Declared) -> Vec<RootSiteReport> {
         roots::find_root_sites(self, declared)
+    }
+
+    /// What qualified lookup of a root's spelled callee name finds in this
+    /// unit (`spec/verify.md` §11.3, FR2 W8), memoised per name.
+    pub(crate) fn root_lookup(&mut self, spelled: &str) -> roots::RootLookup {
+        if let Some(l) = self.root_lookup_memo.get(spelled) {
+            return l.clone();
+        }
+        let l = roots::lookup_root_callee(self.unit.ast, spelled);
+        self.root_lookup_memo.insert(spelled.to_owned(), l.clone());
+        l
     }
 
     /// Check one [`TypedClaim`] against `declared` (and `post` for `same_value`).
@@ -314,11 +374,17 @@ impl<'a> Checker<'a> {
         match res {
             Ok(val) => Ok(val),
             Err(payload) => {
-                // Reinitialise Oven so later checks on this Checker never observe
-                // partially-mutated state after an unwind.
+                // Reinitialise the Oven AND the cloned `ConstStore` (FR2 SF3)
+                // so later checks on this Checker never observe state a
+                // panic left part-way through interning. No `ConstValueId`
+                // outlives a fold (each result is converted by
+                // `const_value_to_eval` at once), so a fresh clone of the
+                // unit's store is a valid replacement.
                 let mut fresh_oven = Oven::new(Budget::default());
                 fresh_oven.set_cxx_year(cxx_year);
                 self.oven = fresh_oven;
+                self.consts = clone_const_store(ast);
+                self.const_store_resets += 1;
                 let msg = slip_kiln::session::panic_message(payload.as_ref());
                 let diag = format!("Kiln Oven::try_fold panicked on {expr:?}: {msg}");
                 self.diagnostics.push(diag.clone());
@@ -334,43 +400,80 @@ impl<'a> Checker<'a> {
         Ok(repr::const_value_to_eval(self.unit.ast, &self.consts, id))
     }
 
-    /// True if `expr` lies inside any template pattern or template
-    /// instantiation/specialisation (WP-186 FR1 W1).
-    pub(crate) fn is_expr_in_template(&mut self, e: ExprId) -> bool {
+    /// Why `e` must be treated as templated code, or `None` if it may be
+    /// checked (WP-186 FR1 W1, FR2 W7). The layers, in this order:
+    ///
+    /// 1. [`TemplateRefusal::Dependent`]: `e` itself, or an ancestor on
+    ///    `expr_parent` (up to the top of its expression tree, so up to and
+    ///    past the claim's operator), carries type, value or instantiation
+    ///    dependence;
+    /// 2. [`TemplateRefusal::Templated`]: `e` was reached by the walk of a
+    ///    templated declaration (pattern, specialisation, member of either);
+    /// 3. [`TemplateRefusal::NotReached`]: `e` was NOT reached by the walk of
+    ///    any non-template declaration's body or initialiser (an expression
+    ///    held inside a type: a template argument, an array bound,
+    ///    `decltype`, `noexcept`, an alias target, a default template
+    ///    argument, a base specifier, a trailing return type). Fail closed
+    ///    by construction: only a positive set admits an expression.
+    pub(crate) fn template_refusal(&mut self, e: ExprId) -> Option<TemplateRefusal> {
         self.ensure_index();
-        self.templated_exprs.contains(&e)
-            || self
-                .unit
-                .ast
-                .exprs
-                .get(e)
-                .deps()
-                .intersects(ExprDeps::TYPE | ExprDeps::VALUE | ExprDeps::INSTANTIATION)
+        if self.dependent_self_or_ancestor(e) {
+            return Some(TemplateRefusal::Dependent);
+        }
+        if self.reach.templated.contains(&e) {
+            return Some(TemplateRefusal::Templated);
+        }
+        if !self.reach.non_template.contains(&e) {
+            return Some(TemplateRefusal::NotReached);
+        }
+        None
     }
 
-    /// True if `place` matches ANY expression inside a template pattern or
-    /// template instantiation/specialisation (WP-186 FR1 W1).
-    pub(crate) fn is_place_in_template(&mut self, place: &BytePlace) -> bool {
-        self.ensure_index();
-        let Some(cands) = self.place_to_exprs.get(place) else {
-            return false;
-        };
+    /// True if `e` or any expression ancestor of `e` carries dependence bits.
+    fn dependent_self_or_ancestor(&self, e: ExprId) -> bool {
         let ast = self.unit.ast;
-        cands.iter().any(|&e| {
-            self.templated_exprs.contains(&e)
-                || ast
-                    .exprs
-                    .get(e)
-                    .deps()
-                    .intersects(ExprDeps::TYPE | ExprDeps::VALUE | ExprDeps::INSTANTIATION)
-        })
+        let dep = ExprDeps::TYPE | ExprDeps::VALUE | ExprDeps::INSTANTIATION;
+        let mut cur = e;
+        for _ in 0..MAX_PARENT_WALK {
+            if ast.exprs.get(cur).deps().intersects(dep) {
+                return true;
+            }
+            match self.expr_parent.get(&cur) {
+                Some(ParentNode::Expr(p)) => cur = *p,
+                _ => return false,
+            }
+        }
+        // A chain this deep is not classified: fail closed.
+        true
+    }
+
+    /// True if `e` must be treated as templated code ([`Self::template_refusal`]).
+    pub(crate) fn is_expr_in_template(&mut self, e: ExprId) -> bool {
+        self.template_refusal(e).is_some()
+    }
+
+    /// Why the expressions at `place` must be treated as templated code
+    /// (the first layer of [`Self::template_refusal`] that any of them
+    /// hits), or `None` if every one may be checked. A place that matches
+    /// no expression gives `None`: the caller's own lookup of the place
+    /// then fails (`NodeNotFound`, `AssumedSiteNotARoot`).
+    pub(crate) fn place_template_refusal(&mut self, place: &BytePlace) -> Option<TemplateRefusal> {
+        self.ensure_index();
+        let cands = self.place_to_exprs.get(place)?.clone();
+        let mut worst: Option<TemplateRefusal> = None;
+        for e in cands {
+            if let Some(r) = self.template_refusal(e) {
+                worst = Some(worst.map_or(r, |w| w.min(r)));
+            }
+        }
+        worst
     }
 
     /// Effective [`FpOptions`] in effect for `expr` (combining command-line
     /// `unit.fp` with the innermost enclosing `CompoundStmt`'s `compound_fp`,
     /// or `init_fp` / `default_arg_fp` for non-compound initialisers, plus
     /// file-scope pragma fallback for namespace-scope variable initialisers).
-    pub(crate) fn effective_fp_options(&mut self, expr: ExprId) -> FpOptions {
+    fn effective_fp_state(&mut self, expr: ExprId) -> (FpOptions, Option<&'static str>) {
         self.ensure_index();
         let ast = self.unit.ast;
         let base = self.unit.fp;
@@ -392,7 +495,7 @@ impl<'a> Checker<'a> {
         if let Some(mut s) = enclosing_stmt {
             for _ in 0..256 {
                 if ast.stmts.get(s).kind() == StmtKind::CompoundStmt {
-                    return ast.stmts.compound_fp(s).apply(base);
+                    return (ast.stmts.compound_fp(s).apply(base), None);
                 }
                 if let Some(&p) = self.stmt_parent.get(&s) {
                     s = p;
@@ -411,39 +514,71 @@ impl<'a> Checker<'a> {
                 ast.init_fp(d)
             };
             if !ov.is_empty() {
-                return ov.apply(base);
+                return (ov.apply(base), None);
             }
         }
 
         // Fallback for namespace-scope variable initialisers where Kiln does
-        // not attach `init_fp` to `Var`: if any source buffer contains a
-        // file-scope FP pragma, conservatively treat FP as env-dependent.
-        let mut opts = base;
-        if self.unit_has_fp_pragma_in_source() {
-            opts.fenv_access = true;
-        }
-        opts
+        // not attach `init_fp` to `Var`: if the unit's active source text
+        // mentions an FP pragma, conservatively treat FP as env-dependent,
+        // naming the word seen (FR2 N-a).
+        (base, self.unit_fp_pragma_word_in_source())
     }
 
-    fn unit_has_fp_pragma_in_source(&mut self) -> bool {
+    /// Why floating-point operations at `expr` must be refused, if they
+    /// must (WP-186 FR1 W4, FR2 N-a): the effective FP options of the
+    /// innermost scope that records them, or else the source-text fallback.
+    pub(crate) fn fp_env_refusal(&mut self, expr: ExprId) -> Option<String> {
+        let (opts, fallback) = self.effective_fp_state(expr);
+        if let Some(reason) = eval::fp_env_unsafe(opts, self.unit.flt_eval_method) {
+            return Some(reason.to_owned());
+        }
+        fallback.map(|word| {
+            format!(
+                "floating-point operation refused: the unit's source mentions `{word}` outside \
+                 any skipped preprocessor group, and Kiln records no FP state for the scope \
+                 of this expression"
+            )
+        })
+    }
+
+    /// The first FP-pragma word in the unit's source text outside every
+    /// group the preprocessor skipped (from the preprocessor record when the
+    /// unit has one; the whole text otherwise, which only refuses more).
+    /// A word in a comment or a string still counts: this is a fail-closed
+    /// backstop, not a pragma parser.
+    fn unit_fp_pragma_word_in_source(&mut self) -> Option<&'static str> {
         if let Some(cached) = self.has_file_scope_fp_pragma {
             return cached;
         }
         let sm = self.unit.sm;
-        let found = sm.file_ids().any(|fid| {
+        let skipped = self.unit.pp_record.map(|pp| skipped_groups(pp, sm)).unwrap_or_default();
+        let mut found = None;
+        for fid in sm.file_ids() {
             let text = sm.text(fid);
-            text.contains("FENV_ACCESS")
-                || text.contains("FENV_ROUND")
-                || text.contains("float_control")
-                || text.contains("eval_method")
-                || (text.contains("clang") && text.contains("exceptions"))
-        });
+            let ranges = skipped.get(&fid).map_or(&[][..], Vec::as_slice);
+            let active = |word: &str| {
+                text.match_indices(word).any(|(at, _)| {
+                    let at = at as u32;
+                    !ranges.iter().any(|&(lo, hi)| lo <= at && at < hi)
+                })
+            };
+            found = ["FENV_ACCESS", "FENV_ROUND", "float_control", "eval_method"]
+                .into_iter()
+                .find(|w| active(w))
+                .or_else(|| {
+                    (active("clang") && active("exceptions")).then_some("clang fp exceptions")
+                });
+            if found.is_some() {
+                break;
+            }
+        }
         self.has_file_scope_fp_pragma = Some(found);
         found
     }
 
     /// Lazily build `expr_parent`, `stmt_parent`, `expr_enclosing_decl`,
-    /// `templated_exprs`, `place_to_exprs`, and `stmt_extents`.
+    /// `reach`, `place_to_exprs`, and `stmt_extents`.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn ensure_index(&mut self) {
         if self.index_built {
@@ -619,7 +754,7 @@ impl<'a> Checker<'a> {
                                 d,
                                 in_tmpl,
                                 &mut self.expr_enclosing_decl,
-                                &mut self.templated_exprs,
+                                &mut self.reach,
                             );
                         }
                         for ci in ast.ctor_inits(d) {
@@ -629,7 +764,7 @@ impl<'a> Checker<'a> {
                                 d,
                                 in_tmpl,
                                 &mut self.expr_enclosing_decl,
-                                &mut self.templated_exprs,
+                                &mut self.reach,
                             );
                         }
                     }
@@ -642,7 +777,7 @@ impl<'a> Checker<'a> {
                             d,
                             in_tmpl,
                             &mut self.expr_enclosing_decl,
-                            &mut self.templated_exprs,
+                            &mut self.reach,
                         );
                     }
                 }
@@ -655,7 +790,7 @@ impl<'a> Checker<'a> {
                                 d,
                                 in_tmpl,
                                 &mut self.expr_enclosing_decl,
-                                &mut self.templated_exprs,
+                                &mut self.reach,
                             );
                         }
                         if let Some(bw) = fd.bit_width {
@@ -665,7 +800,7 @@ impl<'a> Checker<'a> {
                                 d,
                                 in_tmpl,
                                 &mut self.expr_enclosing_decl,
-                                &mut self.templated_exprs,
+                                &mut self.reach,
                             );
                         }
                     }
@@ -678,7 +813,7 @@ impl<'a> Checker<'a> {
                             d,
                             in_tmpl,
                             &mut self.expr_enclosing_decl,
-                            &mut self.templated_exprs,
+                            &mut self.reach,
                         );
                     }
                 }
@@ -690,7 +825,7 @@ impl<'a> Checker<'a> {
                             d,
                             in_tmpl,
                             &mut self.expr_enclosing_decl,
-                            &mut self.templated_exprs,
+                            &mut self.reach,
                         );
                     }
                 }
@@ -765,6 +900,41 @@ impl<'a> Checker<'a> {
             .collect();
         roots.last().or_else(|| pool.last()).copied()
     }
+}
+
+/// Byte ranges `[lo, hi)` per file of every group the preprocessor skipped
+/// (a not-taken or never-evaluated `#if`/`#elif`/`#else` group; groups nested
+/// in one are inside its range). An unterminated group is left out, which
+/// only keeps more text.
+fn skipped_groups(pp: &PpRecord, sm: &SourceManager) -> HashMap<FileId, Vec<(u32, u32)>> {
+    use slip_kiln::kiln::pp::{CondKind, CondOutcome};
+    let mut out: HashMap<FileId, Vec<(u32, u32)>> = HashMap::new();
+    for c in pp.conds() {
+        if c.kind() == CondKind::Endif
+            || !matches!(c.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated)
+        {
+            continue;
+        }
+        let Some(next) = c.next() else {
+            continue;
+        };
+        let (Some((f, lo)), Some((g, hi))) =
+            (sm.offset_of(c.end), sm.offset_of(pp.cond(next).hash))
+        else {
+            continue;
+        };
+        if f == g && lo <= hi {
+            out.entry(f).or_default().push((lo, hi));
+        }
+    }
+    out
+}
+
+/// A private copy of the unit's `ConstStore` (through `kiln_snap`), so the
+/// Oven can intern intermediate values without mutating `&Ast`.
+fn clone_const_store(ast: &Ast) -> ConstStore {
+    let snap_bytes = snap::to_bytes(&ast.consts);
+    snap::from_bytes(&snap_bytes).expect("ConstStore snapshot round-trip")
 }
 
 /// Compute `(first_tok, last_tok)` of statement `s` conservatively from Kiln's
@@ -963,6 +1133,18 @@ impl SemaBridge for ReadOnlyBridge<'_> {
     fn diag(&mut self, _d: Diag) {}
 }
 
+/// True if `ty` is an unscoped enumeration without a fixed underlying type
+/// (it has a value range narrower than its underlying type, [dcl.enum]/8),
+/// or an enumeration whose range cannot be computed.
+fn ranged_enum_type(ast: &Ast, ty: slip_kiln::kiln::ast::QualType) -> bool {
+    match ast.types.canonical_view(ty) {
+        slip_kiln::kiln::ast::types::TypeView::Enum(d) => {
+            !matches!(repr::enum_value_range(ast, d), Ok(None))
+        }
+        _ => false,
+    }
+}
+
 /// Check Kiln `Oven::try_fold` preconditions on an immutable finished `&Ast`:
 /// 1. Result type is a non-dependent, non-error scalar non-pointer type (since
 ///    we only extract scalar non-pointer values anyway, and `Oven::try_fold`'s
@@ -1076,6 +1258,24 @@ fn can_safely_try_fold(ast: &Ast, root: ExprId) -> bool {
             {
                 return false;
             }
+            // A conversion to an unscoped enumeration without a fixed
+            // underlying type: out of its value range it is undefined
+            // ([expr.static.cast]/10), which Kiln's fold does not diagnose
+            // (it folds `static_cast<E>(5) == 5` for `enum E { A, B }`).
+            // The structural evaluator checks the range (FR2 SF1).
+            ExprKind::ImplicitCastExpr
+            | ExprKind::CStyleCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+                if !matches!(
+                    ast.exprs.cast_kind(e),
+                    slip_kiln::kiln::ast::expr::CastKind::NoOp
+                        | slip_kiln::kiln::ast::expr::CastKind::LValueToRValue
+                ) && ranged_enum_type(ast, n.ty()) =>
+            {
+                return false;
+            }
+            ExprKind::BuiltinBitCastExpr if ranged_enum_type(ast, n.ty()) => return false,
             ExprKind::MemberExpr => {
                 // `MemberExpr` accessing a non-static member requires the
                 // base record AND the member's owning record to have a cached
@@ -1183,7 +1383,8 @@ pub(crate) fn is_decl_in_template(ast: &Ast, d: DeclId) -> bool {
 }
 
 /// Walk all statements and expressions rooted at `root_stmt` inside `owner`,
-/// recording `expr_enclosing_decl` and (when `in_tmpl`) `templated_exprs`.
+/// recording `expr_enclosing_decl` and `reach` (`templated` when `in_tmpl`,
+/// else `non_template`).
 #[allow(clippy::too_many_lines)]
 fn index_stmt_exprs(
     ast: &Ast,
@@ -1191,7 +1392,7 @@ fn index_stmt_exprs(
     owner: DeclId,
     in_tmpl: bool,
     expr_enclosing_decl: &mut HashMap<ExprId, DeclId>,
-    templated_exprs: &mut HashSet<ExprId>,
+    reach: &mut Reach,
 ) {
     let mut sstack = vec![root_stmt];
     while let Some(s) = sstack.pop() {
@@ -1207,17 +1408,10 @@ fn index_stmt_exprs(
                 if let Some(cv) = d.cond_var
                     && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                 {
-                    index_expr_tree(
-                        ast,
-                        init,
-                        owner,
-                        in_tmpl,
-                        expr_enclosing_decl,
-                        templated_exprs,
-                    );
+                    index_expr_tree(ast, init, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 if let Some(c) = d.cond {
-                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 if let Some(t) = d.then {
                     sstack.push(t);
@@ -1234,20 +1428,13 @@ fn index_stmt_exprs(
                 if let Some(cv) = d.cond_var
                     && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                 {
-                    index_expr_tree(
-                        ast,
-                        init,
-                        owner,
-                        in_tmpl,
-                        expr_enclosing_decl,
-                        templated_exprs,
-                    );
+                    index_expr_tree(ast, init, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 if let Some(c) = d.cond {
-                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 if let Some(inc) = d.inc {
-                    index_expr_tree(ast, inc, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, inc, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 if let Some(b) = d.body {
                     sstack.push(b);
@@ -1261,23 +1448,16 @@ fn index_stmt_exprs(
                 if let Some(cv) = d.cond_var
                     && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                 {
-                    index_expr_tree(
-                        ast,
-                        init,
-                        owner,
-                        in_tmpl,
-                        expr_enclosing_decl,
-                        templated_exprs,
-                    );
+                    index_expr_tree(ast, init, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
-                index_expr_tree(ast, d.cond, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                index_expr_tree(ast, d.cond, owner, in_tmpl, expr_enclosing_decl, reach);
                 sstack.push(d.body);
             }
             StmtKind::CaseStmt => {
                 let d = ast.stmts.case_data(s);
-                index_expr_tree(ast, d.lhs, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                index_expr_tree(ast, d.lhs, owner, in_tmpl, expr_enclosing_decl, reach);
                 if let Some(r) = d.rhs {
-                    index_expr_tree(ast, r, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, r, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 sstack.push(d.sub);
             }
@@ -1290,17 +1470,17 @@ fn index_stmt_exprs(
                     owner,
                     in_tmpl,
                     expr_enclosing_decl,
-                    templated_exprs,
+                    reach,
                 );
             }
             StmtKind::ReturnStmt => {
                 if let Some(v) = ast.stmts.return_value(s) {
-                    index_expr_tree(ast, v, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, v, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
             }
             StmtKind::CoreturnStmt => {
                 if let Some(v) = ast.stmts.coreturn_operand(s) {
-                    index_expr_tree(ast, v, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, v, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
             }
             StmtKind::DeclStmt => {
@@ -1308,14 +1488,7 @@ fn index_stmt_exprs(
                     if ast.decls.get(d).kind() == DeclKind::Var
                         && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
                     {
-                        index_expr_tree(
-                            ast,
-                            init,
-                            owner,
-                            in_tmpl,
-                            expr_enclosing_decl,
-                            templated_exprs,
-                        );
+                        index_expr_tree(ast, init, owner, in_tmpl, expr_enclosing_decl, reach);
                     }
                 }
             }
@@ -1331,10 +1504,10 @@ fn index_stmt_exprs(
                     sstack.push(init);
                 }
                 if let Some(c) = d.cond {
-                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 if let Some(inc) = d.inc {
-                    index_expr_tree(ast, inc, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                    index_expr_tree(ast, inc, owner, in_tmpl, expr_enclosing_decl, reach);
                 }
                 sstack.push(d.body);
             }
@@ -1349,7 +1522,7 @@ fn index_expr_tree(
     owner: DeclId,
     in_tmpl: bool,
     expr_enclosing_decl: &mut HashMap<ExprId, DeclId>,
-    templated_exprs: &mut HashSet<ExprId>,
+    reach: &mut Reach,
 ) {
     let mut estack = vec![root_expr];
     let mut seen = HashSet::new();
@@ -1360,11 +1533,13 @@ fn index_expr_tree(
         }
         expr_enclosing_decl.entry(e).or_insert(owner);
         if in_tmpl {
-            templated_exprs.insert(e);
+            reach.templated.insert(e);
+        } else {
+            reach.non_template.insert(e);
         }
         if ast.exprs.get(e).kind() == ExprKind::StmtExpr {
             let st = StmtId::new(ast.exprs.get(e).a());
-            index_stmt_exprs(ast, st, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+            index_stmt_exprs(ast, st, owner, in_tmpl, expr_enclosing_decl, reach);
         }
         kids.clear();
         ast.exprs.children_into(e, &ast.lists, &mut kids);

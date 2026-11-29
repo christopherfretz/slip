@@ -5,6 +5,7 @@
 //! regression checks for all 9 required mutations.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 use slip_digest::claims::{Checker, ClaimUnit, DiffValue, EvalValue, same_value_repr};
 use slip_kiln::snippet::{Extra, Snippet, parse_pair_with_pp_record, parse_with_pp_record};
@@ -1005,7 +1006,10 @@ nullptr_t f() { return kNull; }
     let decl = Declared::none();
     let claim = TypedClaim {
         kind: ClaimKind::SameValue { landed: nth_place_of(post, "kNull", 1) },
-        place: nth_place_of(pre, "nullptr", 1),
+        // FR2: index 3 is `return nullptr`. Index 1 (the operand of
+        // `decltype`, an unevaluated type context) was Proved before FR2 by
+        // accident; W7 now refuses it, as it is not reached from a body.
+        place: nth_place_of(pre, "nullptr", 3),
         assumed: vec![],
     };
     let out = run_pair("c++20", pre, post, move |pre_c, post_c| {
@@ -2179,7 +2183,11 @@ fn fr1_w3_adversarial_variants() {
         ));
     });
 
-    // V-W3-3: inline namespace does not collide with outer namespace.
+    // V-W3-3 (changed in FR2, W8): qualified lookup of `ns::flag` finds both
+    // `ns::v1::flag(int)` (inline namespace) and `ns::flag(long)`, so the root
+    // name means more than one function: AmbiguousRootCallee. The inline
+    // member named exactly (`ns::v1::flag`) is unique and its site is Proved
+    // below.
     let src_inl = "namespace ns { inline namespace v1 { bool flag(int); } bool flag(long); }\n\
                    int f() { if (ns::flag(7L)) return 1; return 0; }\n";
     let decl_inl = declared_with(vec![root_decl(
@@ -2199,7 +2207,36 @@ fn fr1_w3_adversarial_variants() {
         )],
     };
     run_single("c++20", src_inl, move |c| {
-        assert!(matches!(c.check_claim(&cl_inl, &decl_inl, None), ClaimOutcome::Proved(_)));
+        let out = c.check_claim(&cl_inl, &decl_inl, None);
+        assert!(
+            matches!(
+                out,
+                ClaimOutcome::Finding { reason: FindingReason::AmbiguousRootCallee { .. }, .. }
+            ),
+            "{out:?}"
+        );
+    });
+    let src_inl2 = "namespace ns { inline namespace v1 { bool flag(int); } bool flag(long); }\n\
+                    int f() { if (ns::flag(7)) return 1; return 0; }\n";
+    let decl_inl2 = declared_with(vec![root_decl(
+        "ns::v1::flag",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    )]);
+    let p_inl2 = place_of(src_inl2, "ns::flag(7)");
+    let cl_inl2 = TypedClaim {
+        kind: ClaimKind::Decided(true),
+        place: p_inl2.clone(),
+        assumed: vec![root_site(
+            p_inl2,
+            "ns::v1::flag",
+            vec![AssumedValue::Signed(7)],
+            AssumedValue::Bool(true),
+        )],
+    };
+    run_single("c++20", src_inl2, move |c| {
+        let out = c.check_claim(&cl_inl2, &decl_inl2, None);
+        assert!(matches!(out, ClaimOutcome::Proved(_)), "{out:?}");
     });
 
     // V-W3-4: virtual dispatch vs non-virtual dispatch (pointer/ref refused;
@@ -3277,4 +3314,960 @@ fn fr1_n7_regression_pins() {
             ClaimOutcome::Finding { reason: FindingReason::ValueMismatch { .. }, .. }
         ));
     });
+}
+
+// ===========================================================================
+// WP-186 Fix Round 2 tests: W6, W7, W8, SF1–SF5, N-a + required variants
+// ===========================================================================
+
+fn fr2_decided(place: BytePlace, v: bool, assumed: Vec<AssumedSite>) -> TypedClaim {
+    TypedClaim { kind: ClaimKind::Decided(v), place, assumed }
+}
+
+fn fr2_constant(place: BytePlace, v: AssumedValue) -> TypedClaim {
+    TypedClaim { kind: ClaimKind::Constant(v), place, assumed: vec![] }
+}
+
+fn fr2_neutral_and(place: BytePlace) -> TypedClaim {
+    TypedClaim { kind: ClaimKind::Neutral(LogicalOp::And), place, assumed: vec![] }
+}
+
+fn fr2_is_proved(out: &ClaimOutcome) -> bool {
+    matches!(out, ClaimOutcome::Proved(_))
+}
+
+fn fr2_detail(out: &ClaimOutcome) -> String {
+    match out {
+        ClaimOutcome::NotProved {
+            reason:
+                NotProvedReason::NotEvaluable { detail }
+                | NotProvedReason::DisallowedShape { detail }
+                | NotProvedReason::SideEffect { detail },
+            ..
+        } => detail.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Runs each claim on `src` and returns the outcomes in order.
+fn fr2_outcomes(src: &str, decl: &Declared, claims: Vec<TypedClaim>) -> Vec<ClaimOutcome> {
+    let decl = decl.clone();
+    run_single("c++20", src, move |c| {
+        claims.iter().map(|cl| c.check_claim(cl, &decl, None)).collect()
+    })
+}
+
+// ---------------------------------------------------------------------------
+// W6: integers wider than 128 bits are NotEvaluable at every entry point
+
+#[test]
+fn fr2_w6_wide_bitint_ops_not_evaluable() {
+    // Ground truth (clang 19, x86_64): each condition is true at 128 bits and
+    // false at 129, 130 and 200 (`.build/impl-186-fr2/cpp/w6.cpp`).
+    for n in [128u32, 129, 130, 200] {
+        let ops = [
+            ("cast", format!("(_BitInt({n}))(unsigned __int128)-1 < 0")),
+            (
+                "neg",
+                format!(
+                    "-(unsigned _BitInt({n}))1 == (unsigned _BitInt({n}))(unsigned __int128)-1"
+                ),
+            ),
+            (
+                "not",
+                format!(
+                    "~(unsigned _BitInt({n}))0 == (unsigned _BitInt({n}))(unsigned __int128)-1"
+                ),
+            ),
+            (
+                "cmp",
+                format!(
+                    "(unsigned _BitInt({n}))-1 == (unsigned _BitInt({n}))(unsigned __int128)-1"
+                ),
+            ),
+            ("add", format!("(unsigned _BitInt({n}))(unsigned __int128)-1 + 1 == 0")),
+        ];
+        let mut src = String::new();
+        for (i, (_, o)) in ops.iter().enumerate() {
+            let _ = writeln!(src, "int f{i}() {{ if ({o}) return 1; return 2; }}");
+        }
+        let mut claims = Vec::new();
+        for (_, o) in &ops {
+            claims.push(fr2_decided(nth_place_of(&src, o, 0), true, vec![]));
+            claims.push(fr2_decided(nth_place_of(&src, o, 0), false, vec![]));
+        }
+        let outs = fr2_outcomes(&src, &Declared::none(), claims);
+        for (i, (name, _)) in ops.iter().enumerate() {
+            let (t, f) = (&outs[2 * i], &outs[2 * i + 1]);
+            if n == 128 && *name != "add" {
+                // Control: the structural evaluator gets 128 bits right.
+                assert!(fr2_is_proved(t), "width 128 {name}: {t:?}");
+                assert!(!fr2_is_proved(f), "width 128 {name}: {f:?}");
+            } else if n == 128 {
+                // `+` on `_BitInt` is not structurally folded at any width.
+                assert!(fr2_detail(t).contains("not structurally folded"), "128 add: {t:?}");
+            } else {
+                for o in [t, f] {
+                    assert!(
+                        matches!(
+                            o,
+                            ClaimOutcome::NotProved {
+                                reason: NotProvedReason::NotEvaluable { .. },
+                                ..
+                            }
+                        ) && fr2_detail(o).contains("wider than 128 bits"),
+                        "width {n} {name}: {o:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr2_w6_class1_variants() {
+    let none = Declared::none();
+    // C1-1 through a macro.
+    let s = "#define BIG(x) ((unsigned _BitInt(200))(x))\n\
+             int f() { if (BIG(-1) == BIG((unsigned __int128)-1)) return 1; return 2; }\n";
+    let c = "BIG(-1) == BIG((unsigned __int128)-1)";
+    for o in fr2_outcomes(
+        s,
+        &none,
+        vec![fr2_decided(place_of(s, c), true, vec![]), fr2_decided(place_of(s, c), false, vec![])],
+    ) {
+        assert!(fr2_detail(&o).contains("wider than 128 bits"), "macro: {o:?}");
+    }
+
+    // C1-2 through a constexpr variable (Kiln's stored constant is wide).
+    let s = "constexpr unsigned _BitInt(200) kb = (unsigned _BitInt(200))-1;\n\
+             int f() { if (kb == (unsigned _BitInt(200))(unsigned __int128)-1) return 1; return 2; }\n\
+             unsigned long long g() { return kb; }\n";
+    let c = "kb == (unsigned _BitInt(200))(unsigned __int128)-1";
+    let outs = fr2_outcomes(
+        s,
+        &none,
+        vec![
+            fr2_decided(place_of(s, c), true, vec![]),
+            fr2_decided(place_of(s, c), false, vec![]),
+            fr2_constant(nth_place_of(s, "kb", 2), AssumedValue::Unsigned(u64::MAX)),
+            fr2_constant(
+                nth_place_of(s, "(unsigned _BitInt(200))-1", 0),
+                AssumedValue::Unsigned(u64::MAX),
+            ),
+        ],
+    );
+    for o in &outs {
+        assert!(matches!(o, ClaimOutcome::NotProved { .. }), "constexpr var: {o:?}");
+    }
+    assert!(fr2_detail(&outs[0]).contains("wider than 128 bits"), "{:?}", outs[0]);
+
+    // C1-3 as an enumerator initialiser: the initialiser itself is not
+    // evaluated; the enumerators' (narrow) values Kiln computed are used.
+    let s = "enum EV { V1 = ((unsigned _BitInt(200))1 << 150) != 0, \
+             V2 = (int)(((unsigned _BitInt(200))1 << 150) >> 149), V3 = (int)((unsigned _BitInt(200))1 << 150) };\n\
+             int f() { if (V1 == 1) return 1; if (V2 == 2) return 3; if (V3 == 0) return 4; return 2; }\n";
+    let outs = fr2_outcomes(
+        s,
+        &none,
+        vec![
+            fr2_constant(
+                place_of(s, "((unsigned _BitInt(200))1 << 150) != 0"),
+                AssumedValue::Bool(true),
+            ),
+            fr2_decided(place_of(s, "V1 == 1"), true, vec![]),
+            fr2_decided(place_of(s, "V2 == 2"), true, vec![]),
+            fr2_decided(place_of(s, "V3 == 0"), true, vec![]),
+        ],
+    );
+    assert!(matches!(outs[0], ClaimOutcome::NotProved { .. }), "{:?}", outs[0]);
+    for o in &outs[1..] {
+        assert!(fr2_is_proved(o), "enumerator values (clang agrees): {o:?}");
+    }
+
+    // C1-4 as a root's return type: the root value is not representable.
+    let s = "unsigned _BitInt(200) big(int);\n\
+             int f() { if (big(1) == (unsigned _BitInt(200))(unsigned __int128)-1) return 1; return 2; }\n\
+             int g() { if (big(1)) return 1; return 2; }\n";
+    let d = declared_with(vec![root_decl(
+        "big",
+        vec![AssumedValue::Signed(1)],
+        AssumedValue::Unsigned(u64::MAX),
+    )]);
+    let site = |i| {
+        root_site(
+            nth_place_of(s, "big(1)", i),
+            "big",
+            vec![AssumedValue::Signed(1)],
+            AssumedValue::Unsigned(u64::MAX),
+        )
+    };
+    let outs = fr2_outcomes(
+        s,
+        &d,
+        vec![
+            fr2_decided(
+                place_of(s, "big(1) == (unsigned _BitInt(200))(unsigned __int128)-1"),
+                false,
+                vec![site(0)],
+            ),
+            fr2_decided(nth_place_of(s, "big(1)", 1), true, vec![site(1)]),
+        ],
+    );
+    for o in &outs {
+        assert!(
+            matches!(
+                o,
+                ClaimOutcome::NotProved { reason: NotProvedReason::NotEvaluable { .. }, .. }
+            ) && fr2_detail(o).contains("wider than 128 bits"),
+            "wide root return: {o:?}"
+        );
+    }
+
+    // C1-5 as a root argument: 2^130 + 7 is not 7 (a 128-bit truncation
+    // would see 7), and a wide argument is never matched.
+    let s = "bool isOn(unsigned _BitInt(200));\n\
+             int f() { if (isOn(((unsigned _BitInt(200))1 << 130) + 7)) return 1; return 2; }\n\
+             int g() { if (isOn(7)) return 1; return 2; }\n";
+    let d = declared_with(vec![root_decl(
+        "isOn",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    )]);
+    let p0 = place_of(s, "isOn(((unsigned _BitInt(200))1 << 130) + 7)");
+    let p1 = place_of(s, "isOn(7)");
+    let site = |p: &BytePlace| {
+        root_site(p.clone(), "isOn", vec![AssumedValue::Signed(7)], AssumedValue::Bool(true))
+    };
+    let outs = fr2_outcomes(
+        s,
+        &d,
+        vec![
+            fr2_decided(p0.clone(), true, vec![site(&p0)]),
+            fr2_decided(p1.clone(), true, vec![site(&p1)]),
+        ],
+    );
+    for o in &outs {
+        assert!(!fr2_is_proved(o), "wide root argument: {o:?}");
+    }
+    assert!(
+        matches!(
+            outs[0],
+            ClaimOutcome::Finding { reason: FindingReason::AssumedSiteNotARoot { .. }, .. }
+        ),
+        "{:?}",
+        outs[0]
+    );
+
+    // C1-6 `unsigned __int128` at its edges, plain and under an override.
+    let conds = [
+        "(unsigned __int128)-1 + 1 == 0",
+        "(__int128)((unsigned __int128)1 << 127) < 0",
+        "((unsigned __int128)1 << 127) >> 127 == 1",
+        "(__int128)(((unsigned __int128)1 << 127) - 1) > 0",
+        "(unsigned __int128)-1 > (unsigned __int128)0",
+    ];
+    let mut s = String::from("bool isOn(int);\n");
+    for (i, c) in conds.iter().enumerate() {
+        let _ = writeln!(s, "int a{i}() {{ if ({c}) return 1; return 2; }}");
+        let _ = writeln!(s, "int b{i}() {{ if (isOn(7) && {c}) return 1; return 2; }}");
+    }
+    s.push_str("int n0() { if (isOn(7) && -(__int128)((unsigned __int128)1 << 127) < 0) return 1; return 2; }\n");
+    let d = declared_with(vec![root_decl(
+        "isOn",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    )]);
+    let mut claims = Vec::new();
+    for (i, c) in conds.iter().enumerate() {
+        claims.push(fr2_decided(nth_place_of(&s, c, 0), true, vec![]));
+        claims.push(fr2_decided(nth_place_of(&s, c, 0), false, vec![]));
+        let p = place_of(&s, &format!("isOn(7) && {c}"));
+        let st = root_site(
+            nth_place_of(&s, "isOn(7)", i),
+            "isOn",
+            vec![AssumedValue::Signed(7)],
+            AssumedValue::Bool(true),
+        );
+        claims.push(fr2_decided(p.clone(), true, vec![st.clone()]));
+        claims.push(fr2_decided(p, false, vec![st]));
+    }
+    let pn = place_of(&s, "isOn(7) && -(__int128)((unsigned __int128)1 << 127) < 0");
+    let stn = root_site(
+        nth_place_of(&s, "isOn(7)", conds.len()),
+        "isOn",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    );
+    claims.push(fr2_decided(pn.clone(), true, vec![stn.clone()]));
+    claims.push(fr2_decided(pn, false, vec![stn]));
+    let outs = fr2_outcomes(&s, &d, claims);
+    for (i, c) in conds.iter().enumerate() {
+        assert!(fr2_is_proved(&outs[4 * i]), "{c}: {:?}", outs[4 * i]);
+        assert!(!fr2_is_proved(&outs[4 * i + 1]), "{c}: {:?}", outs[4 * i + 1]);
+        assert!(fr2_is_proved(&outs[4 * i + 2]), "override {c}: {:?}", outs[4 * i + 2]);
+        assert!(!fr2_is_proved(&outs[4 * i + 3]), "override {c}: {:?}", outs[4 * i + 3]);
+    }
+    // -INT128_MIN overflows: not a constant (clang agrees).
+    for o in &outs[4 * conds.len()..] {
+        assert!(matches!(o, ClaimOutcome::NotProved { .. }), "negation overflow: {o:?}");
+    }
+
+    // C1-7 shifts by at least the width (and by a negative count) are UB:
+    // never Proved either way; `1 << 31` is defined in C++20 (control).
+    let shifts = [
+        "(1u << 32) == 0",
+        "(1 << 32) == 0",
+        "((unsigned __int128)1 << 128) == 0",
+        "(1 << -1) == 0",
+        "(1u >> 32) == 0",
+        "((unsigned _BitInt(100))1 << 100) == 0",
+    ];
+    let mut s = String::from("bool isOn(int);\n");
+    for (i, c) in shifts.iter().enumerate() {
+        let _ = writeln!(s, "int a{i}() {{ if ({c}) return 1; return 2; }}");
+        let _ = writeln!(s, "int b{i}() {{ if (isOn(7) && {c}) return 1; return 2; }}");
+    }
+    s.push_str("int k() { if ((1 << 31) < 0) return 1; return 2; }\n");
+    let mut claims = Vec::new();
+    for (i, c) in shifts.iter().enumerate() {
+        claims.push(fr2_decided(nth_place_of(&s, c, 0), true, vec![]));
+        claims.push(fr2_decided(nth_place_of(&s, c, 0), false, vec![]));
+        let p = place_of(&s, &format!("isOn(7) && {c}"));
+        let st = root_site(
+            nth_place_of(&s, "isOn(7)", i),
+            "isOn",
+            vec![AssumedValue::Signed(7)],
+            AssumedValue::Bool(true),
+        );
+        claims.push(fr2_decided(p.clone(), true, vec![st.clone()]));
+        claims.push(fr2_decided(p, false, vec![st]));
+    }
+    claims.push(fr2_decided(place_of(&s, "(1 << 31) < 0"), true, vec![]));
+    let outs = fr2_outcomes(&s, &d, claims);
+    for (i, o) in outs[..4 * shifts.len()].iter().enumerate() {
+        assert!(matches!(o, ClaimOutcome::NotProved { .. }), "{}: {o:?}", shifts[i / 4]);
+    }
+    assert!(fr2_is_proved(&outs[4 * shifts.len()]), "{:?}", outs[4 * shifts.len()]);
+
+    // C1-8 signed `_BitInt(1)` is ill-formed (clang 19 agrees: "signed
+    // _BitInt must have a bit size of at least 2"): no AST to check.
+    let s = "int a() { if ((signed _BitInt(1))-1 < 0) return 1; return 2; }\n";
+    let snippet = Snippet { files: &[("t.cpp", s)], main: "t.cpp", include: &[], std: "c++20" };
+    let errors = parse_with_pp_record(&snippet, &Extra::default(), |parsed| parsed.errors).unwrap();
+    assert!(errors > 0, "signed _BitInt(1) must not parse cleanly");
+}
+
+// ---------------------------------------------------------------------------
+// W7: a place is checkable only if every expression at it was reached from a
+// non-template declaration's body or initialiser, and no expression ancestor
+// is dependent.
+
+/// `operator&&(X, bool)` returns 42, so `neutral(&&)` on `K` is false
+/// whenever `T` is `A`: a Proved there would be wrong (clang ground truth in
+/// `.build/impl-186-fr2/cpp/c2.cpp`).
+const FR2_W7_PRE: &str = "struct X { int v; constexpr operator int() const { return v; } };\n\
+     struct A { static constexpr X value{1}; };\n\
+     struct Bq { static constexpr bool value = true; };\n\
+     constexpr bool K = true;\n\
+     template <int N> struct P { static constexpr int v = N; };\n\
+     constexpr int operator&&(X, bool) { return 42; }\n";
+
+/// The outcome of `neutral(&&)` on the first `K` after the preamble.
+fn fr2_w7_neutral(rest: &str) -> ClaimOutcome {
+    let s = format!("{FR2_W7_PRE}{rest}");
+    let claim = fr2_neutral_and(nth_place_of(&s, "K", 1));
+    fr2_outcomes(&s, &Declared::none(), vec![claim]).remove(0)
+}
+
+#[test]
+fn fr2_w7_type_held_template_contexts_not_proved() {
+    let cases = [
+        (
+            "alias template",
+            "template <class T> using Sel = P<(T::value && K)>;\nint u() { return Sel<A>::v + Sel<Bq>::v; }\n",
+        ),
+        (
+            "default template argument",
+            "template <class T, int N = (T::value && K)> int dt() { return N; }\nint u() { return dt<A>() + dt<Bq>(); }\n",
+        ),
+        (
+            "noexcept",
+            "template <class T> int ne() noexcept(T::value && K) { return 1; }\nint u() { return ne<Bq>(); }\n",
+        ),
+        (
+            "base specifier",
+            "template <class T> struct D : P<(T::value && K)> {};\nint u() { return D<A>::v + D<Bq>::v; }\n",
+        ),
+        (
+            "array bound in class template",
+            "template <class T> struct M { char a[(T::value && K) ? 1 : 2]; };\nint u() { return sizeof(M<A>) + sizeof(M<Bq>); }\n",
+        ),
+        (
+            "template argument in function-template body",
+            "template <class T> int fb() { return P<(T::value && K)>::v; }\nint u() { return fb<A>() + fb<Bq>(); }\n",
+        ),
+        (
+            "trailing return type",
+            "template <class T> auto rt(T) -> P<(T::value && K)>;\nint u() { return decltype(rt(A()))::v; }\n",
+        ),
+    ];
+    for (name, rest) in cases {
+        let out = fr2_w7_neutral(rest);
+        assert!(
+            matches!(
+                out,
+                ClaimOutcome::NotProved { reason: NotProvedReason::DisallowedShape { .. }, .. }
+            ),
+            "{name}: {out:?}"
+        );
+        // The first layer that refuses is dependence: `K` itself is not
+        // dependent, its `&&` parent is (kills O7: dependence checked on the
+        // claim's ancestors, not only by the walk sets).
+        assert!(fr2_detail(&out).contains("dependent expression"), "{name}: {out:?}");
+    }
+}
+
+#[test]
+fn fr2_w7_class2_variants() {
+    let dependent = [
+        (
+            "requires-clause",
+            "template <class T> requires (T::value && K) int rq() { return 1; }\nint u() { return rq<Bq>(); }\n",
+        ),
+        (
+            "concept definition",
+            "template <class T> concept C = T::value && K;\nint u() { return C<Bq>; }\n",
+        ),
+        (
+            "deduction guide",
+            "template <class T> struct G { constexpr G(T) {} };\ntemplate <class T> explicit(T::value && K) G(T) -> G<T>;\nG g(Bq{});\nint u() { return 0; }\n",
+        ),
+        (
+            "decltype in function parameter list",
+            "template <class T> int dl(decltype(T::value && K) x = {}) { return 1; }\nint u() { return dl<A>() + dl<Bq>(); }\n",
+        ),
+        (
+            "decltype in template parameter list",
+            "template <class T, decltype(T::value && K) N = 0> int dl() { return N; }\nint u() { return dl<A>() + dl<Bq>(); }\n",
+        ),
+        (
+            "lambda default argument in template",
+            "template <class T> int lm() { auto l = [](bool b = (T::value && K)) { return b; }; return l(); }\nint u() { return lm<A>() + lm<Bq>(); }\n",
+        ),
+        (
+            "static_assert in class template",
+            "template <class T> struct SA { static_assert(T::value && K); };\nSA<Bq> sa;\nint u() { return 0; }\n",
+        ),
+        (
+            "member of nested class of class template",
+            "template <class T> struct O { struct N { int f() { return T::value && K; } }; };\nint u() { return O<A>::N().f() + O<Bq>::N().f(); }\n",
+        ),
+        (
+            "generic lambda in a non-template",
+            "int u() { auto l = [](auto x) { return x && K; }; return l(A::value) + l(true); }\n",
+        ),
+    ];
+    for (name, rest) in dependent {
+        let out = fr2_w7_neutral(rest);
+        assert!(
+            matches!(
+                out,
+                ClaimOutcome::NotProved { reason: NotProvedReason::DisallowedShape { .. }, .. }
+            ),
+            "{name}: {out:?}"
+        );
+    }
+    // A partial specialisation's (non-dependent) arguments: reached by no
+    // declaration's walk.
+    let out = fr2_w7_neutral(
+        "template <class T, int N> struct Q { static constexpr int v = 0; };\n\
+         template <class T> struct Q<T*, (A::value && K)> { static constexpr int v = 1; };\n\
+         int u() { return Q<int*, 42>::v; }\n",
+    );
+    assert!(fr2_detail(&out).contains("not reached from the body"), "partial spec: {out:?}");
+
+    // An explicit specialisation is not a template; the checker still
+    // counts it as templated (conservative; `42` would be right).
+    let s = format!(
+        "{FR2_W7_PRE}template <class T> int es() {{ return 0; }}\n\
+         template <> int es<A>() {{ return A::value && K; }}\nint u() {{ return es<A>(); }}\n"
+    );
+    let out = fr2_outcomes(
+        &s,
+        &Declared::none(),
+        vec![fr2_constant(place_of(&s, "A::value && K"), AssumedValue::Signed(42))],
+    )
+    .remove(0);
+    assert!(
+        fr2_detail(&out).contains("reached from a templated declaration"),
+        "explicit spec: {out:?}"
+    );
+
+    // Controls: the same operators in non-template bodies are checked.
+    let s = format!(
+        "{FR2_W7_PRE}int u() {{ return Bq::value && K; }}\nbool z() {{ return Bq::value && K; }}\n\
+         int w() {{ return A::value && K; }}\n"
+    );
+    let outs = fr2_outcomes(
+        &s,
+        &Declared::none(),
+        vec![
+            fr2_neutral_and(nth_place_of(&s, "K", 1)),
+            fr2_neutral_and(nth_place_of(&s, "K", 2)),
+            fr2_neutral_and(nth_place_of(&s, "K", 3)),
+        ],
+    );
+    assert!(fr2_is_proved(&outs[0]), "{:?}", outs[0]);
+    assert!(fr2_is_proved(&outs[1]), "{:?}", outs[1]);
+    assert!(!fr2_is_proved(&outs[2]), "overloaded && is not neutral: {:?}", outs[2]);
+
+    // Coverage loss, pinned: a template argument inside a NON-template body
+    // is held in a type, reached by no walk, and now NotProved.
+    let s = format!("{FR2_W7_PRE}int u() {{ return P<(Bq::value && K)>::v; }}\n");
+    let out = fr2_outcomes(&s, &Declared::none(), vec![fr2_neutral_and(nth_place_of(&s, "K", 1))])
+        .remove(0);
+    assert!(fr2_detail(&out).contains("not reached from the body"), "coverage loss pin: {out:?}");
+}
+
+// ---------------------------------------------------------------------------
+// W8: a root's spelled name means what qualified lookup finds (§11.3)
+
+fn fr2_root_claim(src: &str, site_text: &str, n: usize, root: &str) -> TypedClaim {
+    let p = nth_place_of(src, site_text, n);
+    fr2_decided(
+        p.clone(),
+        true,
+        vec![root_site(p, root, vec![AssumedValue::Signed(7)], AssumedValue::Bool(true))],
+    )
+}
+
+fn fr2_roots(names: &[&str]) -> Declared {
+    declared_with(
+        names
+            .iter()
+            .map(|n| root_decl(n, vec![AssumedValue::Signed(7)], AssumedValue::Bool(true)))
+            .collect(),
+    )
+}
+
+fn fr2_is_ambiguous(out: &ClaimOutcome) -> bool {
+    matches!(out, ClaimOutcome::Finding { reason: FindingReason::AmbiguousRootCallee { .. }, .. })
+}
+
+fn fr2_is_not_a_root(out: &ClaimOutcome) -> bool {
+    matches!(out, ClaimOutcome::Finding { reason: FindingReason::AssumedSiteNotARoot { .. }, .. })
+}
+
+#[test]
+fn fr2_w8_q03a_using_declaration_overload() {
+    // `b::on` names `a::on(int)` (using-declaration) AND `b::on(long)`
+    // (clang: `b::on(7) == 1`, `b::on(7L) == 2`).
+    let s = "namespace a { bool on(int); }\nnamespace b { using a::on; bool on(long); }\n\
+             int f() { if (b::on(7)) return 1; return 2; }\nint g() { if (b::on(7L)) return 1; return 2; }\n";
+    let outs = fr2_outcomes(
+        s,
+        &fr2_roots(&["b::on"]),
+        vec![fr2_root_claim(s, "b::on(7)", 0, "b::on"), fr2_root_claim(s, "b::on(7L)", 0, "b::on")],
+    );
+    for o in &outs {
+        assert!(fr2_is_ambiguous(o), "q03a: {o:?}");
+    }
+    // The function named exactly: its call through `b::` is a site; the
+    // `long` overload's call is not.
+    let outs = fr2_outcomes(
+        s,
+        &fr2_roots(&["a::on"]),
+        vec![fr2_root_claim(s, "b::on(7)", 0, "a::on"), fr2_root_claim(s, "b::on(7L)", 0, "a::on")],
+    );
+    assert!(fr2_is_proved(&outs[0]), "{:?}", outs[0]);
+    assert!(fr2_is_not_a_root(&outs[1]), "{:?}", outs[1]);
+}
+
+#[test]
+fn fr2_w8_class3_variants() {
+    // C3-1 inline namespace member named through the outer namespace: alone
+    // it is the unique function found (Proved under both spellings) ...
+    let s = "namespace ns { inline namespace v1 { bool g(int); } }\nint f() { if (ns::g(7)) return 1; return 2; }\n";
+    for root in ["ns::g", "ns::v1::g"] {
+        let out =
+            fr2_outcomes(s, &fr2_roots(&[root]), vec![fr2_root_claim(s, "ns::g(7)", 0, root)])
+                .remove(0);
+        assert!(fr2_is_proved(&out), "{root}: {out:?}");
+    }
+    // ... with an outer overload the outer name means two functions.
+    let s = "namespace ns { inline namespace v1 { bool flag(int); } bool flag(long); }\n\
+             int f() { if (ns::flag(7L)) return 1; return 0; }\nint g() { if (ns::flag(7)) return 1; return 0; }\n";
+    let outs = fr2_outcomes(
+        s,
+        &fr2_roots(&["ns::flag"]),
+        vec![
+            fr2_root_claim(s, "ns::flag(7L)", 0, "ns::flag"),
+            fr2_root_claim(s, "ns::flag(7)", 0, "ns::flag"),
+        ],
+    );
+    assert!(outs.iter().all(fr2_is_ambiguous), "{outs:?}");
+
+    // C3-2 using-directive: any explicit directive in the named scope set
+    // fails closed (C++ finds `b::on(long)` alone for `b::on`, and
+    // `a::on(int)` for `c::on`; the checker does not model the
+    // found-directly-first rule of [namespace.qual]).
+    let s = "namespace a { bool on(int); }\nnamespace b { using namespace a; bool on(long); }\n\
+             namespace c { using namespace a; }\n\
+             int f() { if (b::on(7)) return 1; return 2; }\nint g() { if (c::on(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["b::on"]), vec![fr2_root_claim(s, "b::on(7)", 0, "b::on")])
+            .remove(0);
+    assert!(fr2_is_ambiguous(&out), "{out:?}");
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["c::on"]), vec![fr2_root_claim(s, "c::on(7)", 0, "c::on")])
+            .remove(0);
+    assert!(fr2_is_ambiguous(&out), "{out:?}");
+    let outs = fr2_outcomes(
+        s,
+        &fr2_roots(&["a::on"]),
+        vec![fr2_root_claim(s, "c::on(7)", 0, "a::on"), fr2_root_claim(s, "b::on(7)", 0, "a::on")],
+    );
+    assert!(fr2_is_proved(&outs[0]), "c::on(7) calls a::on(int): {:?}", outs[0]);
+    assert!(fr2_is_not_a_root(&outs[1]), "b::on(7) calls b::on(long): {:?}", outs[1]);
+
+    // C3-3 `extern "C"` function redeclared through a using-declaration:
+    // the using name fails closed; the function's own name finds it, and
+    // both calls are its sites.
+    let s = "extern \"C\" bool ec(int);\nnamespace n { using ::ec; }\n\
+             int f() { if (n::ec(7)) return 1; return 2; }\nint g() { if (ec(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["n::ec"]), vec![fr2_root_claim(s, "n::ec(7)", 0, "n::ec")])
+            .remove(0);
+    assert!(fr2_is_ambiguous(&out), "{out:?}");
+    let outs = fr2_outcomes(
+        s,
+        &fr2_roots(&["ec"]),
+        vec![fr2_root_claim(s, "n::ec(7)", 0, "ec"), fr2_root_claim(s, "ec(7)", 1, "ec")],
+    );
+    assert!(outs.iter().all(fr2_is_proved), "{outs:?}");
+
+    // C3-3b one `extern "C"` function, two namespaces, contradictory
+    // values: the sites are no root sites.
+    let s = "namespace a { extern \"C\" bool con(int); }\nnamespace b { extern \"C\" bool con(int); }\n\
+             int f() { if (a::con(7)) return 1; return 2; }\nint g() { if (b::con(7)) return 1; return 2; }\n";
+    let d = declared_with(vec![
+        root_decl("a::con", vec![AssumedValue::Signed(7)], AssumedValue::Bool(true)),
+        root_decl("b::con", vec![AssumedValue::Signed(7)], AssumedValue::Bool(false)),
+    ]);
+    let pb = place_of(s, "b::con(7)");
+    let outs = fr2_outcomes(
+        s,
+        &d,
+        vec![
+            fr2_root_claim(s, "a::con(7)", 0, "a::con"),
+            fr2_decided(
+                pb.clone(),
+                false,
+                vec![root_site(
+                    pb,
+                    "b::con",
+                    vec![AssumedValue::Signed(7)],
+                    AssumedValue::Bool(false),
+                )],
+            ),
+        ],
+    );
+    assert!(outs.iter().all(fr2_is_not_a_root), "{outs:?}");
+
+    // C3-4 a function and a same-named function template brought in by a
+    // using-declaration: both names mean more than one function.
+    let s = "namespace a { bool on(int); template <class T> bool on(T); }\nnamespace b { using a::on; }\n\
+             int f() { if (b::on(7)) return 1; return 2; }\n";
+    for root in ["b::on", "a::on"] {
+        let out =
+            fr2_outcomes(s, &fr2_roots(&[root]), vec![fr2_root_claim(s, "b::on(7)", 0, root)])
+                .remove(0);
+        assert!(fr2_is_ambiguous(&out), "{root}: {out:?}");
+    }
+    // ... but a template in the using scope with the function named exactly
+    // (non-template preferred; clang: `e::on(7) == 1`) is a site.
+    let s = "namespace a { bool on(int); }\nnamespace b { template <class T> bool on(T); using a::on; }\n\
+             int f() { if (b::on(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["a::on"]), vec![fr2_root_claim(s, "b::on(7)", 0, "a::on")])
+            .remove(0);
+    assert!(fr2_is_proved(&out), "{out:?}");
+}
+
+// ---------------------------------------------------------------------------
+// SF1: root value outside an unscoped, unfixed enum's value range
+
+#[test]
+fn fr2_sf1_enum_value_range() {
+    // q02a2. Ranges per [dcl.enum]/8 (clang 19 reports the same ranges).
+    let s =
+        "enum E { Lo, Hi };\nE mode(int);\nint f() { if (mode(1) == Hi) return 1; return 2; }\n";
+    let run = |src: &str, cond: &str, v: AssumedValue| {
+        let d = declared_with(vec![root_decl("mode", vec![AssumedValue::Signed(1)], v.clone())]);
+        let st = root_site(place_of(src, "mode(1)"), "mode", vec![AssumedValue::Signed(1)], v);
+        fr2_outcomes(src, &d, vec![fr2_decided(place_of(src, cond), false, vec![st])]).remove(0)
+    };
+    let invalid = |o: &ClaimOutcome| {
+        matches!(o, ClaimOutcome::Finding { reason: FindingReason::InvalidRootValue { .. }, .. })
+    };
+    for v in [5, 2, -1] {
+        let o = run(s, "mode(1) == Hi", AssumedValue::Signed(v));
+        assert!(invalid(&o), "E [0, 1] value {v}: {o:?}");
+    }
+    assert!(fr2_is_proved(&run(s, "mode(1) == Hi", AssumedValue::Signed(0))));
+    let s = "enum EN { NA = -2, NB = 1 };\nEN mode(int);\nint f() { if (mode(1) == NB) return 1; return 2; }\n";
+    for v in [-3, 2, -5] {
+        let o = run(s, "mode(1) == NB", AssumedValue::Signed(v));
+        assert!(invalid(&o), "EN [-2, 1] value {v}: {o:?}");
+    }
+    assert!(fr2_is_proved(&run(s, "mode(1) == NB", AssumedValue::Signed(-2))));
+    // Scoped (fixed `int`): every `int` value is a value of the type.
+    let s = "enum class Es { A, B };\nEs mode(int);\nint f() { if (mode(1) == Es::B) return 1; return 2; }\n";
+    assert!(fr2_is_proved(&run(s, "mode(1) == Es::B", AssumedValue::Signed(5))));
+
+    // The structural evaluator: a cast to the enum of a value outside its
+    // range is UB ([expr.static.cast]/10) and not evaluated.
+    let s = "bool isOn(int);\nenum E0 { A0, B0 };\nint g() { if (isOn(7) && static_cast<E0>(5) == 5) return 1; return 2; }\n";
+    let d = declared_with(vec![root_decl(
+        "isOn",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    )]);
+    let p = place_of(s, "isOn(7) && static_cast<E0>(5) == 5");
+    let st = root_site(
+        place_of(s, "isOn(7)"),
+        "isOn",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    );
+    let outs = fr2_outcomes(
+        s,
+        &d,
+        vec![fr2_decided(p.clone(), true, vec![st.clone()]), fr2_decided(p, false, vec![st])],
+    );
+    assert!(outs.iter().all(|o| matches!(o, ClaimOutcome::NotProved { .. })), "{outs:?}");
+}
+
+// ---------------------------------------------------------------------------
+// SF2: every internal-linkage callee is refused as a root
+
+#[test]
+fn fr2_sf2_internal_linkage_roots_refused() {
+    let cases = [
+        (
+            "static function",
+            "static bool son(int);\nint f() { if (son(7)) return 1; return 2; }\n",
+            "son(7)",
+            "son",
+        ),
+        (
+            "static function in a namespace",
+            "namespace q { static bool son(int); }\nint f() { if (q::son(7)) return 1; return 2; }\n",
+            "q::son(7)",
+            "q::son",
+        ),
+        (
+            "member of a class in an unnamed namespace",
+            "namespace { struct L { static bool sm(int); }; }\nint f() { if (L::sm(7)) return 1; return 2; }\n",
+            "L::sm(7)",
+            "L::sm",
+        ),
+        (
+            "unnamed namespace (FR1 reference)",
+            "namespace { bool secret(int); }\nint f() { if (secret(7)) return 1; return 0; }\n",
+            "secret(7)",
+            "secret",
+        ),
+    ];
+    for (name, s, site, root) in cases {
+        let out =
+            fr2_outcomes(s, &fr2_roots(&[root]), vec![fr2_root_claim(s, site, 0, root)]).remove(0);
+        assert!(fr2_is_not_a_root(&out), "{name}: {out:?}");
+    }
+    // Control: a static MEMBER function of a namespace-scope class has
+    // external linkage.
+    let s = "struct S { static bool sm(int); };\nint f() { if (S::sm(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["S::sm"]), vec![fr2_root_claim(s, "S::sm(7)", 0, "S::sm")])
+            .remove(0);
+    assert!(fr2_is_proved(&out), "{out:?}");
+}
+
+// ---------------------------------------------------------------------------
+// SF3: the ConstStore is restored with the Oven after a caught panic
+
+#[test]
+fn fr2_sf3_const_store_restored_after_caught_panic() {
+    let decl = Declared::none();
+    let src = "struct T { int x; };\nT t = T();\nint k() { return 6 * 7; }\nint m() { return 3 * 3 + 1; }\n";
+    let k1 = fr2_constant(place_of(src, "T()"), AssumedValue::Signed(0));
+    let ok1 = fr2_constant(place_of(src, "6 * 7"), AssumedValue::Signed(42));
+    let ok2 = fr2_constant(place_of(src, "3 * 3 + 1"), AssumedValue::Signed(10));
+    run_single("c++20", src, move |c| {
+        let (resets0, len0) = c.const_store_state_for_test();
+        assert_eq!(resets0, 0);
+        assert!(fr2_is_proved(&c.check_claim(&ok1, &decl, None)));
+        let (_, len_after_fold) = c.const_store_state_for_test();
+        assert!(len_after_fold > len0, "the fold added a constant ({len0} -> {len_after_fold})");
+        c.set_skip_fold_preconditions_for_test(true);
+        let out = c.check_claim(&k1, &decl, None);
+        assert!(
+            matches!(
+                out,
+                ClaimOutcome::NotProved { reason: NotProvedReason::InternalError { .. }, .. }
+            ),
+            "{out:?}"
+        );
+        let (resets1, len1) = c.const_store_state_for_test();
+        assert_eq!(resets1, 1, "one caught panic, one restore");
+        assert_eq!(len1, len0, "the ConstStore is back to the unit's own constants");
+        c.set_skip_fold_preconditions_for_test(false);
+        // Folds still succeed afterwards, old and new.
+        assert!(fr2_is_proved(&c.check_claim(&ok1, &decl, None)));
+        assert!(fr2_is_proved(&c.check_claim(&ok2, &decl, None)));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// SF5: tests that kill the FR1 reviewer's surviving mutants
+
+#[test]
+fn fr2_sf5_o5_landed_place_in_template_not_proved() {
+    let pre = "int f() { return 42; }\n";
+    let post = "constexpr int kAnswer = 42;\ntemplate <class T> int g() { return kAnswer; }\nint f() { return g<int>(); }\n";
+    let claim = TypedClaim {
+        kind: ClaimKind::SameValue { landed: nth_place_of(post, "kAnswer", 1) },
+        place: place_of(pre, "42"),
+        assumed: vec![],
+    };
+    let decl = Declared::none();
+    let out = run_pair("c++20", pre, post, move |a, b| a.check_claim(&claim, &decl, Some(b)));
+    assert!(fr2_detail(&out).contains("landed place is inside a template"), "{out:?}");
+    // Control: the same landing in a non-template body is Proved.
+    let post = "constexpr int kAnswer = 42;\nint f() { return kAnswer; }\n";
+    let claim = TypedClaim {
+        kind: ClaimKind::SameValue { landed: nth_place_of(post, "kAnswer", 1) },
+        place: place_of(pre, "42"),
+        assumed: vec![],
+    };
+    let decl = Declared::none();
+    let out = run_pair("c++20", pre, post, move |a, b| a.check_claim(&claim, &decl, Some(b)));
+    assert!(fr2_is_proved(&out), "{out:?}");
+}
+
+#[test]
+fn fr2_sf5_o6_assumed_site_in_template_not_proved() {
+    // The claim place is in a non-template body; its assumed site is in a
+    // function template's body.
+    let s = "bool isOn(int);\ntemplate <class T> bool w() { return isOn(7); }\nint u() { if (w<int>()) return 1; return 2; }\n";
+    let st = root_site(
+        place_of(s, "isOn(7)"),
+        "isOn",
+        vec![AssumedValue::Signed(7)],
+        AssumedValue::Bool(true),
+    );
+    let out = fr2_outcomes(
+        s,
+        &fr2_roots(&["isOn"]),
+        vec![fr2_decided(place_of(s, "w<int>()"), true, vec![st])],
+    )
+    .remove(0);
+    assert!(fr2_detail(&out).contains("assumed root site is inside a template"), "{out:?}");
+}
+
+#[test]
+fn fr2_sf5_nw5_stmt_expr_refused_by_effects_scan_alone() {
+    // `false && ...` short-circuits: the evaluator never reaches the
+    // statement expression, so only the side-effect pre-scan refuses it.
+    let s = "int g;\nint f() { if (false && ({ ++g; true; })) return 1; return 2; }\n";
+    let c = "false && ({ ++g; true; })";
+    let outs = fr2_outcomes(
+        s,
+        &Declared::none(),
+        vec![
+            fr2_constant(place_of(s, c), AssumedValue::Bool(false)),
+            fr2_decided(place_of(s, c), false, vec![]),
+        ],
+    );
+    for o in &outs {
+        assert!(
+            matches!(o, ClaimOutcome::NotProved { reason: NotProvedReason::SideEffect { .. }, .. })
+                && fr2_detail(o).contains("GNU statement expression"),
+            "{o:?}"
+        );
+    }
+}
+
+#[test]
+fn fr2_sf5_o1_enumerator_value_typed_by_enum() {
+    // An enumerator's stored constant has its initialiser's type; the
+    // reference has the enumeration's type (its underlying type here):
+    // `1LL` in an enum whose values are all non-negative and fit `unsigned
+    // int` is `unsigned int` (32 bits), `-1` in an enum that needs `long`
+    // is 64 bits, a fixed `short` is 16 bits. Kiln's fold agrees.
+    let s = "enum E1 { A1 = 1LL };\nenum EN { NA = -1, NU = 0xFFFFFFFF };\nenum EF : short { FA = 3 };\n\
+             long f() { return A1 + NA + FA; }\n";
+    let body = s.find("long f()").unwrap();
+    let at = |w: &str| {
+        let lo = body + s[body..].find(w).unwrap();
+        BytePlace::new(b"t.cpp", lo as u64, (lo + w.len()) as u64)
+    };
+    let places = [at("A1"), at("NA"), at("FA")];
+    let got: Vec<Option<DiffValue>> = run_single("c++20", s, move |c| {
+        let mut v = Vec::new();
+        for p in &places {
+            let e = (1..=100_000u32)
+                .map(slip_kiln::kiln::ast::ExprId::new)
+                .find(|&e| c.expr_place(e).as_ref() == Some(p))
+                .expect("DeclRefExpr at place");
+            v.push(c.eval_structural_for_differential(e, &HashMap::new()).ok());
+        }
+        v
+    });
+    assert_eq!(got[0], Some(DiffValue::Int { signed: false, width: 32, bits: 1 }));
+    assert_eq!(
+        got[1],
+        Some(DiffValue::Int { signed: true, width: 64, bits: u128::from(u64::MAX) })
+    );
+    assert_eq!(got[2], Some(DiffValue::Int { signed: true, width: 16, bits: 3 }));
+}
+
+// ---------------------------------------------------------------------------
+// N-a: the FP-pragma source fallback names the pragma it saw, and skips
+// inactive preprocessor groups
+
+#[test]
+fn fr2_na_fp_pragma_fallback_names_active_pragma() {
+    let c = "1.0 / 3.0 == 0.3333333333333333";
+    let run = |pre: &str| {
+        let s = format!("{pre}constexpr bool k = {c};\n");
+        fr2_outcomes(
+            &s,
+            &Declared::none(),
+            vec![fr2_constant(place_of(&s, c), AssumedValue::Bool(true))],
+        )
+        .remove(0)
+    };
+    // Inactive groups are not pragmas.
+    for pre in [
+        "#ifdef NOPE\n#pragma STDC FENV_ACCESS ON\n#endif\n",
+        "#if 1\n#elif X\n#pragma STDC FENV_ACCESS ON\n#endif\n",
+        "#ifdef NOPE\n#if 1\n#pragma STDC FENV_ROUND FE_UPWARD\n#endif\n#endif\n",
+    ] {
+        let out = run(pre);
+        assert!(fr2_is_proved(&out), "{pre:?}: {out:?}");
+    }
+    // The active one is named; the inactive one is not.
+    let out = run(
+        "#if 0\n#pragma STDC FENV_ACCESS ON\n#else\n#pragma float_control(except, on)\n#endif\n",
+    );
+    let d = fr2_detail(&out);
+    assert!(d.contains("`float_control`") && !d.contains("FENV_ACCESS"), "{out:?}");
+    let out = run("#pragma STDC FENV_ACCESS ON\n");
+    assert!(fr2_detail(&out).contains("`FENV_ACCESS`"), "{out:?}");
+    // Backstop: the word in a comment still refuses (fail closed).
+    let out = run("// FENV_ACCESS\n");
+    assert!(matches!(out, ClaimOutcome::NotProved { .. }), "{out:?}");
 }
