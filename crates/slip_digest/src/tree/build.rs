@@ -32,6 +32,7 @@ use slip_kiln::kiln::ast::expr::{
 };
 use slip_kiln::kiln::ast::fp::FpOverride;
 use slip_kiln::kiln::ast::ids::TypeId;
+use slip_kiln::kiln::ast::lambda::{LambdaCapture, LambdaData, LambdaMangling};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::stmt::{
     AsmData, AsmOperand, CaseData, ContractKind, CoroutineBodyData, ExpansionData, ExpansionForm,
@@ -40,8 +41,8 @@ use slip_kiln::kiln::ast::stmt::{
 use slip_kiln::kiln::ast::templates::Requirement;
 use slip_kiln::kiln::ast::types::{ExcSpec, TypeKind};
 use slip_kiln::kiln::ast::{
-    ArgListId, Ast, ConstValueId, DeclId, ExprId, HeapSize, ListId, NnsId, QualType, RawId, StmtId,
-    StringLitId,
+    ArgListId, Ast, ConstValueId, DeclId, ExprId, HeapSize, LambdaId, ListId, NnsId, QualType,
+    RawId, StmtId, StringLitId, TemplateParamListId,
 };
 use slip_kiln::kiln::parse::ExprExtents;
 use slip_kiln::kiln::source::Loc;
@@ -61,13 +62,13 @@ use crate::keys::{KeyRes, Role, info};
 use crate::refs::{REF_NONE, REF_OUTER, REF_PARAM, REF_TEMPLATE_PARAM, REF_UNIT};
 use crate::stream::{FlagWord, Stream};
 use crate::tables::{
-    Decision, Row, access, binary_op, cast_kind, char_kind, constexpr_kind, construction_kind,
-    contract_kind, ctor_init_kind, decl_kind, defaulted, designator, expansion_form, expr_kind,
-    fn_storage, fp_round, friend_kind, friend_target, generic_control, if_kind, init_style,
-    linkage_lang, new_init_style, non_odr_use, object_kind, offsetof_component, offsetof_node,
-    offsetof_step, overloaded_operator, predefined_kind, requirement, source_loc_kind, stmt_kind,
-    storage_duration, string_kind, suspend_kind, tag_kind, tls_kind, trait_kind, type_trait,
-    typeid_operand, unary_op, value_category, var_storage,
+    Decision, Row, access, binary_op, capture_default, capture_kind, cast_kind, char_kind,
+    constexpr_kind, construction_kind, contract_kind, ctor_init_kind, decl_kind, defaulted,
+    designator, expansion_form, expr_kind, fn_storage, fp_round, friend_kind, friend_target,
+    generic_control, if_kind, init_style, linkage_lang, new_init_style, non_odr_use, object_kind,
+    offsetof_component, offsetof_node, offsetof_step, overloaded_operator, predefined_kind,
+    requirement, source_loc_kind, stmt_kind, storage_duration, string_kind, suspend_kind, tag_kind,
+    tls_kind, trait_kind, type_trait, typeid_operand, unary_op, value_category, var_storage,
 };
 use crate::units::UnitClass;
 use crate::walk::Walk;
@@ -88,6 +89,8 @@ const DOMAIN_SYNTH_CTOR_INIT: u64 = 6;
 const DOMAIN_SYNTH_HANDLERS: u64 = 7;
 const DOMAIN_SYNTH_DEF_ROOT: u64 = 8;
 const DOMAIN_SYNTH_PLACEHOLDER: u64 = 9;
+const DOMAIN_SYNTH_CTOR_INIT_LIST: u64 = 10;
+const DOMAIN_SYNTH_INIT_RUN: u64 = 11;
 
 /// Hard bound on total tree nodes per entity to prevent exponential blowup on
 /// pathological shared DAGs while accommodating huge functions/expressions.
@@ -218,8 +221,11 @@ impl<'a> TreeContext<'a> {
             base_offset,
         };
         let mut builder = TreeBuilder::new(&mut self.walk, ext, place_map);
-        let root = builder.build_decl_tree(read, e, true, false);
+        let mut root = builder.build_decl_tree(read, e, true, false);
         let cause = builder.cause;
+        if cause.is_some() {
+            root = mark_root_indeterminate(root);
+        }
 
         self.walk.unit = saved_unit;
 
@@ -259,8 +265,11 @@ impl<'a> TreeContext<'a> {
             base_offset,
         };
         let mut builder = TreeBuilder::new(&mut self.walk, ext, place_map);
-        let root = builder.build_definition_root(e, def);
+        let mut root = builder.build_definition_root(e, def);
         let cause = builder.cause;
+        if cause.is_some() {
+            root = mark_root_indeterminate(root);
+        }
 
         self.walk.unit = saved_unit;
 
@@ -273,6 +282,51 @@ impl<'a> TreeContext<'a> {
             cause,
         })
     }
+}
+
+/// Sets [`NodeFlags::INDETERMINATE`] on an entity tree's root and recomputes
+/// its `a_digest` so even a manually constructed spine cannot pass `check`.
+fn mark_root_indeterminate(mut root: TreeNode) -> TreeNode {
+    let children = std::mem::take(&mut root.children);
+    finalize_tree_node(
+        root.shallow,
+        NodeFlags(root.flags.0 | NodeFlags::INDETERMINATE),
+        root.extent,
+        root.expr_info,
+        children,
+    )
+}
+
+/// Marks a compiler-synthesised expression subtree (such as range-for's
+/// implicit `cond` / `inc`) as non-written iteratively so it does not raise
+/// spurious `any_unknown` flags when lacking a file extent.
+fn clear_written_recursive(mut root: TreeNode) -> TreeNode {
+    let mut frames: Vec<(TreeNode, usize, Vec<TreeNode>)> = vec![(root, 0, Vec::new())];
+    while let Some(top) = frames.last_mut() {
+        if top.1 < top.0.children.len() {
+            let idx = top.1;
+            top.1 += 1;
+            let placeholder = finalize_tree_node(Digest([0; 32]), NodeFlags(0), None, None, vec![]);
+            let child = std::mem::replace(&mut top.0.children[idx], placeholder);
+            frames.push((child, 0, Vec::new()));
+            continue;
+        }
+        let (n, _, new_children) = frames.pop().expect("non-empty");
+        let rebuilt = finalize_tree_node(
+            n.shallow,
+            NodeFlags(n.flags.0 & !NodeFlags::WRITTEN),
+            n.extent,
+            n.expr_info,
+            new_children,
+        );
+        if let Some(parent) = frames.last_mut() {
+            parent.2.push(rebuilt);
+        } else {
+            root = rebuilt;
+            return root;
+        }
+    }
+    unreachable!("frame loop returns on root")
 }
 
 // ---------------------------------------------------------------------------
@@ -288,6 +342,9 @@ struct TreeBuilder<'a, 'b, 'c> {
     /// Fallback `(anchor_offset, slot)` for compiler-implicit locals (range-for
     /// `__range`/`__begin`/`__end`, coroutine `__promise`, etc.).
     local_slots: HashMap<DeclId, (u32, u32)>,
+    /// Mapping from a template parameter `DeclId` to the redeclaration's
+    /// parameter that provides its default argument (`templ::default_giver`).
+    template_default_src: HashMap<DeclId, DeclId>,
     /// Total nodes constructed in this entity tree.
     node_count: usize,
     /// First indeterminate cause encountered, if any.
@@ -321,6 +378,9 @@ enum BuildTask {
         flags: NodeFlags,
         use_own: bool,
         child_count: usize,
+        /// When `Some(saved_in_constant)`, pops `self.w.unit.local.scopes` and
+        /// restores `self.w.in_constant` (WA4).
+        pop_local_scope: Option<u32>,
     },
     FinishStmt {
         st: StmtId,
@@ -337,6 +397,7 @@ enum BuildTask {
         leave_dependent: bool,
         leave_constant: bool,
         lower_by_value: bool,
+        leave_generic: bool,
     },
     FinishArgList {
         call: ExprId,
@@ -369,6 +430,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             place_map,
             param_canonical: HashMap::new(),
             local_slots: HashMap::new(),
+            template_default_src: HashMap::new(),
             node_count: 0,
             cause: None,
         }
@@ -454,7 +516,18 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         tasks.push(BuildTask::Expr { e: arg, keep_paren: false, decayed: false });
                     }
                 }
-                BuildTask::FinishDecl { d, shallow, flags, use_own, child_count } => {
+                BuildTask::FinishDecl {
+                    d,
+                    shallow,
+                    flags,
+                    use_own,
+                    child_count,
+                    pop_local_scope,
+                } => {
+                    if let Some(saved_in_constant) = pop_local_scope {
+                        self.w.unit.local.scopes.pop();
+                        self.w.in_constant = saved_in_constant;
+                    }
                     let start = results.len() - child_count;
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let children_bounds = children_bounds_of(&children);
@@ -477,7 +550,11 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     leave_dependent,
                     leave_constant,
                     lower_by_value,
+                    leave_generic,
                 } => {
+                    if leave_generic {
+                        self.w.unit.local.generic -= 1;
+                    }
                     if leave_dependent {
                         self.w.unit.expr.dependent -= 1;
                     }
@@ -562,7 +639,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         if let Some(&FunctionData { params, body, .. }) = ast.decls.function(def) {
             let param_ids: Vec<DeclId> = ast.lists.iter::<DeclId>(params).collect();
             self.alias_function_params(e, &param_ids);
-            children.push(self.push_param_list_task(&param_ids));
+            children.push(self.push_param_list_task(def, &param_ids));
             s.opt(body.is_some());
             if let Some(b) = body {
                 children.push(BuildTask::Stmt(b));
@@ -571,9 +648,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             if crate::decl_class::mem_inits_outside_ast(self.w, def) {
                 s.indeterminate(crate::decl_class::PATTERN_MEM_INITS);
             }
-            s.count(inits.len());
-            for ci in &inits {
-                children.push(self.build_ctor_init_task(ci));
+            s.opt(!inits.is_empty());
+            if !inits.is_empty() {
+                children.push(self.push_ctor_init_list_task(&inits));
             }
             let mut specs: Vec<FnSpec> = self
                 .w
@@ -828,7 +905,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         }
     }
 
-    fn push_param_list_task(&mut self, params: &[DeclId]) -> BuildTask {
+    fn push_param_list_task(&mut self, fn_decl: DeclId, params: &[DeclId]) -> BuildTask {
         let mut s = Stream::new();
         s.uv(DOMAIN_SYNTH_PARAM_LIST);
         let shallow = self.finish_shallow(s);
@@ -837,6 +914,21 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             let first = self.w.ast.first(p);
             kids.push(self.build_decl_tree(p, first, false, false));
         }
+        let param_extents: Vec<Option<RelExtent>> = kids.iter().map(|c| c.extent).collect();
+        let extent = self.ext.param_list_extent(fn_decl, &param_extents);
+        let written_flag = if extent.is_some() { NodeFlags::WRITTEN } else { 0 };
+        let flags = NodeFlags(written_flag | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+        BuildTask::PushLeaf(finalize_tree_node(shallow, flags, extent, None, kids))
+    }
+
+    fn push_ctor_init_list_task(&mut self, inits: &[CtorInit]) -> BuildTask {
+        let mut s = Stream::new();
+        s.uv(DOMAIN_SYNTH_CTOR_INIT_LIST);
+        let shallow = self.finish_shallow(s);
+        let mut kids: Vec<TreeNode> = Vec::with_capacity(inits.len());
+        for ci in inits {
+            kids.push(self.build_ctor_init_node(ci));
+        }
         let bounds = children_bounds_of(&kids);
         let any_macro = kids.iter().any(|c| c.extent.is_some_and(|e| e.macro_expanded));
         let extent = bounds.map(|(lo, hi)| RelExtent {
@@ -844,13 +936,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             len: hi - lo,
             macro_expanded: any_macro,
         });
-        let flags = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+        let written_flag = if extent.is_some() { NodeFlags::WRITTEN } else { 0 };
+        let flags = NodeFlags(written_flag | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
         BuildTask::PushLeaf(finalize_tree_node(shallow, flags, extent, None, kids))
     }
 
-    fn build_ctor_init_task(&mut self, ci: &CtorInit) -> BuildTask {
+    fn build_ctor_init_node(&mut self, ci: &CtorInit) -> TreeNode {
         let ast = self.w.ast;
-        let CtorInit { target, kind, written_index: _, init, loc: _ } = *ci;
+        let CtorInit { target, kind, written_index: _, init, loc } = *ci;
         let mut s = Stream::new();
         s.uv(DOMAIN_SYNTH_CTOR_INIT);
         s.tag(ctor_init_kind::row(&kind));
@@ -893,14 +986,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             keep_paren: reads_paren(ast, init),
             decayed: false,
         });
-        let extent = init_node.extent;
-        BuildTask::PushLeaf(finalize_tree_node(
-            shallow,
-            NodeFlags(NodeFlags::WRITTEN),
-            extent,
-            None,
-            vec![init_node],
-        ))
+        let init_macro = init_node.extent.is_some_and(|e| e.macro_expanded);
+        let extent = self.ext.ctor_init_extent(loc, init_node.bounds, init_macro);
+        let written_flag = if extent.is_some() { NodeFlags::WRITTEN } else { 0 };
+        finalize_tree_node(shallow, NodeFlags(written_flag), extent, None, vec![init_node])
     }
 
     // -----------------------------------------------------------------------
@@ -1013,6 +1102,19 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         crate::own_spelling::explicit_specialisation(self.w, &mut s, d);
         crate::own_spelling::out_of_line_member(self.w, &mut s, d);
 
+        // WA4: when entering a named local class or enumeration, push it onto
+        // `local.scopes` (matching `local::local_type`) so `__func__`,
+        // `__PRETTY_FUNCTION__`, and `__builtin_FUNCTION()` inside its members
+        // and constructor initialisers record its name.
+        let mut pop_local_scope: Option<u32> = None;
+        if matches!(kind, DeclKind::CXXRecord | DeclKind::Enum)
+            && self.w.is_local(d)
+            && crate::local::is_named_local(self.w, ast.first(d))
+        {
+            self.w.unit.local.scopes.push(ast.first(d));
+            pop_local_scope = Some(std::mem::replace(&mut self.w.in_constant, 0));
+        }
+
         // Kind-specific payload: non-child fields into `s`, child AST nodes
         // into `children`.
         let mut children: Vec<BuildTask> = Vec::new();
@@ -1020,11 +1122,31 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
         // `ColdDeclData` rows: non-child rows into `s`, expression/decl child
         // rows into `children`.
-        self.expand_decl_cold(&mut s, d, e, definition_class, &mut children);
+        self.expand_decl_cold(&mut s, d, e, is_root, definition_class, &mut children);
 
-        // Attributes, template maps, module rows, and (for root) enclosing row.
-        crate::attrs::decl_attrs(self.w, &mut s, d);
-        crate::templ::decl_maps(self.w, &mut s, d);
+        // Attributes (WA5: a parameter of a block-scope function declaration
+        // carries its own attributes via `attrs::own_attrs`, since
+        // `param_attrs` leaves block-scope declarations out of the entity).
+        let is_block_scope_param = kind == DeclKind::ParmVar
+            && ast.decls.get(d).ctx().is_some_and(|f| self.w.is_local_extern(f));
+        if is_block_scope_param {
+            crate::attrs::own_attrs(self.w, &mut s, d);
+        } else {
+            crate::attrs::decl_attrs(self.w, &mut s, d);
+        }
+
+        // Template maps (resolving default template argument from any later
+        // redeclaration via `default_giver`, and attaching `trailing_requires`
+        // as a child `Expr` node rather than flattening it into `s`).
+        let default_src = self.template_default_src.get(&d).copied().unwrap_or(d);
+        if let Some(trailing_req) = crate::templ::decl_maps_for_tree(self.w, &mut s, d, default_src)
+        {
+            children.push(BuildTask::Expr {
+                e: trailing_req,
+                keep_paren: reads_paren(ast, trailing_req),
+                decayed: false,
+            });
+        }
         crate::other::module_rows(self.w, &mut s, d);
         if is_root {
             crate::enclosing::write(self.w, &mut s, e);
@@ -1032,7 +1154,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
         let shallow = self.finish_shallow(s);
         let child_count = children.len();
-        tasks.push(BuildTask::FinishDecl { d, shallow, flags, use_own, child_count });
+        tasks.push(BuildTask::FinishDecl {
+            d,
+            shallow,
+            flags,
+            use_own,
+            child_count,
+            pop_local_scope,
+        });
         for c in children.into_iter().rev() {
             tasks.push(c);
         }
@@ -1114,7 +1243,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 };
                 let param_ids: Vec<DeclId> = ast.lists.iter::<DeclId>(params).collect();
                 self.alias_function_params(e, &param_ids);
-                children.push(self.push_param_list_task(&param_ids));
+                children.push(self.push_param_list_task(d, &param_ids));
                 if definition_class {
                     s.opt(false);
                 } else {
@@ -1188,11 +1317,22 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 if flags & !known != 0 {
                     s.indeterminate(Cause::Unaccounted("ParamData/flags"));
                 }
-                let (instantiated, default) = crate::decl_func::written_default(self.w, d);
-                if !instantiated && default.is_none() && flags & ParamData::DEFAULT_ARG_PENDING != 0
-                {
-                    s.indeterminate(Cause::Unaccounted("ParamData/flags-default-arg-pending"));
-                }
+                // WA5 / block-scope own defaults: for a parameter of a
+                // block-scope function declaration, read its own `default_arg`
+                // directly (matching `local::block_defaults`), since
+                // `written_default` leaves block-scope declarations out.
+                let is_block_scope_param =
+                    ast.decls.get(d).ctx().is_some_and(|f| self.w.is_local_extern(f));
+                let default = if is_block_scope_param {
+                    data.default_arg
+                } else {
+                    let (instantiated, def) = crate::decl_func::written_default(self.w, d);
+                    if !instantiated && def.is_none() && flags & ParamData::DEFAULT_ARG_PENDING != 0
+                    {
+                        s.indeterminate(Cause::Unaccounted("ParamData/flags-default-arg-pending"));
+                    }
+                    def
+                };
                 s.opt(default.is_some());
                 if let Some(x) = default {
                     children.push(BuildTask::Expr {
@@ -1217,9 +1357,24 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             | DeclKind::Concept => {
                 if let Some(info) = ast.template_info(d) {
                     let plist = ast.templates.param_list(info.params);
+                    s.uv(u64::from(plist.depth));
                     let tparams: Vec<DeclId> = ast.lists.iter::<DeclId>(plist.params).collect();
+                    let others: Vec<Vec<DeclId>> = self
+                        .w
+                        .redecls(d)
+                        .into_iter()
+                        .filter(|&t| t != d)
+                        .filter_map(|t| ast.template_info(t).map(|x| x.params))
+                        .map(|o: TemplateParamListId| {
+                            ast.lists.iter::<DeclId>(ast.templates.param_list(o).params).collect()
+                        })
+                        .collect();
                     s.count(tparams.len());
-                    for tp in tparams {
+                    for (i, tp) in tparams.into_iter().enumerate() {
+                        let giver = crate::templ::default_giver(self.w, tp, i, &others);
+                        if giver != tp {
+                            self.template_default_src.insert(tp, giver);
+                        }
                         let first = ast.first(tp);
                         children.push(BuildTask::Decl {
                             d: tp,
@@ -1239,11 +1394,21 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     s.opt(info.pattern.is_some());
                     if let Some(pat) = info.pattern {
                         let pat_e = self.w.entity(pat);
+                        let pat_read = crate::units::defining_decl(self.w, pat).unwrap_or(pat);
                         children.push(BuildTask::Decl {
-                            d: pat,
+                            d: pat_read,
                             e: pat_e,
                             is_root: false,
                             use_own: false,
+                        });
+                    }
+                    // WA3: concept constraint expression (previously omitted!).
+                    s.opt(info.constraint.is_some());
+                    if let Some(c) = info.constraint {
+                        children.push(BuildTask::Expr {
+                            e: c,
+                            keep_paren: reads_paren(ast, c),
+                            decayed: false,
                         });
                     }
                 } else {
@@ -1498,8 +1663,58 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         write_definition_bits(s, defn);
         crate::templ::templ_link(self.w, s, d, templ);
         s.opt(lambda.is_some());
+        let mut call_op_entity: Option<DeclId> = None;
+        let mut call_op_decl: Option<DeclId> = None;
         if let Some(l) = lambda {
-            crate::local::lambda_data(self.w, s, l);
+            if l.index() as usize > ast.exprs.lambdas.len() {
+                s.uv(0).indeterminate(Cause::Unaccounted("LambdaData/missing"));
+            } else {
+                let LambdaData {
+                    closure: _,
+                    call_op,
+                    default,
+                    default_loc: _,
+                    ref captures,
+                    inits,
+                    body: _,
+                    lbracket: _,
+                    rbracket: _,
+                    explicit_params: _,
+                    explicit_result,
+                    mutable,
+                    mangling,
+                } = *ast.exprs.lambdas.get(l);
+                if let Some(op) = call_op {
+                    let top = ast.described_template(op).unwrap_or(op);
+                    call_op_decl = Some(top);
+                    call_op_entity = Some(self.w.entity(top));
+                }
+                s.tag(capture_default::row(&default));
+                s.count(captures.len());
+                for c in captures {
+                    let LambdaCapture { kind, var, field, loc: _, ellipsis, implicit, init } = *c;
+                    s.tag(capture_kind::row(&kind));
+                    self.write_tree_ref_opt(s, var);
+                    self.write_tree_ref_opt(s, field);
+                    s.flags(FlagWord::new().bit(ellipsis.is_valid()).bit(implicit).bit(init));
+                }
+                s.opt(inits.is_some());
+                if let Some(list) = inits {
+                    let es: Vec<ExprId> = ast.lists.iter::<ExprId>(list).collect();
+                    s.count(es.len());
+                    for init_e in es {
+                        children.push(BuildTask::Expr {
+                            e: init_e,
+                            keep_paren: reads_paren(ast, init_e),
+                            decayed: false,
+                        });
+                    }
+                }
+                s.flags(FlagWord::new().bit(explicit_result).bit(mutable));
+                let LambdaMangling { number, context } = mangling;
+                s.uv(u64::from(number));
+                self.write_tree_ref_opt(s, context);
+            }
         }
         s.tag(tag_kind::row(&tag));
 
@@ -1519,15 +1734,33 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             if ast.decls.record(me).is_some_and(|r| r.lambda.is_some()) {
                 continue;
             }
+            if crate::units::hidden_shadow(self.w, me) {
+                continue;
+            }
+            if self.w.chain(me).iter().all(|&x| crate::units::in_failed_substitution(ast, x)) {
+                continue;
+            }
             let written_by_other = mk == DeclKind::UsingShadow
                 || mk == DeclKind::ConstructorUsingShadow
                 || mk == DeclKind::IndirectField;
+            // WA2: always include a lambda's call operator (or its template for
+            // a generic lambda) even when Kiln marks it `IMPLICIT`.
+            let is_call_op = Some(me) == call_op_entity;
             if !written_by_other
+                && !is_call_op
                 && self.w.redecls(me).iter().all(|&x| ast.decls.get(x).has(DeclFlags::IMPLICIT))
             {
                 continue;
             }
-            children.push(BuildTask::Decl { d: m, e: me, is_root: false, use_own: false });
+            let read_m = crate::local::stream_source(self.w, me);
+            children.push(BuildTask::Decl { d: read_m, e: me, is_root: false, use_own: false });
+        }
+        if let (Some(top), Some(te)) = (call_op_decl, call_op_entity)
+            && seen.insert(te)
+        {
+            let read_m = crate::local::stream_source(self.w, te);
+            let _ = top;
+            children.push(BuildTask::Decl { d: read_m, e: te, is_root: false, use_own: false });
         }
     }
 
@@ -1537,6 +1770,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         s: &mut Stream,
         d: DeclId,
         e: DeclId,
+        is_root: bool,
         definition_class: bool,
         children: &mut Vec<BuildTask>,
     ) {
@@ -1544,6 +1778,13 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         let cold = &ast.decls.cold;
         let mut chain = self.w.redecls(ast.first(d));
         chain.reverse();
+
+        // `lexical_ctx`: written on the entity root so changes to an entity's
+        // lexical contexts (friends, out-of-line namespace, block-scope
+        // redeclarations) are attributed directly to `t`.
+        if is_root {
+            crate::decl_scope::lexical(self.w, s, d);
+        }
 
         // delete_message, explicit_expr: child?.
         let del_msg = chain.iter().find_map(|&x| cold.delete_message.get(x).copied());
@@ -1564,17 +1805,17 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 decayed: false,
             });
         }
-        // ctor_inits: children when not definition_class.
+        // ctor_inits: synthetic CtorInitList when non-empty and not definition_class.
         if definition_class {
-            s.count(0);
+            s.opt(false);
         } else {
             if crate::decl_class::mem_inits_outside_ast(self.w, d) {
                 s.indeterminate(crate::decl_class::PATTERN_MEM_INITS);
             }
             let inits: Vec<CtorInit> = ast.ctor_inits(d).copied().collect();
-            s.count(inits.len());
-            for ci in &inits {
-                children.push(self.build_ctor_init_task(ci));
+            s.opt(!inits.is_empty());
+            if !inits.is_empty() {
+                children.push(self.push_ctor_init_list_task(&inits));
             }
         }
         // overrides: ref*sorted.
@@ -2079,10 +2320,23 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     });
                 }
                 if let Some(c) = cond {
-                    push_expr(&mut children, c);
+                    // Compiler-synthesised `__begin != __end`: mark non-written
+                    // so it does not trigger spurious `any_unknown`.
+                    let cond_node = clear_written_recursive(self.run_tasks(BuildTask::Expr {
+                        e: c,
+                        keep_paren: reads_paren(ast, c),
+                        decayed: false,
+                    }));
+                    children.push(BuildTask::PushLeaf(cond_node));
                 }
                 if let Some(i) = inc {
-                    push_expr(&mut children, i);
+                    // Compiler-synthesised `++__begin`: mark non-written.
+                    let inc_node = clear_written_recursive(self.run_tasks(BuildTask::Expr {
+                        e: i,
+                        keep_paren: reads_paren(ast, i),
+                        decayed: false,
+                    }));
+                    children.push(BuildTask::PushLeaf(inc_node));
                 }
                 children.push(BuildTask::Decl {
                     d: loop_var,
@@ -2444,6 +2698,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 leave_dependent: false,
                 leave_constant: false,
                 lower_by_value: false,
+                leave_generic: false,
             });
             tasks.push(BuildTask::Expr { e: op, keep_paren: false, decayed });
             return;
@@ -2489,6 +2744,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             self.w.write_type(&mut s, ty);
         }
 
+        let mut leave_generic = false;
         let mut children: Vec<BuildTask> = Vec::new();
         let mut leave_constant = false;
         let mut lower_by_value = false;
@@ -2858,8 +3114,41 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     });
                     s.digest(&filler_node.t_digest);
                 }
-                for item in es {
-                    children.push(BuildTask::Expr { e: item, keep_paren: false, decayed: false });
+                let mut i = 0;
+                while let Some(&item) = es.get(i) {
+                    let run_len = es[i..].iter().take_while(|&&x| x == item).count();
+                    if run_len == 1 {
+                        children.push(BuildTask::Expr {
+                            e: item,
+                            keep_paren: false,
+                            decayed: false,
+                        });
+                    } else {
+                        // GNU range designator `[lo ... hi] = expr` fills
+                        // `run_len` slots with one shared `ExprId` (matching
+                        // `expr_init::child_runs`). Wrap in a synthetic run
+                        // node carrying `run_len` so `[0 ... 2] = 7` stays
+                        // distinct from `{7, 7, 7}`.
+                        let mut rs = Stream::new();
+                        rs.uv(DOMAIN_SYNTH_INIT_RUN).uv(run_len as u64);
+                        let run_shallow = self.finish_shallow(rs);
+                        let child_node = self.run_tasks(BuildTask::Expr {
+                            e: item,
+                            keep_paren: false,
+                            decayed: false,
+                        });
+                        let ext = child_node.extent;
+                        let written_flag =
+                            if child_node.flags.written() { NodeFlags::WRITTEN } else { 0 };
+                        children.push(BuildTask::PushLeaf(finalize_tree_node(
+                            run_shallow,
+                            NodeFlags(written_flag),
+                            ext,
+                            None,
+                            vec![child_node],
+                        )));
+                    }
+                    i += run_len;
                 }
             }
             ExprKind::DesignatedInitExpr => {
@@ -3222,14 +3511,35 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 self.w.write_args(&mut s, ArgListId::try_new(b).unwrap_or(ArgListId::EMPTY));
             }
             ExprKind::LambdaExpr => {
-                if let Some(closure) = DeclId::try_new(a) {
-                    let ce = self.w.entity(closure);
-                    children.push(BuildTask::Decl {
-                        d: closure,
-                        e: ce,
-                        is_root: false,
-                        use_own: false,
-                    });
+                // WA2: `LambdaExpr.a` is a `LambdaId` (not a `DeclId`!).
+                let closure = LambdaId::try_new(a)
+                    .filter(|l| l.index() as usize <= ast.exprs.lambdas.len())
+                    .map(|l| ast.exprs.lambdas.get(l).closure);
+                if let Some(closure) = closure {
+                    if self.w.in_key > 0 {
+                        s.uv(0).indeterminate(crate::local::LAMBDA_IN_KEY);
+                    } else if self.w.local.in_type > 0 {
+                        s.uv(0).indeterminate(crate::local::LAMBDA_IN_TYPE);
+                    } else {
+                        let generic = ast
+                            .decls
+                            .record(closure)
+                            .and_then(|r| r.lambda)
+                            .filter(|l| l.index() as usize <= ast.exprs.lambdas.len())
+                            .and_then(|l| ast.exprs.lambdas.get(l).call_op)
+                            .is_none_or(|op| ast.described_template(op).is_some());
+                        if generic {
+                            self.w.unit.local.generic += 1;
+                            leave_generic = true;
+                        }
+                        let ce = self.w.entity(closure);
+                        children.push(BuildTask::Decl {
+                            d: closure,
+                            e: ce,
+                            is_root: false,
+                            use_own: false,
+                        });
+                    }
                 } else {
                     s.uv(0).indeterminate(Cause::Unaccounted("ExprNode/LambdaExpr.a"));
                 }
@@ -3633,6 +3943,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             leave_dependent: dependent,
             leave_constant,
             lower_by_value,
+            leave_generic,
         });
         for c in children.into_iter().rev() {
             tasks.push(c);

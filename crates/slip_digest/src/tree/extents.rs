@@ -4,6 +4,7 @@
 use slip_kiln::Tokens;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::expr::{CastKind, ExprFlags, ExprKind, ValueCategory};
+use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::TypeKind;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType, RawId, StmtId};
@@ -326,10 +327,9 @@ impl ExtentCtx<'_> {
     /// invocation or argument that spells it, and a flag").
     pub(crate) fn expr_extent(&self, e: ExprId) -> Option<RelExtent> {
         if let Some((first, last)) = self.expr_extents.written_extent(e)
-            && let Some((file, lo, hi)) = self.expr_extents.written_range(e)
+            && let Some(rel) = self.tokens_to_rel(first, last)
         {
-            let macro_expanded = first.is_macro() || last.is_macro();
-            return self.to_rel(file, lo, hi, macro_expanded);
+            return Some(rel);
         }
         let loc = self.ast.exprs.get(e).loc();
         if loc.is_macro() && is_expr_written(self.ast, e) {
@@ -343,6 +343,295 @@ impl ExtentCtx<'_> {
                 && !self.sm.is_written_in_scratch_space(sp.lo)
             {
                 return self.to_rel(file, lo, hi, true);
+            }
+        }
+        None
+    }
+
+    /// Relative extent of the synthetic `ParamList` child of function
+    /// declaration `fn_decl`, spanning from its opening `(` through its
+    /// matching closing `)` (WA6: handles empty `f()`, `f() const`,
+    /// `f() noexcept`, trailing return `auto f() -> T`, ctor init lists
+    /// `S() : m(1)`, attributes, `requires`, `operator()()`, and insertions
+    /// after the last parameter `f(int x|)`).
+    pub(crate) fn param_list_extent(
+        &self,
+        fn_decl: DeclId,
+        param_extents: &[Option<RelExtent>],
+    ) -> Option<RelExtent> {
+        let fallback = || {
+            let mut min_lo = u32::MAX;
+            let mut max_hi = 0u32;
+            let mut any_macro = false;
+            for ext in param_extents.iter().flatten() {
+                min_lo = min_lo.min(ext.offset);
+                max_hi = max_hi.max(ext.end());
+                any_macro |= ext.macro_expanded;
+            }
+            (min_lo < max_hi).then(|| RelExtent {
+                offset: min_lo,
+                len: max_hi - min_lo,
+                macro_expanded: any_macro,
+            })
+        };
+
+        let origin = pattern_origin(self.ast, fn_decl);
+        let node = self.ast.decls.get(origin);
+        // A lambda's call operator without explicit `(...)` has no written parameter list.
+        if let Some(lid) = self.ast.call_op_lambda(origin) {
+            let lam = self.ast.exprs.lambdas.get(lid);
+            if !lam.explicit_params {
+                return fallback();
+            }
+            // With explicit params, scan from `rbracket` (`]`) forward to the
+            // matching `(...)` (skipping any optional `<template-params>`).
+            if let Some(base_file) = self.base_file
+                && let Some(rb) = self.tokens_to_rel(lam.rbracket, lam.rbracket)
+                && !rb.macro_expanded
+                && let Some((open_pos, close_end)) =
+                    self.scan_param_parens(base_file, self.base_offset + rb.end(), false)
+                && self.parens_cover_params(open_pos, close_end, param_extents)
+            {
+                return self.to_rel(base_file, open_pos, close_end, false);
+            }
+            return fallback();
+        }
+        if node.has(DeclFlags::IMPLICIT) {
+            return fallback();
+        }
+        let Some(base_file) = self.base_file else {
+            return fallback();
+        };
+
+        let is_call_op = matches!(
+            self.ast.names.view(node.name()),
+            DeclNameView::Operator(OverloadedOperator::Call)
+        );
+        // Prefer `decl_extent.name` end when recorded (not macro); otherwise start
+        // after `DeclNode::loc()`.
+        let (scan_from, skip_call_op_parens) = if let Some(de) = self.ast.decl_extent(origin)
+            && de.name.lo.is_valid()
+            && de.name.hi.is_valid()
+            && let Some(name_rel) = self.span_to_rel(de.name)
+            && !name_rel.macro_expanded
+        {
+            let name_end = self.base_offset + name_rel.end();
+            let name_text = self.sm.text(base_file);
+            let name_slice =
+                name_text.get((self.base_offset + name_rel.offset) as usize..name_end as usize);
+            let already_past_call_parens = name_slice.is_some_and(|t| t.trim_end().ends_with(')'));
+            (name_end, is_call_op && !already_past_call_parens)
+        } else if let Some(loc_rel) = self.tokens_to_rel(node.loc(), node.loc())
+            && !loc_rel.macro_expanded
+        {
+            (self.base_offset + loc_rel.end(), is_call_op)
+        } else {
+            return fallback();
+        };
+
+        if let Some((open_pos, close_end)) =
+            self.scan_param_parens(base_file, scan_from, skip_call_op_parens)
+            && self.parens_cover_params(open_pos, close_end, param_extents)
+        {
+            return self.to_rel(base_file, open_pos, close_end, false);
+        }
+        fallback()
+    }
+
+    fn parens_cover_params(
+        &self,
+        open_pos: u32,
+        close_end: u32,
+        param_extents: &[Option<RelExtent>],
+    ) -> bool {
+        for ext in param_extents.iter().flatten() {
+            if ext.macro_expanded {
+                continue;
+            }
+            let p_lo = self.base_offset + ext.offset;
+            let p_hi = self.base_offset + ext.end();
+            if p_lo < open_pos || p_hi > close_end {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Scans forward from `from` in `file` for a function parameter list's
+    /// balanced `(...)`, skipping any template-id `<...>` and (when
+    /// `skip_call_op_parens` is true) the `()` of `operator()`. Stops if `{`
+    /// or `;` is reached before `(`.
+    fn scan_param_parens(
+        &self,
+        file: FileId,
+        from: u32,
+        mut skip_call_op_parens: bool,
+    ) -> Option<(u32, u32)> {
+        let len = u32::try_from(self.sm.text(file).len()).ok()?;
+        if from >= len {
+            return None;
+        }
+        let mut opts = self.tokens.lex_options();
+        opts.keep_comments = false;
+        let base = self.sm.loc(file, 0);
+        let mut lx =
+            Lexer::new_in_range(self.sm, self.tokens.interner(), file, from..len, base, opts);
+        lx.set_mode(LexMode::Normal);
+
+        let mut angle_depth = 0u32;
+        let mut open_pos: Option<u32> = None;
+        let mut paren_depth = 0u32;
+        for _ in 0..4096 {
+            let tok = lx.next();
+            if tok.kind == TokKind::Eof {
+                return None;
+            }
+            if open_pos.is_none() {
+                match tok.kind {
+                    TokKind::Punct(Punct::Less) => {
+                        angle_depth += 1;
+                    }
+                    TokKind::Punct(Punct::Greater) => {
+                        angle_depth = angle_depth.saturating_sub(1);
+                    }
+                    TokKind::Punct(Punct::GreaterGreater) => {
+                        angle_depth = angle_depth.saturating_sub(2);
+                    }
+                    TokKind::Punct(Punct::LBrace | Punct::Semi) if angle_depth == 0 => {
+                        return None;
+                    }
+                    TokKind::Punct(Punct::LParen) if angle_depth == 0 => {
+                        if skip_call_op_parens {
+                            skip_call_op_parens = false;
+                            // Skip the matching `)` of `operator()`.
+                            let mut skip = 1u32;
+                            for _ in 0..16 {
+                                let t2 = lx.next();
+                                match t2.kind {
+                                    TokKind::Eof => return None,
+                                    TokKind::Punct(Punct::LParen) => skip += 1,
+                                    TokKind::Punct(Punct::RParen) => {
+                                        skip -= 1;
+                                        if skip == 0 {
+                                            break;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            continue;
+                        }
+                        open_pos = self.sm.same_entry_distance(base, tok.span.lo);
+                        paren_depth = 1;
+                    }
+                    _ => {}
+                }
+            } else {
+                match tok.kind {
+                    TokKind::Punct(Punct::LParen) => paren_depth += 1,
+                    TokKind::Punct(Punct::RParen) => {
+                        paren_depth -= 1;
+                        if paren_depth == 0 {
+                            let close_end = self.sm.same_entry_distance(base, tok.span.hi)?;
+                            return Some((open_pos?, close_end));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// Relative extent of one `CtorInit` (`m(v + 1)`, `m{v}`, `Base(x)`):
+    /// starts at `ci_loc` (the member/base name) and extends through the
+    /// closing `)` or `}` of its initialiser (WA6).
+    pub(crate) fn ctor_init_extent(
+        &self,
+        ci_loc: Loc,
+        init_bounds: Option<(u32, u32)>,
+        init_macro: bool,
+    ) -> Option<RelExtent> {
+        let name_rel = self.tokens_to_rel(ci_loc, ci_loc);
+        let (mut lo, mut hi, macro_expanded) = match (name_rel, init_bounds) {
+            (Some(nr), Some((b_lo, b_hi))) => {
+                (nr.offset.min(b_lo), nr.end().max(b_hi), nr.macro_expanded || init_macro)
+            }
+            (Some(nr), None) => (nr.offset, nr.end(), nr.macro_expanded || init_macro),
+            (None, Some((b_lo, b_hi))) => (b_lo, b_hi, init_macro),
+            (None, None) => return None,
+        };
+        if !macro_expanded
+            && let Some(base_file) = self.base_file
+            && let Some(nr) = name_rel
+            && let Some((_, close_end)) =
+                self.scan_balanced_delim(base_file, self.base_offset + nr.end())
+        {
+            let rel_end = close_end.saturating_sub(self.base_offset);
+            if rel_end >= hi {
+                hi = rel_end;
+            }
+        }
+        let _ = &mut lo;
+        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded })
+    }
+
+    /// Scans forward from `from` for the next `(` or `{` (skipping `<...>`
+    /// template args on a base class initialiser like `Base<int>(x)`) and
+    /// returns `(open_pos, close_end)` of its balanced delimiter pair.
+    fn scan_balanced_delim(&self, file: FileId, from: u32) -> Option<(u32, u32)> {
+        let len = u32::try_from(self.sm.text(file).len()).ok()?;
+        if from >= len {
+            return None;
+        }
+        let mut opts = self.tokens.lex_options();
+        opts.keep_comments = false;
+        let base = self.sm.loc(file, 0);
+        let mut lx =
+            Lexer::new_in_range(self.sm, self.tokens.interner(), file, from..len, base, opts);
+        lx.set_mode(LexMode::Normal);
+
+        let mut angle_depth = 0u32;
+        let mut open_kind: Option<Punct> = None;
+        let mut open_pos: Option<u32> = None;
+        let mut depth = 0u32;
+        for _ in 0..4096 {
+            let tok = lx.next();
+            if tok.kind == TokKind::Eof {
+                return None;
+            }
+            if open_kind.is_none() {
+                match tok.kind {
+                    TokKind::Punct(Punct::Less) => angle_depth += 1,
+                    TokKind::Punct(Punct::Greater) => angle_depth = angle_depth.saturating_sub(1),
+                    TokKind::Punct(Punct::GreaterGreater) => {
+                        angle_depth = angle_depth.saturating_sub(2);
+                    }
+                    TokKind::Punct(Punct::Comma | Punct::Semi) if angle_depth == 0 => {
+                        return None;
+                    }
+                    TokKind::Punct(p @ (Punct::LParen | Punct::LBrace)) if angle_depth == 0 => {
+                        open_kind = Some(p);
+                        open_pos = self.sm.same_entry_distance(base, tok.span.lo);
+                        depth = 1;
+                    }
+                    _ => {}
+                }
+            } else {
+                let (o, c) = match open_kind {
+                    Some(Punct::LParen) => (Punct::LParen, Punct::RParen),
+                    Some(Punct::LBrace) => (Punct::LBrace, Punct::RBrace),
+                    _ => return None,
+                };
+                if tok.kind == TokKind::Punct(o) {
+                    depth += 1;
+                } else if tok.kind == TokKind::Punct(c) {
+                    depth -= 1;
+                    if depth == 0 {
+                        let close_end = self.sm.same_entry_distance(base, tok.span.hi)?;
+                        return Some((open_pos?, close_end));
+                    }
+                }
             }
         }
         None

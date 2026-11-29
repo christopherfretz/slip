@@ -24,4 +24,4 @@ pub use spine::{
     check, copy_source_from_spine, copy_source_from_tree, holed, holed_at_places, holed_from_spine,
     spine,
 };
-pub use wire::SPINE_WIRE_VERSION;
+pub use wire::{MAX_DECODE_DEPTH, SPINE_WIRE_VERSION};

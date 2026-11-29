@@ -2058,8 +2058,13 @@ sites by location, so locations must be authenticated separately
 part, its **extent relative to the entity's first byte** (offset and
 length in the file's bytes; for a node from a macro expansion, the
 extent of the written invocation or argument that spells it, and a
-flag), whether it is **written or implicit**, and the Merkle root of
-its children's authentication hashes. Both roots are stored by the
+flag), whether it is **written or implicit** (plus its expression
+hole metadata, if an expression), and the Merkle root of its
+children's authentication hashes — where every authentication leaf
+and internal Merkle node commits the corresponding child/subtree's
+**tree-digest summary** (`Hash` or `SL_2(F_p)` matrix) alongside
+its authentication hash, bounding box, `any_unknown` flag, and child
+count (`spec/digest.md` §15.3). Both roots are stored by the
 trusted base's code for every entity **of a file in which the shard
 made a structural claim** (64 bytes per entity; files without claims
 store nothing new).
@@ -2083,12 +2088,15 @@ tree.
 
 *What the trusted base checks about a spine before using it*:
 
-1. **It is this entity's, extents included.** The spine with no hole
-   recomputes to a tree-digest root and an authentication root; both
+1. **It is this entity's, extents and pruned `t`-summaries included.**
+   The spine with no hole recomputes to a tree-digest root and an
+   authentication root (with every pruned block's `t`-summary committed
+   into the authentication Merkle nodes, `spec/digest.md` §15.3); both
    must equal the stored ones, which trusted code wrote beside the
-   entity digest the pre-image comparison already rests on. A spine
-   made for another tree, or with an altered extent, fails here and
-   the unit is `unaligned`.
+   entity digest the pre-image comparison already rests on, and any
+   indeterminate tree or inconsistent `FullTree` cache is rejected. A
+   spine made for another tree, with an altered extent, or with malleable
+   pruned `SL_2` blocks fails here and the unit is `unaligned`.
 2. **The hole is found, not claimed, and the spine goes deep enough.**
    From the plan's byte edit the trusted base walks the spine down:
    at each node, if exactly one child's extent covers the edit's

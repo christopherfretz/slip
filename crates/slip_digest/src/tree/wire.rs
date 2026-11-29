@@ -57,6 +57,11 @@ const MERKLE_LEAF: u8 = 2;
 /// Hard decode limit on total nodes / Merkle entries to prevent `DoS` allocations.
 const MAX_DECODE_ITEMS: usize = 2_000_000;
 
+/// Hard decode limit on nesting depth (AST node + Merkle branch levels) so
+/// hostile linear chains cannot trigger pathological depth even under
+/// `MAX_DECODE_ITEMS`. Genuine chains of 20k+ operators remain well below this.
+pub const MAX_DECODE_DEPTH: usize = 65_536;
+
 impl Spine {
     /// Encodes this spine in its unique canonical binary form.
     pub fn encode(&self) -> Vec<u8> {
@@ -333,9 +338,9 @@ fn decode_node_head(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<DecodedHe
 #[allow(clippy::too_many_lines, reason = "iterative stack machine decoding SpineNode/SpineMerkle")]
 fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNode, TreeError> {
     enum Task {
-        ReadNode,
+        ReadNode(usize),
         BuildNode(DecodedHead),
-        ReadMerkle(bool),
+        ReadMerkle(bool, usize),
         BuildBranch,
         BuildLeaf,
     }
@@ -344,13 +349,16 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
         Merkle(SpineMerkle),
     }
 
-    let mut tasks = vec![Task::ReadNode];
+    let mut tasks = vec![Task::ReadNode(0)];
     let mut vals: Vec<Val> = Vec::new();
     let mut items = 0usize;
 
     while let Some(task) = tasks.pop() {
         match task {
-            Task::ReadNode => {
+            Task::ReadNode(depth) => {
+                if depth > MAX_DECODE_DEPTH {
+                    return Err(TreeError::Malformed("spine exceeds max depth"));
+                }
                 items += 1;
                 if items > MAX_DECODE_ITEMS {
                     return Err(TreeError::Malformed("spine exceeds max items"));
@@ -368,7 +376,7 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
                 } else {
                     let is_list = head.flags.is_list();
                     tasks.push(Task::BuildNode(head));
-                    tasks.push(Task::ReadMerkle(is_list));
+                    tasks.push(Task::ReadMerkle(is_list, depth + 1));
                 }
             }
             Task::BuildNode(head) => {
@@ -384,7 +392,10 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
                     children: Some(Box::new(m)),
                 }));
             }
-            Task::ReadMerkle(is_list) => {
+            Task::ReadMerkle(is_list, depth) => {
+                if depth > MAX_DECODE_DEPTH {
+                    return Err(TreeError::Malformed("spine exceeds max depth"));
+                }
                 items += 1;
                 if items > MAX_DECODE_ITEMS {
                     return Err(TreeError::Malformed("spine exceeds max items"));
@@ -433,12 +444,12 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
                     }
                     MERKLE_BRANCH => {
                         tasks.push(Task::BuildBranch);
-                        tasks.push(Task::ReadMerkle(is_list));
-                        tasks.push(Task::ReadMerkle(is_list));
+                        tasks.push(Task::ReadMerkle(is_list, depth + 1));
+                        tasks.push(Task::ReadMerkle(is_list, depth + 1));
                     }
                     MERKLE_LEAF => {
                         tasks.push(Task::BuildLeaf);
-                        tasks.push(Task::ReadNode);
+                        tasks.push(Task::ReadNode(depth + 1));
                     }
                     _ => return Err(TreeError::Malformed("unknown merkle tag")),
                 }
@@ -472,17 +483,20 @@ fn decode_spine_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<SpineNod
 
 fn decode_tree_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<TreeNode, TreeError> {
     enum Task {
-        Read,
+        Read(usize),
         Build(DecodedHead),
     }
 
-    let mut tasks = vec![Task::Read];
+    let mut tasks = vec![Task::Read(0)];
     let mut vals: Vec<TreeNode> = Vec::new();
     let mut items = 0usize;
 
     while let Some(task) = tasks.pop() {
         match task {
-            Task::Read => {
+            Task::Read(depth) => {
+                if depth > MAX_DECODE_DEPTH {
+                    return Err(TreeError::Malformed("full tree exceeds max depth"));
+                }
                 items += 1;
                 if items > MAX_DECODE_ITEMS {
                     return Err(TreeError::Malformed("full tree exceeds max items"));
@@ -503,7 +517,7 @@ fn decode_tree_node(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<TreeNode,
                 } else {
                     tasks.push(Task::Build(head));
                     for _ in 0..k {
-                        tasks.push(Task::Read);
+                        tasks.push(Task::Read(depth + 1));
                     }
                 }
             }

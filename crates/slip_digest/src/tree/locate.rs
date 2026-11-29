@@ -37,20 +37,28 @@ pub(crate) fn covers_bounds(bounds: Option<(u32, u32)>, range: ByteRange) -> boo
     bounds.is_some_and(|(lo, hi)| covers_interval(lo, hi, range))
 }
 
-/// Whether a node covers `range` (checking its own extent OR its subtree bounds
-/// so an implicit container without its own extent can still be descended into
-/// when a written descendant covers `range`).
+/// Whether a node covers `range` (checking BOTH its own extent and its subtree
+/// bounds so a child whose bounds cover `range` even when its own extent is
+/// missing or narrower than its spelling is always descended into rather than
+/// stopping at its parent; WA6).
 #[inline]
 pub(crate) fn node_covers(
     extent: Option<RelExtent>,
     bounds: Option<(u32, u32)>,
     range: ByteRange,
 ) -> bool {
-    if let Some(ext) = extent {
-        covers_interval(ext.offset, ext.end(), range)
-    } else {
-        covers_bounds(bounds, range)
+    extent.is_some_and(|ext| covers_interval(ext.offset, ext.end(), range))
+        || covers_bounds(bounds, range)
+}
+
+/// Fast path for [`SpineNode`]: checks `node.extent` first in O(1) before
+/// scanning `node.children` for subtree bounds.
+#[inline]
+fn spine_node_covers(node: &SpineNode, range: ByteRange) -> bool {
+    if node.extent.is_some_and(|ext| covers_interval(ext.offset, ext.end(), range)) {
+        return true;
     }
+    covers_bounds(spine_node_bounds(node), range)
 }
 
 /// Whether half-open interval `[e_lo, e_hi)` touches `range` (non-empty overlap).
@@ -101,6 +109,9 @@ fn stop_at_equal_written(flags: NodeFlags, extent: Option<RelExtent>, range: Byt
 
 /// Finds the hole for `range` in an [`EntityTree`].
 pub fn locate_in_tree(tree: &EntityTree, range: ByteRange) -> Result<Hole, TreeError> {
+    if let Some(c) = tree.cause {
+        return Err(TreeError::Indeterminate(c));
+    }
     locate_in_tree_node(&tree.root, range)
 }
 
@@ -114,11 +125,6 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
 
     loop {
         // Tie rule 2: outermost of equal-extent written nodes.
-        // Before stopping, verify no TWO children cover `range` (e.g., if a
-        // node has two children spelling `range`, Tie rule 4 takes precedence
-        // only when `range` does not equal `cur`'s own whole extent — or if
-        // `cur` is a macro invocation with equal extent, `cur` itself is one
-        // written node spelling `range`).
         if stop_at_equal_written(cur.flags, cur.extent, range) {
             return Ok(Hole::Node { path: NodePath(path) });
         }
@@ -150,6 +156,30 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
         // Tie rule 1: an implicit node is never a hole.
         if !cur.flags.written() {
             return Err(TreeError::Unaligned);
+        }
+
+        // WA6: never return a node whose own extent is missing or does not
+        // cover `range` (we only descended here because its `bounds` covered
+        // `range`, e.g. a node whose extent is narrower than its spelling).
+        let Some(ext) = cur.extent else {
+            return Err(TreeError::Unaligned);
+        };
+        if !covers_interval(ext.offset, ext.end(), range) {
+            return Err(TreeError::Unaligned);
+        }
+
+        // WA6: if a non-empty sub-range of `cur` overlaps any child (for
+        // example `int e` in a range-for when `decl_extents` is disabled so
+        // the `VarDecl` extent starts at `e`), return `Unaligned` rather than
+        // enlarging the hole to the entire parent node.
+        if !range.is_empty() && ext.range() != range {
+            for child in &cur.children {
+                if let Some((lo, hi)) = child.bounds.or_else(|| child.extent.map(RelExtent::bounds))
+                    && touches_interval(lo, hi, range)
+                {
+                    return Err(TreeError::Unaligned);
+                }
+            }
         }
 
         return Ok(Hole::Node { path: NodePath(path) });
@@ -220,8 +250,7 @@ pub fn locate_in_spine(spine: &Spine, range: ByteRange) -> Result<Hole, TreeErro
 }
 
 fn locate_in_spine_node(root: &SpineNode, range: ByteRange) -> Result<Hole, TreeError> {
-    let root_bounds = spine_node_bounds(root);
-    if !node_covers(root.extent, root_bounds, range) {
+    if !spine_node_covers(root, range) {
         return Err(TreeError::OutOfBounds);
     }
 
@@ -260,40 +289,146 @@ fn locate_in_spine_node(root: &SpineNode, range: ByteRange) -> Result<Hole, Tree
             return Err(TreeError::Unaligned);
         }
 
+        // WA6: never return a node whose own extent is missing or does not cover `range`.
+        let Some(ext) = cur.extent else {
+            return Err(TreeError::Unaligned);
+        };
+        if !covers_interval(ext.offset, ext.end(), range) {
+            return Err(TreeError::Unaligned);
+        }
+
+        // WA6: mirror the non-list straddling-child guard from `locate_in_tree_node`.
+        if !range.is_empty()
+            && ext.range() != range
+            && let Some(merkle) = cur.children.as_deref()
+        {
+            check_no_child_touches_in_merkle(merkle, range)?;
+        }
+
         return Ok(Hole::Node { path: NodePath(path) });
     }
 }
 
-/// Computes the subtree bounding box of an expanded [`SpineNode`] from its
-/// own extent and its immediate Merkle root's bounds.
-pub(crate) fn spine_node_bounds(node: &SpineNode) -> Option<(u32, u32)> {
-    let own = node.extent.map(RelExtent::bounds);
-    let children = node.children.as_deref().and_then(merkle_bounds);
-    super::merkle::union_bounds(own, children)
-}
-
-pub(crate) fn merkle_bounds(m: &SpineMerkle) -> Option<(u32, u32)> {
-    match m {
-        SpineMerkle::Pruned { bounds, .. } => *bounds,
-        SpineMerkle::Leaf(node) => spine_node_bounds(node),
-        SpineMerkle::Branch { left, right } => {
-            super::merkle::union_bounds(merkle_bounds(left), merkle_bounds(right))
+/// Rejects if any child in `merkle` overlaps `range` (or a pruned multi-leaf
+/// subtree could overlap `range` or has `any_unknown`).
+fn check_no_child_touches_in_merkle(
+    merkle: &SpineMerkle,
+    range: ByteRange,
+) -> Result<(), TreeError> {
+    let mut stack = vec![merkle];
+    while let Some(m) = stack.pop() {
+        match m {
+            SpineMerkle::Pruned { count, bounds, any_unknown, .. } => {
+                if *any_unknown {
+                    return Err(TreeError::SpineTooShallow);
+                }
+                if let Some((lo, hi)) = *bounds
+                    && touches_interval(lo, hi, range)
+                {
+                    if *count == 1 {
+                        return Err(TreeError::Unaligned);
+                    }
+                    return Err(TreeError::SpineTooShallow);
+                }
+            }
+            SpineMerkle::Leaf(node) => {
+                if let Some((lo, hi)) =
+                    spine_node_bounds(node).or_else(|| node.extent.map(RelExtent::bounds))
+                    && touches_interval(lo, hi, range)
+                {
+                    return Err(TreeError::Unaligned);
+                }
+            }
+            SpineMerkle::Branch { left, right } => {
+                stack.push(right);
+                stack.push(left);
+            }
         }
     }
+    Ok(())
 }
 
-pub(crate) fn merkle_count(m: &SpineMerkle) -> u32 {
-    match m {
-        SpineMerkle::Pruned { count, .. } => *count,
-        SpineMerkle::Leaf(_) => 1,
-        SpineMerkle::Branch { left, right } => merkle_count(left) + merkle_count(right),
+/// Computes the subtree bounding box of an expanded [`SpineNode`] iteratively
+/// (WA7: safe on arbitrarily deep chains without call-stack recursion).
+pub(crate) fn spine_node_bounds(root: &SpineNode) -> Option<(u32, u32)> {
+    let mut acc = root.extent.map(RelExtent::bounds);
+    let Some(m) = root.children.as_deref() else {
+        return acc;
+    };
+    acc = super::merkle::union_bounds(acc, merkle_bounds(m));
+    acc
+}
+
+/// Computes the union bounding box of a [`SpineMerkle`] iteratively (WA7).
+pub(crate) fn merkle_bounds(root: &SpineMerkle) -> Option<(u32, u32)> {
+    let mut acc: Option<(u32, u32)> = None;
+    let mut stack = vec![root];
+    while let Some(m) = stack.pop() {
+        match m {
+            SpineMerkle::Pruned { bounds, .. } => {
+                acc = super::merkle::union_bounds(acc, *bounds);
+            }
+            SpineMerkle::Leaf(node) => {
+                acc = super::merkle::union_bounds(acc, node.extent.map(RelExtent::bounds));
+                if let Some(child_m) = node.children.as_deref() {
+                    stack.push(child_m);
+                }
+            }
+            SpineMerkle::Branch { left, right } => {
+                stack.push(right);
+                stack.push(left);
+            }
+        }
     }
+    acc
+}
+
+/// Computes the leaf count of a [`SpineMerkle`] iteratively (WA7).
+pub(crate) fn merkle_count(root: &SpineMerkle) -> u32 {
+    let mut total = 0u32;
+    let mut stack = vec![root];
+    while let Some(m) = stack.pop() {
+        match m {
+            SpineMerkle::Pruned { count, .. } => {
+                total = total.saturating_add(*count);
+            }
+            SpineMerkle::Leaf(_) => {
+                total = total.saturating_add(1);
+            }
+            SpineMerkle::Branch { left, right } => {
+                stack.push(right);
+                stack.push(left);
+            }
+        }
+    }
+    total
+}
+
+/// Whether any `Pruned` subtree in `root` has `any_unknown == true` (iterative,
+/// SF2 + WA7).
+pub(crate) fn merkle_has_pruned_unknown(root: &SpineMerkle) -> bool {
+    let mut stack = vec![root];
+    while let Some(m) = stack.pop() {
+        match m {
+            SpineMerkle::Pruned { any_unknown, .. } => {
+                if *any_unknown {
+                    return true;
+                }
+            }
+            SpineMerkle::Leaf(_) => {}
+            SpineMerkle::Branch { left, right } => {
+                stack.push(right);
+                stack.push(left);
+            }
+        }
+    }
+    false
 }
 
 /// Walks a [`SpineMerkle`] to locate any child covering `range`.
 ///
-/// - If a `Pruned` subtree's bounding box covers `range`, returns
-///   [`TreeError::SpineTooShallow`] (a child inside might cover `range`).
+/// - If a `Pruned` subtree has `any_unknown` (§15.5 rule 3, SF2) or its
+///   bounding box covers `range`, returns [`TreeError::SpineTooShallow`].
 /// - If two or more children cover `range`, returns [`TreeError::Unaligned`].
 fn find_covering_in_merkle<'a>(
     merkle: &'a SpineMerkle,
@@ -304,14 +439,13 @@ fn find_covering_in_merkle<'a>(
     let mut stack = vec![(merkle, base_idx)];
     while let Some((m, idx)) = stack.pop() {
         match m {
-            SpineMerkle::Pruned { bounds, .. } => {
-                if covers_bounds(*bounds, range) {
+            SpineMerkle::Pruned { bounds, any_unknown, .. } => {
+                if *any_unknown || covers_bounds(*bounds, range) {
                     return Err(TreeError::SpineTooShallow);
                 }
             }
             SpineMerkle::Leaf(node) => {
-                let nb = spine_node_bounds(node);
-                if node_covers(node.extent, nb, range) {
+                if spine_node_covers(node, range) {
                     if found.is_some() {
                         return Err(TreeError::Unaligned);
                     }
@@ -319,12 +453,13 @@ fn find_covering_in_merkle<'a>(
                 }
             }
             SpineMerkle::Branch { left, right } => {
-                // Prune branches whose bounding box cannot cover `range`.
+                // Prune branches that neither contain a pruned `any_unknown`
+                // nor have bounds covering `range`.
                 let l_count = merkle_count(left);
-                if covers_bounds(merkle_bounds(right), range) {
+                if merkle_has_pruned_unknown(right) || covers_bounds(merkle_bounds(right), range) {
                     stack.push((right, idx + l_count));
                 }
-                if covers_bounds(merkle_bounds(left), range) {
+                if merkle_has_pruned_unknown(left) || covers_bounds(merkle_bounds(left), range) {
                     stack.push((left, idx));
                 }
             }
@@ -335,7 +470,8 @@ fn find_covering_in_merkle<'a>(
 
 /// Finds the exact run `[start..end)` of children touched by `range` inside a
 /// list node's [`SpineMerkle`], rejecting [`TreeError::SpineTooShallow`] if any
-/// pruned subtree straddles the run's boundary or could cover `range`.
+/// pruned subtree has `any_unknown`, straddles the run's boundary, or could
+/// cover `range`.
 fn find_list_run_in_merkle(
     root: &SpineMerkle,
     total_count: u32,
@@ -352,7 +488,10 @@ fn find_list_run_in_merkle(
         let mut insert_pos = total_count;
         while let Some((m, idx)) = stack.pop() {
             match m {
-                SpineMerkle::Pruned { bounds, .. } => {
+                SpineMerkle::Pruned { bounds, any_unknown, .. } => {
+                    if *any_unknown {
+                        return Err(TreeError::SpineTooShallow);
+                    }
                     if let Some((lo, hi)) = *bounds {
                         if lo < p && p < hi {
                             return Err(TreeError::SpineTooShallow);
@@ -395,7 +534,10 @@ fn find_list_run_in_merkle(
     let mut stack = vec![(root, 0u32)];
     while let Some((m, idx)) = stack.pop() {
         match m {
-            SpineMerkle::Pruned { count, bounds, .. } => {
+            SpineMerkle::Pruned { count, bounds, any_unknown, .. } => {
+                if *any_unknown {
+                    return Err(TreeError::SpineTooShallow);
+                }
                 let Some((lo, hi)) = *bounds else { continue };
                 if hi <= r_lo {
                     // Entirely before `range`.

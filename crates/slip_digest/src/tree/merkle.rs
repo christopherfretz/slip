@@ -119,8 +119,11 @@ impl NodeFlags {
     /// Synthetic list wrapper (e.g. call argument list): when `locate` stops
     /// here, it always yields a `Hole::ListRun`.
     pub const SYNTHETIC_LIST: u8 = 1 << 5;
+    /// Entity tree is indeterminate (`EntityTree::cause.is_some()`): set on
+    /// the root node so `check` refuses even a manually constructed spine.
+    pub const INDETERMINATE: u8 = 1 << 6;
 
-    pub const KNOWN_MASK: u8 = 0x3F;
+    pub const KNOWN_MASK: u8 = 0x7F;
 
     pub const fn has(self, bit: u8) -> bool {
         self.0 & bit != 0
@@ -148,6 +151,10 @@ impl NodeFlags {
 
     pub const fn synthetic_list(self) -> bool {
         self.has(Self::SYNTHETIC_LIST)
+    }
+
+    pub const fn indeterminate(self) -> bool {
+        self.has(Self::INDETERMINATE)
     }
 }
 
@@ -240,6 +247,15 @@ pub struct TreeNode {
     pub any_unknown: bool,
 }
 
+impl Drop for TreeNode {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut node) = stack.pop() {
+            stack.extend(std::mem::take(&mut node.children));
+        }
+    }
+}
+
 /// The authenticated tree of one entity, computed on demand in one bottom-up pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntityTree {
@@ -271,6 +287,53 @@ pub enum SpineMerkle {
     Branch { left: Box<SpineMerkle>, right: Box<SpineMerkle> },
     /// Expanded single child leaf (`count == 1`).
     Leaf(Box<SpineNode>),
+}
+
+const fn dummy_pruned_merkle() -> SpineMerkle {
+    SpineMerkle::Pruned {
+        count: 0,
+        t: MerkleT::Hash(Digest([0; 32])),
+        a: Digest([0; 32]),
+        bounds: None,
+        any_unknown: false,
+    }
+}
+
+fn drain_spine_merkle_children(m: &mut SpineMerkle, stack: &mut Vec<SpineMerkle>) {
+    match m {
+        SpineMerkle::Pruned { .. } => {}
+        SpineMerkle::Branch { left, right } => {
+            if !matches!(**left, SpineMerkle::Pruned { .. }) {
+                stack.push(std::mem::replace(&mut **left, dummy_pruned_merkle()));
+            }
+            if !matches!(**right, SpineMerkle::Pruned { .. }) {
+                stack.push(std::mem::replace(&mut **right, dummy_pruned_merkle()));
+            }
+        }
+        SpineMerkle::Leaf(node) => {
+            if let Some(child_m) = node.children.take() {
+                stack.push(*child_m);
+            }
+        }
+    }
+}
+
+impl Drop for SpineNode {
+    fn drop(&mut self) {
+        if let Some(m) = self.children.take() {
+            drop(m);
+        }
+    }
+}
+
+impl Drop for SpineMerkle {
+    fn drop(&mut self) {
+        let mut stack: Vec<SpineMerkle> = Vec::new();
+        drain_spine_merkle_children(self, &mut stack);
+        while let Some(mut m) = stack.pop() {
+            drain_spine_merkle_children(&mut m, &mut stack);
+        }
+    }
 }
 
 /// The body of a [`Spine`]: either a pruned Merkle spine or the full
@@ -390,9 +453,30 @@ pub(crate) fn merkle_t_hash(left: &Digest, right: &Digest) -> Digest {
     tagged_digest(TAG_MERKLE_T, e.as_bytes())
 }
 
+/// Encodes a child/block `t`-summary (`Hash` or `SL_2` matrix) into `e` so
+/// `a_leaf` and `a_merkle` bind every pruned block's `t`-summary (preventing
+/// associative `SL_2` malleability across pruned siblings).
+fn encode_merkle_t(e: &mut Encoder, t: &MerkleT) {
+    match t {
+        MerkleT::Hash(h) => {
+            e.u8(0).digest(h);
+        }
+        MerkleT::Sl2(m) => {
+            e.u8(1);
+            m.encode(e);
+        }
+    }
+}
+
 /// Authentication hash of a single child leaf in a parent's Merkle tree.
-pub(crate) fn auth_leaf_hash(a: &Digest, bounds: Option<(u32, u32)>, any_unknown: bool) -> Digest {
+pub(crate) fn auth_leaf_hash(
+    t: &MerkleT,
+    a: &Digest,
+    bounds: Option<(u32, u32)>,
+    any_unknown: bool,
+) -> Digest {
     let mut e = Encoder::new();
+    encode_merkle_t(&mut e, t);
     e.digest(a);
     encode_bounds(&mut e, bounds);
     e.bool(any_unknown);
@@ -402,9 +486,18 @@ pub(crate) fn auth_leaf_hash(a: &Digest, bounds: Option<(u32, u32)>, any_unknown
 /// Recomputed `(t_digest, a_digest, bounds, any_unknown)` summary of a node.
 pub(crate) type NodeSummary = (Digest, Digest, Option<(u32, u32)>, bool);
 
+/// Result of verifying and recomputing a [`TreeNode`] or [`SpineNode`] for [`super::spine::check`].
+pub(crate) struct CheckedSummary {
+    pub t_digest: Digest,
+    pub a_digest: Digest,
+    pub any_indeterminate: bool,
+    pub caches_valid: bool,
+}
+
 /// One child's authenticated metadata input to [`auth_merkle_hash`].
 #[derive(Clone, Copy)]
 pub(crate) struct AuthBranchHalf<'a> {
+    pub t: &'a MerkleT,
     pub a: &'a Digest,
     pub bounds: Option<(u32, u32)>,
     pub any_unknown: bool,
@@ -414,6 +507,8 @@ pub(crate) struct AuthBranchHalf<'a> {
 /// Internal binary Merkle node for `a`.
 pub(crate) fn auth_merkle_hash(left: AuthBranchHalf<'_>, right: AuthBranchHalf<'_>) -> Digest {
     let mut e = Encoder::new();
+    encode_merkle_t(&mut e, left.t);
+    encode_merkle_t(&mut e, right.t);
     e.digest(left.a).digest(right.a);
     encode_bounds(&mut e, left.bounds);
     encode_bounds(&mut e, right.bounds);
@@ -504,7 +599,8 @@ pub(crate) fn finalize_tree_node(
         (t, empty_a_root(), None, false)
     } else if flags.transparent_paren() && children.len() == 1 {
         let c = &children[0];
-        let a_leaf = auth_leaf_hash(&c.a_digest, c.bounds, c.any_unknown);
+        let a_leaf =
+            auth_leaf_hash(&MerkleT::Hash(c.t_digest), &c.a_digest, c.bounds, c.any_unknown);
         (c.t_digest, a_leaf, c.bounds, c.any_unknown)
     } else {
         let summary = merkle_summary(&children, flags.is_list());
@@ -554,7 +650,7 @@ pub(crate) fn merkle_summary(slice: &[TreeNode], is_list: bool) -> MerkleSummary
         } else {
             MerkleT::Hash(c.t_digest)
         };
-        let a = auth_leaf_hash(&c.a_digest, c.bounds, c.any_unknown);
+        let a = auth_leaf_hash(&t, &c.a_digest, c.bounds, c.any_unknown);
         return MerkleSummary { t, a, bounds: c.bounds, any_unknown: c.any_unknown };
     }
     let mid = slice.len() / 2;
@@ -567,12 +663,14 @@ pub(crate) fn merkle_summary(slice: &[TreeNode], is_list: bool) -> MerkleSummary
     };
     let a = auth_merkle_hash(
         AuthBranchHalf {
+            t: &left.t,
             a: &left.a,
             bounds: left.bounds,
             any_unknown: left.any_unknown,
             count: mid as u32,
         },
         AuthBranchHalf {
+            t: &right.t,
             a: &right.a,
             bounds: right.bounds,
             any_unknown: right.any_unknown,
@@ -587,10 +685,11 @@ pub(crate) fn merkle_summary(slice: &[TreeNode], is_list: bool) -> MerkleSummary
     }
 }
 
-/// Recomputes `(t_digest, a_digest, bounds, any_unknown)` iteratively on a
-/// `TreeNode` (used by `check` on `FullTree` so a chain of 5,000 `+` never
-/// recurses deeply on the Rust call stack).
-pub(crate) fn recompute_tree_node(root: &TreeNode) -> NodeSummary {
+/// Recomputes and validates a `TreeNode` iteratively (used by `check` on
+/// `FullTree` so a chain of 5,000+ `+` never recurses deeply on the Rust call
+/// stack, and every in-memory cache field is checked against its recomputed
+/// value).
+pub(crate) fn recompute_tree_node(root: &TreeNode) -> Result<CheckedSummary, TreeError> {
     struct Frame<'a> {
         node: &'a TreeNode,
         next_child: usize,
@@ -602,6 +701,8 @@ pub(crate) fn recompute_tree_node(root: &TreeNode) -> NodeSummary {
         next_child: 0,
         child_results: Vec::with_capacity(root.children.len()),
     }];
+    let mut caches_valid = true;
+    let mut any_indeterminate = false;
 
     while let Some(top) = stack.last_mut() {
         if top.next_child < top.node.children.len() {
@@ -616,6 +717,15 @@ pub(crate) fn recompute_tree_node(root: &TreeNode) -> NodeSummary {
         }
         let frame = stack.pop().expect("stack non-empty");
         let n = frame.node;
+        if n.flags.0 & !NodeFlags::KNOWN_MASK != 0 {
+            return Err(TreeError::Malformed("unknown node flag bits"));
+        }
+        if n.flags.is_expr() != n.expr_info.is_some() {
+            return Err(TreeError::Malformed("expr_info presence disagrees with IS_EXPR"));
+        }
+        if n.flags.indeterminate() {
+            any_indeterminate = true;
+        }
         let child_count = u32::try_from(frame.child_results.len()).unwrap_or(u32::MAX);
         let (t_digest, auth_children_root, children_bounds, children_unknown) =
             if frame.child_results.is_empty() {
@@ -627,7 +737,7 @@ pub(crate) fn recompute_tree_node(root: &TreeNode) -> NodeSummary {
                 (t, empty_a_root(), None, false)
             } else if n.flags.transparent_paren() && frame.child_results.len() == 1 {
                 let (ct, ca, cb, cu) = frame.child_results[0];
-                (ct, auth_leaf_hash(&ca, cb, cu), cb, cu)
+                (ct, auth_leaf_hash(&MerkleT::Hash(ct), &ca, cb, cu), cb, cu)
             } else {
                 let s = merkle_summary_from_parts(&frame.child_results, n.flags.is_list());
                 let t = match s.t {
@@ -646,11 +756,18 @@ pub(crate) fn recompute_tree_node(root: &TreeNode) -> NodeSummary {
             child_count,
             &auth_children_root,
         );
+        if n.t_digest != t_digest
+            || n.a_digest != a_digest
+            || n.bounds != bounds
+            || n.any_unknown != any_unknown
+        {
+            caches_valid = false;
+        }
         let res = (t_digest, a_digest, bounds, any_unknown);
         if let Some(parent) = stack.last_mut() {
             parent.child_results.push(res);
         } else {
-            return res;
+            return Ok(CheckedSummary { t_digest, a_digest, any_indeterminate, caches_valid });
         }
     }
     unreachable!("root always produces a result")
@@ -660,7 +777,12 @@ fn merkle_summary_from_parts(slice: &[NodeSummary], is_list: bool) -> MerkleSumm
     if slice.len() == 1 {
         let (ct, ca, cb, cu) = slice[0];
         let t = if is_list { MerkleT::Sl2(Sl2::from_digest(&ct)) } else { MerkleT::Hash(ct) };
-        return MerkleSummary { t, a: auth_leaf_hash(&ca, cb, cu), bounds: cb, any_unknown: cu };
+        return MerkleSummary {
+            t,
+            a: auth_leaf_hash(&t, &ca, cb, cu),
+            bounds: cb,
+            any_unknown: cu,
+        };
     }
     let mid = slice.len() / 2;
     let left = merkle_summary_from_parts(&slice[..mid], is_list);
@@ -672,12 +794,14 @@ fn merkle_summary_from_parts(slice: &[NodeSummary], is_list: bool) -> MerkleSumm
     };
     let a = auth_merkle_hash(
         AuthBranchHalf {
+            t: &left.t,
             a: &left.a,
             bounds: left.bounds,
             any_unknown: left.any_unknown,
             count: mid as u32,
         },
         AuthBranchHalf {
+            t: &right.t,
             a: &right.a,
             bounds: right.bounds,
             any_unknown: right.any_unknown,
@@ -695,8 +819,17 @@ fn merkle_summary_from_parts(slice: &[NodeSummary], is_list: bool) -> MerkleSumm
 /// Recomputes `(t_digest, a_digest, bounds, any_unknown)` on a `SpineNode`
 /// iteratively (safe on deep chains). Validates structural invariants
 /// (child count matches Merkle leaf count, `MerkleT` matches `is_list`).
-#[allow(clippy::too_many_lines, reason = "iterative stack machine over SpineNode/SpineMerkle")]
 pub(crate) fn recompute_spine_node(root: &SpineNode) -> Result<NodeSummary, TreeError> {
+    let (summary, _) = recompute_spine_node_checked(root)?;
+    Ok(summary)
+}
+
+/// Same as [`recompute_spine_node`], also reporting whether any expanded node
+/// carried [`NodeFlags::INDETERMINATE`].
+#[allow(clippy::too_many_lines, reason = "iterative stack machine over SpineNode/SpineMerkle")]
+pub(crate) fn recompute_spine_node_checked(
+    root: &SpineNode,
+) -> Result<(NodeSummary, bool), TreeError> {
     enum Task<'a> {
         EnterNode(&'a SpineNode),
         FinishNode(&'a SpineNode),
@@ -713,6 +846,7 @@ pub(crate) fn recompute_spine_node(root: &SpineNode) -> Result<NodeSummary, Tree
 
     let mut tasks = vec![Task::EnterNode(root)];
     let mut vals: Vec<Val> = Vec::new();
+    let mut any_indeterminate = false;
 
     while let Some(task) = tasks.pop() {
         match task {
@@ -722,6 +856,9 @@ pub(crate) fn recompute_spine_node(root: &SpineNode) -> Result<NodeSummary, Tree
                 }
                 if n.flags.is_expr() != n.expr_info.is_some() {
                     return Err(TreeError::Malformed("expr_info presence disagrees with IS_EXPR"));
+                }
+                if n.flags.indeterminate() {
+                    any_indeterminate = true;
                 }
                 tasks.push(Task::FinishNode(n));
                 if let Some(m) = n.children.as_deref() {
@@ -821,7 +958,7 @@ pub(crate) fn recompute_spine_node(root: &SpineNode) -> Result<NodeSummary, Tree
                 };
                 let mt =
                     if is_list { MerkleT::Sl2(Sl2::from_digest(&ct)) } else { MerkleT::Hash(ct) };
-                vals.push(Val::Merkle(1, mt, auth_leaf_hash(&ca, cb, cu), cb, cu));
+                vals.push(Val::Merkle(1, mt, auth_leaf_hash(&mt, &ca, cb, cu), cb, cu));
             }
             Task::FinishBranch(is_list) => {
                 let Some(Val::Merkle(rc, rt, ra, rb, ru)) = vals.pop() else {
@@ -843,8 +980,8 @@ pub(crate) fn recompute_spine_node(root: &SpineNode) -> Result<NodeSummary, Tree
                     _ => return Err(TreeError::Malformed("branch variant mismatch")),
                 };
                 let a = auth_merkle_hash(
-                    AuthBranchHalf { a: &la, bounds: lb, any_unknown: lu, count: lc },
-                    AuthBranchHalf { a: &ra, bounds: rb, any_unknown: ru, count: rc },
+                    AuthBranchHalf { t: &lt, a: &la, bounds: lb, any_unknown: lu, count: lc },
+                    AuthBranchHalf { t: &rt, a: &ra, bounds: rb, any_unknown: ru, count: rc },
                 );
                 vals.push(Val::Merkle(total, mt, a, union_bounds(lb, rb), lu || ru));
             }
@@ -852,7 +989,110 @@ pub(crate) fn recompute_spine_node(root: &SpineNode) -> Result<NodeSummary, Tree
     }
 
     match vals.pop() {
-        Some(Val::Node(t, a, b, u)) if vals.is_empty() => Ok((t, a, b, u)),
+        Some(Val::Node(t, a, b, u)) if vals.is_empty() => Ok(((t, a, b, u), any_indeterminate)),
         _ => Err(TreeError::Malformed("unexpected root stack state")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_merkle_commits_t_bounds_unknown_and_counts() {
+        let t1 = MerkleT::Sl2(Sl2::from_digest(&Digest([1; 32])));
+        let t2 = MerkleT::Sl2(Sl2::from_digest(&Digest([2; 32])));
+        let t3 = MerkleT::Sl2(Sl2::from_digest(&Digest([3; 32])));
+        let a1 = Digest([10; 32]);
+        let a2 = Digest([20; 32]);
+
+        let base = auth_merkle_hash(
+            AuthBranchHalf { t: &t1, a: &a1, bounds: Some((0, 10)), any_unknown: false, count: 2 },
+            AuthBranchHalf { t: &t2, a: &a2, bounds: Some((10, 20)), any_unknown: false, count: 2 },
+        );
+        // WA1: changing `t` changes `a_merkle` and `a_leaf`.
+        assert_ne!(
+            base,
+            auth_merkle_hash(
+                AuthBranchHalf {
+                    t: &t3,
+                    a: &a1,
+                    bounds: Some((0, 10)),
+                    any_unknown: false,
+                    count: 2,
+                },
+                AuthBranchHalf {
+                    t: &t2,
+                    a: &a2,
+                    bounds: Some((10, 20)),
+                    any_unknown: false,
+                    count: 2,
+                },
+            )
+        );
+        assert_ne!(
+            auth_leaf_hash(&t1, &a1, Some((0, 10)), false),
+            auth_leaf_hash(&t3, &a1, Some((0, 10)), false),
+        );
+        // R1: changing `bounds` changes `a_merkle`.
+        assert_ne!(
+            base,
+            auth_merkle_hash(
+                AuthBranchHalf {
+                    t: &t1,
+                    a: &a1,
+                    bounds: Some((0, 11)),
+                    any_unknown: false,
+                    count: 2,
+                },
+                AuthBranchHalf {
+                    t: &t2,
+                    a: &a2,
+                    bounds: Some((10, 20)),
+                    any_unknown: false,
+                    count: 2,
+                },
+            )
+        );
+        // R2: changing `count` changes `a_merkle`.
+        assert_ne!(
+            base,
+            auth_merkle_hash(
+                AuthBranchHalf {
+                    t: &t1,
+                    a: &a1,
+                    bounds: Some((0, 10)),
+                    any_unknown: false,
+                    count: 3,
+                },
+                AuthBranchHalf {
+                    t: &t2,
+                    a: &a2,
+                    bounds: Some((10, 20)),
+                    any_unknown: false,
+                    count: 2,
+                },
+            )
+        );
+        // R3: changing `any_unknown` changes `a_merkle`.
+        assert_ne!(
+            base,
+            auth_merkle_hash(
+                AuthBranchHalf {
+                    t: &t1,
+                    a: &a1,
+                    bounds: Some((0, 10)),
+                    any_unknown: true,
+                    count: 2,
+                },
+                AuthBranchHalf {
+                    t: &t2,
+                    a: &a2,
+                    bounds: Some((10, 20)),
+                    any_unknown: false,
+                    count: 2,
+                },
+            )
+        );
     }
 }

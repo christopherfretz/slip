@@ -2861,34 +2861,66 @@ hole.
 ### 15.2 Attribution table (entity digest field → node)
 
 Every field of the flat entity digest (§1–§9, `spec/digest-kinds.md`)
-attributes to a single AST node without remainder; `own_spelling` facts
-produced while writing a node's types or qualifiers are drained via
-`own_spelling::write_unit_list` onto that node's own shallow stream.
+attributes to an AST node; `own_spelling` facts produced while writing a
+node's types or qualifiers are drained via `own_spelling::write_unit_list`
+onto that node's own shallow stream.
 
 | Entity digest area | Fields attributed to shallow stream `s(n)` | Owning node `n` & children |
 |---|---|---|
-| **Shallow domain prefix** | 1-byte domain tag (`1` Decl, `2` Stmt, `3` Expr, `4..9` synthetic list/root/placeholder) + kind code | Every node `n` |
-| **Function / Method / Ctor / Dtor / Conv** (`decl_func.rs`) | `DeclFlags`, `FnStorage`, `FnSpec`, linkage, `ConstexprKind`, `Defaulted`, `inline`/`virtual`/`pure`/`final`/`override`/`deleted`/`explicit`, return type, `ExcSpec`, `RequiresClause` ref, template head/args, attributes, cold decl data, `own_spelling` | Decl node; children: synthetic `ParamList` (list of `Param` decls), optional `CtorInitList` (list of `CtorInit` nodes), optional body `Stmt` |
-| **Variable / Field / Param / Binding / Enumerator** (`decl.rs`) | `DeclFlags`, storage/TLS/spec, `ConstexprKind`, `InitStyle`, declared `QualType`, bitfield width flag, alignment/attributes, evaluated `ConstValue` (when read in entity mode), cold decl data, `own_spelling` | Decl node; children: optional bitfield/default/initialiser `Expr` |
-| **Record / Class / Struct / Union / Enum** (`decl_class.rs`) | `DeclFlags`, `TagKind`, `DefinitionBits`, complete flag, base specs (virtual/access/base type), underlying enum type, scoped flag, attributes, cold decl data, `own_spelling` | Decl node (list); children: non-implicit member `Decl`s / enumerators |
-| **Typedef / TypeAlias / Namespace / Using / Friend / StaticAssert / Template / Concept / Guide** (`decl_scope.rs`, `decl_templ.rs`) | `DeclFlags`, underlying/aliased `QualType` or target `Ref` / `Nns`, `FriendKind`/`FriendTarget`, template parameter list & requires clause, concept constraint, attributes, cold decl data, `own_spelling` | Decl node; children: template pattern / constraint / static_assert condition & message `Expr` |
-| **Resolved `definition` unit** (`demand.rs`) | Synthetic `DOMAIN_SYNTH_DEF_ROOT` + defining declaration's body/init attributes, `own_spelling` | Synthetic root for `definition_tree`; children: defining `ParamList`, `CtorInitList`, body `Stmt` (or var init `Expr`) |
-| **Statements** (all 26 `StmtKind`s, `stmt.rs`) | `StmtKind`, statement-specific flags/headers (`IfKind`, `LoopKind`, `AsmData` strings/constraints/clobbers, `ContractKind`, `ExpansionForm`, label `LocalPlace`, `CaseData` range flag, `CoroutineBodyData` flags, `CXXTryStmt`), `own_spelling` | Stmt node (`CompoundStmt`, `DeclStmt` groups, `Handlers` have `IS_LIST`); children: sub-statements, conditions, init/inc, declarations, catch handlers |
-| **Expressions** (all 97 `ExprKind`s, `expr.rs`) | `ExprKind`, `ExprFlags`, `ValueCategory`, `ObjectKind`, expression `QualType`, `ExprDeps`, operator/cast/trait/literal/char/string/radix/fp-override/predefined/source-loc/storage-duration/construction/new-init/non-odr-use tags, resolved `Ref` (callee / `DeclRefExpr` / member / constructor / destructor / operator / `NonTypeTemplateParm`), `Designator` / `OffsetofStep` metadata, `own_spelling` | Expr node (`InitListExpr` and synthetic `ArgList` have `IS_LIST`); children: sub-expressions, callee & `ArgList`, cast operand, init elements, lambda capture inits & body |
+| **Shallow domain prefix** | 1-byte domain tag (`1` Decl, `2` Stmt, `3` Expr, `4..11` synthetic list/root/init-run/placeholder) + kind code | Every node `n` |
+| **Function / Method / Ctor / Dtor / Conv** (`decl_func.rs`) | `DeclFlags`, `FnStorage`, `FnSpec`, linkage, `ConstexprKind`, `Defaulted`, `inline`/`virtual`/`pure`/`final`/`override`/`deleted`/`explicit`, return type, `ExcSpec`, template head/args, attributes, cold decl data (`lexical_ctx` on entity root), `own_spelling` | Decl node; children: synthetic `ParamList` (list of `Param` decls, extent covering `(...)`), optional `CtorInitList` (list of `CtorInit` nodes, each covering `m(...)`), optional trailing `RequiresClause` `Expr`, optional body `Stmt` |
+| **Variable / Field / Param / Binding / Enumerator** (`decl.rs`) | `DeclFlags`, storage/TLS/spec, `ConstexprKind`, `InitStyle`, declared `QualType`, bitfield width flag, alignment/attributes (including `attrs::own_attrs` and own `default_arg` on block-scope function declaration parameters), evaluated `ConstValue` (when read in entity mode), cold decl data, `own_spelling` | Decl node; children: optional bitfield/default/initialiser `Expr` |
+| **Record / Class / Struct / Union / Enum** (`decl_class.rs`) | `DeclFlags`, `TagKind`, `DefinitionBits`, complete flag, base specs (virtual/access/base type), underlying enum type, scoped flag, attributes, cold decl data (`friends`, `record_pack`), `own_spelling`; named local classes/enums push onto `local.scopes` for `__func__`/`__PRETTY_FUNCTION__`/`__builtin_FUNCTION()` | Decl node (list); children: non-implicit member `Decl`s (and for lambda closures, capture init `Expr`s and call operator / call-operator template) / enumerators |
+| **Typedef / TypeAlias / Namespace / Using / Friend / StaticAssert / Template / Concept / Guide** (`decl_scope.rs`, `decl_templ.rs`) | `DeclFlags`, underlying/aliased `QualType` or target `Ref` / `Nns`, `FriendKind`/`FriendTarget`, template parameter list & `default_giver` defaults from later redeclarations, attributes, cold decl data, `own_spelling` | Decl node; children: template parameters, requires clause `Expr`, pattern `Decl`, concept constraint `Expr`, static_assert condition & message `Expr` |
+| **Resolved `definition` unit** (`demand.rs`) | Synthetic `DOMAIN_SYNTH_DEF_ROOT` + defining declaration's body/init attributes, `own_spelling` | Synthetic root for `definition_tree`; children: defining `ParamList`, optional `CtorInitList`, body `Stmt` (or var init `Expr`) |
+| **Statements** (all 26 `StmtKind`s, `stmt.rs`) | `StmtKind`, statement-specific flags/headers (`IfKind`, `LoopKind`, `AsmData` strings/constraints/clobbers, `ContractKind`, `ExpansionForm`, label `LocalPlace`, `CaseData` range flag, `CoroutineBodyData` flags, `CXXTryStmt`), `own_spelling` | Stmt node (`CompoundStmt`, `DeclStmt` groups, `Handlers` have `IS_LIST`); children: sub-statements, conditions, init/inc (synthesised range-for `cond`/`inc` marked non-written), declarations, catch handlers |
+| **Expressions** (all 97 `ExprKind`s, `expr.rs`) | `ExprKind`, `ExprFlags`, `ValueCategory`, `ObjectKind`, expression `QualType`, `ExprDeps`, operator/cast/trait/literal/char/string/radix/fp-override/predefined (with `local::write_scope_names`)/source-loc (with `local::write_scope_names`)/storage-duration/construction/new-init/non-odr-use tags, resolved `Ref` (callee / `DeclRefExpr` / member / constructor / destructor / operator / `NonTypeTemplateParm`), `Designator` / `OffsetofStep` metadata, `own_spelling` | Expr node (`InitListExpr` — with synthetic `DOMAIN_SYNTH_INIT_RUN` for GNU range runs `len > 1` — and synthetic `ArgList` have `IS_LIST`); children: sub-expressions, callee & `ArgList`, cast operand, init elements, lambda closure `Decl` (via `LambdaId`) |
 | **Implicit conversions** (`ImplicitCastExpr`) | `CastKind`, target `QualType`, `ValueCategory`, `BasePath` steps, `own_spelling`; `L2R_SCALAR` flag set when `CastKind::LValueToRValue` on scalar type | `ImplicitCastExpr` node (implicit, `WRITTEN == 0`); child: operand `Expr` |
 | **Types & Qualifiers** (`types.rs`) | Canonical/sugar type stream written into the owning node's shallow stream (`write_type`), with any `own_spelling` facts drained into the same node | Owning `Decl`, `Stmt`, or `Expr` node |
 | **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
+
+**Context facts and how verify covers them.** Four cross-declaration context
+facts are also checked by the flat entity digest and attributed onto the
+owning root/parameter node in `t(n)` so `differ` corpus attribution holds
+with zero misses:
+- **Friends (`ColdDeclData::friends`, `FriendTarget`):** attributed to the
+  befriending class definition via `decl_scope::class_definition`, while the
+  befriended entity records the befriending class in its root `lexical_ctx`;
+  verify also compares every unedited entity's full flat digest.
+- **Lexical contexts (`ColdDeclData::lexical_ctx`):** written on the entity
+  root via `decl_scope::lexical`, catching added friend declarations,
+  out-of-line member definitions moved to another namespace, and block-scope
+  redeclarations; verify also compares full flat digests for unedited entities.
+- **Template parameter defaults from later redeclarations (`TemplateTables::defaults`):**
+  resolved via `templ::default_giver` onto the template parameter node in `t(n)`
+  and checked in the flat template unit digest.
+- **Block-scope function declarations (`DeclStmt` holding `DeclKind::Function`):**
+  attributed to the enclosing function via the block-scope declaration's `Ref`
+  and its parameters' own `default_arg` and `attrs::own_attrs`, while the
+  declared function entity records the enclosing function in its root
+  `lexical_ctx`; verify checks both the caller's holed tree digest and the
+  callee's full digest.
+
+The only digest outputs that remain outside `t(n)` are the separate `names`
+digest of §9 (predefined/source-location string values compared across units
+in verify's `names` check) and on-demand/derived units (which verify compares
+as separate units or via `definition_tree`).
 
 ### 15.3 Authentication tree `a(n)`
 
 Every node `n` carries:
 - `flags: u8` (bit 0 `WRITTEN`, bit 1 `IS_LIST`, bit 2 `TRANSPARENT_PAREN`,
-  bit 3 `L2R_SCALAR`, bit 4 `IS_EXPR`, bit 5 `SYNTHETIC_LIST`; bits 6–7 must be 0);
+  bit 3 `L2R_SCALAR`, bit 4 `IS_EXPR`, bit 5 `SYNTHETIC_LIST`, bit 6
+  `INDETERMINATE`; bit 7 must be 0);
 - `extent: opt<(offset: uv, len: uv, macro_expanded: bool)>` relative to the
   entity's first byte (`base_offset` in `base_file`). For a macro-expanded
   written node whose spelling lies in a macro body, `extent` is the written
   macro invocation or argument span and `macro_expanded = true`. Instantiated
-  template nodes carry their pattern node's extent (Kiln KS9);
+  template nodes carry their pattern node's extent (Kiln KS9). When Kiln's
+  `decl_extents` table is enabled (`FrontEndOptions::decl_extents` /
+  `-fkiln-decl-extents`, available at the current pin), `VarDecl` and `ParmVar`
+  nodes use `Ast::decl_extent(d).full` so decl-specifiers are covered (e.g.
+  `int e` in range-`for`, `int q = k` in `if`/`switch`);
 - `expr_info: opt<(ty: digest, value_category: u8)>` present iff
   `flags.IS_EXPR == 1` (`0 = LValue`, `1 = XValue`, `2 = PrValue`).
 
@@ -2896,19 +2928,27 @@ Each subtree also tracks `bounds: opt<(lo: uv, hi: uv)>` (the union of the
 node's own extent and all descendants' extents) and `any_unknown: bool`
 (whether any written node in the subtree lacks a file extent).
 
-The authentication digest `a(n)` is defined bottom-up:
-- Child leaf: `a_leaf(c) = H("slip.auth.leaf.v1", a(c), bounds(c), any_unknown(c))`.
+The authentication digest `a(n)` is defined bottom-up and commits to every
+subtree's `t`-summary (`MerkleT`: either a 32-byte `Hash` for non-list parents
+or a 64-byte `SL_2(F_p)` matrix for list parents) in addition to its `a`
+digest, `bounds`, `any_unknown`, and leaf `count`:
+- `enc_merkle_t(Hash(h)) = (0u8, h)`; `enc_merkle_t(Sl2(M)) = (1u8, enc_64(M))`.
+- Child leaf:
+  `a_leaf(c) = H("slip.auth.leaf.v1", enc_merkle_t(t_leaf(c)), a(c), bounds(c), any_unknown(c))`.
 - Internal binary Merkle node (splitting `[lo..hi)` at `mid = lo + (hi - lo) / 2`):
-  `a_merkle(L, R) = H("slip.auth.merkle.v1", L.a, R.a, L.bounds, R.bounds, L.any_unknown, R.any_unknown, L.count, R.count)`.
+  `a_merkle(L, R) = H("slip.auth.merkle.v1", enc_merkle_t(L.t), enc_merkle_t(R.t), L.a, R.a, L.bounds, R.bounds, L.any_unknown, R.any_unknown, L.count, R.count)`.
 - Empty children: `a_empty = H("slip.auth.empty.v1", "")`.
 - Node:
   `a(n) = H("slip.auth.node.v1", s(n), flags, extent, expr_info, child_count, a_children)`.
 
-Because `a(n)` commits to `s(n)`, `flags`, `extent`, `expr_info`, `child_count`,
-and every subtree's `(a, bounds, any_unknown, count)`, neither a spine nor an
-external claim can forge an extent, hide a deeper child inside a pruned subtree,
-alter an expression hole's type/value-category, or alter any shallow property
-without breaking `a_root` or `t_root`.
+Because `SL_2(F_p)` multiplication in `t(n)` is associative, checking `t_root`
+and `a_root` without binding each pruned block's `t`-summary in `a_leaf` /
+`a_merkle` would allow rewriting two or more pruned blocks while preserving
+their matrix product. Committing `enc_merkle_t` inside `a_leaf` and `a_merkle`
+binds every pruned block's exact `t`-summary under collision-resistant BLAKE3
+all the way to `a_root`, so a spine cannot forge any pruned sibling's `t`
+summary, extent, `bounds`, `any_unknown`, `count`, `flags`, `expr_info`, or
+shallow properties without breaking `a_root` or `t_root`.
 
 ### 15.4 Holed digest `holed(entity, holes)`
 
@@ -2943,6 +2983,16 @@ Given a relative `ByteRange { offset, len }`:
      (strictly inside; a zero-length range at a child's first byte `lo` or last
      byte `hi` is **not** covered by that child — it falls in the gap between
      siblings).
+   - **Narrow/missing own extent (WA6):** a child covers `range` whenever
+     either its own `extent` OR its subtree `bounds` covers `range`. Descent
+     therefore enters any child whose `bounds` covers `range` even when its
+     own `extent` is missing or narrower than its spelling (such as rewritten
+     `<`/`<=>` comparisons, Kiln K1/K8, or `template for` expansion
+     statements). When descent stops at a non-list node `n`, `locate` returns
+     `TreeError::Unaligned` if `n`'s own `extent` is missing or does not cover
+     `range`, or if a non-empty sub-range strictly narrower than `n.extent`
+     overlaps any child (e.g. `VarDecl` ranges when `decl_extents` is off):
+     `locate` never widens a hole to a parent that would swallow unedited code.
 2. **Global tie rules.**
    - **Rule A (implicit nodes):** an implicit node (`flags.WRITTEN == 0`) is
      never returned as a hole. Descent passes transparently through implicit
@@ -2969,37 +3019,51 @@ Given a relative `ByteRange { offset, len }`:
    inspects a `SpineMerkle::Pruned { bounds, any_unknown, .. }` at a level
    where `range` could be covered by a child inside that pruned subtree
    (`any_unknown` is true, or `bounds` covers `range`, or in a list `bounds`
-   overlaps `range`), `locate_in_spine` refuses with `TreeError::SpineTooShallow`
-   rather than stopping at the parent.
+   overlaps `range`, or on a non-list parent a multi-leaf pruned subtree's
+   `bounds` overlaps a non-empty sub-range), `locate_in_spine` refuses with
+   `TreeError::SpineTooShallow` rather than stopping at the parent.
 
 ### 15.6 The spine, canonical wire format, and tree fallback
 
 `spine(tree, places)` builds a minimal self-authenticating `Spine` covering
 every `place` in `places` (the edit sites and every copy source inside a site):
 
+- **Indeterminate trees refused:** if `tree.cause.is_some()`, `locate_in_tree`,
+  `holed`, `holed_at_places`, `spine`, and `copy_source_from_tree` all return
+  `Err(TreeError::Indeterminate(cause))`. The root node also carries
+  `NodeFlags::INDETERMINATE` (committed into `a_root`), so `check`,
+  `holed_from_spine`, and `copy_source_from_spine` refuse even a manually
+  constructed spine for an indeterminate tree.
 - Along each path to a place, every ancestor node is expanded; at each level
-  the balanced binary Merkle tree expands only subtrees whose authenticated
-  `bounds` covers an active place (or whose leaves bracket a terminal list
-  run), replacing all other subtrees with `SpineMerkle::Pruned`. A block of
-  `N` statements therefore needs at most `ceil(log2 N)` sibling pairs per site
-  (at most 14 for `N = 10 000`).
-- **Tree fallback:** if the canonical encoded byte length of `SpineBody::Pruned`
-  exceeds the canonical encoded byte length of `SpineBody::FullTree` (for
-  example a deep chain of 5 000 `+` operators where pruning overhead exceeds
-  storing the raw tree), `spine` stores `SpineBody::FullTree(tree.root)`.
-  Every operation (`check`, `locate_in_spine`, `holed_from_spine`,
-  `copy_source_from_spine`, `encode`, `decode`) accepts both variants
-  transparently.
-- **Content key:**
+  the balanced binary Merkle tree expands any subtree whose authenticated
+  `bounds` covers an active or stopping place, has `any_unknown == true`, or
+  brackets a terminal list run, replacing all other subtrees with
+  `SpineMerkle::Pruned`. A block of `N` statements therefore needs at most
+  `ceil(log2 N)` sibling pairs per site (at most 14 for `N = 10 000`).
+- **Exact tree fallback:** `spine` stores `SpineBody::FullTree(tree.root)` if
+  and only if its canonical encoded byte length is `<=` the canonical encoded
+  byte length of `SpineBody::Pruned` (skipping `FullTree` serialisation only
+  when `pruned_len < total_tree_nodes * 35`, since every `TreeNode` encodes at
+  least 35 bytes). Every operation (`check`, `locate_in_spine`,
+  `holed_from_spine`, `copy_source_from_spine`, `encode`, `decode`) accepts
+  both variants transparently.
+- **Content key and `places` authentication:**
   `spine_key(t_root, a_root, places) = H("slip.spine.key.v1", t_root, a_root, sorted_dedup(places))`.
   Two observers that produce the same entity roots and the same set of places
   (including a template specialisation instantiated identically in two
   observers) therefore produce the exact same spine content key.
+  `spine.places` is **not** authenticated by `(t_root, a_root)` (because
+  `(t_root, a_root)` is an entity property shared across place sets); it is
+  bound by `spine_key` when fetched by key, and `check`, `locate_in_spine`,
+  `holed_from_spine`, and `copy_source_from_spine` never read `spine.places`
+  (they take `site_places` exclusively from the caller's plan), so modifying
+  `spine.places` cannot alter any hole location or holed digest.
 - **Verification (`check(spine, stored_t_root, stored_a_root)`):** iteratively
   recomputes both `t_root` and `a_root` with no holes (checking all flag bits,
-  `SL_2(F_p)` validity, `child_count` agreement, and `MerkleT` variant
-  agreement) and rejects with `TreeRootMismatch` or `AuthRootMismatch` on any
-  mismatch.
+  `SL_2(F_p)` validity, `child_count` agreement, `MerkleT` variant agreement,
+  absent `INDETERMINATE` flags, and for `SpineBody::FullTree` that every
+  in-memory node's cached `(t_digest, a_digest, bounds, any_unknown)` matches
+  its recomputed values) and rejects on any mismatch.
 - **Copy sources:** `copy_source_from_spine(spine, t_root, a_root, place)`
   verifies the spine first, locates `place`, and returns its authenticated
   `node_digest` (`t(n)` for a single node, or `H("slip.tree.run.v1", enc_64(M_run))`
@@ -3015,7 +3079,7 @@ Spine       := version: u8 (= 1)
                body:    SpineNode (kind = 0) | TreeNode (kind = 1)
 
 NodeHead    := shallow:   digest
-               flags:     u8                              // bits 6..7 must be 0
+               flags:     u8                              // bit 7 must be 0
                extent:    opt<(offset: uv, len: uv, macro_expanded: bool)>
                expr_info: if flags.IS_EXPR { (ty_idx: uv, valcat: u8) }
                children:  uv                              // child_count
@@ -3037,14 +3101,18 @@ TreeNode    := NodeHead, child_count × TreeNode (pre-order)
 `Spine::decode` is iterative (explicit heap stack), enforces strict ascending
 order on `places` and `types`, checks `lo <= hi`, `count > 0`, `SL_2` canonical
 range and `det == 1 (mod p)`, known flags, type index bounds, a total item
-ceiling (`2 000 000`), and zero trailing bytes.
+ceiling (`2 000 000`), a nesting depth ceiling (`MAX_DECODE_DEPTH = 65 536`),
+and zero trailing bytes. `Drop`, `check`, `locate_in_spine`,
+`holed_from_spine`, and `copy_source_from_spine` are iterative over node/spine
+chains so untrusted input cannot overflow the call stack.
 
 ## Tests
 
-- `crates/slip_digest/tests/tree_spine.rs` and `crates/slip_digest/src/tree/sl2.rs` —
+- `crates/slip_digest/tests/tree_spine.rs`, `crates/slip_digest/tests/tree_spine_corpus.rs`,
+  and `crates/slip_digest/src/tree/{sl2,merkle}.rs` —
   §15, the tree digest, authentication tree, holed digest, `locate`, spine
-  verification, canonical wire format, tree fallback, and corpus property tests
-  (WP-185).
+  verification, canonical wire format, tree fallback, adversarial forgery and
+  depth tests, and full-corpus attribution/`locate` regression probes (WP-185).
 
 - `crates/slip_digest/tests/equal.rs`, `differ.rs` — §14 pairs, one
   directory of sources per test under `tests/equal/` and `tests/differ/`.

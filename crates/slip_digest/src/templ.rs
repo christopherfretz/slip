@@ -184,7 +184,7 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
 /// itself if it has a default (its own or inherited) or if no other
 /// declaration's parameter at `i` has one of its own; else the first such
 /// parameter, in the order of `others`.
-fn default_giver(w: &Walk<'_>, p: DeclId, i: usize, others: &[Vec<DeclId>]) -> DeclId {
+pub(crate) fn default_giver(w: &Walk<'_>, p: DeclId, i: usize, others: &[Vec<DeclId>]) -> DeclId {
     if default_of(w, p).is_some() {
         return p;
     }
@@ -198,7 +198,7 @@ fn default_giver(w: &Walk<'_>, p: DeclId, i: usize, others: &[Vec<DeclId>]) -> D
 
 /// The default template argument of parameter `p`: its own, or the one
 /// `inherited_defaults` names (§9.5).
-fn default_of(w: &Walk<'_>, p: DeclId) -> Option<TemplateArg> {
+pub(crate) fn default_of(w: &Walk<'_>, p: DeclId) -> Option<TemplateArg> {
     let templates = &w.ast.templates;
     templates.defaults.get(p).copied().or_else(|| {
         templates.inherited_defaults.get(p).and_then(|&o| templates.defaults.get(o).copied())
@@ -639,6 +639,70 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .instantiated_from_map(d)
         .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
     write_pattern_ref_opt(w, s, from);
+}
+
+/// Tree-digest counterpart of [`decl_maps`]: writes the same template maps,
+/// reading any default template argument from `default_src` (which may come
+/// from a later redeclaration via [`default_giver`]) and returning
+/// `trailing_requires` so the caller can attach it as a child AST node rather
+/// than flattening it into the declaration's shallow stream.
+pub(crate) fn decl_maps_for_tree(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    d: DeclId,
+    default_src: DeclId,
+) -> Option<ExprId> {
+    let ast = w.ast;
+    let templates = &ast.templates;
+    let default = default_of(w, default_src);
+    s.opt(default.is_some());
+    if let Some(a) = default {
+        match (a.view(), ast.types.canonical_arg(a).view()) {
+            (ArgView::Expr { expr, profile: _ }, _) => {
+                s.tag(arg_view::EXPR);
+                crate::expr::child(w, s, expr);
+            }
+            (_, ArgView::Expr { expr, profile: _ }) => {
+                s.tag(arg_view::PROFILE);
+                crate::expr_dep::profile_expr(w, s, expr);
+            }
+            (
+                _,
+                v @ (ArgView::Null
+                | ArgView::Type(_)
+                | ArgView::Value { .. }
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Profile(_)
+                | ArgView::Pack(_)),
+            ) => {
+                let unit = w.unit_level();
+                let left_out = w.left_out;
+                w.spelling_off += 1;
+                w.write_arg(s, v);
+                w.spelling_off -= 1;
+                if unit {
+                    let marked = w.left_out != left_out;
+                    crate::own_spelling::left_out_of_arg(w, s, a, marked);
+                }
+            }
+        }
+    }
+    let requires = templates.trailing_requires.get(d).copied();
+    s.opt(requires.is_some());
+    let owner = templates.ttp_owner.get(d).copied();
+    write_pattern_ref_opt(w, s, owner);
+    let friend_of = templates
+        .member_like_friend
+        .get(d)
+        .or_else(|| templates.member_like_friend.get(ast.first(d)))
+        .copied();
+    w.write_ref_opt(s, friend_of);
+    let from = templates
+        .instantiated_from_map(d)
+        .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
+    write_pattern_ref_opt(w, s, from);
+    requires
 }
 
 #[cfg(test)]

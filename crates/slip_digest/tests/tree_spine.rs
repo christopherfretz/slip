@@ -10,15 +10,16 @@ use std::path::PathBuf;
 
 use slip_digest::Input;
 use slip_digest::tree::{
-    ByteRange, EntityTree, Hole, NodeFlags, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext,
-    TreeError, TreeNode, check, copy_source_from_spine, copy_source_from_tree, holed,
-    holed_at_places, holed_from_spine, locate_in_spine, locate_in_tree, spine,
+    ByteRange, EntityTree, ExprHoleInfo, Hole, MAX_DECODE_DEPTH, MerkleT, NodeFlags, RelExtent,
+    Sl2, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext, TreeError, TreeNode,
+    ValueCategoryTag, check, copy_source_from_spine, copy_source_from_tree, expr_hole_digest,
+    hole_digest, holed, holed_at_places, holed_from_spine, locate_in_spine, locate_in_tree, spine,
 };
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
-use slip_kiln::snippet::{Parsed, Snippet, parse};
+use slip_kiln::snippet::{Extra, Parsed, Snippet, parse, parse_with_tables};
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
@@ -1064,7 +1065,7 @@ fn site_equal_extent_outermost_written_node() {
     let src_eq = "int f() {\n  int a = 1;\n  return a;\n}\n";
     let files = [("main.cpp", src_eq)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+    parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         with_ctx(p, |ctx| {
             let tree = ctx.entity_tree(find_fn(p.ast, "f"));
@@ -1295,7 +1296,7 @@ fn spine_copy_source_altered_rejected() {
 fn mutate_spine_node_at(
     sp: &mut Spine,
     path: &[u32],
-    f: impl FnOnce(&mut Digest, &mut Option<slip_digest::tree::RelExtent>),
+    f: impl FnOnce(&mut Digest, &mut Option<RelExtent>),
 ) {
     match &mut sp.body {
         SpineBody::FullTree(root) => {
@@ -1511,4 +1512,1352 @@ T compute(T x) {
     assert_eq!(t1.a_root, t2.a_root);
     assert_eq!(sp1.key(t1.t_root, t1.a_root), sp2.key(t2.t_root, t2.a_root));
     assert_eq!(sp1.encode(), sp2.encode());
+}
+
+// ===========================================================================
+// FR1 Helpers
+
+const SL2_P: u128 = (1u128 << 127) - 1;
+
+fn sl2_neg(x: u128) -> u128 {
+    if x == 0 { 0 } else { SL2_P - x }
+}
+
+fn sl2_inv(m: &Sl2) -> Sl2 {
+    Sl2 { a: m.d, b: sl2_neg(m.b), c: sl2_neg(m.c), d: m.a }
+}
+
+fn sl2_prod(ms: &[Sl2]) -> Sl2 {
+    ms.iter().fold(Sl2::IDENTITY, |acc, m| acc.mul(m))
+}
+
+fn spine_node_mut<'a>(root: &'a mut SpineNode, path: &[u32]) -> Option<&'a mut SpineNode> {
+    let mut cur = root;
+    for &idx in path {
+        let m = cur.children.as_deref_mut()?;
+        cur = find_leaf_mut(m, 0, idx)?;
+    }
+    Some(cur)
+}
+
+fn merkle_blocks(m: &SpineMerkle, base: u32, out: &mut Vec<(u32, u32, bool)>) {
+    match m {
+        SpineMerkle::Pruned { count, .. } => out.push((base, base + count, true)),
+        SpineMerkle::Leaf(_) => out.push((base, base + 1, false)),
+        SpineMerkle::Branch { left, right } => {
+            let lc = count_merkle(left);
+            merkle_blocks(left, base, out);
+            merkle_blocks(right, base + lc, out);
+        }
+    }
+}
+
+fn set_pruned_sl2(m: &mut SpineMerkle, base: u32, lo: u32, v: Sl2) -> bool {
+    match m {
+        SpineMerkle::Pruned { t, .. } => {
+            if base == lo {
+                *t = MerkleT::Sl2(v);
+                true
+            } else {
+                false
+            }
+        }
+        SpineMerkle::Leaf(_) => false,
+        SpineMerkle::Branch { left, right } => {
+            let lc = count_merkle(left);
+            set_pruned_sl2(left, base, lo, v) || set_pruned_sl2(right, base + lc, lo, v)
+        }
+    }
+}
+
+fn find_first_pruned_mut(m: &mut SpineMerkle) -> Option<&mut SpineMerkle> {
+    match m {
+        SpineMerkle::Pruned { .. } => Some(m),
+        SpineMerkle::Leaf(_) => None,
+        SpineMerkle::Branch { left, right } => {
+            find_first_pruned_mut(left).or_else(|| find_first_pruned_mut(right))
+        }
+    }
+}
+
+fn tree_of_fn(src: &str, name: &str) -> EntityTree {
+    parse_cpp(src, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, name))))
+}
+
+fn tree_of_fn_with_tables(src: &str, name: &str) -> EntityTree {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
+        with_ctx(p, |c| c.entity_tree(find_fn(p.ast, name)))
+    })
+    .expect("snippet parses with tables")
+}
+
+fn tree_of_named_entity(src: &str, name: &str) -> EntityTree {
+    parse_cpp(src, "c++20", |p| {
+        with_ctx(p, |c| {
+            for ent in c.entities() {
+                let n = p.ast.decls.get(ent);
+                if matches!(
+                    p.ast.names.view(n.name()),
+                    DeclNameView::Identifier(sym) if p.ast.symbols().as_str(sym) == name
+                ) {
+                    return c.entity_tree(ent);
+                }
+            }
+            panic!("entity `{name}` not found");
+        })
+    })
+}
+
+fn rel_in_entity(src: &str, tree: &EntityTree, needle: &str, nth: usize) -> ByteRange {
+    let base = tree.base_offset as usize;
+    let off = src[base..]
+        .match_indices(needle)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("needle `{needle}` (#{nth}) not found in entity body"))
+        .0 as u32;
+    ByteRange::new(off, needle.len() as u32)
+}
+
+fn find_ctor(ast: &Ast) -> DeclId {
+    ast.decls
+        .ids()
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == DeclKind::CXXConstructor && !n.has(DeclFlags::IMPLICIT)
+        })
+        .expect("written constructor not found")
+}
+
+// ===========================================================================
+// FR1 — WA1: Authentication tree binds every pruned block's `t` summary
+// (reviewer's two forgeries + all 6 adversarial variants).
+
+#[test]
+fn sl2_pruned_siblings_malleable_forgery_rejected() {
+    let pad: String = (0..40).map(|_| "  e();\n").collect();
+    let pre = format!(
+        "void a(); void a2(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a();\n  b(); c();\n  d();\n{pad}}}\n"
+    );
+    let post = format!(
+        "void a(); void a2(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a2();\n  d();\n{pad}}}\n"
+    );
+    let tpre = tree_of_fn(&pre, "f");
+    let tpost = tree_of_fn(&post, "f");
+    let site = rel_range_of(&pre, &tpre, "b(); c();");
+    let post_gap = ByteRange::new(rel_range_of(&post, &tpost, "\n  d();").offset + 3, 0);
+
+    let Hole::ListRun { path, start, end } = locate_in_tree(&tpre, site).unwrap() else {
+        panic!("expected ListRun");
+    };
+    let post_hole = locate_in_tree(&tpost, post_gap).unwrap();
+    let honest_pre = holed_at_places(&tpre, &[site]).unwrap();
+    let honest_post = holed_at_places(&tpost, &[post_gap]).unwrap();
+    assert_ne!(honest_pre, honest_post);
+
+    let sp = spine(&tpre, &[site]).unwrap();
+    assert!(!sp.is_full_tree(), "need pruned spine");
+    let mut forged = Spine::decode(&sp.encode()).unwrap();
+
+    let list_pre = node_at(&tpre.root, &path.0);
+    let mpre: Vec<Sl2> = list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+    let g0 = sl2_prod(&mpre);
+    let post_path = match &post_hole {
+        Hole::ListRun { path, .. } | Hole::Node { path } => path.0.clone(),
+    };
+    let list_post = node_at(&tpost.root, &post_path);
+    let mpost: Vec<Sl2> =
+        list_post.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+    let h = Sl2::from_digest(&hole_digest());
+    let target = sl2_prod(&mpost[..1]).mul(&h).mul(&sl2_prod(&mpost[1..]));
+
+    let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+    let list = spine_node_mut(root, &path.0).unwrap();
+    let merkle = list.children.as_deref_mut().unwrap();
+    let mut bl = Vec::new();
+    merkle_blocks(merkle, 0, &mut bl);
+    let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
+    let prefix: Vec<_> = bl.iter().filter(|b| b.1 <= start).copied().collect();
+    let run: Vec<_> = bl.iter().filter(|b| b.0 >= start && b.1 <= end).copied().collect();
+    let pp = prefix.iter().find(|b| b.2).copied().expect("pruned prefix block");
+    let rp = run.iter().find(|b| b.2).copied().expect("pruned run block");
+    let s_prod = genuine(end, list_pre.children.len() as u32);
+    let a_new = target.mul(&sl2_inv(&s_prod)).mul(&sl2_inv(&h));
+    let r_new = sl2_inv(&a_new).mul(&g0).mul(&sl2_inv(&s_prod));
+    let left_of = |blks: &[(u32, u32, bool)], b: (u32, u32, bool)| {
+        sl2_prod(&blks.iter().filter(|x| x.0 < b.0).map(|x| genuine(x.0, x.1)).collect::<Vec<_>>())
+    };
+    let right_of = |blks: &[(u32, u32, bool)], b: (u32, u32, bool)| {
+        sl2_prod(&blks.iter().filter(|x| x.0 > b.0).map(|x| genuine(x.0, x.1)).collect::<Vec<_>>())
+    };
+    let pblock = sl2_inv(&left_of(&prefix, pp)).mul(&a_new).mul(&sl2_inv(&right_of(&prefix, pp)));
+    let rblock = sl2_inv(&left_of(&run, rp)).mul(&r_new).mul(&sl2_inv(&right_of(&run, rp)));
+    assert!(pblock.is_valid() && rblock.is_valid());
+    assert!(set_pruned_sl2(merkle, 0, pp.0, pblock));
+    assert!(set_pruned_sl2(merkle, 0, rp.0, rblock));
+
+    let forged = Spine::decode(&forged.encode()).unwrap();
+    // WA1: `t_root` still matches (product preserved), so `a_root` MUST reject!
+    assert_eq!(check(&forged, tpre.t_root, tpre.a_root), Err(TreeError::AuthRootMismatch));
+    assert_eq!(
+        holed_from_spine(&forged, tpre.t_root, tpre.a_root, &[site]),
+        Err(TreeError::AuthRootMismatch)
+    );
+}
+
+#[test]
+fn sl2_copy_source_run_forgery_rejected() {
+    let pad: String = (0..40).map(|_| "  e();\n").collect();
+    let pre = format!(
+        "void a(); void b(); void c(); void d(); void e(); void x();\nvoid f() {{\n  a();\n  b(); c();\n  d();\n{pad}}}\n"
+    );
+    let tpre = tree_of_fn(&pre, "f");
+    let site = rel_range_of(&pre, &tpre, "b(); c();");
+    let honest = copy_source_from_tree(&tpre, site).unwrap();
+    let Hole::ListRun { path, start, end } = honest.hole.clone() else { panic!() };
+    let sp = spine(&tpre, &[site]).unwrap();
+    assert!(!sp.is_full_tree());
+    let mut forged = Spine::decode(&sp.encode()).unwrap();
+    let list_pre = node_at(&tpre.root, &path.0);
+    let mpre: Vec<Sl2> = list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+    let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
+    let g0 = sl2_prod(&mpre);
+    let tx = tree_of_fn("void x();\nvoid f() { x(); x(); }\n", "f");
+    let mx = Sl2::from_digest(&tx.root.children.last().unwrap().children[0].t_digest);
+    let fake_run = mx.mul(&mx);
+
+    let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+    let list = spine_node_mut(root, &path.0).unwrap();
+    let merkle = list.children.as_deref_mut().unwrap();
+    let mut bl = Vec::new();
+    merkle_blocks(merkle, 0, &mut bl);
+    let run: Vec<_> = bl.iter().filter(|b| b.0 >= start && b.1 <= end).copied().collect();
+    let prefix: Vec<_> = bl.iter().filter(|b| b.1 <= start).copied().collect();
+    assert_eq!(run.len(), 2);
+    assert!(run.iter().all(|b| b.2));
+    let pp = prefix.iter().find(|b| b.2).copied().expect("pruned prefix");
+    let s_prod = genuine(end, list_pre.children.len() as u32);
+    let a_new = g0.mul(&sl2_inv(&s_prod)).mul(&sl2_inv(&fake_run));
+    let lft = sl2_prod(
+        &prefix.iter().filter(|x| x.0 < pp.0).map(|x| genuine(x.0, x.1)).collect::<Vec<_>>(),
+    );
+    let rgt = sl2_prod(
+        &prefix.iter().filter(|x| x.0 > pp.0).map(|x| genuine(x.0, x.1)).collect::<Vec<_>>(),
+    );
+    assert!(set_pruned_sl2(merkle, 0, pp.0, sl2_inv(&lft).mul(&a_new).mul(&sl2_inv(&rgt))));
+    assert!(set_pruned_sl2(merkle, 0, run[0].0, mx));
+    assert!(set_pruned_sl2(merkle, 0, run[1].0, mx));
+
+    let forged = Spine::decode(&forged.encode()).unwrap();
+    assert_eq!(
+        copy_source_from_spine(&forged, tpre.t_root, tpre.a_root, site),
+        Err(TreeError::AuthRootMismatch)
+    );
+}
+
+#[test]
+fn wa1_adversarial_variants_rejected() {
+    let pad: String = (0..40).map(|_| "  e();\n").collect();
+    let pre = format!(
+        "void a(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a();\n  b(); c();\n  d();\n{pad}}}\n"
+    );
+    let tpre = tree_of_fn(&pre, "f");
+    let site_run = rel_in_entity(&pre, &tpre, "b(); c();", 0);
+    let site_single = rel_in_entity(&pre, &tpre, "b();", 0);
+    let k = Sl2::from_digest(&Digest([99; 32]));
+    let k_inv = sl2_inv(&k);
+
+    // Variant 1: rewrite 2 adjacent pruned blocks (`P0 * k`, `k^-1 * P1`),
+    // preserving total SL_2 product identically.
+    {
+        let sp = spine(&tpre, &[site_run]).unwrap();
+        let Hole::ListRun { path, .. } = locate_in_tree(&tpre, site_run).unwrap() else { panic!() };
+        let list_pre = node_at(&tpre.root, &path.0);
+        let mpre: Vec<Sl2> =
+            list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+        let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
+
+        let mut forged = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+        let merkle = spine_node_mut(root, &path.0).unwrap().children.as_deref_mut().unwrap();
+        let mut bl = Vec::new();
+        merkle_blocks(merkle, 0, &mut bl);
+        let pruned: Vec<_> = bl.iter().filter(|b| b.2).copied().collect();
+        assert!(pruned.len() >= 3, "need >= 3 pruned blocks: {pruned:?}");
+        let (b0, b1) = (pruned[0], pruned[1]);
+        assert_eq!(b0.1, b1.0, "adjacent pruned blocks");
+        assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
+        assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1))));
+        let forged = Spine::decode(&forged.encode()).unwrap();
+        assert_eq!(check(&forged, tpre.t_root, tpre.a_root), Err(TreeError::AuthRootMismatch));
+    }
+
+    // Variant 2: rewrite 3 pruned blocks (`P0 * k`, `k^-1 * P1 * k2`, `k2^-1 * P2`)
+    // preserving the exact product across all 3 blocks.
+    {
+        let sp = spine(&tpre, &[site_run]).unwrap();
+        let Hole::ListRun { path, .. } = locate_in_tree(&tpre, site_run).unwrap() else { panic!() };
+        let list_pre = node_at(&tpre.root, &path.0);
+        let mpre: Vec<Sl2> =
+            list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+        let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
+        let k2 = Sl2::from_digest(&Digest([77; 32]));
+        let k2_inv = sl2_inv(&k2);
+
+        let mut forged = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+        let merkle = spine_node_mut(root, &path.0).unwrap().children.as_deref_mut().unwrap();
+        let mut bl = Vec::new();
+        merkle_blocks(merkle, 0, &mut bl);
+        let pruned: Vec<_> = bl.iter().filter(|b| b.2).copied().collect();
+        let (b0, b1, b2) = (pruned[0], pruned[1], pruned[2]);
+        assert_eq!(b0.1, b1.0);
+        assert_eq!(b1.1, b2.0);
+        assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
+        assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1)).mul(&k2)));
+        assert!(set_pruned_sl2(merkle, 0, b2.0, k2_inv.mul(&genuine(b2.0, b2.1))));
+        let forged = Spine::decode(&forged.encode()).unwrap();
+        assert_eq!(check(&forged, tpre.t_root, tpre.a_root), Err(TreeError::AuthRootMismatch));
+    }
+
+    // Variant 3: forgery spanning a single-node hole (`prefix` before `b();` and
+    // `suffix` after `b();`, solving `P' * M_b * S' = P * M_b * S`).
+    {
+        let sp = spine(&tpre, &[site_single]).unwrap();
+        assert!(!sp.is_full_tree());
+        let Hole::Node { path } = locate_in_tree(&tpre, site_single).unwrap() else { panic!() };
+        let list_path = &path.0[..path.0.len() - 1];
+        let hole_idx = *path.0.last().unwrap();
+        let list_pre = node_at(&tpre.root, list_path);
+        let mpre: Vec<Sl2> =
+            list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+        let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
+
+        let mut forged = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+        let merkle = spine_node_mut(root, list_path).unwrap().children.as_deref_mut().unwrap();
+        let mut bl = Vec::new();
+        merkle_blocks(merkle, 0, &mut bl);
+        let before = bl.iter().find(|b| b.2 && b.1 == hole_idx).copied().expect("pruned before");
+        let after = bl.iter().find(|b| b.2 && b.0 == hole_idx + 1).copied().expect("pruned after");
+        let mid_m = mpre[hole_idx as usize];
+        // P' = P * k, S' = M_b^-1 * k^-1 * M_b * S => P' * M_b * S' = P * M_b * S!
+        let p_new = genuine(before.0, before.1).mul(&k);
+        let s_new = sl2_inv(&mid_m).mul(&k_inv).mul(&mid_m).mul(&genuine(after.0, after.1));
+        assert!(set_pruned_sl2(merkle, 0, before.0, p_new));
+        assert!(set_pruned_sl2(merkle, 0, after.0, s_new));
+        let forged = Spine::decode(&forged.encode()).unwrap();
+        assert_eq!(check(&forged, tpre.t_root, tpre.a_root), Err(TreeError::AuthRootMismatch));
+        assert_eq!(
+            holed_from_spine(&forged, tpre.t_root, tpre.a_root, &[site_single]),
+            Err(TreeError::AuthRootMismatch)
+        );
+        // Variant 4: copy_source on a single node with the same forged spine!
+        assert_eq!(
+            copy_source_from_spine(&forged, tpre.t_root, tpre.a_root, site_single),
+            Err(TreeError::AuthRootMismatch)
+        );
+    }
+
+    // Variant 5: nested lists (inner `CompoundStmt` inside outer `CompoundStmt`).
+    {
+        let inner_pad: String = (0..30).map(|_| "    e();\n").collect();
+        let outer_pad: String = (0..30).map(|_| "  e();\n").collect();
+        let nested_src = format!(
+            "void a(); void b(); void c(); void d(); void e();\nvoid f() {{\n  a();\n  {{\n    a();\n    b(); c();\n    d();\n{inner_pad}  }}\n{outer_pad}}}\n"
+        );
+        let tn = tree_of_fn(&nested_src, "f");
+        let site = rel_range_of(&nested_src, &tn, "b(); c();");
+        let Hole::ListRun { path, .. } = locate_in_tree(&tn, site).unwrap() else { panic!() };
+        let sp = spine(&tn, &[site]).unwrap();
+        assert!(!sp.is_full_tree());
+        let list_pre = node_at(&tn.root, &path.0);
+        let mpre: Vec<Sl2> =
+            list_pre.children.iter().map(|c| Sl2::from_digest(&c.t_digest)).collect();
+        let genuine = |lo: u32, hi: u32| sl2_prod(&mpre[lo as usize..hi as usize]);
+
+        let mut forged = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+        let merkle = spine_node_mut(root, &path.0).unwrap().children.as_deref_mut().unwrap();
+        let mut bl = Vec::new();
+        merkle_blocks(merkle, 0, &mut bl);
+        let pruned: Vec<_> = bl.iter().filter(|b| b.2).copied().collect();
+        let (b0, b1) = (pruned[0], pruned[1]);
+        assert_eq!(b0.1, b1.0);
+        assert!(set_pruned_sl2(merkle, 0, b0.0, genuine(b0.0, b0.1).mul(&k)));
+        assert!(set_pruned_sl2(merkle, 0, b1.0, k_inv.mul(&genuine(b1.0, b1.1))));
+        let forged = Spine::decode(&forged.encode()).unwrap();
+        assert_eq!(check(&forged, tn.t_root, tn.a_root), Err(TreeError::AuthRootMismatch));
+    }
+
+    // Variant 6 (+ SF1): in-memory `FullTree` holding forged caches (`t_digest`,
+    // `a_digest`, `bounds`, `any_unknown`).
+    {
+        let src = "void g(int);\nvoid f(int x) { g(x + 0); g(2); }\n";
+        let t = tree_of_fn(src, "f");
+        let site = rel_range_of(src, &t, "0");
+
+        for mode in 0..4 {
+            let mut root = t.root.clone();
+            match mode {
+                0 => root.children[0].t_digest = Digest([7; 32]),
+                1 => root.children[0].a_digest = Digest([8; 32]),
+                2 => root.children[0].bounds = Some((0, 100_000)),
+                _ => root.children[0].any_unknown = !root.children[0].any_unknown,
+            }
+            let mem = Spine { places: vec![site], body: SpineBody::FullTree(root) };
+            assert!(
+                matches!(check(&mem, t.t_root, t.a_root), Err(TreeError::Malformed(_))),
+                "forged FullTree cache mode {mode} must be rejected by check"
+            );
+            assert!(
+                matches!(
+                    holed_from_spine(&mem, t.t_root, t.a_root, &[site]),
+                    Err(TreeError::Malformed(_))
+                ),
+                "forged FullTree cache mode {mode} must be rejected by holed_from_spine"
+            );
+            assert!(
+                matches!(
+                    copy_source_from_spine(&mem, t.t_root, t.a_root, site),
+                    Err(TreeError::Malformed(_))
+                ),
+                "forged FullTree cache mode {mode} must be rejected by copy_source_from_spine"
+            );
+        }
+    }
+}
+
+// ===========================================================================
+// FR1 — WA2–WA5 & indeterminate tree refusal
+
+#[test]
+fn wa2_lambda_bodies_and_captures_in_tree_digest() {
+    let pairs = [
+        (
+            "lambda body with capture",
+            "int g(int);\nint f(int x) { g(1); return [&] { return x; }(); }\n",
+            "int g(int);\nint f(int x) { g(1); return [&] { return x + 1; }(); }\n",
+        ),
+        (
+            "lambda body no capture",
+            "int g(int);\nint f() { g(1); return [] { return 1; }(); }\n",
+            "int g(int);\nint f() { g(1); return [] { return 2; }(); }\n",
+        ),
+        (
+            "generic lambda body",
+            "int g(int);\nint f() { g(1); return [](auto v) { return v; }(1); }\n",
+            "int g(int);\nint f() { g(1); return [](auto v) { return -v; }(1); }\n",
+        ),
+        (
+            "lambda capture",
+            "int g(int);\nint f(int a, int b) { g(1); return [a] { return 0; }(); }\n",
+            "int g(int);\nint f(int a, int b) { g(1); return [b] { return 0; }(); }\n",
+        ),
+        (
+            "lambda init-capture",
+            "int g(int);\nint f() { g(1); return [k = 1] { return k; }(); }\n",
+            "int g(int);\nint f() { g(1); return [k = 2] { return k; }(); }\n",
+        ),
+    ];
+    for (label, a, b) in pairs {
+        let ta = tree_of_fn(a, "f");
+        let tb = tree_of_fn(b, "f");
+        assert_eq!(ta.cause, None, "{label}: side A should be determinate");
+        assert_eq!(tb.cause, None, "{label}: side B should be determinate");
+        assert_ne!(ta.t_root, tb.t_root, "{label}: t_root must differ");
+        let sa = rel_range_of(a, &ta, "g(1)");
+        let sb = rel_range_of(b, &tb, "g(1)");
+        assert_ne!(
+            holed_at_places(&ta, &[sa]).unwrap(),
+            holed_at_places(&tb, &[sb]).unwrap(),
+            "{label}: holed digest at unrelated site g(1) must differ"
+        );
+    }
+}
+
+#[test]
+fn wa3_concept_constraint_in_tree_digest() {
+    let a = "template <class T> concept C = sizeof(T) == 4;\n";
+    let b = "template <class T> concept C = sizeof(T) == 8;\n";
+    let ta = tree_of_named_entity(a, "C");
+    let tb = tree_of_named_entity(b, "C");
+    assert_eq!(ta.cause, None);
+    assert_eq!(tb.cause, None);
+    assert_ne!(ta.t_root, tb.t_root, "concept constraint expressions must differ in t");
+    assert_ne!(ta.a_root, tb.a_root);
+    // Constraint expression itself is locatable as a child node.
+    let ra = rel_range_of(a, &ta, "sizeof(T) == 4");
+    let Hole::Node { path } = locate_in_tree(&ta, ra).unwrap() else {
+        panic!("expected constraint expression node");
+    };
+    assert!(!path.0.is_empty(), "constraint must be a child of Concept, not root");
+}
+
+#[test]
+fn wa4_local_class_names_in_predefined_and_source_loc() {
+    let pairs = [
+        (
+            "__func__ in local ctor",
+            "int g(int);\nconst char *f() { g(1); struct X { const char *n; X() : n(__func__) {} }; return X().n; }\n",
+            "int g(int);\nconst char *f() { g(1); struct Y { const char *n; Y() : n(__func__) {} }; return Y().n; }\n",
+        ),
+        (
+            "__PRETTY_FUNCTION__ in local method",
+            "int g(int);\nconst char *f() { g(1); struct X { const char *m() { return __PRETTY_FUNCTION__; } }; return X().m(); }\n",
+            "int g(int);\nconst char *f() { g(1); struct Y { const char *m() { return __PRETTY_FUNCTION__; } }; return Y().m(); }\n",
+        ),
+        (
+            "__builtin_FUNCTION() in local method",
+            "int g(int);\nconst char *f() { g(1); struct X { const char *m() { return __builtin_FUNCTION(); } }; return X().m(); }\n",
+            "int g(int);\nconst char *f() { g(1); struct Y { const char *m() { return __builtin_FUNCTION(); } }; return Y().m(); }\n",
+        ),
+        (
+            "nested local class __func__",
+            "int g(int);\nconst char *f() { g(1); struct OuterA { struct Inner { const char *m() { return __func__; } }; }; return OuterA::Inner().m(); }\n",
+            "int g(int);\nconst char *f() { g(1); struct OuterB { struct Inner { const char *m() { return __func__; } }; }; return OuterB::Inner().m(); }\n",
+        ),
+    ];
+    for (label, a, b) in pairs {
+        let ta = tree_of_fn(a, "f");
+        let tb = tree_of_fn(b, "f");
+        assert_eq!(ta.cause, None, "{label}");
+        assert_eq!(tb.cause, None, "{label}");
+        assert_ne!(ta.t_root, tb.t_root, "{label}: t_root must differ");
+        let sa = rel_range_of(a, &ta, "g(1)");
+        let sb = rel_range_of(b, &tb, "g(1)");
+        assert_ne!(
+            holed_at_places(&ta, &[sa]).unwrap(),
+            holed_at_places(&tb, &[sb]).unwrap(),
+            "{label}: holed digest at unrelated site must differ"
+        );
+    }
+}
+
+#[test]
+fn wa5_block_scope_param_attr_and_default() {
+    // Attribute on a parameter of a block-scope function declaration.
+    let a = "void k(int *p);\nvoid g() { k(0); void k(int *p); }\n";
+    let b = "void k(int *p);\nvoid g() { k(0); void k(int *p __attribute__((nonnull))); }\n";
+    let ta = tree_of_fn(a, "g");
+    let tb = tree_of_fn(b, "g");
+    assert_eq!(ta.cause, None);
+    assert_eq!(tb.cause, None);
+    assert_ne!(ta.t_root, tb.t_root, "block-scope param attribute must change t");
+    assert_ne!(
+        holed_at_places(&ta, &[rel_range_of(a, &ta, "k(0)")]).unwrap(),
+        holed_at_places(&tb, &[rel_range_of(b, &tb, "k(0)")]).unwrap()
+    );
+
+    // Default argument on a block-scope function declaration.
+    let da = "void k(int);\nvoid g() { k(0); void k(int = 1); }\n";
+    let db = "void k(int);\nvoid g() { k(0); void k(int = 2); }\n";
+    let tda = tree_of_fn(da, "g");
+    let tdb = tree_of_fn(db, "g");
+    assert_ne!(tda.t_root, tdb.t_root, "block-scope param default must change t");
+    assert_ne!(
+        holed_at_places(&tda, &[rel_range_of(da, &tda, "k(0)")]).unwrap(),
+        holed_at_places(&tdb, &[rel_range_of(db, &tdb, "k(0)")]).unwrap()
+    );
+}
+
+#[test]
+fn indeterminate_tree_refused_by_all_apis() {
+    // A template constructor definition with mem-initializers produces
+    // `PATTERN_MEM_INITS` (`cause.is_some()`).
+    let src = "template <class T> struct S { int m; S() : m(1) {} };\n";
+    let tree = parse_cpp(src, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
+    assert!(tree.cause.is_some(), "expected indeterminate cause on pattern ctor");
+    assert!(tree.root.flags.indeterminate(), "root must carry INDETERMINATE flag");
+
+    let r = ByteRange::new(0, 1);
+    assert!(matches!(locate_in_tree(&tree, r), Err(TreeError::Indeterminate(_))));
+    assert!(matches!(holed(&tree, &[]), Err(TreeError::Indeterminate(_))));
+    assert!(matches!(holed_at_places(&tree, &[r]), Err(TreeError::Indeterminate(_))));
+    assert!(matches!(spine(&tree, &[r]), Err(TreeError::Indeterminate(_))));
+    assert!(matches!(copy_source_from_tree(&tree, r), Err(TreeError::Indeterminate(_))));
+
+    // Even a manually crafted spine carrying `tree.root` MUST be refused by `check`!
+    let manual = Spine { places: vec![], body: SpineBody::FullTree(tree.root.clone()) };
+    assert!(matches!(check(&manual, tree.t_root, tree.a_root), Err(TreeError::Indeterminate(_))));
+    // And stripping the INDETERMINATE flag breaks `a_root`!
+    let mut stripped_root = tree.root.clone();
+    stripped_root.flags.0 &= !NodeFlags::INDETERMINATE;
+    let stripped = Spine { places: vec![], body: SpineBody::FullTree(stripped_root) };
+    assert_eq!(check(&stripped, tree.t_root, tree.a_root), Err(TreeError::AuthRootMismatch));
+}
+
+// ===========================================================================
+// FR1 — WA6: Narrow/missing extents never enlarge holes (+ Kiln K10 + variants)
+
+#[test]
+fn wa6_param_list_and_variants_never_swallow_body() {
+    // Empty `ParamList`, `const`, after last param, plus all 5 required variants:
+    // `noexcept`, trailing return, ctor init lists, attributes, `requires`.
+    let cases = [
+        (
+            "empty param list",
+            "int g(int);\nvoid f() { g(1); }\n",
+            "int g(int);\nvoid f() { g(2); }\n",
+            "()",
+            1u32,
+        ),
+        (
+            "const method empty param list",
+            "int g(int);\nstruct S { void f() const { g(1); } };\n",
+            "int g(int);\nstruct S { void f() const { g(2); } };\n",
+            "()",
+            1u32,
+        ),
+        (
+            "after last parameter",
+            "int g(int);\nvoid f(int x) { g(1); }\n",
+            "int g(int);\nvoid f(int x) { g(2); }\n",
+            "int x)",
+            5u32,
+        ),
+        (
+            "variant: noexcept",
+            "int g(int);\nvoid f() noexcept { g(1); }\n",
+            "int g(int);\nvoid f() noexcept { g(2); }\n",
+            "()",
+            1u32,
+        ),
+        (
+            "variant: noexcept(true)",
+            "int g(int);\nvoid f() noexcept(true) { g(1); }\n",
+            "int g(int);\nvoid f() noexcept(true) { g(2); }\n",
+            "()",
+            1u32,
+        ),
+        (
+            "variant: trailing return",
+            "int g(int);\nauto f() -> int { return g(1); }\n",
+            "int g(int);\nauto f() -> int { return g(2); }\n",
+            "()",
+            1u32,
+        ),
+        (
+            "variant: attributes (leading + trailing)",
+            "int g(int);\n[[nodiscard]] int f() [[gnu::cold]] { return g(1); }\n",
+            "int g(int);\n[[nodiscard]] int f() [[gnu::cold]] { return g(2); }\n",
+            "()",
+            1u32,
+        ),
+        (
+            "variant: requires clause",
+            "int g(int);\ntemplate <class T> concept C = true;\ntemplate <class T> void f(T x) requires C<T> { g(1); }\n",
+            "int g(int);\ntemplate <class T> concept C = true;\ntemplate <class T> void f(T x) requires C<T> { g(2); }\n",
+            "T x)",
+            3u32,
+        ),
+    ];
+
+    for (label, a, b, needle, dx) in cases {
+        let ta = tree_of_fn(a, "f");
+        let tb = tree_of_fn(b, "f");
+        let pa = ByteRange::new(rel_range_of(a, &ta, needle).offset + dx, 0);
+        let pb = ByteRange::new(rel_range_of(b, &tb, needle).offset + dx, 0);
+
+        let hole_a = locate_in_tree(&ta, pa).unwrap();
+        assert!(
+            matches!(hole_a, Hole::ListRun { ref path, .. } if !path.0.is_empty()),
+            "{label}: expected ParamList ListRun, got {hole_a:?}"
+        );
+        let ha = holed_at_places(&ta, &[pa]).unwrap();
+        let hb = holed_at_places(&tb, &[pb]).unwrap();
+        assert_ne!(ha, hb, "{label}: body change outside ParamList hole must differ");
+
+        let sp = Spine::decode(&spine(&ta, &[pa]).unwrap().encode()).unwrap();
+        let hs = holed_from_spine(&sp, ta.t_root, ta.a_root, &[pa]).unwrap();
+        assert_eq!(hs, ha, "{label}: decoded spine must match direct holed");
+        assert_ne!(hs, hb, "{label}: decoded spine must not equal changed post-image");
+    }
+
+    // Variant: ctor init list — both `S(int v|)` and `m(v + 1)` keep the body outside the hole!
+    let ctor_a = "void g(int);\nstruct S { int m; S(int v) : m(v + 1) { g(1); } };\n";
+    let ctor_b = "void g(int);\nstruct S { int m; S(int v) : m(v + 1) { g(2); } };\n";
+    let tca = parse_cpp(ctor_a, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
+    let tcb = parse_cpp(ctor_b, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
+
+    // 1. Insertion after parameter `int v|)` in constructor with ctor-init-list.
+    let p_param_a = ByteRange::new(rel_range_of(ctor_a, &tca, "int v)").offset + 5, 0);
+    let p_param_b = ByteRange::new(rel_range_of(ctor_b, &tcb, "int v)").offset + 5, 0);
+    assert!(matches!(locate_in_tree(&tca, p_param_a).unwrap(), Hole::ListRun { .. }));
+    assert_ne!(
+        holed_at_places(&tca, &[p_param_a]).unwrap(),
+        holed_at_places(&tcb, &[p_param_b]).unwrap()
+    );
+
+    // 2. Editing `m(v + 1)` locates to the `CtorInit` node, NEVER the whole ctor!
+    let p_init_a = rel_range_of(ctor_a, &tca, "m(v + 1)");
+    let p_init_b = rel_range_of(ctor_b, &tcb, "m(v + 1)");
+    let Hole::Node { path: init_path } = locate_in_tree(&tca, p_init_a).unwrap() else {
+        panic!("expected CtorInit Hole::Node");
+    };
+    assert!(!init_path.0.is_empty(), "m(v + 1) must not locate to ctor root");
+    assert_ne!(
+        holed_at_places(&tca, &[p_init_a]).unwrap(),
+        holed_at_places(&tcb, &[p_init_b]).unwrap()
+    );
+
+    // Variant: editing the trailing `requires` constraint `C<T>` locates to the
+    // constraint expression child, keeping the body outside the hole!
+    let req_a = "int g(int);\ntemplate <class T> concept C = true;\ntemplate <class T> void f(T x) requires C<T> { g(1); }\n";
+    let req_b = "int g(int);\ntemplate <class T> concept C = true;\ntemplate <class T> void f(T x) requires C<T> { g(2); }\n";
+    let tra = tree_of_fn(req_a, "f");
+    let trb = tree_of_fn(req_b, "f");
+    let r_req_a = rel_range_of(req_a, &tra, "C<T>");
+    let r_req_b = rel_range_of(req_b, &trb, "C<T>");
+    let Hole::Node { path: req_path } = locate_in_tree(&tra, r_req_a).unwrap() else {
+        panic!("expected requires Expr Hole::Node");
+    };
+    assert!(!req_path.0.is_empty(), "trailing requires must not locate to function root");
+    assert_ne!(
+        holed_at_places(&tra, &[r_req_a]).unwrap(),
+        holed_at_places(&trb, &[r_req_b]).unwrap()
+    );
+}
+
+#[test]
+fn wa6_vardecl_k10_full_extent_and_fallback_unaligned() {
+    let cases = [
+        (
+            "range-for VarDecl",
+            "struct R { int* begin(); int* end(); };\nvoid g(int);\nvoid f(R v) { for (int e : v) g(e); }\n",
+            "struct R { int* begin(); int* end(); };\nvoid g(int);\nvoid f(R v) { for (int e : v) g(e + 1); }\n",
+            "int e",
+        ),
+        (
+            "if-init VarDecl",
+            "void g(int);\nvoid f(int k) { if (int q = k) g(q); }\n",
+            "void g(int);\nvoid f(int k) { if (int q = k) g(q + 1); }\n",
+            "int q = k",
+        ),
+        (
+            "switch-init VarDecl",
+            "void g(int);\nvoid f(int k) { switch (int q = k) { case 1: g(q); } }\n",
+            "void g(int);\nvoid f(int k) { switch (int q = k) { case 1: g(q + 1); } }\n",
+            "int q = k",
+        ),
+    ];
+
+    for (label, a, b, needle) in cases {
+        // With `decl_extents` ON (Kiln K10, production Slip): `Ast::decl_extent(d).full`
+        // covers the decl-specifiers, so `locate` lands on the `VarDecl` directly
+        // and the loop/if/switch body stays OUTSIDE the hole!
+        let ta_on = tree_of_fn_with_tables(a, "f");
+        let tb_on = tree_of_fn_with_tables(b, "f");
+        let ra_on = rel_range_of(a, &ta_on, needle);
+        let rb_on = rel_range_of(b, &tb_on, needle);
+        let Hole::Node { path } = locate_in_tree(&ta_on, ra_on).unwrap() else {
+            panic!("{label} (K10 ON): expected VarDecl Hole::Node");
+        };
+        assert_eq!(
+            node_at(&ta_on.root, &path.0).extent.unwrap().range(),
+            ra_on,
+            "{label} (K10 ON): hole must be exact VarDecl, not enclosing statement"
+        );
+        assert_ne!(
+            holed_at_places(&ta_on, &[ra_on]).unwrap(),
+            holed_at_places(&tb_on, &[rb_on]).unwrap(),
+            "{label} (K10 ON): body change outside VarDecl hole must differ"
+        );
+
+        // With `decl_extents` OFF: `VarDecl` extent starts at the declarator name,
+        // so `locate` MUST answer `Unaligned` — NEVER the enclosing `for`/`if`/`switch`!
+        let ta_off = tree_of_fn(a, "f");
+        let ra_off = rel_range_of(a, &ta_off, needle);
+        assert_eq!(
+            locate_in_tree(&ta_off, ra_off),
+            Err(TreeError::Unaligned),
+            "{label} (K10 OFF): must return Unaligned rather than swallowing body"
+        );
+    }
+}
+
+#[test]
+fn wa6_rewritten_operator_k1_k8_never_enlarges_hole() {
+    let pre = "struct R { int r; };\nstruct X { int i; };\nbool operator<(R, int);\nR operator<=>(X, X);\nbool f(X a, X b, X z) { return a < b; }\n";
+    let post = "struct R { int r; };\nstruct X { int i; };\nbool operator<(R, int);\nR operator<=>(X, X);\nbool f(X a, X b, X z) { return z < a; }\n";
+    let ta = tree_of_fn(pre, "f");
+    let tb = tree_of_fn(post, "f");
+    let sa = rel_in_entity(pre, &ta, "b", 1);
+    let sb = rel_in_entity(post, &tb, "a", 1);
+
+    let Hole::Node { path: pa } = locate_in_tree(&ta, sa).unwrap() else {
+        panic!("expected node hole for b");
+    };
+    assert_eq!(
+        node_at(&ta.root, &pa.0).extent.unwrap().range(),
+        sa,
+        "rewritten `<` must descend to `b`, never stop at `a < b`"
+    );
+    assert_ne!(
+        holed_at_places(&ta, &[sa]).unwrap(),
+        holed_at_places(&tb, &[sb]).unwrap(),
+        "a -> z outside the hole must differ"
+    );
+}
+
+// ===========================================================================
+// FR1 — WA7: 400k-level chain on a NORMAL thread (no inflated stack size!)
+
+fn deep_pruned_chain_bytes(levels: usize) -> Vec<u8> {
+    use slip_model::wire::Encoder;
+    let mut e = Encoder::new();
+    e.u8(1); // version
+    e.count(0); // places
+    e.count(0); // types
+    e.u8(0); // pruned
+    for i in 0..levels {
+        e.digest(&Digest([1; 32])).u8(0).bool(false);
+        if i + 1 == levels {
+            e.uv(0);
+        } else {
+            e.uv(1);
+            e.u8(2); // Leaf
+        }
+    }
+    e.into_bytes()
+}
+
+fn deep_full_tree_chain_bytes(levels: usize) -> Vec<u8> {
+    use slip_model::wire::Encoder;
+    let mut e = Encoder::new();
+    e.u8(1); // version
+    e.count(0); // places
+    e.count(0); // types
+    e.u8(1); // full tree
+    for i in 0..levels {
+        e.digest(&Digest([1; 32])).u8(0).bool(false);
+        e.uv(u64::from(i + 1 != levels));
+    }
+    e.into_bytes()
+}
+
+#[test]
+fn wa7_deep_400k_spine_normal_thread_no_overflow() {
+    // Runs on the default normal test thread stack (NO `on_walk_stack`!).
+    let levels = 400_000usize;
+    assert!(levels > MAX_DECODE_DEPTH);
+
+    // 1. Untrusted wire bytes: rejected cleanly at decode depth limit.
+    let pruned_bytes = deep_pruned_chain_bytes(levels);
+    assert!(matches!(Spine::decode(&pruned_bytes), Err(TreeError::Malformed(_))));
+
+    let full_bytes = deep_full_tree_chain_bytes(levels);
+    assert!(matches!(Spine::decode(&full_bytes), Err(TreeError::Malformed(_))));
+
+    // 2. In-memory 400,000-level `SpineBody::Pruned` chain: check, locate,
+    //    holed, copy_source, and iterative Drop all survive on a normal thread!
+    let mut cur = SpineNode {
+        shallow: Digest([1; 32]),
+        flags: NodeFlags(0),
+        extent: None,
+        expr_info: None,
+        child_count: 0,
+        children: None,
+    };
+    for _ in 1..levels {
+        cur = SpineNode {
+            shallow: Digest([1; 32]),
+            flags: NodeFlags(0),
+            extent: None,
+            expr_info: None,
+            child_count: 1,
+            children: Some(Box::new(SpineMerkle::Leaf(Box::new(cur)))),
+        };
+    }
+    let sp = Spine { places: vec![], body: SpineBody::Pruned(cur) };
+    assert_eq!(check(&sp, Digest([0; 32]), Digest([0; 32])), Err(TreeError::TreeRootMismatch));
+    assert_eq!(locate_in_spine(&sp, ByteRange::new(0, 1)), Err(TreeError::OutOfBounds));
+    assert_eq!(
+        holed_from_spine(&sp, Digest([0; 32]), Digest([0; 32]), &[ByteRange::new(0, 1)]),
+        Err(TreeError::TreeRootMismatch)
+    );
+    assert_eq!(
+        copy_source_from_spine(&sp, Digest([0; 32]), Digest([0; 32]), ByteRange::new(0, 1)),
+        Err(TreeError::TreeRootMismatch)
+    );
+    drop(sp);
+
+    // 3. In-memory 400,000-level `SpineBody::FullTree` chain: check, locate,
+    //    and iterative Drop all survive on a normal thread!
+    let mut tcur = TreeNode {
+        shallow: Digest([1; 32]),
+        flags: NodeFlags(0),
+        extent: None,
+        expr_info: None,
+        children: vec![],
+        t_digest: Digest([0; 32]),
+        a_digest: Digest([0; 32]),
+        bounds: None,
+        any_unknown: false,
+    };
+    for _ in 1..levels {
+        tcur = TreeNode {
+            shallow: Digest([1; 32]),
+            flags: NodeFlags(0),
+            extent: None,
+            expr_info: None,
+            children: vec![tcur],
+            t_digest: Digest([0; 32]),
+            a_digest: Digest([0; 32]),
+            bounds: None,
+            any_unknown: false,
+        };
+    }
+    let ft = Spine { places: vec![], body: SpineBody::FullTree(tcur) };
+    assert_eq!(check(&ft, Digest([0; 32]), Digest([0; 32])), Err(TreeError::TreeRootMismatch));
+    assert_eq!(locate_in_spine(&ft, ByteRange::new(0, 1)), Err(TreeError::OutOfBounds));
+    drop(ft);
+}
+
+// ===========================================================================
+// FR1 — Reviewer Mutant Survivors (R1, R2, R3, R4, R9, R10) & SF2–SF6
+
+#[test]
+fn r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected() {
+    let pad: String = (0..40).map(|_| "  g(1);\n").collect();
+    let src = format!("void g(int);\nvoid f(int x) {{\n  g(x + 0);\n  g(2);\n{pad}}}\n");
+    let t = tree_of_fn(&src, "f");
+    let site = rel_range_of(&src, &t, "0");
+    let sp = spine(&t, &[site]).unwrap();
+    assert!(!sp.is_full_tree(), "need pruned spine with Branch/Pruned siblings");
+
+    let Hole::Node { path } = locate_in_tree(&t, site).unwrap() else { panic!() };
+    let body_path = &path.0[..1]; // CompoundStmt (list of 42 statements)
+
+    // R1: shrink `bounds` of a `Pruned` sibling inside `CompoundStmt` (keeping
+    // `CompoundStmt`'s own union bounds unchanged because `CompoundStmt.extent`
+    // already covers the whole block) -> ONLY `a_merkle` catches it!
+    {
+        let mut bad = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut bad.body else { unreachable!() };
+        let m = spine_node_mut(root, body_path).unwrap().children.as_deref_mut().unwrap();
+        let SpineMerkle::Pruned { bounds, .. } = find_first_pruned_mut(m).unwrap() else {
+            unreachable!()
+        };
+        let (lo, _) = bounds.expect("pruned sibling has bounds");
+        *bounds = Some((lo, lo));
+        assert_eq!(check(&bad, t.t_root, t.a_root), Err(TreeError::AuthRootMismatch));
+    }
+
+    // R3 + SF2: flip `any_unknown` on a `Pruned` sibling inside a `Branch`:
+    //   - `locate_in_spine` MUST honour `any_unknown` and return `SpineTooShallow` (SF2),
+    //   - `check` MUST reject with `AuthRootMismatch`,
+    //   - and when a second sibling already has `any_unknown == true` at the
+    //     root level (so root's combined `any_unknown` stays unchanged), ONLY
+    //     `a_merkle` catches flipping the first sibling's `any_unknown` (kills R3
+    //     in `tree_spine` as well as `--lib tree::`).
+    {
+        let mut bad = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut bad.body else { unreachable!() };
+        let m = spine_node_mut(root, body_path).unwrap().children.as_deref_mut().unwrap();
+        let SpineMerkle::Pruned { any_unknown, .. } = find_first_pruned_mut(m).unwrap() else {
+            unreachable!()
+        };
+        *any_unknown = true;
+        assert_eq!(locate_in_spine(&bad, site), Err(TreeError::SpineTooShallow));
+        assert_eq!(check(&bad, t.t_root, t.a_root), Err(TreeError::AuthRootMismatch));
+
+        // Build a 40-child tree whose last child is written with `extent: None`
+        // (`any_unknown = true`) and all others have known extents (`any_unknown = false`).
+        // `spine` for child 0 expands child 39 to a `Leaf` (SF2) beside `Pruned`
+        // sibling child 38 (`any_unknown = false`). Flipping child 38's `any_unknown`
+        // to `true` leaves the enclosing branch's and root's `any_unknown` unchanged
+        // (`true`), so ONLY `a_merkle` detects the forgery (kills R3 in `tree_spine`).
+        let mut kids = Vec::with_capacity(40);
+        for i in 0..40u32 {
+            let ext =
+                (i < 39).then_some(RelExtent { offset: i * 2, len: 1, macro_expanded: false });
+            kids.push(TreeNode {
+                shallow: Digest([i as u8 + 1; 32]),
+                flags: NodeFlags(NodeFlags::WRITTEN),
+                extent: ext,
+                expr_info: None,
+                children: vec![],
+                t_digest: Digest([0; 32]),
+                a_digest: Digest([0; 32]),
+                bounds: ext.map(RelExtent::bounds),
+                any_unknown: ext.is_none(),
+            });
+        }
+        let synth_ft = Spine {
+            places: vec![],
+            body: SpineBody::FullTree(TreeNode {
+                shallow: Digest([99; 32]),
+                flags: NodeFlags(NodeFlags::WRITTEN),
+                extent: Some(RelExtent { offset: 0, len: 100, macro_expanded: false }),
+                expr_info: None,
+                children: kids,
+                t_digest: Digest([0; 32]),
+                a_digest: Digest([0; 32]),
+                bounds: Some((0, 100)),
+                any_unknown: true,
+            }),
+        };
+        let genuine_ft = Spine::decode(&synth_ft.encode()).unwrap();
+        let SpineBody::FullTree(gr) = genuine_ft.body else { unreachable!() };
+        let (gt, ga) = (gr.t_digest, gr.a_digest);
+        let synth_tree = EntityTree {
+            base_file: None,
+            base_offset: 0,
+            t_root: gt,
+            a_root: ga,
+            root: gr,
+            cause: None,
+        };
+        let mut forged_r3 = spine(&synth_tree, &[ByteRange::new(0, 1)]).unwrap();
+        assert!(!forged_r3.is_full_tree(), "40-child synthetic spine must be Pruned");
+        let SpineBody::Pruned(ref mut r3_root) = forged_r3.body else { unreachable!() };
+        // Flip the sibling `Pruned` next to `Leaf(child 39)` (the rightmost `Pruned`
+        // with `any_unknown == false`) so every ancestor's `any_unknown` stays `true`.
+        fn flip_last_false_pruned(m: &mut SpineMerkle) -> bool {
+            match m {
+                SpineMerkle::Pruned { any_unknown, .. } if !*any_unknown => {
+                    *any_unknown = true;
+                    true
+                }
+                SpineMerkle::Branch { left, right } => {
+                    flip_last_false_pruned(right) || flip_last_false_pruned(left)
+                }
+                _ => false,
+            }
+        }
+        assert!(flip_last_false_pruned(r3_root.children.as_deref_mut().unwrap()));
+        assert_eq!(check(&forged_r3, gt, ga), Err(TreeError::AuthRootMismatch));
+    }
+
+    // R4: alter `expr_info` on the expanded expression node `0` -> AuthRootMismatch.
+    {
+        let mut bad = Spine::decode(&sp.encode()).unwrap();
+        let SpineBody::Pruned(root) = &mut bad.body else { unreachable!() };
+        let node = spine_node_mut(root, &path.0).unwrap();
+        let info = node.expr_info.as_mut().expect("expression node has expr_info");
+        info.ty.0[0] ^= 0x55;
+        assert_eq!(check(&bad, t.t_root, t.a_root), Err(TreeError::AuthRootMismatch));
+    }
+}
+
+#[test]
+fn r9_expr_hole_distinguishes_value_category() {
+    let ty = Digest([42; 32]);
+    let lv = expr_hole_digest(ExprHoleInfo { ty, value_category: ValueCategoryTag::LValue });
+    let xv = expr_hole_digest(ExprHoleInfo { ty, value_category: ValueCategoryTag::XValue });
+    let pv = expr_hole_digest(ExprHoleInfo { ty, value_category: ValueCategoryTag::PrValue });
+    assert_ne!(lv, xv);
+    assert_ne!(lv, pv);
+    assert_ne!(xv, pv);
+
+    // End-to-end C++: `int&` lvalue vs `int&&` xvalue (neither has L2R cast!).
+    let src_lv = "void take(const int&);\nvoid f(int x) { take(x); }\n";
+    let src_xv = "void take(const int&);\nvoid f(int x) { take(static_cast<int&&>(x)); }\n";
+    let t_lv = tree_of_fn(src_lv, "f");
+    let t_xv = tree_of_fn(src_xv, "f");
+    let h_lv = holed_at_places(&t_lv, &[rel_range_of_nth(src_lv, &t_lv, "x", 1)]).unwrap();
+    let h_xv =
+        holed_at_places(&t_xv, &[rel_range_of(src_xv, &t_xv, "static_cast<int&&>(x)")]).unwrap();
+    assert_ne!(h_lv, h_xv, "lvalue hole and xvalue hole of same type must differ");
+}
+
+#[test]
+fn r10_rule_a_implicit_node_never_returned_as_hole() {
+    // Written root `[0, 10)` with an IMPLICIT child `[2, 8)` whose own written
+    // grandchild is `[2, 4)`: querying `[5, 7)` descends into the implicit child
+    // (because its extent covers `[5, 7)`), finds no covering grandchild, and
+    // MUST return `Err(TreeError::Unaligned)` by Tie Rule A — never `Ok(Hole::Node)`.
+    let grandchild = TreeNode {
+        shallow: Digest([3; 32]),
+        flags: NodeFlags(NodeFlags::WRITTEN),
+        extent: Some(RelExtent { offset: 2, len: 2, macro_expanded: false }),
+        expr_info: None,
+        children: vec![],
+        t_digest: Digest([3; 32]),
+        a_digest: Digest([3; 32]),
+        bounds: Some((2, 4)),
+        any_unknown: false,
+    };
+    let implicit_child = TreeNode {
+        shallow: Digest([2; 32]),
+        flags: NodeFlags(0), // IMPLICIT (`!written()`)
+        extent: Some(RelExtent { offset: 2, len: 6, macro_expanded: false }),
+        expr_info: None,
+        children: vec![grandchild],
+        t_digest: Digest([2; 32]),
+        a_digest: Digest([2; 32]),
+        bounds: Some((2, 8)),
+        any_unknown: false,
+    };
+    let root = TreeNode {
+        shallow: Digest([1; 32]),
+        flags: NodeFlags(NodeFlags::WRITTEN),
+        extent: Some(RelExtent { offset: 0, len: 10, macro_expanded: false }),
+        expr_info: None,
+        children: vec![implicit_child],
+        t_digest: Digest([1; 32]),
+        a_digest: Digest([1; 32]),
+        bounds: Some((0, 10)),
+        any_unknown: false,
+    };
+    let tree = EntityTree {
+        base_file: None,
+        base_offset: 0,
+        t_root: root.t_digest,
+        a_root: root.a_digest,
+        root,
+        cause: None,
+    };
+    assert_eq!(locate_in_tree(&tree, ByteRange::new(5, 2)), Err(TreeError::Unaligned));
+
+    // Same check through `locate_in_spine` on a `SpineBody::Pruned`!
+    let spine_root = SpineNode {
+        shallow: Digest([1; 32]),
+        flags: NodeFlags(NodeFlags::WRITTEN),
+        extent: Some(RelExtent { offset: 0, len: 10, macro_expanded: false }),
+        expr_info: None,
+        child_count: 1,
+        children: Some(Box::new(SpineMerkle::Leaf(Box::new(SpineNode {
+            shallow: Digest([2; 32]),
+            flags: NodeFlags(0), // IMPLICIT
+            extent: Some(RelExtent { offset: 2, len: 6, macro_expanded: false }),
+            expr_info: None,
+            child_count: 0,
+            children: None,
+        })))),
+    };
+    let sp = Spine { places: vec![], body: SpineBody::Pruned(spine_root) };
+    assert_eq!(locate_in_spine(&sp, ByteRange::new(5, 2)), Err(TreeError::Unaligned));
+}
+
+#[test]
+fn sf3_spine_places_bound_by_key_and_ignored_by_verify() {
+    let pad: String = (0..40).map(|_| "  g(1);\n").collect();
+    let src = format!("void g(int);\nvoid f(int x) {{\n  g(x + 0);\n{pad}}}\n");
+    let t = tree_of_fn(&src, "f");
+    let site = rel_range_of(&src, &t, "0");
+    let sp = spine(&t, &[site]).unwrap();
+    let honest = holed_at_places(&t, &[site]).unwrap();
+    let honest_cs = copy_source_from_tree(&t, site).unwrap();
+
+    let mut altered = sp.clone();
+    altered.places = vec![ByteRange::new(0, 1)];
+    assert_ne!(sp.key(t.t_root, t.a_root), altered.key(t.t_root, t.a_root));
+    assert_eq!(check(&altered, t.t_root, t.a_root), Ok(()));
+    assert_eq!(holed_from_spine(&altered, t.t_root, t.a_root, &[site]).unwrap(), honest);
+    assert_eq!(copy_source_from_spine(&altered, t.t_root, t.a_root, site).unwrap(), honest_cs);
+}
+
+#[test]
+fn sf4_l2r_absorbed_through_transparent_paren_chain() {
+    for (a, b) in [
+        ("int f(int x) { return (x) + 1; }\n", "int f(int x) { return (42) + 1; }\n"),
+        ("int f(int x) { return ((x)) + 1; }\n", "int f(int x) { return ((42)) + 1; }\n"),
+    ] {
+        let ta = tree_of_fn(a, "f");
+        let tb = tree_of_fn(b, "f");
+        let sa = rel_range_of_nth(a, &ta, "x", 1);
+        let sb = rel_range_of(b, &tb, "42");
+
+        let ha = holed_at_places(&ta, &[sa]).unwrap();
+        let hb = holed_at_places(&tb, &[sb]).unwrap();
+        assert_eq!(ha, hb, "L2R must be absorbed through transparent paren chain on tree");
+
+        let sp = Spine::decode(&spine(&ta, &[sa]).unwrap().encode()).unwrap();
+        let hs = holed_from_spine(&sp, ta.t_root, ta.a_root, &[sa]).unwrap();
+        assert_eq!(hs, hb, "L2R must be absorbed through transparent paren chain on spine");
+    }
+}
+
+#[test]
+fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() {
+    // 1. Exhaustive zero-length insertions at EVERY byte offset of child boundaries.
+    for src in [
+        "int g(int);\nvoid f(int x) { g(1); g(2); g(3); g(4); g(5); }\n",
+        "int g(int);\nint h(int, int);\nvoid f(int x) { x = h(1, 2) + g(x); }\n",
+    ] {
+        let t = tree_of_fn(src, "f");
+        let body = &src[t.base_offset as usize..];
+        for off in 0..body.len() as u32 {
+            let p = ByteRange::new(off, 0);
+            let direct = holed_at_places(&t, &[p]);
+            let sp = spine(&t, &[p]);
+            assert_eq!(
+                direct.is_ok(),
+                sp.is_ok(),
+                "spine/direct ok mismatch at off {off}: direct={direct:?} spine={sp:?}"
+            );
+            if let (Ok(hd), Ok(s)) = (direct, sp) {
+                let dec = Spine::decode(&s.encode()).unwrap();
+                let via = holed_from_spine(&dec, t.t_root, t.a_root, &[p]);
+                assert_eq!(via, Ok(hd), "disagreement at off {off}");
+            }
+        }
+    }
+
+    // 2. Random-entity property test (modeled on reviewer's 60-entity probe):
+    //    ZERO mismatches AND ZERO ok/err disagreements!
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+    fn gen_expr(r: &mut Rng, depth: u32) -> String {
+        if depth == 0 {
+            return ["x", "y", "1", "2", "*p", "a[1]"][r.below(6) as usize].to_owned();
+        }
+        match r.below(6) {
+            0 => format!("{} + {}", gen_expr(r, depth - 1), gen_expr(r, depth - 1)),
+            1 => format!("g({})", gen_expr(r, depth - 1)),
+            2 => format!("h({}, {})", gen_expr(r, depth - 1), gen_expr(r, depth - 1)),
+            3 => format!("({})", gen_expr(r, depth - 1)),
+            4 => format!(
+                "{} ? {} : {}",
+                gen_expr(r, depth - 1),
+                gen_expr(r, depth - 1),
+                gen_expr(r, depth - 1)
+            ),
+            _ => gen_expr(r, 0),
+        }
+    }
+    fn gen_stmt(r: &mut Rng, depth: u32) -> String {
+        match if depth == 0 { r.below(3) } else { r.below(6) } {
+            0 => format!("x = {};", gen_expr(r, 2)),
+            1 => format!("g({});", gen_expr(r, 2)),
+            2 => format!("int v{} = {};", r.below(1000), gen_expr(r, 1)),
+            3 => format!(
+                "if ({}) {{ {} }} else {}",
+                gen_expr(r, 1),
+                gen_stmt(r, depth - 1),
+                gen_stmt(r, depth - 1)
+            ),
+            4 => format!(
+                "while ({}) {{ {} {} }}",
+                gen_expr(r, 1),
+                gen_stmt(r, depth - 1),
+                gen_stmt(r, depth - 1)
+            ),
+            _ => format!("{{ {} {} }}", gen_stmt(r, depth - 1), gen_stmt(r, depth - 1)),
+        }
+    }
+    fn collect_sites(n: &TreeNode, out: &mut Vec<ByteRange>) {
+        if let Some(e) = n.extent {
+            out.push(ByteRange::new(e.offset, e.len));
+            out.push(ByteRange::new(e.offset, 0));
+        }
+        for c in &n.children {
+            collect_sites(c, out);
+        }
+    }
+
+    on_walk_stack(|| {
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        let (mut compared, mut mismatches, mut errs_differ) = (0usize, 0usize, 0usize);
+        for _ in 0..30 {
+            let n = 1 + r.below(30);
+            let body: String = (0..n).map(|_| gen_stmt(&mut r, 2) + "\n").collect();
+            let src = format!(
+                "int g(int);\nint h(int, int);\nvoid f(int x, int y, int *p, int *a) {{\n{body}}}\n"
+            );
+            let t = tree_of_fn(&src, "f");
+            let mut sites = Vec::new();
+            collect_sites(&t.root, &mut sites);
+            for _ in 0..20 {
+                let k = 1 + r.below(4) as usize;
+                let mut pick: Vec<ByteRange> =
+                    (0..k).map(|_| sites[r.below(sites.len() as u64) as usize]).collect();
+                pick.sort();
+                pick.dedup();
+                let direct = holed_at_places(&t, &pick);
+                let sp = spine(&t, &pick);
+                let via = sp
+                    .as_ref()
+                    .map_err(|&e| e)
+                    .and_then(|s| Spine::decode(&s.encode()))
+                    .and_then(|s| holed_from_spine(&s, t.t_root, t.a_root, &pick));
+                compared += 1;
+                match (&direct, &via) {
+                    (Ok(a), Ok(b)) if a != b => mismatches += 1,
+                    (Ok(_), Err(_)) | (Err(_), Ok(_)) => errs_differ += 1,
+                    _ => {}
+                }
+                if let Ok(s) = sp {
+                    for mask in 1u32..(1 << pick.len()) {
+                        let sub: Vec<ByteRange> = pick
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| mask & (1 << i) != 0)
+                            .map(|(_, p)| *p)
+                            .collect();
+                        let a = holed_at_places(&t, &sub);
+                        let b = holed_from_spine(&s, t.t_root, t.a_root, &sub);
+                        compared += 1;
+                        if a.is_ok() && b.is_ok() && a != b {
+                            mismatches += 1;
+                        } else if a.is_ok() != b.is_ok() {
+                            errs_differ += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(compared > 2_000);
+        assert_eq!(mismatches, 0, "mismatches must be 0");
+        assert_eq!(errs_differ, 0, "ok/err disagreements must be 0");
+    });
+}
+
+#[test]
+fn sf6_fallback_rule_is_exact() {
+    // Verify across small, medium, and chain functions that `spine()` chooses
+    // `FullTree` iff `full_encoded_len <= pruned_encoded_len`.
+    let chain_500 = {
+        let mut s = String::from("int f(int x) { return x");
+        for _ in 0..500 {
+            s.push_str(" + 1");
+        }
+        s.push_str("; }\n");
+        s
+    };
+    let wide_40 = {
+        let mut s = String::from("void g(int);\nvoid f() {\n");
+        for i in 0..40 {
+            s.push_str(&format!("  g({i});\n"));
+        }
+        s.push_str("}\n");
+        s
+    };
+    for (src, needle, nth) in [
+        ("int f(int x) { return x + 1; }\n", "1", 0usize),
+        (&chain_500, "x", 1),
+        (&wide_40, "g(20)", 0),
+    ] {
+        let t = tree_of_fn(src, "f");
+        let site = rel_range_of_nth(src, &t, needle, nth);
+        let sp = spine(&t, &[site]).unwrap();
+        let chosen_len = sp.encode().len();
+        let full_len =
+            Spine { places: sp.places.clone(), body: SpineBody::FullTree(t.root.clone()) }
+                .encode()
+                .len();
+        assert!(
+            chosen_len <= full_len,
+            "chosen spine ({chosen_len} B) must never exceed FullTree ({full_len} B)"
+        );
+        if sp.is_full_tree() {
+            assert_eq!(chosen_len, full_len);
+        } else {
+            assert!(chosen_len < full_len);
+        }
+    }
 }
