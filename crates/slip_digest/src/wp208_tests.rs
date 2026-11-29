@@ -903,3 +903,56 @@ fn content_side_channels_do_not_depend_on_the_deep_depth() {
         .expect("parses");
     });
 }
+
+/// WP-208 fix round 2, SF-A (kills X4: the type abort memo stores a result
+/// that met `NODE_LIMIT`): a type whose stream holds an expression
+/// (`decltype(t + 1)`), asked with the statement and expression levels
+/// already at `NODE_LIMIT`, stops there; that depends on the levels around
+/// it, not on the depth, so no abort memo may keep it. Asked again at the
+/// same depth with no level entered, it is what a fresh walk gives.
+#[test]
+fn a_type_that_met_the_node_limit_is_not_kept() {
+    on_stack(|| {
+        let src = "template <class T> auto dt(T t) -> decltype(t + 1);\n";
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = RuleTable::empty();
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let ty = p
+                .ast
+                .decls
+                .ids()
+                .filter(|&d| p.ast.decls.get(d).kind() == DeclKind::Function)
+                .find_map(|d| p.ast.decls.get(d).ty())
+                .expect("the function's type");
+            let cold = Walk::new(&input, &rules).type_digest(ty, false);
+            assert_eq!(cold.cause, None, "clean with no level entered");
+            for depth in [0u32, 5] {
+                let mut w = Walk::new(&input, &rules);
+                w.depth = depth;
+                w.max_depth = depth;
+                w.node_depth = crate::walk::NODE_LIMIT;
+                let (aborts, node_aborts) = (w.aborts, w.node_aborts);
+                let stopped = w.type_digest(ty, false);
+                assert!(w.node_aborts > node_aborts && w.aborts > aborts, "met NODE_LIMIT");
+                assert_ne!(stopped, cold);
+                w.node_depth = 0;
+                assert_eq!(w.type_digest(ty, false), cold, "at depth {depth}");
+            }
+        })
+        .expect("parses");
+    });
+}

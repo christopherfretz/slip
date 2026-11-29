@@ -2137,6 +2137,77 @@ mod tests {
         });
     }
 
+    // WP-208 fix round 2, SF-A (kills X2: a constant abort-memo hit that
+    // leaves out the names digest, `local_names`): a constant holding a
+    // `__func__` string and a pointer to a type past the depth limit is a
+    // pure depth abort with a names digest. A pointer to it asked again at
+    // the same depth hits the abort memo, and must feed what the first
+    // query fed.
+    #[test]
+    fn a_constant_abort_hit_feeds_its_names() {
+        let mut src = String::new();
+        for i in 1..=205 {
+            src.push_str(&format!("struct D{i} {{\n"));
+        }
+        src.push_str(&"};\n".repeat(205));
+        let path: Vec<String> = (1..=205).map(|i| format!("D{i}")).collect();
+        src.push_str(&format!("using DT = {};\n", path.join("::")));
+        // A pointer to a constant of the store (`PtrBase::Const`): the
+        // array `__kiln_reflect_constant_array` makes, of a class holding a
+        // `std::source_location` (whose `__impl` object is name-derived,
+        // digest §9) and a pointer to the deep type.
+        src.push_str(
+            "namespace std {\n\
+             struct source_location {\n\
+               struct __impl { const char *_M_file_name; const char *_M_function_name; unsigned _M_line; unsigned _M_column; };\n\
+               static consteval source_location current(const void *p = __builtin_source_location()) noexcept {\n\
+                 source_location s; s.impl = static_cast<const __impl *>(p); return s; }\n\
+               const __impl *impl = nullptr;\n\
+             };\n\
+             namespace meta { using info = decltype(^^int);\n\
+             template <class T> consteval T extract(info r);\n\
+             template <class R> consteval info __kiln_reflect_constant_array(R&& r); } }\n\
+             struct E { std::source_location l; DT *d; };\n\
+             void take(const void *);\n\
+             void fn() {\n\
+               constexpr E arr[] = {{std::source_location::current(), nullptr}};\n\
+               constexpr const E *q = std::meta::extract<const E *>(\n\
+                   std::meta::__kiln_reflect_constant_array(arr));\n\
+               take(q);\n\
+             }\n",
+        );
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let count = with_walk(&src, "c++26", |w| w.ast.consts.ids().count());
+                    let mut named_aborts = 0;
+                    for k in 0..count {
+                        with_walk(&src, "c++26", |w| {
+                            let v = w.ast.consts.ids().nth(k).expect("the constant");
+                            let mut ask = |w: &mut Walk<'_>| {
+                                let outer = w.names_start();
+                                let aborts = w.aborts;
+                                let s = written(w, v);
+                                let names = w.names_end(outer);
+                                (s.cause(), s.as_bytes().to_vec(), names, w.aborts != aborts)
+                            };
+                            let first = ask(w);
+                            let again = ask(w);
+                            assert_eq!(again, first, "constant {k}");
+                            if first.0 == Some(TOO_DEEP) && first.2.is_some() {
+                                named_aborts += 1;
+                            }
+                        });
+                    }
+                    assert!(named_aborts > 0, "no aborted constant with a names digest");
+                })
+                .expect("spawn")
+                .join()
+                .unwrap_or_else(|p| std::panic::resume_unwind(p));
+        });
+    }
+
     fn check_chain(ast: &Ast, cs: [ConstValueId; 3], by_value: u32, k: usize) {
         let mut cold = std::collections::HashMap::new();
         for (ci, &c) in cs.iter().enumerate() {
